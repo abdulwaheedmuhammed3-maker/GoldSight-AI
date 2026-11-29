@@ -7,22 +7,23 @@ describe("TradeSight market sessions", () => {
     expect(isMarketSessionOpen("BTCUSD", Date.parse("2026-11-30T22:00:00Z"))).toBe(true);
   });
 
-  it("uses SiftingIO's Sunday 21:00 UTC to Friday 21:00 UTC Forex schedule", () => {
+  it("uses SiftingIO's 17:00 New York Sunday-to-Friday Forex schedule", () => {
     expect(isMarketSessionOpen("EURUSD", Date.parse("2026-11-28T12:00:00Z"))).toBe(false);
-    expect(isMarketSessionOpen("EURUSD", Date.parse("2026-11-29T20:59:00Z"))).toBe(false);
-    expect(isMarketSessionOpen("EURUSD", Date.parse("2026-11-29T21:00:00Z"))).toBe(true);
+    // New York is on EST on November 29, 2026: 17:00 local is 22:00 UTC.
+    expect(isMarketSessionOpen("EURUSD", Date.parse("2026-11-29T21:59:00Z"))).toBe(false);
+    expect(isMarketSessionOpen("EURUSD", Date.parse("2026-11-29T22:00:00Z"))).toBe(true);
     expect(isMarketSessionOpen("EURUSD", Date.parse("2026-11-30T22:30:00Z"))).toBe(true);
-    expect(isMarketSessionOpen("EURUSD", Date.parse("2026-12-04T20:59:00Z"))).toBe(true);
-    expect(isMarketSessionOpen("EURUSD", Date.parse("2026-12-04T21:00:00Z"))).toBe(false);
+    expect(isMarketSessionOpen("EURUSD", Date.parse("2026-12-04T21:59:00Z"))).toBe(true);
+    expect(isMarketSessionOpen("EURUSD", Date.parse("2026-12-04T22:00:00Z"))).toBe(false);
   });
 
-  it("keeps Forex weekly boundaries in UTC across US daylight-saving changes", () => {
-    // New York is on EDT on March 15, 2026, but SiftingIO's Forex anchor remains 21:00 UTC.
+  it("converts Forex weekly boundaries correctly across US daylight-saving changes", () => {
+    // New York is on EDT on March 15, 2026: 17:00 local is 21:00 UTC.
     expect(isMarketSessionOpen("GBPUSD", Date.parse("2026-03-15T20:59:00Z"))).toBe(false);
     expect(isMarketSessionOpen("GBPUSD", Date.parse("2026-03-15T21:00:00Z"))).toBe(true);
-    // New York is back on EST on November 29, 2026; Forex anchor is still 21:00 UTC.
-    expect(isMarketSessionOpen("GBPUSD", Date.parse("2026-11-29T20:59:00Z"))).toBe(false);
-    expect(isMarketSessionOpen("GBPUSD", Date.parse("2026-11-29T21:00:00Z"))).toBe(true);
+    // New York is on EST on November 29, 2026: 17:00 local is 22:00 UTC.
+    expect(isMarketSessionOpen("GBPUSD", Date.parse("2026-11-29T21:59:00Z"))).toBe(false);
+    expect(isMarketSessionOpen("GBPUSD", Date.parse("2026-11-29T22:00:00Z"))).toBe(true);
   });
 
   it("applies the spot-gold weekday maintenance break and weekly closure", () => {
