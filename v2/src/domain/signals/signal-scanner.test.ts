@@ -108,12 +108,14 @@ describe("SignalScanner", () => {
         ? resultFor("5m", signal)
         : resultFor(input.targetTimeframe ?? "5m", null),
     );
+    const notifySetup = vi.fn();
     const scanner = new SignalScanner(
       market as never,
       quotes as never,
       outcomes as never,
       () => now,
       analyze,
+      notifySetup,
     );
 
     const first = scanner.scanQuote(quote);
@@ -124,6 +126,8 @@ describe("SignalScanner", () => {
     expect(first?.timeframeResults.filter((item) => item.status === "SIGNAL")).toHaveLength(1);
     expect(second?.generatedCount).toBe(1);
     expect(outcomes.register).toHaveBeenCalledTimes(2);
+    expect(notifySetup).toHaveBeenCalledTimes(1);
+    expect(notifySetup).toHaveBeenCalledWith(signal);
     expect(scanner.getSnapshot().totalScans).toBe(2);
     expect(scanner.getSnapshot().totalSignals).toBe(1);
     expect(analyze).toHaveBeenCalledTimes(8);

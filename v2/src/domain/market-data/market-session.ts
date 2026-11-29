@@ -21,15 +21,6 @@ interface MarketClock {
   readonly minutes: number;
 }
 
-function utcClock(atMs: number): MarketClock | null {
-  if (!Number.isFinite(atMs)) return null;
-  const date = new Date(atMs);
-  const weekdays: readonly Weekday[] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  const weekday = weekdays[date.getUTCDay()];
-  if (!weekday) return null;
-  return { weekday, minutes: date.getUTCHours() * 60 + date.getUTCMinutes() };
-}
-
 function newYorkClock(atMs: number): MarketClock | null {
   if (!Number.isFinite(atMs)) return null;
   try {
@@ -74,9 +65,11 @@ function open(
 /**
  * Reference sessions used to prevent signal generation on closed markets.
  *
- * Forex follows SiftingIO's documented Sunday 21:00 UTC to Friday 21:00 UTC
- * weekly schedule. SiftingIO also documents four UTC trading-session windows;
- * those are intraday sessions, not market closures, so they do not pause scans.
+ * Forex follows SiftingIO's Sunday 17:00 New York to Friday 17:00 New York
+ * weekly schedule. Converting from New York time is important: the UTC open
+ * shifts between 21:00 and 22:00 as US daylight saving changes.
+ * SiftingIO's four UTC trading-session windows are intraday sessions, not
+ * market closures, so they do not pause scans.
  *
  * Gold and the other supported commodity references use a broad New York
  * reference schedule: Sunday 18:00 to Friday 17:00, with a weekday 17:00–18:00
@@ -96,18 +89,18 @@ export function getMarketSessionStatus(
   }
 
   if (FOREX_INSTRUMENTS.has(instrumentId)) {
-    const clock = utcClock(atMs);
+    const clock = newYorkClock(atMs);
     if (!clock) {
-      return closed("FOREX_24_5", "The current time could not be validated; scanning is paused.", "UTC");
+      return closed("FOREX_24_5", "The current time could not be validated; scanning is paused.", "America/New_York");
     }
     const isOpen = (
-      (clock.weekday === "Sun" && clock.minutes >= 21 * 60) ||
+      (clock.weekday === "Sun" && clock.minutes >= 17 * 60) ||
       ["Mon", "Tue", "Wed", "Thu"].includes(clock.weekday) ||
-      (clock.weekday === "Fri" && clock.minutes < 21 * 60)
+      (clock.weekday === "Fri" && clock.minutes < 17 * 60)
     );
     return isOpen
-      ? open("FOREX_24_5", "Forex session is open (Sunday 21:00 UTC to Friday 21:00 UTC, per SiftingIO's published weekly schedule).", "UTC")
-      : closed("FOREX_24_5", "Forex weekend closure. The SiftingIO reference schedule reopens Sunday at 21:00 UTC.", "UTC");
+      ? open("FOREX_24_5", "Forex session is open (Sunday 17:00 New York to Friday 17:00 New York, per SiftingIO's weekly schedule).", "America/New_York")
+      : closed("FOREX_24_5", "Forex weekend closure. The SiftingIO reference schedule reopens Sunday at 17:00 New York time.", "America/New_York");
   }
 
   if ((COMMODITY_SYMBOLS as readonly string[]).includes(instrumentId)) {

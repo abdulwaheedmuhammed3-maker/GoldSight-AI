@@ -649,6 +649,11 @@ button { cursor: pointer; }
 .outcome-history-row strong { color: #414967; font: 800 8px Manrope,sans-serif; }
 .outcome-history-row small { color: #939aaf; font-size: 7px; overflow-wrap: anywhere; }
 .outcome-history-row > b { color: var(--ink); font: 800 9px Manrope,sans-serif; font-variant-numeric: tabular-nums; }
+.signal-active-setup-list { display: grid; gap: 10px; margin-top: 10px; }
+.signal-active-setup { min-width: 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.signal-active-setup:first-child { padding-top: 0; border-top: 0; }
+.signal-active-setup .signal-result-card { margin: 0; }
+.signal-active-setup-meta { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 5px 10px; margin-top: 6px; color: var(--muted); font-size: 7px; }
 .theme-dark .outcome-alert-controls { border-color: #39375e; background: linear-gradient(110deg,#292747,#222b43); }
 .theme-dark .outcome-alert-controls strong,.theme-dark .outcome-history-row strong { color: #f1f2ff; }
 .theme-dark .outcome-history { border-color: var(--line); background: var(--paper); }
