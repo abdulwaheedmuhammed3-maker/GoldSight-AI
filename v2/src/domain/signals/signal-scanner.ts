@@ -9,6 +9,7 @@ import {
   readVisibleInstrumentSymbols,
 } from "../market-data/feed-preferences";
 import type { OutcomeMonitor } from "./outcome-monitor";
+import { notifySignalSetup } from "./notification-service";
 import {
   analyzeTradingSignal,
   SIGNAL_TIMEFRAMES,
@@ -16,6 +17,7 @@ import {
   type SignalEngineResult,
   type SignalRejectionCode,
   type SignalTimeframe,
+  type TradingSignal,
 } from "./signal-engine";
 
 export interface SignalTimeframeScan {
@@ -49,6 +51,7 @@ export interface SignalScannerSnapshot {
 
 type ScannerListener = (snapshot: SignalScannerSnapshot) => void;
 type SignalAnalyzer = (input: SignalEngineInput) => SignalEngineResult;
+type SetupNotifier = (signal: TradingSignal) => void | Promise<void>;
 
 const SCANNED_INSTRUMENTS = [
   { instrumentId: "BTCUSD", provider: "Binance Spot" },
@@ -72,7 +75,18 @@ export class SignalScanner {
     private readonly outcomes: OutcomeMonitor,
     private readonly now: () => number = Date.now,
     private readonly analyze: SignalAnalyzer = analyzeTradingSignal,
+    private readonly notifySetup: SetupNotifier = notifySignalSetup,
   ) {}
+
+  private alertNewSetup(signal: TradingSignal): void {
+    try {
+      void Promise.resolve(this.notifySetup(signal)).catch((error: unknown) => {
+        console.error("TradeSight could not notify a newly validated setup", error);
+      });
+    } catch (error) {
+      console.error("TradeSight could not notify a newly validated setup", error);
+    }
+  }
 
   start(): void {
     if (this.removeQuoteObserver) return;
@@ -242,6 +256,7 @@ export class SignalScanner {
       signalIds.push(result.signal.id);
       if (this.outcomes.register(result.signal)) {
         generatedNow += 1;
+        this.alertNewSetup(result.signal);
       }
     }
 
