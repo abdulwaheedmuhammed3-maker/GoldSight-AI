@@ -155,6 +155,9 @@ export default function SignalCentre() {
   const visibleScannerRecords = scannerSnapshot.records.filter((record) =>
     visibleSymbolSet.has(record.instrumentId),
   );
+  const activeSetups = outcomeSnapshot.setups
+    .filter((setup) => setup.status === "ACTIVE" && visibleSymbolSet.has(setup.signal.instrumentId))
+    .slice(0, 8);
   const providerId = instrumentId === "BTCUSD" ? "Binance Spot" : "SiftingIO Market Data";
   const quoteSubscription = useCanonicalQuote(instrumentId);
   const marketState = useInstrumentMarketState(instrumentId);
@@ -403,6 +406,30 @@ export default function SignalCentre() {
         ))}
       </div>
 
+      <section className="outcome-history signal-active-setups" aria-label="Active validated setups">
+        <div className="outcome-history-heading">
+          <strong>Active validated setups</strong>
+          <span>{activeSetups.length} active</span>
+        </div>
+        {activeSetups.length === 0 ? (
+          <p className="outcome-history-empty">
+            No active setups right now. TradeSight will add a setup here only after a fresh live tick, sufficient 4H/1H/15M/5M history and a confirmed structure trigger.
+          </p>
+        ) : (
+          <div className="signal-active-setup-list">
+            {activeSetups.map((setup) => (
+              <article className="signal-active-setup" key={setup.signal.id}>
+                <SignalResultCard signal={setup.signal} />
+                <div className="signal-active-setup-meta">
+                  <span>Validated {new Date(setup.createdAt).toLocaleTimeString()}</span>
+                  <span>{setup.reachedTargets.length ? "Reached " + setup.reachedTargets.join(" · ") : "No targets reached yet"}</span>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
       <section className="signal-diagnostics-panel" aria-label="Signal engine diagnostics">
         <div className="signal-diagnostics-heading">
           <div>
@@ -467,7 +494,7 @@ export default function SignalCentre() {
 
       <div className="outcome-alert-controls">
         <div>
-          <strong>TP1, TP2, TP3 and Stop Loss alerts</strong>
+          <strong>New setup, TP1, TP2, TP3 and Stop Loss alerts</strong>
           <span>
             {notificationPermission === "granted"
               ? "Device notifications enabled"
@@ -475,11 +502,11 @@ export default function SignalCentre() {
                 ? "Notifications permission denied in device settings"
                 : notificationPermission === "unsupported"
                   ? "Native notifications unavailable in this browser"
-                  : "Enable system notifications for target and stop events"}
+                  : "Enable system notifications for new setups and target/stop events"}
           </span>
         </div>
         <button type="button" onClick={enableOutcomeNotifications} disabled={notificationBusy || notificationPermission === "granted"}>
-          {notificationBusy ? "Enabling…" : notificationPermission === "granted" ? "Enabled" : "Enable alerts"}
+          {notificationBusy ? "Enabling…" : notificationPermission === "granted" ? "Enabled" : "Enable signal alerts"}
         </button>
       </div>
 
