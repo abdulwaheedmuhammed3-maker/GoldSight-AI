@@ -358,7 +358,10 @@ def test_siftingio_xau_quote_falls_back_to_same_provider_rest_snapshot(monkeypat
     result = market._quote_from_provider("XAUUSD", "siftingio")
 
     assert result["price"] == 2300.0
-    assert "REST top-of-book recovery" in result["provider_note"]
+    assert "REST top-of-book snapshot" in result["provider_note"]
+    assert result["status"] == "STALE"
+    assert result["quote_status"] == "SNAPSHOT"
+    assert result["quote_transport"] == "REST_SNAPSHOT"
 
 
 def test_setup_cooldown_fails_open_when_database_is_unreachable(monkeypatch):
