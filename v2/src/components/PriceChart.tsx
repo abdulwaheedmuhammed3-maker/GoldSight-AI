@@ -9,10 +9,17 @@ import { useCanonicalQuote, useCandles } from "../hooks/use-market-data";
 import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
 import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
 
+export interface PriceChartLevel {
+  readonly label: string;
+  readonly price: number;
+  readonly color: string;
+}
+
 interface PriceChartProps {
   instrumentId: string;
   timeframe: SupportedTimeframe;
   providerId: string;
+  levels?: readonly PriceChartLevel[];
 }
 
 interface CandlePoint {
@@ -38,13 +45,19 @@ interface CandleSeriesHandle {
   removePriceLine(line: PriceLineHandle): void;
 }
 
-export default function PriceChart({ instrumentId, timeframe, providerId }: PriceChartProps) {
+export default function PriceChart({
+  instrumentId,
+  timeframe,
+  providerId,
+  levels = [],
+}: PriceChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const quote = useCanonicalQuote(instrumentId);
   const candles = useCandles(instrumentId, timeframe, providerId);
   const chartRef = useRef<ReturnType<typeof createChart> | null>(null);
   const seriesRef = useRef<CandleSeriesHandle | null>(null);
-  const priceLineRef = useRef<PriceLineHandle | null>(null);
+  const quotePriceLineRef = useRef<PriceLineHandle | null>(null);
+  const tradePriceLinesRef = useRef<PriceLineHandle[]>([]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -88,15 +101,19 @@ export default function PriceChart({ instrumentId, timeframe, providerId }: Pric
 
     return () => {
       observer.disconnect();
-      if (priceLineRef.current) {
+      for (const line of tradePriceLinesRef.current) {
+        series.removePriceLine(line as unknown as Parameters<typeof series.removePriceLine>[0]);
+      }
+      if (quotePriceLineRef.current) {
         series.removePriceLine(
-          priceLineRef.current as unknown as Parameters<typeof series.removePriceLine>[0],
+          quotePriceLineRef.current as unknown as Parameters<typeof series.removePriceLine>[0],
         );
       }
       chart.remove();
       chartRef.current = null;
       seriesRef.current = null;
-      priceLineRef.current = null;
+      tradePriceLinesRef.current = [];
+      quotePriceLineRef.current = null;
     };
   }, []);
 
@@ -116,22 +133,44 @@ export default function PriceChart({ instrumentId, timeframe, providerId }: Pric
   useEffect(() => {
     const series = seriesRef.current;
     if (!series) return;
-    if (priceLineRef.current) {
-      series.removePriceLine(priceLineRef.current);
-      priceLineRef.current = null;
+
+    for (const line of tradePriceLinesRef.current) {
+      series.removePriceLine(line);
+    }
+    tradePriceLinesRef.current = [];
+
+    for (const level of levels) {
+      if (!Number.isFinite(level.price) || level.price <= 0) continue;
+      tradePriceLinesRef.current.push(series.createPriceLine({
+        price: level.price,
+        color: level.color,
+        lineWidth: 1,
+        lineStyle: 2,
+        axisLabelVisible: true,
+        title: level.label,
+      }));
+    }
+  }, [levels, candles]);
+
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!series) return;
+    if (quotePriceLineRef.current) {
+      series.removePriceLine(quotePriceLineRef.current);
+      quotePriceLineRef.current = null;
     }
     // Never plot a cached price from another provider on this feed's candles.
     if (!quote.quote || quote.quote.provider !== providerId) return;
     const displayFreshness = getQuoteDisplayFreshness(quote);
-    priceLineRef.current = series.createPriceLine({
+    quotePriceLineRef.current = series.createPriceLine({
       price: quote.quote.price,
       color: displayFreshness === "LIVE" ? "#655ee0" : "#a3a9bc",
       lineWidth: 1,
       lineStyle: 2,
       axisLabelVisible: true,
-      title: displayFreshness,
+      title: displayFreshness === "LIVE" ? "LIVE PRICE" : "LAST PRICE",
     });
-  }, [quote.quote?.price, quote.quote?.provider, quote.quote?.transport, quote.quoteAgeMs, quote.freshness, providerId]);
+  }, [quote.quote?.price, quote.quote?.provider, quote.quote?.transport, quote.quoteAgeMs, quote.freshness, providerId, candles]);
 
   return (
     <div className="price-chart-wrap">
