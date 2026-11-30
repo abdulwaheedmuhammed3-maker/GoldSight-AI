@@ -13,6 +13,7 @@ import {
 } from "./feed-preferences";
 import { readSiftingIoCredential } from "./secure-credentials";
 import { SIFTING_IO_INSTRUMENTS, type SiftingIoInstrument } from "./instrument-catalog";
+import { DemoTradingEngine } from "../trades/demo-trading";
 export { SIFTING_IO_INSTRUMENTS };
 export type { SiftingIoInstrument };
 
@@ -68,6 +69,16 @@ marketEngine.addQuoteObserver((quote) => {
 export const signalScanner = new SignalScanner(marketEngine, quoteStore, outcomeMonitor);
 signalScanner.start();
 
+export const demoTradingEngine = new DemoTradingEngine();
+signalScanner.subscribeNewSignals((signal) => {
+  void demoTradingEngine.onValidatedSignal(signal, quoteStore.getSnapshot(signal.instrumentId))
+    .catch((error: unknown) => console.error("TradeSight demo entry was rejected", error));
+});
+marketEngine.addQuoteObserver((quote) => {
+  void demoTradingEngine.onQuote(quote, quoteStore.getSnapshot(quote.instrumentId))
+    .catch((error: unknown) => console.error("TradeSight demo position update failed", error));
+});
+
 /** Replace the SiftingIO adapter and connect the user's selected instruments only. */
 export function connectSiftingIoFeeds(apiKey: string, selectedSymbols: readonly string[]): void {
   const validSelection = selectedSymbols
@@ -99,6 +110,12 @@ let startup: Promise<void> | null = null;
 export function startMarketDataRuntime(): Promise<void> {
   if (startup) return startup;
   startup = (async () => {
+    try {
+      await demoTradingEngine.hydrate();
+    } catch (error) {
+      console.error("TradeSight could not restore its demo account", error);
+    }
+
     try {
       await quoteStore.hydrate();
     } catch (error) {
