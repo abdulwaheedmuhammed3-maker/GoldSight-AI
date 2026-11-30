@@ -2,11 +2,11 @@ import { useEffect,useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { FEED_CONNECTION_CHANGED_EVENT,connectSiftingIoFeeds,disconnectSiftingIoFeeds,getAppliedSiftingIoSymbols } from "./runtime";
 import { MAX_FREE_LIVE_SUBSCRIPTIONS,readSelectedSiftingIoSymbols,SUPPORTED_FOREX_SYMBOLS,FEED_SELECTION_STORAGE_KEY,announceFeedSelectionChanged } from "./feed-preferences";
-import { COMMODITY_SYMBOLS,SIFTING_IO_INSTRUMENTS } from "./instrument-catalog";
+
 import { clearSiftingIoCredential,readSiftingIoCredential,saveSiftingIoCredential } from "./secure-credentials";
 import { useCanonicalQuote } from "./use-market-quote";
 import { isSnapshotQuote } from "./types";
-const OPTIONS=[...SUPPORTED_FOREX_SYMBOLS,...COMMODITY_SYMBOLS].filter((s,i,a)=>a.indexOf(s)===i&&(SIFTING_IO_INSTRUMENTS as readonly string[]).includes(s));
+const OPTIONS=[...SUPPORTED_FOREX_SYMBOLS,"XAUUSD"];
 function QuoteStatus({symbol}:{symbol:string}){
  const state=useCanonicalQuote(symbol),quote=state.quote,snapshot=isSnapshotQuote(quote),live=Boolean(quote&&state.freshness==="LIVE"&&!snapshot);
  const value=quote?new Intl.NumberFormat("en-US",{minimumFractionDigits:quote.digits,maximumFractionDigits:quote.digits}).format(quote.price):"Waiting for quote";
@@ -15,7 +15,7 @@ function QuoteStatus({symbol}:{symbol:string}){
 export default function DirectFeedSettings(){
  const secure=Capacitor.isNativePlatform()&&Capacitor.getPlatform()==="android";
  const [apiKey,setApiKey]=useState(""),[selected,setSelected]=useState<string[]>(readSelectedSiftingIoSymbols),[applied,setApplied]=useState<string[]>(getAppliedSiftingIoSymbols),[remember,setRemember]=useState(true),[hasSaved,setHasSaved]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
- useEffect(()=>{let active=true;void readSiftingIoCredential().then(key=>{if(active)setHasSaved(Boolean(key));}).catch(()=>{if(active)setMessage("Could not read the saved market-data key.");});const refresh=()=>setApplied(getAppliedSiftingIoSymbols());window.addEventListener(FEED_CONNECTION_CHANGED_EVENT,refresh);return()=>{active=false;window.removeEventListener(FEED_CONNECTION_CHANGED_EVENT,refresh);};},[]);
+ useEffect(()=>{let active=true;void readSiftingIoCredential().then(key=>{if(active)setHasSaved(Boolean(key));}).catch(()=>{if(active)setMessage("Could not read the saved market-data key.");});const refresh=()=>setApplied(getAppliedSiftingIoSymbols());window.addEventListener(FEED_CONNECTION_CHANGED_EVENT,refresh);refresh();return()=>{active=false;window.removeEventListener(FEED_CONNECTION_CHANGED_EVENT,refresh);};},[]);
  useEffect(()=>{try{localStorage.setItem(FEED_SELECTION_STORAGE_KEY,JSON.stringify(selected));announceFeedSelectionChanged();}catch{setMessage("Could not save the feed selection on this device.");}},[selected]);
  const toggle=(symbol:string)=>setSelected(current=>{if(current.includes(symbol))return current.filter(x=>x!==symbol);if(current.length>=MAX_FREE_LIVE_SUBSCRIPTIONS){setMessage("SiftingIO allows up to five live subscriptions shared across Forex and commodities.");return current;}setMessage("");return [...current,symbol];});
  const connect=async()=>{setBusy(true);setMessage("");try{let key=apiKey.trim();if(!key&&secure&&hasSaved)key=(await readSiftingIoCredential())?.trim()||"";if(!key)throw new Error("Enter your own SiftingIO market-data API key.");if(!selected.length)throw new Error("Select at least one instrument.");if(secure){if(remember){await saveSiftingIoCredential(key);setHasSaved(true);}else{await clearSiftingIoCredential();setHasSaved(false);}}connectSiftingIoFeeds(key,selected);setApplied([...selected]);setApiKey("");setMessage(secure?(remember?"Connected. The key is encrypted with Android Keystore.":"Connected for this app session only."):"Connected for this browser session; the key is not stored.");}catch(error){setMessage(error instanceof Error?error.message:"Could not connect the feed.");}finally{setBusy(false);}};
