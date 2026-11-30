@@ -52,6 +52,8 @@ export interface DemoAccountRepository {
   load(): Promise<DemoAccountSnapshot>;
   saveAccount(account: DemoAccount): Promise<void>;
   savePosition(position: DemoPosition): Promise<void>;
+  exportAll(): Promise<DemoAccountSnapshot>;
+  importAll(snapshot: DemoAccountSnapshot): Promise<void>;
 }
 
 const EMPTY_SNAPSHOT: DemoAccountSnapshot = Object.freeze({ account: null, positions: [] });
@@ -129,6 +131,24 @@ export class IndexedDbDemoAccountRepository implements DemoAccountRepository {
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error ?? new Error("Could not save demo position."));
       transaction.onabort = () => reject(transaction.error ?? new Error("Demo-position save was interrupted."));
+    });
+  }
+
+  exportAll(): Promise<DemoAccountSnapshot> {
+    return this.load();
+  }
+
+  /** Restore by primary key, merging positions without deleting existing rows. */
+  async importAll(snapshot: DemoAccountSnapshot): Promise<void> {
+    const database = await this.openDatabase();
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction(["account", "positions"], "readwrite");
+      if (snapshot.account) transaction.objectStore("account").put({ ...snapshot.account });
+      const positions = transaction.objectStore("positions");
+      for (const position of snapshot.positions) positions.put({ ...position });
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("Could not restore demo account."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Demo-account restore was interrupted."));
     });
   }
 }
