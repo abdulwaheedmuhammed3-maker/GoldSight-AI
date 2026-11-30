@@ -127,13 +127,60 @@ describe("SignalScanner", () => {
     expect(second?.generatedCount).toBe(1);
     expect(outcomes.register).toHaveBeenCalledTimes(2);
     expect(notifySetup).toHaveBeenCalledTimes(1);
-    expect(notifySetup).toHaveBeenCalledWith(signal);
+    expect(notifySetup).toHaveBeenCalledWith([signal]);
     expect(scanner.getSnapshot().totalScans).toBe(2);
     expect(scanner.getSnapshot().totalSignals).toBe(1);
     expect(analyze).toHaveBeenCalledTimes(8);
   });
 
 
+
+  it("sends one grouped notification for same-direction setups across timeframes", () => {
+    const quote = createQuote();
+    const makeSignal = (timeframe: "4h" | "1h" | "15m"): TradingSignal => ({
+      id: "XAUUSD:SELL:" + timeframe + ":feed-a:1",
+      instrumentId: "XAUUSD",
+      side: "SELL",
+      timeframe,
+      generatedAt: now,
+      source: "feed-a",
+      priceBasis: "last",
+      quoteTimeMs: now,
+      entry: 100,
+      entryZone: { low: 99, high: 100 },
+      stopLoss: 102,
+      takeProfits: { tp1: 98, tp2: 96, tp3: 94 },
+      riskReward: { tp1: 1, tp2: 2, tp3: 3 },
+      invalidationPrice: 102,
+      confidence: 70,
+      structure: "BOS",
+      trends: { "4h": "BEARISH", "1h": "BEARISH", "15m": "BEARISH", "5m": "BEARISH" },
+      reasoning: [],
+    } as unknown as TradingSignal);
+    const signals = [makeSignal("4h"), makeSignal("1h"), makeSignal("15m")];
+    const byTimeframe = new Map(signals.map((signal) => [signal.timeframe, signal]));
+    const outcomes = { register: vi.fn(() => true) };
+    const notifySetup = vi.fn();
+    const published: TradingSignal[] = [];
+    const scanner = new SignalScanner(
+      { getCandles: vi.fn(() => []) } as never,
+      { getSnapshot: vi.fn(() => ({ freshness: "LIVE" })) } as never,
+      outcomes as never,
+      () => now,
+      vi.fn((input: SignalEngineInput) =>
+        resultFor(input.targetTimeframe ?? "4h", byTimeframe.get(input.targetTimeframe ?? "4h") ?? null),
+      ),
+      notifySetup,
+    );
+    scanner.subscribeNewSignals((signal) => published.push(signal));
+
+    const record = scanner.scanQuote(quote);
+
+    expect(record.generatedCount).toBe(3);
+    expect(notifySetup).toHaveBeenCalledOnce();
+    expect(notifySetup).toHaveBeenCalledWith(signals);
+    expect(published).toEqual(signals);
+  });
 
   it("does not analyze or count XAUUSD ticks while its market session is closed", () => {
     const saturday = Date.parse("2026-11-28T12:00:00Z");
