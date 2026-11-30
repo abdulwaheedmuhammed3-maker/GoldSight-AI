@@ -31,12 +31,12 @@ if import_line not in src or class_line not in src:
 for plugin_name in ("TradeSightOverlayPlugin", "SecureCredentialsPlugin"):
     package_import = "import com.tradesight.app." + plugin_name + ";"
     if package_import not in src:
-        src = src.replace(import_line, import_line + "\\n" + package_import, 1)
+        src = src.replace(import_line, import_line + "\n" + package_import, 1)
     registration_line = "        registerPlugin(" + plugin_name + ".class);"
     if registration_line not in src:
         marker = "        super.onCreate(savedInstanceState);"
         if marker in src:
-            src = src.replace(marker, registration_line + "\\n" + marker, 1)
+            src = src.replace(marker, registration_line + "\n" + marker, 1)
         else:
             method = """
     @Override
