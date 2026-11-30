@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { tradeJournalRepository, type TradeJournalRecord } from "../domain/trades/trade-journal";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
+import DemoAccountPanel from "./DemoAccountPanel";
 
 export default function PortfolioDashboard() {
   const visibleInstrumentSymbols = useVisibleInstrumentSymbols();
@@ -57,6 +58,7 @@ export default function PortfolioDashboard() {
 
   return (
     <div className="portfolio-dashboard">
+      <DemoAccountPanel />
       <section className="portfolio-intro surface">
         <div><span className="card-kicker">PERFORMANCE OVERVIEW</span><h2>Your trading statistics</h2><p>Calculated from completed trades for your selected instruments, XAUUSD and BTCUSD.</p></div>
         <span className="portfolio-r-unit">UNIT: R-MULTIPLE</span>
