@@ -1,17 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { marketEngine } from "../domain/market-data/runtime";
-import { useCanonicalQuote } from "../hooks/use-market-data";
-import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
-import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
 import type { TradingSignal } from "../domain/signals/signal-engine";
 import PriceChart, { type PriceChartLevel } from "./PriceChart";
-
-function formatPrice(value: number, digits: number): string {
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(value);
-}
 
 export interface TradeSetupChartProps {
   signal: TradingSignal;
@@ -28,13 +18,9 @@ export default function TradeSetupChart({
   contextLabel = "TRADE VIEW",
   onClose,
 }: TradeSetupChartProps) {
-  const [timeframe, setTimeframe] = useState<SupportedTimeframe>(signal.timeframe);
+  const timeframe = signal.timeframe;
   const [historyMessage, setHistoryMessage] = useState<string | null>(null);
   const providerId = signal.source;
-  const quote = useCanonicalQuote(signal.instrumentId);
-  const matchingQuote = quote.quote?.provider === providerId ? quote.quote : null;
-  const quoteStatus = matchingQuote ? getQuoteDisplayFreshness(quote) : "OFFLINE";
-  const digits = signal.instrumentId === "BTCUSD" || signal.instrumentId === "XAUUSD" ? 2 : 5;
 
   const levels = useMemo<readonly PriceChartLevel[]>(() => [
     { label: "ENTRY", price: entryPrice, color: "#8b83f6" },
@@ -70,36 +56,9 @@ export default function TradeSetupChart({
         <div>
           <span className="card-kicker">{contextLabel} · {signal.source}</span>
           <h3>{signal.instrumentId} · {signal.side} · {signal.timeframe.toUpperCase()} SETUP</h3>
-          <p>{matchingQuote
-            ? quoteStatus + " price · " + formatPrice(matchingQuote.price, digits) + " · " + new Date(matchingQuote.sourceTimeMs).toLocaleTimeString()
-            : "Waiting for a matching live quote from " + providerId + ". Cached candles may still be shown."}</p>
+
         </div>
         <button type="button" className="demo-chart-close" onClick={onClose} aria-label="Close setup chart">✕</button>
-      </div>
-
-      <div className="demo-trade-level-grid">
-        {levels.map((level) => (
-          <div className="demo-trade-level" key={level.label}>
-            <span><i style={{ background: level.color }} />{level.label}</span>
-            <strong>{formatPrice(level.price, digits)}</strong>
-          </div>
-        ))}
-      </div>
-
-      <div className="demo-trade-chart-tools">
-        <span>PRICE MOVEMENT</span>
-        <div className="timeframe-list">
-          {(["5m", "15m", "1h", "4h"] as const).map((item) => (
-            <button
-              className={timeframe === item ? "selected" : ""}
-              type="button"
-              key={item}
-              onClick={() => setTimeframe(item)}
-            >
-              {item.toUpperCase()}
-            </button>
-          ))}
-        </div>
       </div>
 
       <PriceChart
@@ -113,9 +72,6 @@ export default function TradeSetupChart({
           Candle history could not be refreshed: {historyMessage}
         </div>
       ) : null}
-      <p className="demo-trade-chart-note">
-        The chart uses {providerId} candles. Entry is the {entryPrice === signal.entry ? "validated setup entry" : "simulated fill price"}; the other horizontal lines show the exact locked setup levels. The live-price line appears only when the matching provider quote is available.
-      </p>
     </section>
   );
 }

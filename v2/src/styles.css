@@ -1405,84 +1405,9 @@ button { cursor: pointer; }
   color: var(--ink);
   font: 800 13px Manrope,sans-serif;
 }
-.demo-trade-chart-heading p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 8px;
-  line-height: 1.45;
-}
-.demo-chart-close {
-  display: grid;
-  place-items: center;
-  flex: 0 0 30px;
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  color: var(--ink);
-  background: var(--surface-soft);
-  cursor: pointer;
-}
-.demo-trade-level-grid {
-  display: grid;
-  grid-template-columns: repeat(2,minmax(0,1fr));
-  gap: 7px;
-}
-.demo-trade-level {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-soft);
-}
-.demo-trade-level span {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  color: var(--muted);
-  font-size: 7px;
-  font-weight: 900;
-}
-.demo-trade-level i {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  flex: 0 0 7px;
-  border-radius: 50%;
-}
-.demo-trade-level strong {
-  overflow-wrap: anywhere;
-  color: var(--ink);
-  font-size: 8px;
-  font-variant-numeric: tabular-nums;
-}
-.demo-trade-chart-tools {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 2px;
-}
-.demo-trade-chart-tools > span {
-  color: var(--muted);
-  font-size: 7px;
-  font-weight: 900;
-  letter-spacing: .6px;
-}
 .demo-trade-chart-panel .price-chart { height: 290px; }
-.demo-trade-chart-note {
-  margin: 0;
-  color: var(--muted);
-  font-size: 8px;
-  line-height: 1.55;
-}
+
 @media (max-width: 420px) {
-  .demo-trade-level-grid { grid-template-columns: 1fr; }
   .demo-trade-chart-panel { padding: 10px; }
   .demo-trade-chart-panel .price-chart { height: 260px; }
 }
