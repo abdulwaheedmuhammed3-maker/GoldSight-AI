@@ -8,7 +8,7 @@ const javaRoot = path.join(appRoot, "src", "main", "java");
 const manifestPath = path.join(appRoot, "src", "main", "AndroidManifest.xml");
 const packagePath = path.join(javaRoot, "com", "tradesight", "mobile");
 const nativeSource = path.join(root, "native", "android");
-const pluginClasses = ["MarketMonitorPlugin", "SecureCredentialsPlugin"];
+const pluginClasses = ["MarketMonitorPlugin", "SecureCredentialsPlugin", "BackupFilePlugin"];
 
 function fail(message) {
   console.error("[TradeSight Android]", message);
