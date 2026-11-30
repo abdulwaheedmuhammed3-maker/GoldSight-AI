@@ -76,10 +76,15 @@ export function analyzeStructure(bars: readonly HistoricalCandle[]): StructureAn
 
   let breakSide: StructuralSide | null = null;
   let breakType: StructuralBreak | null = null;
-  if (decision.close > latestHigh.price) {
+  const previousDecision = bars[bars.length - 2];
+
+  // A break is the candle that first closes through the confirmed swing.
+  // Staying beyond an already-broken level is continuation, not a new BOS
+  // on every subsequent candle.
+  if (previousDecision.close <= latestHigh.price && decision.close > latestHigh.price) {
     breakSide = "BUY";
     breakType = trend === "BEARISH" ? "CHoCH" : "BOS";
-  } else if (decision.close < latestLow.price) {
+  } else if (previousDecision.close >= latestLow.price && decision.close < latestLow.price) {
     breakSide = "SELL";
     breakType = trend === "BULLISH" ? "CHoCH" : "BOS";
   }
