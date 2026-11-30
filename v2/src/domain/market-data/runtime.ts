@@ -47,7 +47,7 @@ export const quoteStore = new QuoteStore({
   persistence: marketDataPersistence,
 });
 
-export const marketEngine = new MarketDataEngine(quoteStore, persistence);
+export const marketEngine = new MarketDataEngine(quoteStore, marketDataPersistence);
 marketEngine.registerAdapter(new BinanceSpotAdapter());
 
 export const outcomeMonitor = new OutcomeMonitor({
