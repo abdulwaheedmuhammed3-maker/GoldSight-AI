@@ -71,18 +71,18 @@ def test_live_quote_uses_exness_for_btc_cfd_primary(monkeypatch):
     assert quote["status"] == "LIVE"
 
 
-def test_xau_quote_stays_on_exness_when_siftingio_override_is_set(monkeypatch):
+def test_xau_quote_uses_siftingio_when_explicit_override_is_set(monkeypatch):
     monkeypatch.setenv("MARKET_DATA_PROVIDER_XAUUSD", "siftingio")
     monkeypatch.setenv("MARKET_DATA_PROVIDER", "oanda")
-    monkeypatch.setattr("app.exness.exness_quote", lambda symbol: {
-        "symbol": symbol, "provider": "Exness Trader API · tick feed",
+    monkeypatch.setattr(market, "_siftingio_stream_quote", lambda: {
+        "symbol": "XAUUSD", "provider": "SiftingIO WebSocket com ticks",
         "status": "LIVE", "price": 4321.3, "bid": 4321.2, "ask": 4321.4,
         "spread": 0.2, "updated_at": market.datetime.now(market.timezone.utc).isoformat(),
     })
 
     quote = market.fetch_live_quote("XAUUSD")
 
-    assert quote["provider"] == "Exness Trader API · tick feed"
+    assert quote["provider"] == "SiftingIO WebSocket com ticks"
     assert quote["status"] == "LIVE"
     assert quote["bid"] == 4321.2
     assert quote["ask"] == 4321.4
@@ -248,11 +248,11 @@ def test_xaus_quote_rejects_stale_reference_data(monkeypatch):
         market.xaus_quote("XAUUSD")
 
 
-def test_xauusd_is_exness_only_even_if_provider_override_is_set(monkeypatch):
+def test_xauusd_siftingio_override_is_honored_without_cross_provider_fallback(monkeypatch):
     monkeypatch.setenv("MARKET_DATA_PROVIDER_XAUUSD", "siftingio")
     monkeypatch.setenv("MARKET_DATA_PROVIDER", "oanda")
     monkeypatch.setenv("MARKET_DATA_FALLBACK_PROVIDER", "oanda")
-    assert market._primary_provider("XAUUSD") == "exness"
+    assert market._primary_provider("XAUUSD") == "siftingio"
     assert market._fallback_quote_provider("XAUUSD") == ""
     assert market._fallback_provider("XAUUSD") == ""
 
