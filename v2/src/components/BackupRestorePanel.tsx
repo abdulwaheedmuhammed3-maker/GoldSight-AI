@@ -108,7 +108,7 @@ export default function BackupRestorePanel() {
         placeholder="At least 8 characters"
       />
       <p className="feed-plan-note">
-        This password encrypts your backup with AES-256-GCM. TradeSight cannot recover it if you forget it. The SiftingIO API key is never included.
+        This password encrypts your backup with AES-256-GCM. TradeSight cannot recover it if you forget it. The SiftingIO API key is never included. On Android, a system save window opens after creation; choose Downloads or another folder to finish saving.
       </p>
 
       <div className="backup-actions">
