@@ -18,6 +18,13 @@ interface StoredCandleSet {
   savedAt: number;
 }
 
+export interface MarketDataBackupData {
+  readonly quotes: readonly CanonicalQuote[];
+  readonly candles: readonly StoredCandleSet[];
+  readonly setups: readonly SetupOutcome[];
+  readonly events: readonly OutcomeEvent[];
+}
+
 /** IndexedDB persistence for the web/PWA shell and Capacitor WebView. */
 export class IndexedDbQuotePersistence implements QuotePersistence, CandlePersistence, OutcomePersistence {
   private databasePromise: Promise<IDBDatabase> | null = null;
@@ -75,6 +82,52 @@ export class IndexedDbQuotePersistence implements QuotePersistence, CandlePersis
       if (this.databasePromise === opening) this.databasePromise = null;
     });
     return opening;
+  }
+
+  async exportAll(): Promise<MarketDataBackupData> {
+    const database = await this.openDatabase();
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction(
+        [QUOTE_STORE, CANDLE_STORE, SETUP_STORE, OUTCOME_EVENT_STORE],
+        "readonly",
+      );
+      const quotes = transaction.objectStore(QUOTE_STORE).getAll();
+      const candles = transaction.objectStore(CANDLE_STORE).getAll();
+      const setups = transaction.objectStore(SETUP_STORE).getAll();
+      const events = transaction.objectStore(OUTCOME_EVENT_STORE).getAll();
+      transaction.oncomplete = () => resolve({
+        quotes: quotes.result as CanonicalQuote[],
+        candles: candles.result as StoredCandleSet[],
+        setups: setups.result as SetupOutcome[],
+        events: events.result as OutcomeEvent[],
+      });
+      transaction.onerror = () => reject(transaction.error ?? new Error("Could not export TradeSight market data."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Market-data backup read was interrupted."));
+    });
+  }
+
+  /** Merge an imported backup into local stores; existing IDs are updated, not wholesale deleted. */
+  async importAll(data: MarketDataBackupData): Promise<void> {
+    const database = await this.openDatabase();
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction(
+        [QUOTE_STORE, CANDLE_STORE, SETUP_STORE, OUTCOME_EVENT_STORE],
+        "readwrite",
+      );
+      const quotes = transaction.objectStore(QUOTE_STORE);
+      const candles = transaction.objectStore(CANDLE_STORE);
+      const setups = transaction.objectStore(SETUP_STORE);
+      const events = transaction.objectStore(OUTCOME_EVENT_STORE);
+
+      for (const quote of data.quotes) quotes.put({ ...quote });
+      for (const candle of data.candles) candles.put({ ...candle });
+      for (const setup of data.setups) setups.put({ ...setup });
+      for (const event of data.events) events.put({ ...event });
+
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("Could not restore TradeSight market data."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Market-data restore was interrupted."));
+    });
   }
 
   async loadAll(): Promise<readonly CanonicalQuote[]> {
