@@ -275,7 +275,7 @@ export class MarketDataEngine {
   private async bootstrapHistory(instrumentId: string, providerId: string): Promise<void> {
     const bootstrapKey = instrumentId + ":" + providerId;
     const previous = this.historyBootstraps.get(bootstrapKey);
-    const now = Date.now();
+    const now = this.now();
     if (previous?.running || (previous && now < previous.retryAtMs)) return;
     this.historyBootstraps.set(bootstrapKey, { running: true, retryAtMs: 0 });
 
@@ -284,8 +284,24 @@ export class MarketDataEngine {
     for (const timeframe of Object.keys(TIMEFRAME_SECONDS) as SupportedTimeframe[]) {
       try {
         const candles = await this.loadHistory(instrumentId, providerId, timeframe, 160);
-        const completedCount = candles.filter((bar) => bar.closed !== false).length;
-        if (completedCount < 40) incomplete = true;
+        const completed = candles.filter((bar) => bar.closed !== false);
+        const latest = completed[completed.length - 1];
+        const timeframeSeconds = TIMEFRAME_SECONDS[timeframe];
+        const latestAgeMs = latest
+          ? this.now() - (latest.time + timeframeSeconds) * 1_000
+          : Number.POSITIVE_INFINITY;
+        const insufficient = completed.length < 40;
+        const stale = latestAgeMs > timeframeSeconds * 2_000;
+        if (insufficient || stale) {
+          incomplete = true;
+          console.warn(
+            "TradeSight candle history needs recovery",
+            instrumentId,
+            providerId,
+            timeframe,
+            insufficient ? "insufficient completed candles: " + completed.length + "/40" : "latest completed candle is stale: " + Math.round(latestAgeMs / 1_000) + "s",
+          );
+        }
       } catch (error) {
         incomplete = true;
         // Cached candles remain in the store; the scanner will report insufficient history.
@@ -295,8 +311,8 @@ export class MarketDataEngine {
 
     this.historyBootstraps.set(bootstrapKey, {
       running: false,
-      // A later provider tick can retry a transient history outage without a tight loop.
-      retryAtMs: incomplete ? Date.now() + 30_000 : Number.POSITIVE_INFINITY,
+      // Retry incomplete OR stale history after 30s, on the next accepted live tick.
+      retryAtMs: incomplete ? this.now() + 30_000 : Number.POSITIVE_INFINITY,
     });
   }
 
