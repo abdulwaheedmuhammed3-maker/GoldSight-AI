@@ -160,6 +160,18 @@ export class IndexedDbTradeJournalRepository implements TradeJournalRepository {
     });
   }
 
+  async importMany(records: readonly TradeJournalRecord[]): Promise<void> {
+    const db = await this.openDatabase();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, "readwrite");
+      const store = transaction.objectStore(STORE_NAME);
+      for (const record of records) store.put({ ...record });
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("Could not restore trade journal."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Trade journal restore was interrupted."));
+    });
+  }
+
   async delete(id: string): Promise<void> {
     const db = await this.openDatabase();
     return new Promise((resolve, reject) => {

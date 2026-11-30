@@ -34,7 +34,7 @@ function announceFeedConnectionChanged(): void {
   }
 }
 
-const persistence = typeof indexedDB === "undefined"
+export const marketDataPersistence = typeof indexedDB === "undefined"
   ? undefined
   : new IndexedDbQuotePersistence();
 
@@ -44,14 +44,14 @@ export const quoteStore = new QuoteStore({
     if (provider === "SiftingIO Market Data") return 30_000;
     return 15_000;
   },
-  persistence,
+  persistence: marketDataPersistence,
 });
 
-export const marketEngine = new MarketDataEngine(quoteStore, persistence);
+export const marketEngine = new MarketDataEngine(quoteStore, marketDataPersistence);
 marketEngine.registerAdapter(new BinanceSpotAdapter());
 
 export const outcomeMonitor = new OutcomeMonitor({
-  persistence,
+  persistence: marketDataPersistence,
   notification: new DeviceOutcomeNotification(),
   maxQuoteAgeMs: (instrumentId, provider) => {
     if (provider === "Binance Spot" && instrumentId === "BTCUSD") return 5_000;
