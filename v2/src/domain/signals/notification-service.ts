@@ -38,22 +38,53 @@ function signalDigits(instrumentId: string): number {
   return 5;
 }
 
-function signalBody(signal: TradingSignal): string {
-  const digits = signalDigits(signal.instrumentId);
-  const fmt = (value: number) => new Intl.NumberFormat("en-US", {
+function formatSignalPrice(instrumentId: string, value: number): string {
+  const digits = signalDigits(instrumentId);
+  return new Intl.NumberFormat("en-US", {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   }).format(value);
-  return signal.side + " · " + signal.timeframe.toUpperCase() +
-    " · Entry " + fmt(signal.entry) +
-    " · SL " + fmt(signal.stopLoss) +
-    " · TP1 " + fmt(signal.takeProfits.tp1);
 }
 
-/** Notify once when the scanner registers a newly validated setup. */
-export async function notifySignalSetup(signal: TradingSignal): Promise<void> {
-  const title = signal.instrumentId + " · " + signal.side + " setup validated";
-  const body = signalBody(signal);
+const TIMEFRAME_ORDER: Record<TradingSignal["timeframe"], number> = {
+  "4h": 0,
+  "1h": 1,
+  "15m": 2,
+  "5m": 3,
+};
+
+function signalSetupLine(signal: TradingSignal): string {
+  const fmt = (value: number) => formatSignalPrice(signal.instrumentId, value);
+  return [
+    signal.timeframe.toUpperCase() + " · " + signal.structure,
+    "Entry " + fmt(signal.entry) + " · SL " + fmt(signal.stopLoss),
+    "TP1 " + fmt(signal.takeProfits.tp1) +
+      " · TP2 " + fmt(signal.takeProfits.tp2) +
+      " · TP3 " + fmt(signal.takeProfits.tp3),
+    "R:R 1:1 / 1:2 / 1:3 · Confidence " + signal.confidence + "%",
+    "Invalidation " + fmt(signal.invalidationPrice),
+  ].join("\n");
+}
+
+/** Send one expanded alert for the newly registered timeframe setups in a scan. */
+export async function notifySignalSetups(signals: readonly TradingSignal[]): Promise<void> {
+  if (signals.length === 0) return;
+  const first = signals[0];
+  const grouped = signals
+    .filter((signal) =>
+      signal.instrumentId === first.instrumentId && signal.side === first.side,
+    )
+    .slice()
+    .sort((a, b) => TIMEFRAME_ORDER[a.timeframe] - TIMEFRAME_ORDER[b.timeframe]);
+  if (grouped.length === 0) return;
+
+  const timeframes = grouped.map((signal) => signal.timeframe.toUpperCase());
+  const title = first.instrumentId + " · " + first.side + " setup validated" +
+    (timeframes.length > 1 ? " (" + timeframes.join(" / ") + ")" : "");
+  const body = timeframes.length + " timeframe setup" + (timeframes.length === 1 ? "" : "s") +
+    " · Expand for Entry, SL and TP1–TP3";
+  const largeBody = grouped.map(signalSetupLine).join("\n\n");
+  const groupId = "setup:" + first.instrumentId + ":" + first.side;
 
   if (Capacitor.isNativePlatform()) {
     const permission = await LocalNotifications.checkPermissions();
@@ -61,28 +92,35 @@ export async function notifySignalSetup(signal: TradingSignal): Promise<void> {
     await LocalNotifications.createChannel({
       id: CHANNEL_ID,
       name: "TradeSight signal alerts",
-      description: "New validated setups plus TP1, TP2, TP3 and Stop Loss events.",
+      description: "Grouped validated setups plus TP1, TP2, TP3 and Stop Loss events.",
       importance: 4,
       vibration: true,
     });
     await LocalNotifications.schedule({
       notifications: [{
-        id: notificationId("setup:" + signal.id),
+        id: notificationId(groupId + ":" + grouped.map((signal) => signal.id).join("|")),
         title,
         body,
+        largeBody,
+        summaryText: timeframes.length + " validated timeframe setups",
         schedule: { at: new Date(Date.now() + 100) },
         channelId: CHANNEL_ID,
         autoCancel: true,
         foreground: true,
         isExactNotification: false,
-        extra: { signalId: signal.id, instrumentId: signal.instrumentId, timeframe: signal.timeframe },
+        extra: {
+          signalIds: grouped.map((signal) => signal.id),
+          instrumentId: first.instrumentId,
+          side: first.side,
+          timeframes,
+        },
       }],
     });
     return;
   }
 
   if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-    new Notification(title, { body, tag: "setup:" + signal.id });
+    new Notification(title, { body: largeBody, tag: groupId });
   }
 }
 
