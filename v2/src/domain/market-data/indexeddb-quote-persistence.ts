@@ -9,7 +9,7 @@ const CANDLE_STORE = "candles";
 const SETUP_STORE = "setups";
 const OUTCOME_EVENT_STORE = "outcomeEvents";
 
-interface StoredCandleSet {
+export interface StoredCandleSet {
   key: string;
   instrumentId: string;
   providerId: string;
