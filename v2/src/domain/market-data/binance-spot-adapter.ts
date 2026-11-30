@@ -14,12 +14,48 @@ interface BinanceTickerMessage {
 const SYMBOLS: Record<string, string> = { BTCUSD: "BTCUSDT" };
 const DIGITS = 2;
 
-/** One official Binance market-data-only WebSocket endpoint. */
+/** Official Binance public market-data WebSocket hosts, tried in failover order. */
 export function buildBinanceWebSocketUrls(instrumentId: string): string[] {
   const providerSymbol = SYMBOLS[instrumentId];
   if (!providerSymbol) return [];
   const stream = providerSymbol.toLowerCase() + "@ticker";
-  return ["wss://data-stream.binance.vision/ws/" + stream];
+  return [
+    "wss://data-stream.binance.vision/ws/" + stream,
+    "wss://stream.binance.com:9443/ws/" + stream,
+    "wss://stream.binance.com:443/ws/" + stream,
+  ];
+}
+
+const REST_BASE_URLS = [
+  "https://data-api.binance.vision",
+  "https://api.binance.com",
+] as const;
+
+async function fetchBinanceJson(
+  path: string,
+  params: URLSearchParams,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const failures: string[] = [];
+  for (const baseUrl of REST_BASE_URLS) {
+    try {
+      const url = new URL(path, baseUrl);
+      params.forEach((value, key) => url.searchParams.set(key, value));
+      const response = await fetch(url, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        ...(signal ? { signal } : {}),
+      });
+      if (!response.ok) {
+        throw new Error("HTTP " + response.status + " from " + new URL(baseUrl).hostname + ".");
+      }
+      return await response.json();
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      failures.push(error instanceof Error ? error.message : "Unknown Binance request failure.");
+    }
+  }
+  throw new Error("All official Binance REST hosts failed: " + failures.join(" · "));
 }
 
 function parsePrice(value: unknown): number | null {
@@ -165,6 +201,7 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
     let restPollTimer: ReturnType<typeof setInterval> | null = null;
     let restRequest: AbortController | null = null;
     let retryDelayMs = 1_000;
+    let websocketUrlIndex = 0;
     let socketOpenedAt = 0;
     let lastValidTickAt = 0;
 
@@ -181,15 +218,11 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
       restRequest = controller;
 
       try {
-        const url = new URL("/api/v3/ticker/24hr", "https://data-api.binance.vision");
-        url.searchParams.set("symbol", providerSymbol);
-        const response = await fetch(url, {
-          headers: { Accept: "application/json" },
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error("Binance public REST quote returned HTTP " + response.status + ".");
-        const payload: unknown = await response.json();
+        const payload = await fetchBinanceJson(
+          "/api/v3/ticker/24hr",
+          new URLSearchParams({ symbol: providerSymbol }),
+          controller.signal,
+        );
         if (!payload || typeof payload !== "object") throw new Error("Binance returned an invalid ticker snapshot.");
         const quote = normalizeBinanceRestTicker(instrumentId, payload as BinanceRestTicker, Date.now());
         if (!quote) throw new Error("Binance returned an invalid or stale BTC ticker snapshot.");
@@ -224,7 +257,7 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
 
     const open = () => {
       if (stopped || socket) return;
-      const url = urls[0];
+      const url = urls[websocketUrlIndex] ?? urls[0];
       let opened = false;
       callbacks.onStatus(
         "CONNECTING",
@@ -238,6 +271,7 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
         callbacks.onStatus("CONNECTING", error instanceof Error
           ? "Could not open the official Binance WebSocket: " + error.message
           : "Could not create the official Binance WebSocket.");
+        websocketUrlIndex = (websocketUrlIndex + 1) % urls.length;
         retryTimer = setTimeout(open, retryDelayMs);
         retryDelayMs = Math.min(retryDelayMs * 2, 30_000);
         startRestFallback();
@@ -266,7 +300,6 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
         opened = true;
         if (connectTimer !== null) clearTimeout(connectTimer);
         connectTimer = null;
-        retryDelayMs = 1_000;
         socketOpenedAt = Date.now();
         // Start the watchdog from this socket attempt, not the previous connection's last tick.
         lastValidTickAt = 0;
@@ -284,6 +317,7 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
           );
           if (!quote) return;
           lastValidTickAt = Date.now();
+          retryDelayMs = 1_000;
           stopRestFallback();
           callbacks.onQuote(quote);
           callbacks.onStatus("CONNECTED", "Live BTC spot price supplied by Binance WebSocket.");
@@ -293,7 +327,7 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
       };
 
       attempt.onerror = () => {
-        callbacks.onStatus("ERROR", "Binance WebSocket failed; TradeSight will reconnect to the same official feed.");
+        callbacks.onStatus("ERROR", "Binance WebSocket failed; TradeSight will try the next official market-data host.");
         try { attempt.close(); } catch { /* onclose schedules the same-feed reconnect */ }
       };
 
@@ -302,9 +336,10 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
         if (socket === attempt) socket = null;
         if (stopped) return;
         socketOpenedAt = 0;
+        websocketUrlIndex = (websocketUrlIndex + 1) % urls.length;
         callbacks.onStatus(
           "DISCONNECTED",
-          "Binance disconnected. Reconnecting to the same official public market-data feed.",
+          "Binance disconnected. Cycling to the next official public market-data host.",
         );
         startRestFallback();
         retryTimer = setTimeout(open, retryDelayMs);
@@ -339,16 +374,14 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
       throw new Error("Binance candle history does not support this instrument/timeframe.");
     }
 
-    const url = new URL("/api/v3/klines", "https://data-api.binance.vision");
-    url.searchParams.set("symbol", providerSymbol);
-    url.searchParams.set("interval", interval);
-    url.searchParams.set("limit", String(Math.min(1_000, Math.max(1, Math.trunc(limit)))));
-    const response = await fetch(url, {
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-    });
-    if (!response.ok) throw new Error(`Binance candle history returned HTTP ${response.status}.`);
-    const body: unknown = await response.json();
+    const body = await fetchBinanceJson(
+      "/api/v3/klines",
+      new URLSearchParams({
+        symbol: providerSymbol,
+        interval,
+        limit: String(Math.min(1_000, Math.max(1, Math.trunc(limit)))),
+      }),
+    );
     if (!Array.isArray(body)) throw new Error("Binance returned an invalid candle history payload.");
     const candles = body
       .map(normalizeHistoryRow)
