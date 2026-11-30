@@ -158,6 +158,13 @@ export default function SignalCentre() {
   const activeSetups = outcomeSnapshot.setups
     .filter((setup) => setup.status === "ACTIVE" && visibleSymbolSet.has(setup.signal.instrumentId))
     .slice(0, 8);
+  const activeSetupCounts = activeSetups.reduce<Record<string, number>>((counts, setup) => {
+    counts[setup.signal.instrumentId] = (counts[setup.signal.instrumentId] ?? 0) + 1;
+    return counts;
+  }, {});
+  const activeSetupBreakdown = Object.entries(activeSetupCounts)
+    .map(([symbol, count]) => symbol + " " + count)
+    .join(" · ");
   const providerId = instrumentId === "BTCUSD" ? "Binance Spot" : "SiftingIO Market Data";
   const quoteSubscription = useCanonicalQuote(instrumentId);
   const marketState = useInstrumentMarketState(instrumentId);
@@ -380,43 +387,58 @@ export default function SignalCentre() {
       </div>
 
       <div className="signal-timeframe-grid">
-        {timeframeResults.map(({ timeframe, result: candidate }) => (
-          <section className="signal-timeframe-card" key={timeframe}>
-            <div className="signal-timeframe-heading">
-              <strong>{timeframe.toUpperCase()} candidate</strong>
-              <span className={"signal-scan-status " + (marketOpen && candidate.signal ? "has-signal" : "no-signal")}>
-                {!marketOpen ? "MARKET CLOSED" : candidate.signal ? "SETUP VALIDATED" : "NO SETUP"}
-              </span>
-            </div>
-            {!marketOpen ? (
-              <div className="signal-timeframe-rejection">
-                <p className="signal-no-reasons">Scanning is paused until this market's next scheduled session.</p>
+        {timeframeResults.map(({ timeframe, result: candidate }) => {
+          const registeredSetup = candidate.signal
+            ? outcomeSnapshot.setups.find((setup) =>
+                setup.status === "ACTIVE" && setup.signal.id === candidate.signal?.id,
+              )
+            : undefined;
+          // Once validated, display the immutable registered entry/SL/TP levels,
+          // not the recalculated candidate values from each incoming price tick.
+          const displayedSignal = registeredSetup?.signal ?? candidate.signal;
+
+          return (
+            <section className="signal-timeframe-card" key={timeframe}>
+              <div className="signal-timeframe-heading">
+                <strong>{timeframe.toUpperCase()} candidate</strong>
+                <span className={"signal-scan-status " + (marketOpen && displayedSignal ? "has-signal" : "no-signal")}>
+                  {!marketOpen ? "MARKET CLOSED" : registeredSetup ? "ACTIVE · LEVELS LOCKED" : displayedSignal ? "SETUP VALIDATED" : "NO SETUP"}
+                </span>
               </div>
-            ) : candidate.signal ? (
-              <SignalResultCard signal={candidate.signal} />
-            ) : (
-              <div className="signal-timeframe-rejection">
-                <RejectionList codes={candidate.diagnostics.rejectionCodes} />
-                {candidate.diagnostics.rejectionCodes.length === 0 ? (
-                  <p className="signal-no-reasons">Waiting for a qualifying structure trigger.</p>
-                ) : null}
-              </div>
-            )}
-          </section>
-        ))}
+              {!marketOpen ? (
+                <div className="signal-timeframe-rejection">
+                  <p className="signal-no-reasons">Scanning is paused until this market's next scheduled session.</p>
+                </div>
+              ) : displayedSignal ? (
+                <SignalResultCard signal={displayedSignal} />
+              ) : (
+                <div className="signal-timeframe-rejection">
+                  <RejectionList codes={candidate.diagnostics.rejectionCodes} />
+                  {candidate.diagnostics.rejectionCodes.length === 0 ? (
+                    <p className="signal-no-reasons">Waiting for a qualifying structure trigger.</p>
+                  ) : null}
+                </div>
+              )}
+            </section>
+          );
+        })}
       </div>
 
       <section className="outcome-history signal-active-setups" aria-label="Active validated setups">
         <div className="outcome-history-heading">
           <strong>Active validated setups</strong>
-          <span>{activeSetups.length} active</span>
+          <span>{activeSetups.length} tracked{activeSetupBreakdown ? " · " + activeSetupBreakdown : ""}</span>
         </div>
         {activeSetups.length === 0 ? (
           <p className="outcome-history-empty">
             No active setups right now. TradeSight will add a setup here only after a fresh live tick, sufficient 4H/1H/15M/5M history and a confirmed structure trigger.
           </p>
         ) : (
-          <div className="signal-active-setup-list">
+          <>
+            <p className="signal-active-setup-explainer">
+              These are validated opportunities being monitored, not broker orders or automatically opened trades. Counts are broken down by instrument.
+            </p>
+            <div className="signal-active-setup-list">
             {activeSetups.map((setup) => (
               <article className="signal-active-setup" key={setup.signal.id}>
                 <SignalResultCard signal={setup.signal} />
@@ -426,7 +448,8 @@ export default function SignalCentre() {
                 </div>
               </article>
             ))}
-          </div>
+            </div>
+          </>
         )}
       </section>
 
