@@ -20,6 +20,17 @@ function candles(direction: 1 | -1 = 1, breakout = true): HistoricalCandle[] {
 
   const initial = analyzeStructure(bars);
   const last = bars[bars.length - 1];
+  const previous = bars[bars.length - 2];
+  const inside = ((initial.swingHigh?.price ?? last.close) + (initial.swingLow?.price ?? last.close)) / 2;
+  // Keep the candle before the decision candle inside the confirmed range,
+  // so breakout fixtures model a fresh crossing rather than continuation.
+  bars[bars.length - 2] = {
+    ...previous,
+    open: inside,
+    high: inside + 0.1,
+    low: inside - 0.1,
+    close: inside,
+  };
   const target = breakout
     ? (direction === 1 ? (initial.swingHigh?.price ?? last.close) + 1 : (initial.swingLow?.price ?? last.close) - 1)
     : ((initial.swingHigh?.price ?? last.close) + (initial.swingLow?.price ?? last.close)) / 2;
@@ -47,6 +58,30 @@ describe("confirmed market structure analysis", () => {
     expect(result.trend).toBe("BEARISH");
     expect(result.breakSide).toBe("SELL");
     expect(result.breakType).toBe("BOS");
+  });
+
+  it.each([
+    [1, "BUY"],
+    [-1, "SELL"],
+  ] as const)("does not repeat a %s-side break on a candle that stays beyond the same swing", (direction, expectedSide) => {
+    const bars = candles(direction);
+    const first = analyzeStructure(bars);
+    expect(first.breakSide).toBe(expectedSide);
+
+    const previous = bars[bars.length - 1];
+    const continuationClose = direction === 1
+      ? (first.swingHigh?.price ?? previous.close) + 2
+      : (first.swingLow?.price ?? previous.close) - 2;
+    bars.push({
+      time: previous.time + 300,
+      open: previous.close,
+      high: Math.max(previous.close, continuationClose) + 0.2,
+      low: Math.min(previous.close, continuationClose) - 0.3,
+      close: continuationClose,
+      closed: true,
+    });
+
+    expect(analyzeStructure(bars).breakSide).toBeNull();
   });
 
   it("labels a break against the prior structure trend as CHoCH", () => {

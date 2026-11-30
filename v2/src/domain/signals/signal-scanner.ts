@@ -9,7 +9,7 @@ import {
   readVisibleInstrumentSymbols,
 } from "../market-data/feed-preferences";
 import type { OutcomeMonitor } from "./outcome-monitor";
-import { notifySignalSetup } from "./notification-service";
+import { notifySignalSetups } from "./notification-service";
 import {
   analyzeTradingSignal,
   SIGNAL_TIMEFRAMES,
@@ -52,7 +52,7 @@ export interface SignalScannerSnapshot {
 type ScannerListener = (snapshot: SignalScannerSnapshot) => void;
 type NewSignalListener = (signal: TradingSignal) => void;
 type SignalAnalyzer = (input: SignalEngineInput) => SignalEngineResult;
-type SetupNotifier = (signal: TradingSignal) => void | Promise<void>;
+type SetupNotifier = (signals: readonly TradingSignal[]) => void | Promise<void>;
 
 const SCANNED_INSTRUMENTS = [
   { instrumentId: "BTCUSD", provider: "Binance Spot" },
@@ -77,16 +77,17 @@ export class SignalScanner {
     private readonly outcomes: OutcomeMonitor,
     private readonly now: () => number = Date.now,
     private readonly analyze: SignalAnalyzer = analyzeTradingSignal,
-    private readonly notifySetup: SetupNotifier = notifySignalSetup,
+    private readonly notifySetup: SetupNotifier = notifySignalSetups,
   ) {}
 
-  private alertNewSetup(signal: TradingSignal): void {
+  private alertNewSetups(signals: readonly TradingSignal[]): void {
+    if (signals.length === 0) return;
     try {
-      void Promise.resolve(this.notifySetup(signal)).catch((error: unknown) => {
-        console.error("TradeSight could not notify a newly validated setup", error);
+      void Promise.resolve(this.notifySetup(signals)).catch((error: unknown) => {
+        console.error("TradeSight could not notify newly validated setups", error);
       });
     } catch (error) {
-      console.error("TradeSight could not notify a newly validated setup", error);
+      console.error("TradeSight could not notify newly validated setups", error);
     }
   }
 
@@ -261,6 +262,7 @@ export class SignalScanner {
     }));
 
     const signalIds: string[] = [];
+    const newlyRegisteredSignals: TradingSignal[] = [];
     let generatedNow = 0;
 
     for (const { result } of results) {
@@ -268,9 +270,23 @@ export class SignalScanner {
       signalIds.push(result.signal.id);
       if (this.outcomes.register(result.signal)) {
         generatedNow += 1;
-        this.alertNewSetup(result.signal);
+        newlyRegisteredSignals.push(result.signal);
+        // Demo trading and other subscribers still receive each timeframe setup.
         this.publishNewSignal(result.signal);
       }
+    }
+
+    // The four timeframe candidates can validate on the same market tick.
+    // Send one device alert per direction, containing every newly registered
+    // timeframe setup, instead of vibrating once per timeframe.
+    const bySide = new Map<TradingSignal["side"], TradingSignal[]>();
+    for (const signal of newlyRegisteredSignals) {
+      const group = bySide.get(signal.side) ?? [];
+      group.push(signal);
+      bySide.set(signal.side, group);
+    }
+    for (const group of bySide.values()) {
+      this.alertNewSetups(group);
     }
 
     const timeframeResults: SignalTimeframeScan[] = results.map(({ timeframe, result }) => ({
