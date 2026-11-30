@@ -13,7 +13,8 @@ vi.mock("@capacitor/local-notifications", () => ({
 }));
 
 import { LocalNotifications } from "@capacitor/local-notifications";
-import { DeviceOutcomeNotification } from "./notification-service";
+import { DeviceOutcomeNotification, notifySignalSetups } from "./notification-service";
+import type { TradingSignal } from "./signal-engine";
 import type { OutcomeEvent } from "./outcome-monitor";
 
 const notification = new DeviceOutcomeNotification();
@@ -35,6 +36,53 @@ function event(milestone: OutcomeEvent["milestone"]): OutcomeEvent {
     receivedTimeMs: 1_800_000_000_000,
   };
 }
+
+describe("notifySignalSetups", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("creates one expanded Android alert containing every timeframe and all trade levels", async () => {
+    const makeSignal = (timeframe: "4h" | "1h" | "15m"): TradingSignal => ({
+      id: "BTCUSD:SELL:" + timeframe + ":Binance Spot:123",
+      instrumentId: "BTCUSD",
+      side: "SELL",
+      timeframe,
+      generatedAt: 1_800_000_000_000,
+      source: "Binance Spot",
+      priceBasis: "last",
+      quoteTimeMs: 1_800_000_000_000,
+      entry: 58035.62,
+      entryZone: { low: 58000, high: 58035.62 },
+      stopLoss: 58388.87,
+      takeProfits: { tp1: 57682.37, tp2: 57329.12, tp3: 56975.87 },
+      riskReward: { tp1: 1, tp2: 2, tp3: 3 },
+      invalidationPrice: 58388.87,
+      confidence: 74,
+      structure: "BOS",
+      trends: { "4h": "BEARISH", "1h": "BEARISH", "15m": "BEARISH", "5m": "BEARISH" },
+      reasoning: [],
+    } as unknown as TradingSignal);
+
+    await notifySignalSetups([makeSignal("15m"), makeSignal("1h"), makeSignal("4h")]);
+
+    expect(LocalNotifications.schedule).toHaveBeenCalledOnce();
+    const notification = vi.mocked(LocalNotifications.schedule).mock.calls[0][0].notifications[0];
+    expect(notification.title).toContain("BTCUSD · SELL setup validated");
+    expect(notification.title).toContain("4H / 1H / 15M");
+    expect(notification.body).toContain("3 timeframe setups");
+    expect(notification.largeBody).toContain("Entry 58,035.62");
+    expect(notification.largeBody).toContain("SL 58,388.87");
+    expect(notification.largeBody).toContain("TP1 57,682.37");
+    expect(notification.largeBody).toContain("TP2 57,329.12");
+    expect(notification.largeBody).toContain("TP3 56,975.87");
+    expect(notification.largeBody).toContain("Invalidation 58,388.87");
+    expect(notification.largeBody).toContain("Confidence 74%");
+    expect(notification.extra).toEqual(expect.objectContaining({
+      instrumentId: "BTCUSD",
+      side: "SELL",
+      timeframes: ["4H", "1H", "15M"],
+    }));
+  });
+});
 
 describe("DeviceOutcomeNotification", () => {
   beforeEach(() => vi.clearAllMocks());
