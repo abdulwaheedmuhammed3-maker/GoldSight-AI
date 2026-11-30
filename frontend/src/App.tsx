@@ -1064,7 +1064,7 @@ export default function App() {
       if (cancelled || refreshInFlight || document.visibilityState !== 'visible') return
       refreshInFlight = true
       try {
-        const symbols: Symbol[] = ['XAUUSD', 'BTCUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD', 'USDNGN', 'EURGBP'].filter(marketSymbol => !isDirectFeedConfigured(marketSymbol))
+        const symbols = (['XAUUSD', 'BTCUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD', 'USDNGN', 'EURGBP'] as Symbol[]).filter(marketSymbol => !isDirectFeedConfigured(marketSymbol))
         const results = await Promise.all(symbols.map(async marketSymbol => {
           try {
             // Live Market Watch deliberately uses the tick-only quote API.
@@ -1887,7 +1887,7 @@ export default function App() {
       const live = state.freshness === 'LIVE' && !snapshot;
       const updatedAt = new Date(quote.sourceTimeMs).toISOString();
       const spread = quote.bid != null && quote.ask != null ? quote.ask - quote.bid : null;
-      const quoteStatus = snapshot ? 'SNAPSHOT' : state.freshness;
+      const quoteStatus = snapshot ? 'SNAPSHOT' : state.freshness === 'WAITING' ? 'OFFLINE' : state.freshness;
       const patch = {
         symbol: marketSymbol, status: live ? 'LIVE' : 'OFFLINE',
         quote_status: quoteStatus, price: quote.price, bid: quote.bid, ask: quote.ask,
@@ -1907,7 +1907,7 @@ export default function App() {
       }));
       if (marketSymbol !== symbol) return;
       setWatchQuote(patch);
-      setWatchQuoteError(live ? '' : (state.lastError || state.detail || 'Waiting for a fresh provider tick.'));
+      setWatchQuoteError(live ? '' : (state.lastError || 'Waiting for a fresh provider tick.'));
       setData(current => current?.symbol === marketSymbol ? {
         ...current, price: quote.price, bid: quote.bid, ask: quote.ask, spread,
         digits: quote.digits, updated_at: updatedAt, quote_status: quoteStatus, provider: quote.provider,
