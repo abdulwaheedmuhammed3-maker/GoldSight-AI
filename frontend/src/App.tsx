@@ -1674,7 +1674,7 @@ export default function App() {
     let requestInFlight = false
     let interval: number | undefined
     const loadDemo = async () => {
-      if (cancelled || requestInFlight || document.visibilityState === 'hidden' || isDirectFeedConfigured(symbol)) return
+      if (cancelled || requestInFlight || document.visibilityState === 'hidden') return
       requestInFlight = true
       try {
         const response = await fetch(`${API}/api/v1/demo/account`, { cache: 'no-store' })
@@ -1837,7 +1837,7 @@ export default function App() {
     })())
     setWatchQuoteError('')
     const loadWatchQuote = async () => {
-      if (cancelled || requestInFlight || document.visibilityState === 'hidden') return
+      if (cancelled || requestInFlight || document.visibilityState === 'hidden' || isDirectFeedConfigured(symbol)) return
       requestInFlight = true
       try {
         const response = await fetch(`${API}/api/v1/quotes/${symbol}`, { cache: 'no-store' })

@@ -300,6 +300,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
   private authenticated = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private restPollTimer: ReturnType<typeof setInterval> | null = null;
   private restRequest: AbortController | null = null;
   private retryDelayMs = 1_000;
@@ -308,6 +309,8 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
   private readonly subscribed = new Set<string>();
   private readonly pendingInitialSnapshots = new Set<string>();
   private readonly lastTickTime = new Map<string, number>();
+  private readonly lastLiveTickAtMs = new Map<string, number>();
+  private readonly subscriptionStartedAtMs = new Map<string, number>();
 
 
   /**
@@ -337,6 +340,43 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
   private clearPing(): void {
     if (this.pingTimer !== null) clearInterval(this.pingTimer);
     this.pingTimer = null;
+  }
+
+  private clearWatchdog(): void {
+    if (this.watchdogTimer !== null) clearInterval(this.watchdogTimer);
+    this.watchdogTimer = null;
+  }
+
+  private startWatchdog(socket: WebSocket): void {
+    this.clearWatchdog();
+    this.watchdogTimer = setInterval(() => {
+      if (
+        this.socket !== socket ||
+        socket.readyState !== WebSocket.OPEN ||
+        !this.authenticated
+      ) return;
+
+      const now = Date.now();
+      const quietSymbols = this.activeStreamSymbols().filter((symbol) => {
+        if (!this.subscribed.has(this.subscriptionKey(symbol))) return false;
+        const lastActivity = this.lastLiveTickAtMs.get(symbol)
+          ?? this.subscriptionStartedAtMs.get(symbol)
+          ?? now;
+        return now - lastActivity > 35_000;
+      });
+
+      if (quietSymbols.length === 0) return;
+      const detail =
+        "SiftingIO delivered no validated live tick for " +
+        quietSymbols.join(", ") +
+        " within 35 seconds. The stream is being reconnected; the last valid price is retained as offline data.";
+      for (const symbol of quietSymbols) {
+        this.notify(symbol, "DISCONNECTED", detail);
+      }
+      // All selected symbols share one socket. Closing it prevents any quiet
+      // subscription from remaining falsely LIVE while the provider is silent.
+      socket.close(4000, "validated tick watchdog expired");
+    }, 5_000);
   }
 
   private subscriptionKey(symbol: string): string {
@@ -371,7 +411,12 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       if (symbols.length === 0) continue;
       // SiftingIO sends one cached quote for every symbol immediately after
       // subscribe. Mark them before send because that frame can precede the ACK.
-      for (const symbol of symbols) this.pendingInitialSnapshots.add(symbol);
+      const subscriptionStartedAt = Date.now();
+      for (const symbol of symbols) {
+        this.pendingInitialSnapshots.add(symbol);
+        this.subscriptionStartedAtMs.set(symbol, subscriptionStartedAt);
+        this.lastLiveTickAtMs.delete(symbol);
+      }
       this.socket.send(JSON.stringify({ op: "subscribe", product: batch.product, symbols }));
     }
   }
@@ -499,6 +544,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       this.pingTimer = setInterval(() => {
         if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ op: "ping" }));
       }, 25_000);
+      this.startWatchdog(socket);
     };
 
     socket.onmessage = (event: MessageEvent<string>) => {
@@ -555,6 +601,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           const previousTime = this.lastTickTime.get(symbol) ?? 0;
           if (quote.sourceTimeMs <= previousTime) return;
           this.lastTickTime.set(symbol, quote.sourceTimeMs);
+          if (transport === "WEBSOCKET") this.lastLiveTickAtMs.set(symbol, Date.now());
           for (const listener of this.callbacks.get(symbol) ?? []) listener.onQuote(quote);
         }
       } catch {
@@ -565,6 +612,9 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     socket.onerror = () => this.notifyStreamSymbols("ERROR", "SiftingIO WebSocket error.");
     socket.onclose = () => {
       this.clearPing();
+      this.clearWatchdog();
+      this.lastLiveTickAtMs.clear();
+      this.subscriptionStartedAtMs.clear();
       this.socket = null;
       this.authenticated = false;
       this.subscribed.clear();
@@ -635,6 +685,9 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           this.restRequest?.abort();
           this.restRequest = null;
           this.clearPing();
+          this.clearWatchdog();
+          this.lastLiveTickAtMs.clear();
+          this.subscriptionStartedAtMs.clear();
           this.socket?.close();
           this.socket = null;
           this.authenticated = false;
