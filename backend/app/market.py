@@ -1148,8 +1148,12 @@ def _quote_from_provider(symbol: str, provider: str) -> dict[str, Any]:
         except MarketUnavailable as stream_error:
             try:
                 quote = _siftingio_quote(symbol)
+                # REST is a reference snapshot, never a live tick or signal input.
+                quote["status"] = "STALE"
+                quote["quote_status"] = "SNAPSHOT"
+                quote["quote_transport"] = "REST_SNAPSHOT"
                 quote["provider_note"] = (
-                    "SiftingIO REST top-of-book recovery; stream unavailable: "
+                    "SiftingIO REST top-of-book snapshot; stream unavailable: "
                     + str(stream_error)[:160]
                 )
                 return quote
