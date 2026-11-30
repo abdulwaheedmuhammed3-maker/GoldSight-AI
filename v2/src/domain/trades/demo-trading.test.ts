@@ -107,8 +107,6 @@ describe("Demo account risk controls", () => {
   });
 
   it("calculates floating P&L using the remaining risk fraction", () => {
-    const repository = new MemoryDemoRepository();
-    const engine = new DemoTradingEngine(repository, () => 1_000);
     const position: DemoPosition = {
       id: "signal-1",
       signal: makeSignal("XAUUSD", "signal-1"),
