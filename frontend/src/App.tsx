@@ -11,6 +11,10 @@ import StockPortfolio from './StockPortfolio'
 import BrokerBridge from './BrokerBridge'
 import BrokerConnection from './BrokerConnection'
 import WorkspaceManager from './WorkspaceManager'
+import DirectFeedSettings from './market-data/DirectFeedSettings'
+import { quoteStore, isDirectFeedConfigured } from './market-data/runtime'
+import { isSnapshotQuote } from './market-data/types'
+import './market-data/direct-feed.css'
 import BacktestAnalytics from './BacktestAnalytics'
 import WalkForwardValidation from './WalkForwardValidation'
 import RollingWalkForward from './RollingWalkForward'
@@ -32,7 +36,7 @@ type Symbol = 'XAUUSD' | 'BTCUSD' | 'EURUSD' | 'GBPUSD' | 'USDJPY' | 'AUDUSD' | 
 type Candle = CandlestickData<Time> & { volume?: number }
 type Signal = { status: string; side: string; setup_state?: 'FORMING' | 'DEVELOPING' | 'WATCHING' | 'INVALIDATED' | 'CONFIRMED'; candidate_currently_valid?: boolean; candidate_side?: 'BUY' | 'SELL' | null; pending_conditions?: string[]; signal_fresh?: boolean; signal_age_seconds?: number | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; confidence_label?: string; reasons: string[]; invalidation: string; signal_time: string | null; trend: string; trade_type?: string; entry_style?: string; supply_demand_context?: {side: string; status: 'IN_ZONE' | 'NEAR_ZONE' | 'DISTANT' | 'NO_CONFIRMED_ZONE'; nearest_zone: {lower: number; upper: number; midpoint: number; pivot_count: number; touch_count: number; strength_score: number; last_seen: number; last_reaction: number | null} | null; distance_atr: number | null; evidence_label: string} | null; news_context?: {title?: string; url?: string; source?: string; published_at?: string; impact?: string; minutes_before_signal?: number; causality_confirmed?: boolean} | null; news_context_status?: string; news_context_note?: string }
 type MarketIntelligence = { state: string; headline: string; message: string; action: string; technical_reason?: string | null };
-type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE'; status: 'LIVE' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence }
+type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence }
 type SpotReference = { symbol: string; provider: string; status: 'LIVE' | 'OFFLINE'; price: number | null; updated_at: string | null; age_seconds?: number; data_state?: string; tradable_quote: false; candles_available: false; note?: string; detail?: string }
 const emptySignal: Signal = { status: 'NO SETUP', side: 'NO SETUP', entry: null, stop_loss: null, take_profits: [], rr: null, confidence: null, reasons: ['Waiting for live market data.'], invalidation: 'No active setup.', signal_time: null, trend: 'UNKNOWN' }
 const decodeHtmlEntities = (value: string) => { const node = document.createElement('textarea'); let decoded = value; for (let i = 0; i < 2; i++) { node.innerHTML = decoded; if (node.value === decoded) break; decoded = node.value } return decoded }
@@ -908,7 +912,7 @@ export default function App() {
     try {
       // Tick-only quote runs independently from the slower multi-timeframe analysis.
       // Paint a fresh quote as soon as it arrives; cache it for offline fallback.
-      void fetch(`${API}/api/v1/quotes/${symbol}`, { cache: 'no-store' })
+      if (!isDirectFeedConfigured(symbol)) void fetch(`${API}/api/v1/quotes/${symbol}`, { cache: 'no-store' })
         .then(async response => {
           const quote = await response.json()
           if (!response.ok || quote.status !== 'LIVE' || typeof quote.price !== 'number' || !Number.isFinite(quote.price)) return
@@ -943,8 +947,15 @@ export default function App() {
           }
         }
       }
-      const savedQuote = readCachedQuote(symbol)
-      // Prefer the independent tick quote over a slower candle-batch price.
+      const directSnapshot = quoteStore.getSnapshot(symbol);
+      const directQuote = directSnapshot.quote;
+      const directFresh = Boolean(directQuote && directSnapshot.freshness === 'LIVE' && !isSnapshotQuote(directQuote));
+      const savedQuote = directFresh && directQuote
+        ? { price: directQuote.price, bid: directQuote.bid, ask: directQuote.ask,
+            spread: directQuote.bid != null && directQuote.ask != null ? directQuote.ask - directQuote.bid : null,
+            digits: directQuote.digits, updated_at: new Date(directQuote.sourceTimeMs).toISOString(), provider: directQuote.provider }
+        : readCachedQuote(symbol);
+      // Prefer the canonical direct tick over slower backend quote polling.
       if (savedQuote && typeof savedQuote.price === 'number' && Number.isFinite(savedQuote.price)) {
         for (const tf of tfs) {
           if (next[tf].status === 'LIVE') {
@@ -1053,7 +1064,7 @@ export default function App() {
       if (cancelled || refreshInFlight || document.visibilityState !== 'visible') return
       refreshInFlight = true
       try {
-        const symbols: Symbol[] = ['XAUUSD', 'BTCUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD', 'USDNGN', 'EURGBP']
+        const symbols: Symbol[] = ['XAUUSD', 'BTCUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD', 'USDNGN', 'EURGBP'].filter(marketSymbol => !isDirectFeedConfigured(marketSymbol))
         const results = await Promise.all(symbols.map(async marketSymbol => {
           try {
             // Live Market Watch deliberately uses the tick-only quote API.
@@ -1136,7 +1147,7 @@ export default function App() {
       if (cancelled || inFlight || document.visibilityState !== 'visible') return
       inFlight = true
       try {
-        const symbols: Symbol[] = activeTab === 'home' ? ['XAUUSD', 'BTCUSD'] : [symbol]
+        const symbols: Symbol[] = (activeTab === 'home' ? ['XAUUSD', 'BTCUSD'] as Symbol[] : [symbol]).filter(marketSymbol => !isDirectFeedConfigured(marketSymbol))
         await Promise.all(symbols.map(async marketSymbol => {
           try {
             const response = await fetch(`${API}/api/v1/quotes/${marketSymbol}`, { cache: 'no-store' })
@@ -1663,7 +1674,7 @@ export default function App() {
     let requestInFlight = false
     let interval: number | undefined
     const loadDemo = async () => {
-      if (cancelled || requestInFlight || document.visibilityState === 'hidden') return
+      if (cancelled || requestInFlight || document.visibilityState === 'hidden' || isDirectFeedConfigured(symbol)) return
       requestInFlight = true
       try {
         const response = await fetch(`${API}/api/v1/demo/account`, { cache: 'no-store' })
@@ -1867,6 +1878,51 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [symbol])
+  useEffect(() => {
+    const symbols: Symbol[] = ['XAUUSD', 'BTCUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD', 'USDNGN', 'EURGBP'];
+    const unsubscribers = symbols.map((marketSymbol) => quoteStore.subscribe(marketSymbol, (state) => {
+      const quote = state.quote;
+      if (!quote) return;
+      const snapshot = isSnapshotQuote(quote);
+      const live = state.freshness === 'LIVE' && !snapshot;
+      const updatedAt = new Date(quote.sourceTimeMs).toISOString();
+      const spread = quote.bid != null && quote.ask != null ? quote.ask - quote.bid : null;
+      const quoteStatus = snapshot ? 'SNAPSHOT' : state.freshness;
+      const patch = {
+        symbol: marketSymbol, status: live ? 'LIVE' : 'OFFLINE',
+        quote_status: quoteStatus, price: quote.price, bid: quote.bid, ask: quote.ask,
+        spread, digits: quote.digits, updated_at: updatedAt, provider: quote.provider,
+        quote_type: quote.transport === 'WEBSOCKET' ? 'direct_stream' : 'reference_snapshot',
+        last_known: !live, signal: { trend: 'UNKNOWN' },
+      };
+      if (live) writeAppCache(quoteCacheKey(marketSymbol), {
+        price: quote.price, bid: quote.bid, ask: quote.ask, spread,
+        digits: quote.digits, updated_at: updatedAt, provider: quote.provider,
+      });
+      setHomeMarkets(previous => ({
+        ...previous, [marketSymbol]: {
+          ...(previous[marketSymbol] || {}), ...patch,
+          signal: previous[marketSymbol]?.signal || { trend: 'UNKNOWN' },
+        },
+      }));
+      if (marketSymbol !== symbol) return;
+      setWatchQuote(patch);
+      setWatchQuoteError(live ? '' : (state.lastError || state.detail || 'Waiting for a fresh provider tick.'));
+      setData(current => current?.symbol === marketSymbol ? {
+        ...current, price: quote.price, bid: quote.bid, ask: quote.ask, spread,
+        digits: quote.digits, updated_at: updatedAt, quote_status: quoteStatus, provider: quote.provider,
+      } : current);
+      setAllTf(previous => Object.fromEntries(Object.entries(previous).map(([tf, market]) => [
+        tf, market?.symbol === marketSymbol ? {
+          ...market, price: quote.price, bid: quote.bid, ask: quote.ask, spread,
+          digits: quote.digits, updated_at: updatedAt, quote_status: quoteStatus, provider: quote.provider,
+        } : market,
+      ])) as Partial<Record<TF, Market>>);
+      setUpdatedAt(updatedAt);
+    }));
+    return () => unsubscribers.forEach(unsubscribe => unsubscribe());
+  }, [symbol]);
+
   const signalForUi = useMemo<Signal>(() => {
     if (!current) return { ...emptySignal, reasons: [lastError || 'Live market data is unavailable.'] }
     const candidate = current.signal || emptySignal
