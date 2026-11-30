@@ -650,6 +650,7 @@ button { cursor: pointer; }
 .outcome-history-row small { color: #939aaf; font-size: 7px; overflow-wrap: anywhere; }
 .outcome-history-row > b { color: var(--ink); font: 800 9px Manrope,sans-serif; font-variant-numeric: tabular-nums; }
 .signal-active-setup-list { display: grid; gap: 10px; margin-top: 10px; }
+.signal-active-setup-explainer { margin: 7px 0 0; color: var(--muted); font-size: 8px; line-height: 1.5; }
 .signal-active-setup { min-width: 0; padding-top: 10px; border-top: 1px solid var(--line); }
 .signal-active-setup:first-child { padding-top: 0; border-top: 0; }
 .signal-active-setup .signal-result-card { margin: 0; }
