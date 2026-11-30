@@ -219,7 +219,7 @@ export async function restoreEncryptedBackup(
     decrypted = await crypto.subtle.decrypt(
       { name: "AES-GCM", iv: toArrayBuffer(base64ToBytes(envelopeValue.iv)) },
       key,
-      base64ToBytes(envelopeValue.ciphertext),
+      toArrayBuffer(base64ToBytes(envelopeValue.ciphertext)),
     );
   } catch {
     throw new Error("Backup password is incorrect or the backup file is damaged.");
