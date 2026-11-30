@@ -1,0 +1,464 @@
+import type { CanonicalQuote, InstrumentQuoteState } from "../market-data/types";
+import { isSnapshotQuote } from "../market-data/types";
+import type { TradingSignal } from "../signals/signal-engine";
+
+export const DEMO_MAX_RISK_PERCENT = 5;
+export const DEMO_MAX_OPEN_POSITIONS = 3;
+export const DEMO_DEFAULT_RISK_PERCENT = 1;
+const DEMO_ACCOUNT_ID = "primary";
+const DEMO_DATABASE = "tradesight-v2-demo-account";
+
+export type DemoPositionStatus = "OPEN" | "CLOSED";
+export type DemoCloseReason = "TP3" | "SL";
+
+export interface DemoAccount {
+  readonly id: typeof DEMO_ACCOUNT_ID;
+  readonly currency: "NGN";
+  readonly startingBalance: number;
+  /** Cash balance includes realized partial profits and losses. */
+  readonly balance: number;
+  readonly riskPercent: number;
+  readonly autoTrading: boolean;
+  readonly createdAtMs: number;
+  readonly updatedAtMs: number;
+}
+
+export interface DemoPosition {
+  readonly id: string;
+  readonly signal: TradingSignal;
+  readonly status: DemoPositionStatus;
+  readonly entryPrice: number;
+  readonly stopLoss: number;
+  readonly takeProfits: TradingSignal["takeProfits"];
+  readonly riskPercent: number;
+  readonly riskAmount: number;
+  readonly realizedPnl: number;
+  readonly remainingFraction: number;
+  readonly reachedTargets: readonly ("TP1" | "TP2" | "TP3")[];
+  readonly openedAtMs: number;
+  readonly closedAtMs: number | null;
+  readonly exitPrice: number | null;
+  readonly closeReason: DemoCloseReason | null;
+  readonly lastMarkPrice: number;
+  readonly unrealizedPnl: number;
+}
+
+export interface DemoAccountSnapshot {
+  readonly account: DemoAccount | null;
+  readonly positions: readonly DemoPosition[];
+}
+
+export interface DemoAccountRepository {
+  load(): Promise<DemoAccountSnapshot>;
+  saveAccount(account: DemoAccount): Promise<void>;
+  savePosition(position: DemoPosition): Promise<void>;
+}
+
+const EMPTY_SNAPSHOT: DemoAccountSnapshot = Object.freeze({ account: null, positions: [] });
+
+export class IndexedDbDemoAccountRepository implements DemoAccountRepository {
+  private databasePromise: Promise<IDBDatabase> | null = null;
+
+  private openDatabase(): Promise<IDBDatabase> {
+    if (typeof indexedDB === "undefined") {
+      return Promise.reject(new Error("Demo-account storage is unavailable in this browser."));
+    }
+    if (this.databasePromise) return this.databasePromise;
+    const opening = new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(DEMO_DATABASE, 1);
+      request.onupgradeneeded = () => {
+        const database = request.result;
+        if (!database.objectStoreNames.contains("account")) {
+          database.createObjectStore("account", { keyPath: "id" });
+        }
+        if (!database.objectStoreNames.contains("positions")) {
+          const store = database.createObjectStore("positions", { keyPath: "id" });
+          store.createIndex("status", "status", { unique: false });
+          store.createIndex("instrumentId", "signal.instrumentId", { unique: false });
+        }
+      };
+      request.onsuccess = () => {
+        const database = request.result;
+        database.onversionchange = () => {
+          database.close();
+          this.databasePromise = null;
+        };
+        resolve(database);
+      };
+      request.onerror = () => reject(request.error ?? new Error("Could not open demo-account storage."));
+      request.onblocked = () => reject(new Error("Close other TradeSight tabs to open demo-account storage."));
+    });
+    this.databasePromise = opening;
+    void opening.catch(() => {
+      if (this.databasePromise === opening) this.databasePromise = null;
+    });
+    return opening;
+  }
+
+  async load(): Promise<DemoAccountSnapshot> {
+    const database = await this.openDatabase();
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction(["account", "positions"], "readonly");
+      const accountRequest = transaction.objectStore("account").get(DEMO_ACCOUNT_ID);
+      const positionsRequest = transaction.objectStore("positions").getAll();
+      transaction.oncomplete = () => resolve({
+        account: (accountRequest.result as DemoAccount | undefined) ?? null,
+        positions: (positionsRequest.result as DemoPosition[] | undefined) ?? [],
+      });
+      transaction.onerror = () => reject(transaction.error ?? new Error("Could not load demo account."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Demo-account read was interrupted."));
+    });
+  }
+
+  async saveAccount(account: DemoAccount): Promise<void> {
+    const database = await this.openDatabase();
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction("account", "readwrite");
+      transaction.objectStore("account").put({ ...account });
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("Could not save demo account."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Demo-account save was interrupted."));
+    });
+  }
+
+  async savePosition(position: DemoPosition): Promise<void> {
+    const database = await this.openDatabase();
+    return new Promise((resolve, reject) => {
+      const transaction = database.transaction("positions", "readwrite");
+      transaction.objectStore("positions").put({ ...position });
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("Could not save demo position."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Demo-position save was interrupted."));
+    });
+  }
+}
+
+export const demoAccountRepository = new IndexedDbDemoAccountRepository();
+
+function validPositiveAmount(value: number): boolean {
+  return Number.isFinite(value) && value > 0 && value <= 1_000_000_000_000_000;
+}
+
+export function calculateDemoRiskAmount(balance: number, riskPercent: number): number {
+  if (!validPositiveAmount(balance)) throw new Error("Demo balance must be a positive finite amount.");
+  if (!Number.isFinite(riskPercent) || riskPercent <= 0 || riskPercent > DEMO_MAX_RISK_PERCENT) {
+    throw new Error("Risk per trade must be above 0% and no more than 5%.");
+  }
+  return balance * riskPercent / 100;
+}
+
+export function calculateDemoUnrealizedPnl(position: DemoPosition, executablePrice: number): number {
+  if (!Number.isFinite(executablePrice) || executablePrice <= 0 || position.remainingFraction <= 0) return 0;
+  const riskDistance = Math.abs(position.entryPrice - position.stopLoss);
+  if (!Number.isFinite(riskDistance) || riskDistance <= 0) return 0;
+  const direction = position.signal.side === "BUY" ? 1 : -1;
+  const openR = ((executablePrice - position.entryPrice) * direction) / riskDistance;
+  return position.riskAmount * position.remainingFraction * openR;
+}
+
+function isFreshExecutableQuote(
+  signal: TradingSignal,
+  state: InstrumentQuoteState,
+  quote: CanonicalQuote,
+): boolean {
+  return state.freshness === "LIVE" &&
+    state.connected &&
+    quote.transport === "WEBSOCKET" &&
+    !isSnapshotQuote(quote) &&
+    quote.instrumentId === signal.instrumentId &&
+    quote.provider === signal.source &&
+    quote.priceBasis === signal.priceBasis &&
+    quote.sourceTimeMs === signal.quoteTimeMs &&
+    quote.sourceTimeMs <= signal.generatedAt + 5_000;
+}
+
+function isValidSignalGeometry(signal: TradingSignal): boolean {
+  const entry = signal.entry;
+  const stop = signal.stopLoss;
+  const { tp1, tp2, tp3 } = signal.takeProfits;
+  const prices = [entry, stop, tp1, tp2, tp3];
+  if (!prices.every((value) => Number.isFinite(value) && value > 0)) return false;
+  return signal.side === "BUY"
+    ? stop < entry && entry < tp1 && tp1 < tp2 && tp2 < tp3
+    : stop > entry && entry > tp1 && tp1 > tp2 && tp2 > tp3;
+}
+
+/** Local paper-trading engine. It never calls a broker or places real orders. */
+export class DemoTradingEngine {
+  private snapshot: DemoAccountSnapshot = EMPTY_SNAPSHOT;
+  private readonly listeners = new Set<(snapshot: DemoAccountSnapshot) => void>();
+  private operationQueue: Promise<void> = Promise.resolve();
+
+  constructor(
+    private readonly repository: DemoAccountRepository = demoAccountRepository,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  getSnapshot = (): DemoAccountSnapshot => this.snapshot;
+
+  subscribe = (listener: (snapshot: DemoAccountSnapshot) => void): (() => void) => {
+    this.listeners.add(listener);
+    listener(this.snapshot);
+    return () => this.listeners.delete(listener);
+  };
+
+  private publish(): void {
+    this.snapshot = Object.freeze({
+      account: this.snapshot.account ? Object.freeze({ ...this.snapshot.account }) : null,
+      positions: Object.freeze(this.snapshot.positions.map((position) => Object.freeze({ ...position }))),
+    });
+    for (const listener of this.listeners) listener(this.snapshot);
+  }
+
+  private enqueue(operation: () => Promise<void>): Promise<void> {
+    const next = this.operationQueue.then(operation, operation);
+    this.operationQueue = next.catch(() => undefined);
+    return next;
+  }
+
+  async hydrate(): Promise<void> {
+    const stored = await this.repository.load();
+    const account = stored.account && validPositiveAmount(stored.account.balance)
+      ? Object.freeze({ ...stored.account })
+      : null;
+    const positions = stored.positions.filter((position) =>
+      position && typeof position.id === "string" &&
+      position.signal && typeof position.signal.instrumentId === "string" &&
+      Number.isFinite(position.riskAmount) && position.riskAmount > 0 &&
+      Number.isFinite(position.entryPrice) && position.entryPrice > 0,
+    );
+    this.snapshot = Object.freeze({ account, positions: Object.freeze(positions) });
+    this.publish();
+  }
+
+  async createAccount(startingBalance: number): Promise<void> {
+    if (this.snapshot.account) throw new Error("A demo account already exists.");
+    if (!validPositiveAmount(startingBalance)) {
+      throw new Error("Enter a positive starting balance.");
+    }
+    const now = this.now();
+    const account: DemoAccount = Object.freeze({
+      id: DEMO_ACCOUNT_ID,
+      currency: "NGN",
+      startingBalance,
+      balance: startingBalance,
+      riskPercent: DEMO_DEFAULT_RISK_PERCENT,
+      autoTrading: true,
+      createdAtMs: now,
+      updatedAtMs: now,
+    });
+    await this.repository.saveAccount(account);
+    this.snapshot = Object.freeze({ ...this.snapshot, account });
+    this.publish();
+  }
+
+  async addFunds(amount: number): Promise<void> {
+    if (!validPositiveAmount(amount)) throw new Error("Enter a positive amount to add.");
+    await this.enqueue(async () => {
+      const current = this.snapshot.account;
+      if (!current) throw new Error("Create a demo account first.");
+      const updated = Object.freeze({ ...current, balance: current.balance + amount, updatedAtMs: this.now() });
+      await this.repository.saveAccount(updated);
+      this.snapshot = Object.freeze({ ...this.snapshot, account: updated });
+      this.publish();
+    });
+  }
+
+  async setRiskPercent(riskPercent: number): Promise<void> {
+    if (!Number.isFinite(riskPercent) || riskPercent < 0.25 || riskPercent > DEMO_MAX_RISK_PERCENT) {
+      throw new Error("Risk must be between 0.25% and the 5% maximum.");
+    }
+    await this.enqueue(async () => {
+      const current = this.snapshot.account;
+      if (!current) throw new Error("Create a demo account first.");
+      const updated = Object.freeze({ ...current, riskPercent, updatedAtMs: this.now() });
+      await this.repository.saveAccount(updated);
+      this.snapshot = Object.freeze({ ...this.snapshot, account: updated });
+      this.publish();
+    });
+  }
+
+  async setAutoTrading(enabled: boolean): Promise<void> {
+    await this.enqueue(async () => {
+      const current = this.snapshot.account;
+      if (!current) throw new Error("Create a demo account first.");
+      const updated = Object.freeze({ ...current, autoTrading: enabled, updatedAtMs: this.now() });
+      await this.repository.saveAccount(updated);
+      this.snapshot = Object.freeze({ ...this.snapshot, account: updated });
+      this.publish();
+    });
+  }
+
+  async onValidatedSignal(signal: TradingSignal, state: InstrumentQuoteState): Promise<void> {
+    await this.enqueue(async () => {
+      const account = this.snapshot.account;
+      const quote = state.quote;
+      if (!account || !account.autoTrading || !quote || !isFreshExecutableQuote(signal, state, quote)) return;
+      if (!isValidSignalGeometry(signal)) return;
+      if (this.snapshot.positions.some((position) => position.id === signal.id)) return;
+
+      const openPositions = this.snapshot.positions.filter((position) => position.status === "OPEN");
+      if (openPositions.length >= DEMO_MAX_OPEN_POSITIONS) return;
+      // Avoid stacking 4H/1H/15M/5M entries on the same symbol.
+      if (openPositions.some((position) => position.signal.instrumentId === signal.instrumentId)) return;
+
+      const executableEntry = signal.side === "BUY" ? quote.ask : quote.bid;
+      if (executableEntry === null || !Number.isFinite(executableEntry) || executableEntry <= 0) return;
+      const zoneTolerance = Math.max(Math.abs(signal.entry) * 0.000001, 0.0000001);
+      if (Math.abs(executableEntry - signal.entry) > zoneTolerance) return;
+
+      let riskAmount: number;
+      try {
+        riskAmount = calculateDemoRiskAmount(account.balance, account.riskPercent);
+      } catch {
+        return;
+      }
+      const position: DemoPosition = Object.freeze({
+        id: signal.id,
+        signal,
+        status: "OPEN",
+        entryPrice: executableEntry,
+        stopLoss: signal.stopLoss,
+        takeProfits: signal.takeProfits,
+        riskPercent: account.riskPercent,
+        riskAmount,
+        realizedPnl: 0,
+        remainingFraction: 1,
+        reachedTargets: [],
+        openedAtMs: this.now(),
+        closedAtMs: null,
+        exitPrice: null,
+        closeReason: null,
+        lastMarkPrice: executableEntry,
+        unrealizedPnl: 0,
+      });
+      await this.repository.savePosition(position);
+      this.snapshot = Object.freeze({
+        ...this.snapshot,
+        positions: Object.freeze([position, ...this.snapshot.positions]),
+      });
+      this.publish();
+    });
+  }
+
+  async onQuote(quote: CanonicalQuote, state: InstrumentQuoteState): Promise<void> {
+    if (
+      !state.connected ||
+      state.freshness !== "LIVE" ||
+      quote.transport !== "WEBSOCKET" ||
+      isSnapshotQuote(quote)
+    ) return;
+
+    await this.enqueue(async () => {
+      const account = this.snapshot.account;
+      if (!account) return;
+      const now = this.now();
+      let balance = account.balance;
+      let balanceChanged = false;
+      let positionsChanged = false;
+      const updatedPositions: DemoPosition[] = [];
+
+      for (const position of this.snapshot.positions) {
+        if (
+          position.status !== "OPEN" ||
+          position.signal.instrumentId !== quote.instrumentId ||
+          position.signal.source !== quote.provider ||
+          position.signal.priceBasis !== quote.priceBasis ||
+          quote.sourceTimeMs <= position.signal.quoteTimeMs ||
+          now - quote.sourceTimeMs > (quote.instrumentId === "BTCUSD" ? 5_000 : 30_000)
+        ) {
+          updatedPositions.push(position);
+          continue;
+        }
+
+        // A BUY exits by selling at bid; a SELL exits by buying at ask.
+        const executablePrice = position.signal.side === "BUY" ? quote.bid : quote.ask;
+        if (executablePrice === null || !Number.isFinite(executablePrice) || executablePrice <= 0) {
+          updatedPositions.push(position);
+          continue;
+        }
+
+        let remainingFraction = position.remainingFraction;
+        let realizedPnl = position.realizedPnl;
+        let reachedTargets = [...position.reachedTargets];
+        let status: DemoPositionStatus = "OPEN";
+        let closeReason: DemoCloseReason | null = null;
+        let exitPrice: number | null = null;
+        let closedAtMs: number | null = null;
+        const direction = position.signal.side === "BUY" ? 1 : -1;
+        const stopHit = direction > 0
+          ? executablePrice <= position.stopLoss
+          : executablePrice >= position.stopLoss;
+
+        if (stopHit) {
+          const loss = -position.riskAmount * remainingFraction;
+          realizedPnl += loss;
+          balance += loss;
+          remainingFraction = 0;
+          status = "CLOSED";
+          closeReason = "SL";
+          exitPrice = position.stopLoss;
+          closedAtMs = quote.sourceTimeMs;
+          balanceChanged = true;
+        } else {
+          const targets = [
+            { key: "TP1" as const, price: position.takeProfits.tp1, rewardR: 1 },
+            { key: "TP2" as const, price: position.takeProfits.tp2, rewardR: 2 },
+            { key: "TP3" as const, price: position.takeProfits.tp3, rewardR: 3 },
+          ];
+          for (const target of targets) {
+            if (reachedTargets.includes(target.key)) continue;
+            const hit = direction > 0
+              ? executablePrice >= target.price
+              : executablePrice <= target.price;
+            if (!hit) break;
+            const fraction = Math.min(1 / 3, remainingFraction);
+            const profit = position.riskAmount * fraction * target.rewardR;
+            realizedPnl += profit;
+            balance += profit;
+            remainingFraction = Math.max(0, remainingFraction - fraction);
+            reachedTargets.push(target.key);
+            balanceChanged = true;
+            if (target.key === "TP3" || remainingFraction <= 1e-8) {
+              remainingFraction = 0;
+              status = "CLOSED";
+              closeReason = "TP3";
+              exitPrice = target.price;
+              closedAtMs = quote.sourceTimeMs;
+              break;
+            }
+          }
+        }
+
+        const interim: DemoPosition = {
+          ...position,
+          status,
+          realizedPnl,
+          remainingFraction,
+          reachedTargets,
+          closedAtMs,
+          exitPrice,
+          closeReason,
+          lastMarkPrice: executablePrice,
+          unrealizedPnl: status === "OPEN"
+            ? calculateDemoUnrealizedPnl({ ...position, remainingFraction }, executablePrice)
+            : 0,
+        };
+        updatedPositions.push(Object.freeze(interim));
+        positionsChanged = true;
+        if (balanceChanged) await this.repository.savePosition(interim);
+      }
+
+      if (!positionsChanged) return;
+      const updatedAccount = balanceChanged
+        ? Object.freeze({ ...account, balance, updatedAtMs: now })
+        : account;
+      if (balanceChanged) await this.repository.saveAccount(updatedAccount);
+      this.snapshot = Object.freeze({
+        account: updatedAccount,
+        positions: Object.freeze(updatedPositions),
+      });
+      this.publish();
+    });
+  }
+}

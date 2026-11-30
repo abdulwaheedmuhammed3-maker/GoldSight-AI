@@ -96,3 +96,12 @@ The Journal lets you manually record completed BUY/SELL trades with entry, exit,
 TradeSight stores the journal, saved signal outcomes, outcome events, cached quotes/candles and feed selection locally on the device. Android app uninstall removes app-private/WebView storage, so **install new APKs over the existing app; do not uninstall first unless you have exported a backup**.
 
 Open **Settings → Backup and restore**, enter a password of at least eight characters, and create an encrypted backup file before reinstalling, changing phones or clearing app data. Restore that file from the same panel after installing. Backups use AES-256-GCM with PBKDF2-SHA256 key derivation. Import merges records by their IDs; it does not wipe existing local data. The SiftingIO API key is deliberately excluded and must be entered again on a new installation. Store the backup file somewhere separate from the phone and remember its password; TradeSight cannot recover a forgotten backup password.
+
+
+## Portfolio demo account
+
+Portfolio includes a local paper-trading account. The user chooses the starting NGN balance and may add funds later. Automatic demo entries are made only from newly registered v2 validated signals when the matching instrument has a fresh, connected WebSocket quote; stale quotes, REST snapshots and rejected candidates are ignored.
+
+Risk per entry is configurable from 0.25% up to a hard 5% of the account cash balance at entry. No more than three demo positions can be open at once, and only one open position per instrument is permitted to prevent multiple timeframe signals stacking on the same symbol. A position exits in thirds at TP1 (1R), TP2 (2R) and TP3 (3R); any remaining fraction closes at the original stop loss. Turning automatic trading off prevents new entries but does not stop management of existing positions.
+
+This is simulation only. No broker orders are sent. The simulator uses R-multiple cash accounting in NGN rather than broker contract sizes; spread, commission, swap, slippage and currency-conversion differences are not modeled. Automatic demo management requires the app to be running and receiving fresh live WebSocket ticks. Demo data is stored locally and is lost on uninstall unless included in a separately exported backup.
