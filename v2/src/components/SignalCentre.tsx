@@ -135,7 +135,7 @@ export default function SignalCentre() {
   const [historyState, setHistoryState] = useState<"IDLE" | "LOADING" | "READY" | "CACHED" | "ERROR">("IDLE");
   const [historyMessage, setHistoryMessage] = useState<string | null>(null);
   const [outcomeSnapshot, setOutcomeSnapshot] = useState<OutcomeMonitorSnapshot>(() => outcomeMonitor.getSnapshot());
-  const [selectedHistorySetupId, setSelectedHistorySetupId] = useState<string | null>(null);
+  const [selectedActiveSetupId, setSelectedActiveSetupId] = useState<string | null>(null);
   const [scannerSnapshot, setScannerSnapshot] = useState<SignalScannerSnapshot>(() => signalScanner.getSnapshot());
   const [notificationPermission, setNotificationPermission] = useState<"unknown" | "granted" | "denied" | "unsupported">("unknown");
   const [notificationBusy, setNotificationBusy] = useState(false);
@@ -160,10 +160,6 @@ export default function SignalCentre() {
   const activeSetups = outcomeSnapshot.setups
     .filter((setup) => setup.status === "ACTIVE" && visibleSymbolSet.has(setup.signal.instrumentId))
     .slice(0, 8);
-  const setupHistory = outcomeSnapshot.setups
-    .filter((setup) => setup.status !== "ACTIVE" && visibleSymbolSet.has(setup.signal.instrumentId))
-    .slice(0, 30);
-  const selectedHistorySetup = setupHistory.find((setup) => setup.signal.id === selectedHistorySetupId) ?? null;
   const activeSetupCounts = activeSetups.reduce<Record<string, number>>((counts, setup) => {
     counts[setup.signal.instrumentId] = (counts[setup.signal.instrumentId] ?? 0) + 1;
     return counts;
@@ -445,72 +441,40 @@ export default function SignalCentre() {
               These are validated opportunities being monitored, not broker orders or automatically opened trades. Counts are broken down by instrument.
             </p>
             <div className="signal-active-setup-list">
-            {activeSetups.map((setup) => (
-              <article className="signal-active-setup" key={setup.signal.id}>
-                <SignalResultCard signal={setup.signal} />
-                <div className="signal-active-setup-meta">
-                  <span>Validated {new Date(setup.createdAt).toLocaleTimeString()}</span>
-                  <span>{setup.reachedTargets.length ? "Reached " + setup.reachedTargets.join(" · ") : "No targets reached yet"}</span>
-                </div>
-              </article>
-            ))}
-            </div>
-          </>
-        )}
-      </section>
-
-      <section className="outcome-history signal-setup-history" aria-label="Setup history">
-        <div className="outcome-history-heading">
-          <strong>Setup history</strong>
-          <span>{setupHistory.length} completed</span>
-        </div>
-        {setupHistory.length === 0 ? (
-          <p className="outcome-history-empty">
-            Completed TP3 and Stop Loss setups will appear here. Tap any setup to inspect its original market levels on a chart.
-          </p>
-        ) : (
-          <div className="signal-history-setup-list">
-            {setupHistory.map((setup) => {
+            {activeSetups.map((setup) => {
               const signal = setup.signal;
-              const reached = setup.reachedTargets.length
-                ? setup.reachedTargets.join(" · ")
-                : "No targets reached";
-              const outcomeLabel = setup.status === "TP3_HIT" ? "TP3 HIT" : "STOP LOSS HIT";
-              const selected = selectedHistorySetupId === signal.id;
+              const selected = selectedActiveSetupId === signal.id;
               return (
-                <article className="signal-history-setup" key={signal.id}>
+                <article className="signal-active-setup" key={signal.id}>
                   <button
                     type="button"
-                    className="signal-history-setup-button"
+                    className="signal-active-setup-button"
                     aria-expanded={selected}
-                    onClick={() => setSelectedHistorySetupId((current) => current === signal.id ? null : signal.id)}
+                    aria-label={"View " + signal.instrumentId + " " + signal.side + " active setup chart"}
+                    onClick={() => setSelectedActiveSetupId((current) => current === signal.id ? null : signal.id)}
                   >
-                    <span className="signal-history-setup-main">
-                      <strong>{signal.instrumentId} · {signal.side}</strong>
-                      <span>{signal.timeframe.toUpperCase()} · {signal.structure}</span>
+                    <SignalResultCard signal={signal} />
+                    <span className="signal-active-setup-meta">
+                      <span>Validated {new Date(setup.createdAt).toLocaleTimeString()}</span>
+                      <span>{setup.reachedTargets.length ? "Reached " + setup.reachedTargets.join(" · ") : "No targets reached yet"}</span>
                     </span>
-                    <span className={"signal-history-outcome " + (setup.status === "TP3_HIT" ? "is-win" : "is-loss")}>
-                      {outcomeLabel}
+                    <span className="signal-active-setup-chart-hint">
+                      {selected ? "HIDE MARKET CHART" : "TAP TO VIEW MARKET CHART"} <b>↗</b>
                     </span>
-                    <span className="signal-history-setup-meta">
-                      <span>Validated {new Date(setup.createdAt).toLocaleString()}</span>
-                      <span>{setup.closedAt ? "Closed " + new Date(setup.closedAt).toLocaleString() : "Outcome recorded"}</span>
-                    </span>
-                    <span className="signal-history-targets">Reached: {reached}</span>
-                    <span className="signal-history-open-hint">{selected ? "HIDE CHART" : "VIEW MARKET CHART"} <b>↗</b></span>
                   </button>
-                  {selected && selectedHistorySetup?.signal.id === signal.id ? (
+                  {selected && selectedActiveSetupId === signal.id ? (
                     <TradeSetupChart
                       key={signal.id}
                       signal={signal}
-                      contextLabel={"SETUP HISTORY · " + outcomeLabel}
-                      onClose={() => setSelectedHistorySetupId(null)}
+                      contextLabel="ACTIVE VALIDATED SETUP"
+                      onClose={() => setSelectedActiveSetupId(null)}
                     />
                   ) : null}
                 </article>
               );
             })}
-          </div>
+            </div>
+          </>
         )}
       </section>
 
