@@ -1,4 +1,10 @@
-import { marketDataPersistence } from "../market-data/runtime";
+import {
+  marketDataPersistence,
+  marketEngine,
+  outcomeMonitor,
+  quoteStore,
+} from "../market-data/runtime";
+import { SIFTING_IO_INSTRUMENTS } from "../market-data/instrument-catalog";
 import {
   FEED_SELECTION_STORAGE_KEY,
   announceFeedSelectionChanged,
@@ -225,6 +231,19 @@ export async function restoreEncryptedBackup(
 
   await marketDataPersistence.importAll(payload.marketData);
   await tradeJournalRepository.importMany(payload.journal);
+
+  // Refresh in-memory stores immediately so restored setups and cached history
+  // appear without requiring another reinstall or app restart.
+  await quoteStore.hydrate();
+  await marketEngine.hydrateCachedHistory([
+    { instrumentId: "BTCUSD", providerId: "Binance Spot" },
+    ...SIFTING_IO_INSTRUMENTS.map((instrumentId) => ({
+      instrumentId,
+      providerId: "SiftingIO Market Data",
+    })),
+  ]);
+  await outcomeMonitor.hydrate();
+
   if (typeof window !== "undefined") {
     window.localStorage.setItem(FEED_SELECTION_STORAGE_KEY, JSON.stringify(payload.feedSelection));
     // Re-read through the normal validator/cap so restored preferences remain safe.
