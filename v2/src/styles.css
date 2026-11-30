@@ -449,6 +449,41 @@ button { cursor: pointer; }
 .feed-key-row .primary-btn:disabled { cursor: not-allowed; opacity: .5; }
 .feed-disconnect { margin: 5px 0 0; padding: 7px 0; color: #a95d69; font-size: 9px; font-weight: 700; }
 .feed-message { margin-top: 7px; color: var(--muted); font-size: 9px; line-height: 1.5; }
+
+.backup-restore-panel { margin-top: 14px; }
+.backup-passphrase {
+  display: block;
+  width: 100%;
+  min-height: 42px;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  outline: none;
+  color: var(--ink);
+  background: var(--surface);
+  font: 600 11px Manrope,sans-serif;
+}
+.backup-passphrase:focus { border-color: #8b84ed; box-shadow: 0 0 0 3px rgba(101,94,224,.12); }
+.backup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
+.backup-actions .primary-btn,.backup-actions .text-btn { min-height: 40px; padding: 10px 13px; border-radius: 11px; font-size: 9px; font-weight: 800; }
+.backup-actions .primary-btn { border: 0; color: #fff; background: linear-gradient(135deg,#6d66e8,#554ed0); }
+.backup-actions .primary-btn:disabled,.backup-actions .text-btn:disabled { cursor: not-allowed; opacity: .5; }
+.backup-actions .text-btn { border: 1px solid var(--line); color: var(--ink); background: var(--surface-soft); }
+.backup-file-input { display: none; }
+.backup-success { color: #247c64; border-color: #c9eadc; background: #effaf5; }
+.backup-error { color: #a3485b; border-color: #f0c9d1; background: #fff3f5; }
+.backup-restore-counts { display: grid; gap: 5px; margin-top: 10px; padding: 11px; border: 1px solid var(--line); border-radius: 10px; color: var(--muted); font-size: 8px; }
+.backup-restore-counts strong { color: var(--ink); font-size: 9px; }
+.theme-dark .backup-passphrase { border-color: var(--line); color: var(--ink); background: #141a2d; }
+.theme-dark .backup-actions .text-btn { color: var(--ink); background: #20263b; }
+.theme-dark .backup-success { color: #a6e4c7; border-color: #315a4c; background: #1c302a; }
+.theme-dark .backup-error { color: #ffb9c3; border-color: #633746; background: #3a222d; }
+@media (max-width: 560px) {
+  .backup-actions { flex-direction: column; }
+  .backup-actions button { width: 100%; }
+}
+
 .feed-security-note { margin-top: 13px; padding: 12px 13px; border: 1px solid #f0e6cf; border-radius: 12px; color: #8a7048; background: #fff9ee; }
 .feed-security-note strong { font: 800 9px Manrope,sans-serif; }
 .feed-security-note p { margin: 5px 0 0; font-size: 8px; line-height: 1.6; }
