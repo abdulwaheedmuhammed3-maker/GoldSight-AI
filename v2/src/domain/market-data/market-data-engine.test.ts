@@ -112,6 +112,34 @@ describe("MarketDataEngine shared price path", () => {
     expect(loadCandles).not.toHaveBeenCalled();
   });
 
+  it("retries bootstrap when completed history is present but stale", async () => {
+    let now = Date.parse("2026-11-30T16:00:00Z");
+    const quotes = new QuoteStore({ now: () => now, maxAgeMs: () => 30_000 });
+    const engine = new MarketDataEngine(quotes, undefined, () => now);
+    const adapter = new FakeAdapter();
+    const staleBars: HistoricalCandle[] = Array.from({ length: 60 }, (_, index) => ({
+      time: Math.floor((now - 24 * 60 * 60 * 1_000) / 1_000) + index * 60,
+      open: 100,
+      high: 102,
+      low: 99,
+      close: 101,
+      closed: true,
+    }));
+    const loadCandles = vi.fn(async () => staleBars);
+    adapter.loadCandles = loadCandles;
+    engine.registerAdapter(adapter);
+
+    engine.connect("XAUUSD", "test-stream");
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(loadCandles).toHaveBeenCalledTimes(4);
+
+    now += 30_001;
+    adapter.emit(makeQuote(101.25, now, 2));
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+    expect(loadCandles).toHaveBeenCalledTimes(8);
+  });
+
   it("keeps last-known-good quote and candle after the feed disconnects", () => {
     const { engine, adapter } = setup();
     adapter.emit(makeQuote(4_073.45));
