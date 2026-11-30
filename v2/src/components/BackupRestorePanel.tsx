@@ -4,6 +4,7 @@ import {
   restoreEncryptedBackup,
   type BackupRestoreResult,
 } from "../domain/backup/backup-service";
+import { canSaveBackupToDevice, saveBackupToDevice } from "../native/backup-file";
 
 function backupFilename(): string {
   return "tradesight-backup-" + new Date().toISOString().slice(0, 10) + ".json";
@@ -24,17 +25,33 @@ export default function BackupRestorePanel() {
     setRestored(null);
     try {
       const encrypted = await createEncryptedBackup(passphrase);
+      const fileName = backupFilename();
+
+      if (canSaveBackupToDevice()) {
+        const result = await saveBackupToDevice(fileName, encrypted);
+        if (!result.saved) {
+          setMessage("Backup save cancelled. No file was saved.");
+          return;
+        }
+        setMessage(
+          "Backup saved successfully as " + (result.fileName ?? fileName) +
+          ". Android confirmed the file was written to the folder you selected. Keep the password safe.",
+        );
+        return;
+      }
+
+      // Browser/PWA fallback: the browser handles the download destination.
       const blob = new Blob([encrypted], { type: "application/json;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = backupFilename();
+      anchor.download = fileName;
       anchor.rel = "noopener";
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
-      URL.revokeObjectURL(url);
-      setMessage("Encrypted backup created. Save the file somewhere outside this phone and keep your password safe.");
+      window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+      setMessage("Backup download requested from your browser. Check its download list and keep the password safe.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "TradeSight could not create the backup.");
     } finally {
