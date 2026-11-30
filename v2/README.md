@@ -89,3 +89,10 @@ The isolated V2 foundation contains the responsive React app, canonical quote st
 ## Trade journal and portfolio
 
 The Journal lets you manually record completed BUY/SELL trades with entry, exit, stop-loss, timeframe, open/close times and notes. It validates stop placement and calculates the result as an R-multiple, then stores the record in a separate local IndexedDB store. Portfolio statistics are derived only from those journal records; they are not broker balance, equity or cash P&L. Journal data stays in the current browser or Android app installation and is not synced across devices.
+
+
+## User data backup and restore
+
+TradeSight stores the journal, saved signal outcomes, outcome events, cached quotes/candles and feed selection locally on the device. Android app uninstall removes app-private/WebView storage, so **install new APKs over the existing app; do not uninstall first unless you have exported a backup**.
+
+Open **Settings → Backup and restore**, enter a password of at least eight characters, and create an encrypted backup file before reinstalling, changing phones or clearing app data. Restore that file from the same panel after installing. Backups use AES-256-GCM with PBKDF2-SHA256 key derivation. Import merges records by their IDs; it does not wipe existing local data. The SiftingIO API key is deliberately excluded and must be entered again on a new installation. Store the backup file somewhere separate from the phone and remember its password; TradeSight cannot recover a forgotten backup password.
