@@ -71,6 +71,13 @@ function base64ToBytes(value: string): Uint8Array {
   return bytes;
 }
 
+/** Copy into an ArrayBuffer-backed view for strict Web Crypto TypeScript types. */
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
+
 async function deriveKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey(
     "raw",
@@ -80,7 +87,7 @@ async function deriveKey(passphrase: string, salt: Uint8Array): Promise<CryptoKe
     ["deriveKey"],
   );
   return crypto.subtle.deriveKey(
-    { name: "PBKDF2", salt, iterations: PBKDF2_ITERATIONS, hash: "SHA-256" },
+    { name: "PBKDF2", salt: toArrayBuffer(salt), iterations: PBKDF2_ITERATIONS, hash: "SHA-256" },
     material,
     { name: "AES-GCM", length: 256 },
     false,
@@ -169,7 +176,7 @@ export async function createEncryptedBackup(passphrase: string): Promise<string>
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveKey(passphrase, salt);
   const plaintext = new TextEncoder().encode(JSON.stringify(payload));
-  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv: toArrayBuffer(iv) }, key, plaintext);
   const envelope: EncryptedBackupEnvelope = {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -210,7 +217,7 @@ export async function restoreEncryptedBackup(
   try {
     const key = await deriveKey(passphrase, base64ToBytes(envelopeValue.salt));
     decrypted = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: base64ToBytes(envelopeValue.iv) },
+      { name: "AES-GCM", iv: toArrayBuffer(base64ToBytes(envelopeValue.iv)) },
       key,
       base64ToBytes(envelopeValue.ciphertext),
     );
