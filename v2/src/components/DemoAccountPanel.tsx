@@ -5,6 +5,7 @@ import {
   DEMO_MAX_RISK_PERCENT,
 } from "../domain/trades/demo-trading";
 import type { DemoPosition } from "../domain/trades/demo-trading";
+import TradeSetupChart from "./TradeSetupChart";
 
 function formatNgn(value: number): string {
   return new Intl.NumberFormat("en-NG", {
@@ -21,7 +22,14 @@ function formatPrice(value: number, digits = 5): string {
   }).format(value);
 }
 
-function DemoPositionCard({ position }: { position: DemoPosition }) {
+
+function DemoPositionCard({
+  position,
+  onOpen,
+}: {
+  position: DemoPosition;
+  onOpen?: () => void;
+}) {
   const signal = position.signal;
   const pnl = position.status === "OPEN"
     ? position.realizedPnl + position.unrealizedPnl
@@ -32,7 +40,7 @@ function DemoPositionCard({ position }: { position: DemoPosition }) {
     ? ((position.lastMarkPrice - position.entryPrice) * (signal.side === "BUY" ? 1 : -1)) / riskDistance
     : 0;
 
-  return (
+  const card = (
     <article className="demo-position-card">
       <div className="demo-position-head">
         <div>
@@ -61,8 +69,20 @@ function DemoPositionCard({ position }: { position: DemoPosition }) {
         <span>{position.status === "OPEN" ? "Open R: " + (openR > 0 ? "+" : "") + openR.toFixed(2) + "R" : position.closeReason === "TP3" ? "All targets reached" : "Remaining risk stopped"}</span>
         <strong className={pnlClass}>{pnl > 0 ? "+" : ""}{formatNgn(pnl)}</strong>
       </div>
+      {onOpen ? <div className="demo-position-view-hint">TAP TO VIEW LIVE CHART <span>↗</span></div> : null}
     </article>
   );
+
+  return onOpen ? (
+    <button
+      type="button"
+      className="demo-position-card-button"
+      onClick={onOpen}
+      aria-label={"View " + signal.instrumentId + " " + signal.side + " trade chart"}
+    >
+      {card}
+    </button>
+  ) : card;
 }
 
 export default function DemoAccountPanel() {
@@ -77,10 +97,15 @@ export default function DemoAccountPanel() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selectedPositionId, setSelectedPositionId] = useState<string | null>(null);
 
   const openPositions = useMemo(
     () => snapshot.positions.filter((position) => position.status === "OPEN"),
     [snapshot.positions],
+  );
+  const selectedPosition = useMemo(
+    () => openPositions.find((position) => position.id === selectedPositionId) ?? null,
+    [openPositions, selectedPositionId],
   );
   const closedPositions = useMemo(
     () => snapshot.positions.filter((position) => position.status === "CLOSED").slice(0, 6),
@@ -234,7 +259,24 @@ export default function DemoAccountPanel() {
           <div className="demo-ledger-section">
             <div className="journal-history-heading"><div><span className="card-kicker">LIVE PAPER POSITIONS</span><h3>Open trades</h3></div><span>{openPositions.length} open</span></div>
             {openPositions.length ? (
-              <div className="demo-position-list">{openPositions.map((position) => <DemoPositionCard key={position.id} position={position} />)}</div>
+              <div className="demo-position-list">
+                {openPositions.map((position) => (
+                  <DemoPositionCard
+                    key={position.id}
+                    position={position}
+                    onOpen={() => setSelectedPositionId((current) => current === position.id ? null : position.id)}
+                  />
+                ))}
+                {selectedPosition ? (
+                  <TradeSetupChart
+                    key={selectedPosition.id}
+                    signal={selectedPosition.signal}
+                    entryPrice={selectedPosition.entryPrice}
+                    contextLabel="LIVE TRADE VIEW"
+                    onClose={() => setSelectedPositionId(null)}
+                  />
+                ) : null}
+              </div>
             ) : (
               <p className="journal-empty">No open demo positions. When auto trading is ON, TradeSight waits for a fresh, validated setup on a subscribed instrument.</p>
             )}
