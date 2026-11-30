@@ -57,10 +57,12 @@ describe("Binance BTC spot ticker normalization", () => {
 });
 
  
-describe("Single official Binance BTC market-data feed", () => {
-  it("uses only Binance's documented public market-data WebSocket endpoint", () => {
+describe("Official Binance BTC market-data failover hosts", () => {
+  it("tries multiple official public market-data WebSocket endpoints in order", () => {
     expect(buildBinanceWebSocketUrls("BTCUSD")).toEqual([
       "wss://data-stream.binance.vision/ws/btcusdt@ticker",
+      "wss://stream.binance.com:9443/ws/btcusdt@ticker",
+      "wss://stream.binance.com:443/ws/btcusdt@ticker",
     ]);
   });
 
@@ -73,6 +75,7 @@ describe("Single official Binance BTC market-data feed", () => {
 describe("Binance live connection status", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it("keeps REST snapshots and socket-open events unconnected until a live ticker arrives", async () => {
@@ -107,16 +110,19 @@ describe("Binance live connection status", () => {
       }
     }
     vi.stubGlobal("WebSocket", MockBinanceWebSocket);
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        symbol: "BTCUSDT",
-        lastPrice: "74500.12000000",
-        bidPrice: "74499.90000000",
-        askPrice: "74500.30000000",
-        closeTime: Date.now(),
-      }),
-    }));
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: false, status: 451 })
+      .mockResolvedValue({
+        ok: true,
+        json: async () => ({
+          symbol: "BTCUSDT",
+          lastPrice: "74500.12000000",
+          bidPrice: "74499.90000000",
+          askPrice: "74500.30000000",
+          closeTime: Date.now(),
+        }),
+      });
+    vi.stubGlobal("fetch", fetchMock);
 
     const statuses: string[] = [];
     const quotes: unknown[] = [];
@@ -131,6 +137,7 @@ describe("Binance live connection status", () => {
 
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(quotes).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect((quotes[0] as { transport?: string }).transport).toBe("REST_SNAPSHOT");
     expect(statuses).not.toContain("CONNECTED");
 
@@ -152,6 +159,50 @@ describe("Binance live connection status", () => {
     expect(quotes).toHaveLength(2);
     expect((quotes[1] as { transport?: string }).transport).toBe("WEBSOCKET");
     expect(statuses.at(-1)).toBe("CONNECTED");
+    connection.close();
+  });
+
+  it("cycles to the next official WebSocket host after a failed connection", async () => {
+    vi.useFakeTimers();
+    const sockets: MockFailoverSocket[] = [];
+    class MockFailoverSocket {
+      static readonly CONNECTING = 0;
+      static readonly OPEN = 1;
+      static readonly CLOSING = 2;
+      static readonly CLOSED = 3;
+      readyState = MockFailoverSocket.CONNECTING;
+      onopen: ((event: Event) => void) | null = null;
+      onmessage: ((event: MessageEvent<string>) => void) | null = null;
+      onerror: ((event: Event) => void) | null = null;
+      onclose: ((event: CloseEvent) => void) | null = null;
+      constructor(readonly url: string) { sockets.push(this); }
+      close() {
+        this.readyState = MockFailoverSocket.CLOSED;
+        this.onclose?.({} as CloseEvent);
+      }
+    }
+    vi.stubGlobal("WebSocket", MockFailoverSocket);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        symbol: "BTCUSDT",
+        lastPrice: "74500.12",
+        bidPrice: "74499.90",
+        askPrice: "74500.30",
+        closeTime: Date.now(),
+      }),
+    }));
+
+    const connection = new BinanceSpotAdapter().connect("BTCUSD", {
+      onQuote: () => undefined,
+      onStatus: () => undefined,
+    });
+    expect(sockets[0]?.url).toBe("wss://data-stream.binance.vision/ws/btcusdt@ticker");
+
+    sockets[0]?.close();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(sockets[1]?.url).toBe("wss://stream.binance.com:9443/ws/btcusdt@ticker");
     connection.close();
   });
 });
