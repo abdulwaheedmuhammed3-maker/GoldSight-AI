@@ -50,6 +50,7 @@ export interface SignalScannerSnapshot {
 }
 
 type ScannerListener = (snapshot: SignalScannerSnapshot) => void;
+type NewSignalListener = (signal: TradingSignal) => void;
 type SignalAnalyzer = (input: SignalEngineInput) => SignalEngineResult;
 type SetupNotifier = (signal: TradingSignal) => void | Promise<void>;
 
@@ -64,6 +65,7 @@ const SCANNED_INSTRUMENTS = [
 export class SignalScanner {
   private readonly records = new Map<string, SignalScanRecord>();
   private readonly listeners = new Set<ScannerListener>();
+  private readonly newSignalListeners = new Set<NewSignalListener>();
   private removeQuoteObserver: (() => void) | null = null;
   private sessionCheckTimer: ReturnType<typeof setInterval> | null = null;
   private enabledInstrumentIds = new Set<string>(readVisibleInstrumentSymbols());
@@ -167,6 +169,16 @@ export class SignalScanner {
     return () => this.listeners.delete(listener);
   }
 
+  /** Called only once for each newly registered, fully validated setup. */
+  subscribeNewSignals(listener: NewSignalListener): () => void {
+    this.newSignalListeners.add(listener);
+    return () => this.newSignalListeners.delete(listener);
+  }
+
+  private publishNewSignal(signal: TradingSignal): void {
+    for (const listener of this.newSignalListeners) listener(signal);
+  }
+
   getSnapshot(): SignalScannerSnapshot {
     const records = [...this.records.values()]
       .filter((record) => this.enabledInstrumentIds.has(record.instrumentId))
@@ -257,6 +269,7 @@ export class SignalScanner {
       if (this.outcomes.register(result.signal)) {
         generatedNow += 1;
         this.alertNewSetup(result.signal);
+        this.publishNewSignal(result.signal);
       }
     }
 
