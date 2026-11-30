@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import MarketWatchCard from "./components/MarketWatchCard";
 import MarketChartPanel from "./components/MarketChartPanel";
 import FeedSettingsPanel from "./components/FeedSettingsPanel";
+import BackupRestorePanel from "./components/BackupRestorePanel";
 import SignalCentre from "./components/SignalCentre";
 import JournalWorkspace from "./components/JournalWorkspace";
 import PortfolioDashboard from "./components/PortfolioDashboard";
@@ -423,7 +424,12 @@ export default function App() {
           {activePage === "portfolio" ? <PortfolioDashboard /> : null}
           {activePage === "journal" ? <JournalWorkspace /> : null}
           {activePage === "news" ? <ComingSoon /> : null}
-          {activePage === "settings" ? <FeedSettingsPanel /> : null}
+          {activePage === "settings" ? (
+            <>
+              <FeedSettingsPanel />
+              <BackupRestorePanel />
+            </>
+          ) : null}
         </div>
       </main>
 
