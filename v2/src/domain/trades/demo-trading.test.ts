@@ -25,6 +25,13 @@ class MemoryDemoRepository implements DemoAccountRepository {
   async savePosition(position: DemoPosition): Promise<void> {
     this.positions.set(position.id, position);
   }
+  async exportAll(): Promise<DemoAccountSnapshot> {
+    return this.load();
+  }
+  async importAll(snapshot: DemoAccountSnapshot): Promise<void> {
+    if (snapshot.account) this.account = snapshot.account;
+    for (const position of snapshot.positions) this.positions.set(position.id, position);
+  }
 }
 
 function makeSignal(

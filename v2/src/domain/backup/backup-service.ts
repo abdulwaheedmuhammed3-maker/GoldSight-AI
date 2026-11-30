@@ -3,6 +3,7 @@ import {
   marketEngine,
   outcomeMonitor,
   quoteStore,
+  demoTradingEngine,
 } from "../market-data/runtime";
 import { SIFTING_IO_INSTRUMENTS } from "../market-data/instrument-catalog";
 import {
@@ -12,6 +13,10 @@ import {
 } from "../market-data/feed-preferences";
 import type { MarketDataBackupData } from "../market-data/indexeddb-quote-persistence";
 import { tradeJournalRepository, type TradeJournalRecord } from "../trades/trade-journal";
+import {
+  demoAccountRepository,
+  type DemoAccountSnapshot,
+} from "../trades/demo-trading";
 
 const BACKUP_FORMAT = "tradesight-encrypted-backup";
 const BACKUP_VERSION = 1;
@@ -24,6 +29,8 @@ interface BackupPayload {
   readonly marketData: MarketDataBackupData;
   readonly journal: readonly TradeJournalRecord[];
   readonly feedSelection: readonly string[];
+  /** Optional for backwards compatibility with backups created before demo-account support. */
+  readonly demoAccount?: DemoAccountSnapshot;
 }
 
 interface EncryptedBackupEnvelope {
@@ -44,6 +51,8 @@ export interface BackupRestoreResult {
   readonly activeAndClosedSetups: number;
   readonly outcomeEvents: number;
   readonly selectedFeedSymbols: number;
+  readonly demoAccountPresent: boolean;
+  readonly demoPositions: number;
   readonly createdAt: string;
 }
 
@@ -152,6 +161,33 @@ function validatePayload(value: unknown): BackupPayload {
     }
   }
 
+  if (value.demoAccount !== undefined) {
+    if (!isRecord(value.demoAccount)) throw new Error("The backup demo account is invalid.");
+    const demo = value.demoAccount;
+    const positions = objectArray(demo.positions, "demo positions");
+    if (demo.account !== null && (!isRecord(demo.account) ||
+        demo.account.id !== "primary" || demo.account.currency !== "NGN" ||
+        !Number.isFinite(demo.account.balance) || Number(demo.account.balance) <= 0 ||
+        !Number.isFinite(demo.account.startingBalance) || Number(demo.account.startingBalance) <= 0 ||
+        !Number.isFinite(demo.account.riskPercent) || Number(demo.account.riskPercent) <= 0 ||
+        Number(demo.account.riskPercent) > 5 || typeof demo.account.autoTrading !== "boolean")) {
+      throw new Error("The backup demo-account settings are invalid.");
+    }
+    for (const position of positions) {
+      if (typeof position.id !== "string" || !isRecord(position.signal) ||
+          typeof position.signal.id !== "string" ||
+          typeof position.signal.instrumentId !== "string" ||
+          !["BUY", "SELL"].includes(String(position.signal.side)) ||
+          !["OPEN", "CLOSED"].includes(String(position.status)) ||
+          !Number.isFinite(position.entryPrice) || Number(position.entryPrice) <= 0 ||
+          !Number.isFinite(position.riskAmount) || Number(position.riskAmount) <= 0 ||
+          !Number.isFinite(position.riskPercent) || Number(position.riskPercent) <= 0 ||
+          Number(position.riskPercent) > 5) {
+        throw new Error("The backup contains an invalid demo position.");
+      }
+    }
+  }
+
   return value as unknown as BackupPayload;
 }
 
@@ -160,9 +196,10 @@ export async function createEncryptedBackup(passphrase: string): Promise<string>
   if (!marketDataPersistence) {
     throw new Error("Local market-data storage is unavailable in this runtime.");
   }
-  const [marketData, journal] = await Promise.all([
+  const [marketData, journal, demoAccount] = await Promise.all([
     marketDataPersistence.exportAll(),
     tradeJournalRepository.list(),
+    demoAccountRepository.exportAll(),
   ]);
   const payload: BackupPayload = {
     format: "tradesight-backup-data",
@@ -171,6 +208,7 @@ export async function createEncryptedBackup(passphrase: string): Promise<string>
     marketData,
     journal,
     feedSelection: readSelectedSiftingIoSymbols(),
+    demoAccount,
   };
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -238,6 +276,10 @@ export async function restoreEncryptedBackup(
 
   await marketDataPersistence.importAll(payload.marketData);
   await tradeJournalRepository.importMany(payload.journal);
+  if (payload.demoAccount) {
+    await demoAccountRepository.importAll(payload.demoAccount);
+    await demoTradingEngine.hydrate();
+  }
 
   // Refresh in-memory stores immediately so restored setups and cached history
   // appear without requiring another reinstall or app restart.
@@ -265,6 +307,8 @@ export async function restoreEncryptedBackup(
     activeAndClosedSetups: payload.marketData.setups.length,
     outcomeEvents: payload.marketData.events.length,
     selectedFeedSymbols: payload.feedSelection.length,
+    demoAccountPresent: Boolean(payload.demoAccount?.account),
+    demoPositions: payload.demoAccount?.positions.length ?? 0,
     createdAt: payload.createdAt,
   };
 }
