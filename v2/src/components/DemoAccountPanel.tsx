@@ -1,10 +1,14 @@
-import { useMemo, useState, useSyncExternalStore } from "react";
-import { demoTradingEngine } from "../domain/market-data/runtime";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { demoTradingEngine, marketEngine } from "../domain/market-data/runtime";
+import { useCanonicalQuote } from "../hooks/use-market-data";
+import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
 import {
   DEMO_MAX_OPEN_POSITIONS,
   DEMO_MAX_RISK_PERCENT,
 } from "../domain/trades/demo-trading";
 import type { DemoPosition } from "../domain/trades/demo-trading";
+import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
+import PriceChart, { type PriceChartLevel } from "./PriceChart";
 
 function formatNgn(value: number): string {
   return new Intl.NumberFormat("en-NG", {
@@ -21,7 +25,113 @@ function formatPrice(value: number, digits = 5): string {
   }).format(value);
 }
 
-function DemoPositionCard({ position }: { position: DemoPosition }) {
+function DemoPositionChart({
+  position,
+  onClose,
+}: {
+  position: DemoPosition;
+  onClose: () => void;
+}) {
+  const signal = position.signal;
+  const [timeframe, setTimeframe] = useState<SupportedTimeframe>(signal.timeframe);
+  const [historyMessage, setHistoryMessage] = useState<string | null>(null);
+  const providerId = signal.source;
+  const quote = useCanonicalQuote(signal.instrumentId);
+  const matchingQuote = quote.quote?.provider === providerId ? quote.quote : null;
+  const quoteStatus = matchingQuote ? getQuoteDisplayFreshness(quote) : "OFFLINE";
+  const digits = signal.instrumentId === "BTCUSD" || signal.instrumentId === "XAUUSD" ? 2 : 5;
+
+  const levels = useMemo<readonly PriceChartLevel[]>(() => [
+    { label: "ENTRY", price: position.entryPrice, color: "#8b83f6" },
+    { label: "STOP LOSS", price: position.stopLoss, color: "#f06b78" },
+    { label: "TP1", price: position.takeProfits.tp1, color: "#41bb93" },
+    { label: "TP2", price: position.takeProfits.tp2, color: "#32a9a0" },
+    { label: "TP3", price: position.takeProfits.tp3, color: "#218c79" },
+  ], [
+    position.entryPrice,
+    position.stopLoss,
+    position.takeProfits.tp1,
+    position.takeProfits.tp2,
+    position.takeProfits.tp3,
+  ]);
+
+  useEffect(() => {
+    let active = true;
+    setHistoryMessage(null);
+    void marketEngine.loadHistory(signal.instrumentId, providerId, timeframe, 240)
+      .catch((error: unknown) => {
+        if (active) {
+          setHistoryMessage(error instanceof Error
+            ? error.message
+            : "Historical candles are temporarily unavailable.");
+        }
+      });
+    return () => { active = false; };
+  }, [signal.instrumentId, providerId, timeframe]);
+
+  return (
+    <section className="surface demo-trade-chart-panel" aria-label={signal.instrumentId + " open trade chart"}>
+      <div className="demo-trade-chart-heading">
+        <div>
+          <span className="card-kicker">LIVE TRADE VIEW · {signal.source}</span>
+          <h3>{signal.instrumentId} · {signal.side} · {signal.timeframe.toUpperCase()} SETUP</h3>
+          <p>{matchingQuote
+            ? quoteStatus + " price · " + formatPrice(matchingQuote.price, digits) + " · " + new Date(matchingQuote.sourceTimeMs).toLocaleTimeString()
+            : "Waiting for a matching live quote from " + providerId + ". Cached candles may still be shown."}</p>
+        </div>
+        <button type="button" className="demo-chart-close" onClick={onClose} aria-label="Close trade chart">✕</button>
+      </div>
+
+      <div className="demo-trade-level-grid">
+        {levels.map((level) => (
+          <div className="demo-trade-level" key={level.label}>
+            <span><i style={{ background: level.color }} />{level.label}</span>
+            <strong>{formatPrice(level.price, digits)}</strong>
+          </div>
+        ))}
+      </div>
+
+      <div className="demo-trade-chart-tools">
+        <span>PRICE MOVEMENT</span>
+        <div className="timeframe-list">
+          {(["5m", "15m", "1h", "4h"] as const).map((item) => (
+            <button
+              className={timeframe === item ? "selected" : ""}
+              type="button"
+              key={item}
+              onClick={() => setTimeframe(item)}
+            >
+              {item.toUpperCase()}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <PriceChart
+        instrumentId={signal.instrumentId}
+        timeframe={timeframe}
+        providerId={providerId}
+        levels={levels}
+      />
+      {historyMessage ? (
+        <div className="chart-error" role="status">
+          Candle history could not be refreshed: {historyMessage}
+        </div>
+      ) : null}
+      <p className="demo-trade-chart-note">
+        The chart uses {providerId} candles. Entry is the simulated fill price; the other horizontal lines show the exact locked trade levels. The purple live-price line appears only when the matching provider quote is available.
+      </p>
+    </section>
+  );
+}
+
+function DemoPositionCard({
+  position,
+  onOpen,
+}: {
+  position: DemoPosition;
+  onOpen?: () => void;
+}) {
   const signal = position.signal;
   const pnl = position.status === "OPEN"
     ? position.realizedPnl + position.unrealizedPnl
@@ -32,7 +142,7 @@ function DemoPositionCard({ position }: { position: DemoPosition }) {
     ? ((position.lastMarkPrice - position.entryPrice) * (signal.side === "BUY" ? 1 : -1)) / riskDistance
     : 0;
 
-  return (
+  const card = (
     <article className="demo-position-card">
       <div className="demo-position-head">
         <div>
@@ -61,8 +171,20 @@ function DemoPositionCard({ position }: { position: DemoPosition }) {
         <span>{position.status === "OPEN" ? "Open R: " + (openR > 0 ? "+" : "") + openR.toFixed(2) + "R" : position.closeReason === "TP3" ? "All targets reached" : "Remaining risk stopped"}</span>
         <strong className={pnlClass}>{pnl > 0 ? "+" : ""}{formatNgn(pnl)}</strong>
       </div>
+      {onOpen ? <div className="demo-position-view-hint">TAP TO VIEW LIVE CHART <span>↗</span></div> : null}
     </article>
   );
+
+  return onOpen ? (
+    <button
+      type="button"
+      className="demo-position-card-button"
+      onClick={onOpen}
+      aria-label={"View " + signal.instrumentId + " " + signal.side + " trade chart"}
+    >
+      {card}
+    </button>
+  ) : card;
 }
 
 export default function DemoAccountPanel() {
@@ -77,10 +199,15 @@ export default function DemoAccountPanel() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selectedPositionId, setSelectedPositionId] = useState<string | null>(null);
 
   const openPositions = useMemo(
     () => snapshot.positions.filter((position) => position.status === "OPEN"),
     [snapshot.positions],
+  );
+  const selectedPosition = useMemo(
+    () => openPositions.find((position) => position.id === selectedPositionId) ?? null,
+    [openPositions, selectedPositionId],
   );
   const closedPositions = useMemo(
     () => snapshot.positions.filter((position) => position.status === "CLOSED").slice(0, 6),
@@ -234,7 +361,22 @@ export default function DemoAccountPanel() {
           <div className="demo-ledger-section">
             <div className="journal-history-heading"><div><span className="card-kicker">LIVE PAPER POSITIONS</span><h3>Open trades</h3></div><span>{openPositions.length} open</span></div>
             {openPositions.length ? (
-              <div className="demo-position-list">{openPositions.map((position) => <DemoPositionCard key={position.id} position={position} />)}</div>
+              <div className="demo-position-list">
+                {openPositions.map((position) => (
+                  <DemoPositionCard
+                    key={position.id}
+                    position={position}
+                    onOpen={() => setSelectedPositionId((current) => current === position.id ? null : position.id)}
+                  />
+                ))}
+                {selectedPosition ? (
+                  <DemoPositionChart
+                    key={selectedPosition.id}
+                    position={selectedPosition}
+                    onClose={() => setSelectedPositionId(null)}
+                  />
+                ) : null}
+              </div>
             ) : (
               <p className="journal-empty">No open demo positions. When auto trading is ON, TradeSight waits for a fresh, validated setup on a subscribed instrument.</p>
             )}
