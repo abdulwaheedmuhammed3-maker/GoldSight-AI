@@ -74,7 +74,7 @@ export default function BackupRestorePanel() {
         <div>
           <span className="card-kicker">YOUR DATA</span>
           <h2>Backup and restore</h2>
-          <p>Keep your journal, setups, outcomes and feed preferences safe when changing or reinstalling TradeSight.</p>
+          <p>Keep your journal, demo account, setups, outcomes and feed preferences safe when changing or reinstalling TradeSight.</p>
         </div>
         <span className="chart-state">ENCRYPTED</span>
       </div>
@@ -127,6 +127,7 @@ export default function BackupRestorePanel() {
           <strong>Restored from {new Date(restored.createdAt).toLocaleString()}</strong>
           <span>{restored.journalRecords} journal records · {restored.activeAndClosedSetups} setups · {restored.outcomeEvents} TP/SL events</span>
           <span>{restored.candleSets} candle-history sets · {restored.quotes} cached quotes · {restored.selectedFeedSymbols} selected feeds</span>
+          <span>{restored.demoAccountPresent ? "Demo account restored" : "No demo account in this backup"} · {restored.demoPositions} demo positions</span>
         </div>
       ) : null}
     </section>
