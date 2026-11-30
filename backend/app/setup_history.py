@@ -102,21 +102,29 @@ def initialize_history_store() -> None:
 
 
 def is_symbol_in_setup_cooldown(symbol: str, cooldown_minutes: int = 10) -> bool:
-    """Check the symbol-wide setup cooldown across every timeframe."""
+    """Apply cooldown only when persistence is healthy; DB outages never block signal analysis."""
     if not database_configured():
         return False
     cutoff = datetime.now(timezone.utc) - timedelta(minutes=max(1, cooldown_minutes))
-    with _get_pool().connection() as conn:
-        row = conn.execute(
-            """SELECT 1 FROM goldsight_setup_history
-               WHERE UPPER(symbol) = UPPER(%s) AND detected_at >= %s
-               ORDER BY detected_at DESC LIMIT 1""",
-            (symbol, cutoff),
-        ).fetchone()
-    return row is not None
+    try:
+        with _get_pool().connection() as conn:
+            row = conn.execute(
+                """SELECT 1 FROM goldsight_setup_history
+                   WHERE UPPER(symbol) = UPPER(%s) AND detected_at >= %s
+                   ORDER BY detected_at DESC LIMIT 1""",
+                (symbol, cutoff),
+            ).fetchone()
+        return row is not None
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning(
+            "Setup cooldown persistence unavailable; continuing fresh signal analysis: %s",
+            type(exc).__name__,
+        )
+        return False
 
 
-def record_setup(symbol: str, timeframe: str, market_data: dict[str, Any]) -> bool:
+def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, Any]) -> bool:
     """Insert one genuinely observed, fresh BUY/SELL setup; duplicate candles are ignored."""
     signal = market_data.get("signal") or {}
     if market_data.get("status") != "LIVE" or signal.get("status") not in {"BUY", "SELL"}:
@@ -195,6 +203,20 @@ def record_setup(symbol: str, timeframe: str, market_data: dict[str, Any]) -> bo
             logging.getLogger(__name__).exception("Could not deliver setup push notification")
     return inserted
 
+
+
+
+def record_setup(symbol: str, timeframe: str, market_data: dict[str, Any]) -> bool:
+    """Persist a setup only when storage is healthy; keep live analysis independent."""
+    try:
+        return _record_setup_persisted(symbol, timeframe, market_data)
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning(
+            "Setup persistence unavailable; live market analysis remains enabled: %s",
+            type(exc).__name__,
+        )
+        return False
 
 
 def _target_reached_before_entry(side: str, low: float, high: float, entry: float, targets: list[float]) -> bool:

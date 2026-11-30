@@ -1143,7 +1143,20 @@ def _quote_from_provider(symbol: str, provider: str) -> dict[str, Any]:
         from app.exness import exness_quote
         return exness_quote(symbol)
     if provider == "siftingio" and symbol == "XAUUSD":
-        return _siftingio_stream_quote()
+        try:
+            return _siftingio_stream_quote()
+        except MarketUnavailable as stream_error:
+            try:
+                quote = _siftingio_quote(symbol)
+                quote["provider_note"] = (
+                    "SiftingIO REST top-of-book recovery; stream unavailable: "
+                    + str(stream_error)[:160]
+                )
+                return quote
+            except MarketUnavailable as rest_error:
+                raise MarketUnavailable(
+                    f"SiftingIO stream and REST quote are unavailable: {stream_error}; {rest_error}"
+                ) from rest_error
     if provider == "binance" and symbol == "BTCUSD":
         return binance_quote(symbol)
     if provider == "oanda":
@@ -1189,7 +1202,7 @@ def _primary_provider(symbol: str) -> str:
     """Keep gold Exness-only by default; allow only an explicit MT5 override."""
     if symbol == "XAUUSD":
         requested = os.getenv("MARKET_DATA_PROVIDER_XAUUSD", "").strip().lower()
-        return "mt5" if requested == "mt5" else "exness"
+        return requested if requested in {"mt5", "siftingio"} else "exness"
     defaults = {
         "XAUUSD": "exness",
         "BTCUSD": "exness",

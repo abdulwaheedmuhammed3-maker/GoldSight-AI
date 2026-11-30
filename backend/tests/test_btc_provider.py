@@ -325,3 +325,49 @@ def test_siftingio_market_supports_native_30m_candles(monkeypatch):
     assert result["candles"][-1]["close"] == 4345
     assert result["history_diagnostics"]["requested_interval"] == "30m"
     assert result["history_diagnostics"]["final_newest_candle_at"] == market._utc_iso(rows[-1]["t"] // 1000)
+
+
+
+def test_xau_primary_provider_allows_explicit_siftingio(monkeypatch):
+    from app.market import _primary_provider
+
+    monkeypatch.setenv("MARKET_DATA_PROVIDER_XAUUSD", "siftingio")
+
+    assert _primary_provider("XAUUSD") == "siftingio"
+
+
+def test_siftingio_xau_quote_falls_back_to_same_provider_rest_snapshot(monkeypatch):
+    from app import market
+
+    expected = {
+        "symbol": "XAUUSD",
+        "provider": "SiftingIO aggregated commodities reference feed",
+        "status": "LIVE",
+        "price": 2300.0,
+        "bid": 2299.9,
+        "ask": 2300.1,
+        "spread": 0.2,
+        "updated_at": "2026-11-30T12:00:00+00:00",
+    }
+    monkeypatch.setattr(
+        market, "_siftingio_stream_quote",
+        lambda: (_ for _ in ()).throw(market.MarketUnavailable("stream offline")),
+    )
+    monkeypatch.setattr(market, "_siftingio_quote", lambda symbol: dict(expected))
+
+    result = market._quote_from_provider("XAUUSD", "siftingio")
+
+    assert result["price"] == 2300.0
+    assert "REST top-of-book recovery" in result["provider_note"]
+
+
+def test_setup_cooldown_fails_open_when_database_is_unreachable(monkeypatch):
+    from app import setup_history
+
+    monkeypatch.setattr(setup_history, "database_configured", lambda: True)
+    monkeypatch.setattr(
+        setup_history, "_get_pool",
+        lambda: (_ for _ in ()).throw(RuntimeError("database DNS unavailable")),
+    )
+
+    assert setup_history.is_symbol_in_setup_cooldown("XAUUSD", 10) is False
