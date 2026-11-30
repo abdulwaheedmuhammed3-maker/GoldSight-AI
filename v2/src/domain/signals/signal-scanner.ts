@@ -9,7 +9,7 @@ import {
   readVisibleInstrumentSymbols,
 } from "../market-data/feed-preferences";
 import type { OutcomeMonitor } from "./outcome-monitor";
-import { notifySignalSetup } from "./notification-service";
+import { notifySignalSetups } from "./notification-service";
 import {
   analyzeTradingSignal,
   SIGNAL_TIMEFRAMES,
@@ -77,7 +77,7 @@ export class SignalScanner {
     private readonly outcomes: OutcomeMonitor,
     private readonly now: () => number = Date.now,
     private readonly analyze: SignalAnalyzer = analyzeTradingSignal,
-    private readonly notifySetup: SetupNotifier = notifySignalSetup,
+    private readonly notifySetup: SetupNotifier = notifySignalSetups,
   ) {}
 
   private alertNewSetups(signals: readonly TradingSignal[]): void {
