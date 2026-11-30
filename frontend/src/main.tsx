@@ -2,6 +2,7 @@ import React from 'react'
 import { Capacitor } from '@capacitor/core'
 import { createRoot } from 'react-dom/client'
 import App from './App'
+import { startMarketDataRuntime } from './market-data/runtime'
 import './styles.css'
 import './layout-fixes.css'
 import './desktop-layout.css'
@@ -16,6 +17,8 @@ if (!Capacitor.isNativePlatform() && 'serviceWorker' in navigator && import.meta
     })
   })
 }
+
+void startMarketDataRuntime().catch((error) => console.warn('TradeSight V1 market-data startup failed:', error))
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode><App /></React.StrictMode>,

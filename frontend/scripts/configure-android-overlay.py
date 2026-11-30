@@ -14,7 +14,7 @@ MANIFEST = ANDROID / "app/src/main/AndroidManifest.xml"
 if not ANDROID.exists() or not MANIFEST.exists():
     raise SystemExit("Generated Android project or manifest is missing.")
 JAVA.mkdir(parents=True, exist_ok=True)
-for name in ("TradeSightOverlayPlugin.java", "TradeSightOverlayService.java"):
+for name in ("TradeSightOverlayPlugin.java", "TradeSightOverlayService.java", "SecureCredentialsPlugin.java"):
     shutil.copy2(NATIVE / name, JAVA / name)
 
 activity = JAVA / "MainActivity.java"
@@ -24,20 +24,28 @@ if not activity.exists():
         raise SystemExit("Could not find Capacitor MainActivity.java")
     activity = matches[0]
 src = activity.read_text(encoding="utf-8")
-if "TradeSightOverlayPlugin" not in src:
-    import_line = "import com.getcapacitor.BridgeActivity;"
-    class_line = "public class MainActivity extends BridgeActivity {"
-    if import_line not in src or class_line not in src:
-        raise SystemExit("MainActivity does not match the expected Capacitor BridgeActivity structure.")
-    src = src.replace(import_line, import_line + "\nimport com.tradesight.app.TradeSightOverlayPlugin;", 1)
-    registration = """
+import_line = "import com.getcapacitor.BridgeActivity;"
+class_line = "public class MainActivity extends BridgeActivity {"
+if import_line not in src or class_line not in src:
+    raise SystemExit("MainActivity does not match the expected Capacitor BridgeActivity structure.")
+for plugin_name in ("TradeSightOverlayPlugin", "SecureCredentialsPlugin"):
+    package_import = "import com.tradesight.app." + plugin_name + ";"
+    if package_import not in src:
+        src = src.replace(import_line, import_line + "\n" + package_import, 1)
+    registration_line = "        registerPlugin(" + plugin_name + ".class);"
+    if registration_line not in src:
+        marker = "        super.onCreate(savedInstanceState);"
+        if marker in src:
+            src = src.replace(marker, registration_line + "\n" + marker, 1)
+        else:
+            method = """
     @Override
     public void onCreate(android.os.Bundle savedInstanceState) {
-        registerPlugin(TradeSightOverlayPlugin.class);
+""" + registration_line + """
         super.onCreate(savedInstanceState);
     }
 """
-    src = src.replace(class_line, class_line + registration, 1)
+            src = src.replace(class_line, class_line + method, 1)
 activity.write_text(src, encoding="utf-8")
 
 ET.register_namespace("android", "http://schemas.android.com/apk/res/android")

@@ -63,6 +63,10 @@ jobs:
           python -m pip install --disable-pip-version-check Pillow
           python scripts/prepare-android.py
 
+      - name: Configure TradeSight native plugins
+        working-directory: frontend
+        run: python scripts/configure-android-overlay.py
+
       - name: Sync Capacitor
         working-directory: frontend
         run: npx cap sync android
