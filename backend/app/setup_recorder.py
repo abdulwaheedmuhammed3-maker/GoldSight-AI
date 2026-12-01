@@ -121,8 +121,8 @@ def _start_scan_batch(
                 error = exc
             duration = round(perf_counter() - started, 2)
             _poll_progress.update({
-                "symbol": symbol,
-                "timeframe": timeframe,
+                "last_fetched_symbol": symbol,
+                "last_fetched_timeframe": timeframe,
                 "fetched_scans": int(_poll_progress.get("fetched_scans", 0)) + 1,
             })
             return result, duration, error
@@ -174,7 +174,7 @@ async def _poll_once(
         len(symbols), ",".join(timeframes), SCAN_CONCURRENCY,
     )
     scan_tasks = _start_scan_batch(scan_requests, market)
-    _poll_progress.update({"phase": "PROCESSING", "symbol": None, "timeframe": None})
+    _poll_progress.update({"phase": "SCANNING_AND_PROCESSING", "symbol": None, "timeframe": None})
     for symbol in symbols:
         for timeframe in timeframes:
             _poll_progress.update({"symbol": symbol, "timeframe": timeframe})
