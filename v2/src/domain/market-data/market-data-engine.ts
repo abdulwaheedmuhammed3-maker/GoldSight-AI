@@ -31,6 +31,8 @@ type AcceptedQuoteListener = (quote: CanonicalQuote) => void;
 export class MarketDataEngine {
   private readonly adapters = new Map<string, MarketFeedAdapter>();
   private readonly connections = new Map<string, FeedConnection>();
+  /** Reject delayed callbacks from sockets that were replaced during recovery. */
+  private readonly connectionGenerations = new Map<string, number>();
   private readonly feedStates = new Map<string, { status: FeedStatus; detail: string | null }>();
   private readonly activeCandles = new Map<string, ActiveCandle>();
   private readonly history = new Map<string, readonly HistoricalCandle[]>();
@@ -246,6 +248,10 @@ export class MarketDataEngine {
       return;
     }
 
+    // Increment before closing the old socket so even synchronous or delayed
+    // close/error callbacks from that connection cannot overwrite new state.
+    const generation = (this.connectionGenerations.get(instrumentId) ?? 0) + 1;
+    this.connectionGenerations.set(instrumentId, generation);
     this.connections.get(instrumentId)?.close();
     this.connections.delete(instrumentId);
     this.historyBootstraps.delete(instrumentId + ":" + adapter.providerId);
@@ -254,22 +260,54 @@ export class MarketDataEngine {
     this.feedStates.set(instrumentId, { status: "CONNECTING", detail: null });
     this.publish(instrumentId);
 
-    const connection = adapter.connect(instrumentId, {
-      onQuote: (quote) => this.applyQuote(quote),
-      onStatus: (status, detail) => {
-        this.feedStates.set(instrumentId, { status, detail: detail ?? null });
-        if (status === "CONNECTED") {
-          this.quotes.setConnection(instrumentId, true);
-          if (isMarketSessionOpen(instrumentId, this.now())) {
-            void this.bootstrapHistory(instrumentId, adapter.providerId);
+    const isCurrentConnection = () => this.connectionGenerations.get(instrumentId) === generation;
+    try {
+      const connection = adapter.connect(instrumentId, {
+        onQuote: (quote) => {
+          if (isCurrentConnection()) this.applyQuote(quote);
+        },
+        onStatus: (status, detail) => {
+          if (!isCurrentConnection()) return;
+          this.feedStates.set(instrumentId, { status, detail: detail ?? null });
+          if (status === "CONNECTED") {
+            this.quotes.setConnection(instrumentId, true);
+            if (isMarketSessionOpen(instrumentId, this.now())) {
+              void this.bootstrapHistory(instrumentId, adapter.providerId);
+            }
+          } else if (status === "DISCONNECTED" || status === "ERROR") {
+            this.quotes.setConnection(instrumentId, false);
           }
-        } else if (status === "DISCONNECTED" || status === "ERROR") {
-          this.quotes.setConnection(instrumentId, false);
-        }
-        this.publish(instrumentId);
-      },
-    });
-    this.connections.set(instrumentId, connection);
+          this.publish(instrumentId);
+        },
+      });
+      if (isCurrentConnection()) this.connections.set(instrumentId, connection);
+      else connection.close();
+    } catch (error) {
+      if (!isCurrentConnection()) return;
+      const detail = error instanceof Error ? error.message : "Market feed connection failed.";
+      this.feedStates.set(instrumentId, { status: "ERROR", detail });
+      this.quotes.failRefresh(instrumentId, detail);
+      this.publish(instrumentId);
+    }
+  }
+
+  /**
+   * Reconnect only when the feed is not actively connecting and its live quote
+   * is missing, stale, or disconnected. Cached prices remain visible as OFFLINE.
+   */
+  reconnectIfNeeded(instrumentId: string, providerId: string, maxQuoteAgeMs: number): boolean {
+    const state = this.getState(instrumentId);
+    if (state.feedStatus === "CONNECTING") return false;
+
+    const quoteIsHealthy = state.feedStatus === "CONNECTED" &&
+      state.quote.freshness === "LIVE" &&
+      state.quote.quote !== null &&
+      state.quote.quoteAgeMs !== null &&
+      state.quote.quoteAgeMs <= Math.max(0, maxQuoteAgeMs);
+    if (quoteIsHealthy) return false;
+
+    this.connect(instrumentId, providerId);
+    return true;
   }
 
   private async bootstrapHistory(instrumentId: string, providerId: string): Promise<void> {
@@ -402,6 +440,12 @@ export class MarketDataEngine {
   }
 
   disconnect(instrumentId: string): void {
+    // Invalidate callbacks before closing; some WebSocket implementations emit
+    // close asynchronously after a replacement connection has already started.
+    this.connectionGenerations.set(
+      instrumentId,
+      (this.connectionGenerations.get(instrumentId) ?? 0) + 1,
+    );
     this.connections.get(instrumentId)?.close();
     this.connections.delete(instrumentId);
     this.quotes.setConnection(instrumentId, false);
