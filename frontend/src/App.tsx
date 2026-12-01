@@ -1266,7 +1266,7 @@ export default function App() {
     const start = () => {
       if (cancelled || document.visibilityState !== 'visible' || timer !== undefined) return
       void refreshPriorityQuotes()
-      timer = window.setInterval(() => { void refreshPriorityQuotes() }, 5000)
+      timer = window.setInterval(() => { void refreshPriorityQuotes() }, 15000)
     }
     const stop = () => {
       if (timer !== undefined) { window.clearInterval(timer); timer = undefined }
