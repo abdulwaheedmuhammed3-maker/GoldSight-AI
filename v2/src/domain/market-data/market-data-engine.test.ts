@@ -57,7 +57,8 @@ function setup() {
 describe("MarketDataEngine shared price path", () => {
   it("does not reconnect an already healthy live feed", () => {
     const { engine, adapter } = setup();
-    adapter.emit(makeQuote(4_073.45));
+    // The live tick must be received at or after the simulated socket-connect time.
+    adapter.emit(makeQuote(4_073.45, fixedNow + 10_000, 2));
 
     expect(engine.reconnectIfNeeded("XAUUSD", "test-stream", 30_000)).toBe(false);
     expect(adapter.connectCalls).toBe(1);
