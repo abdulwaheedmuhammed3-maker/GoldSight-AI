@@ -374,3 +374,33 @@ def test_setup_cooldown_fails_open_when_database_is_unreachable(monkeypatch):
     )
 
     assert setup_history.is_symbol_in_setup_cooldown("XAUUSD", 10) is False
+
+
+
+def test_btc_exness_auth_rejection_uses_binance_during_cooldown(monkeypatch):
+    market._PROVIDER_AUTH_FAILURES.clear()
+    monkeypatch.delenv("MARKET_DATA_PROVIDER_BTCUSD", raising=False)
+    monkeypatch.delenv("MARKET_DATA_FALLBACK_PROVIDER_BTCUSD", raising=False)
+    monkeypatch.setenv("MARKET_DATA_FALLBACK_PROVIDER", "oanda")
+    exness_calls = []
+
+    def rejected_exness(symbol):
+        exness_calls.append(symbol)
+        raise market.MarketUnavailable(
+            "Exness REST authentication failed (HTTP 401, provider_code=AUTH_INVALID_API_KEY)."
+        )
+
+    monkeypatch.setattr("app.exness.exness_quote", rejected_exness)
+    monkeypatch.setattr(market, "binance_quote", lambda symbol: {
+        "symbol": symbol, "provider": "Binance public spot API · book ticker",
+        "status": "LIVE", "price": 74500.0, "bid": 74499.0, "ask": 74501.0,
+        "spread": 2.0, "updated_at": market.datetime.now(market.timezone.utc).isoformat(),
+    })
+
+    first = market.fetch_live_quote("BTCUSD")
+    second = market.fetch_live_quote("BTCUSD")
+
+    assert first["provider_role"] == "FALLBACK"
+    assert second["provider"] == "Binance public spot API · book ticker"
+    assert exness_calls == ["BTCUSD"]
+    market._PROVIDER_AUTH_FAILURES.clear()
