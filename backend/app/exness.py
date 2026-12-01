@@ -180,19 +180,24 @@ def _json_request(base_url: str, path: str) -> dict[str, Any]:
                 )
                 # Keep credentials and provider response bodies out of logs and
                 # client responses while making the error code actionable.
-                if provider_code == "AUTH_INVALID_API_KEY":
+                if provider_code in {"AUTH_INVALID_API_KEY", "1000"}:
                     auth_hint = (
-                        " Exness rejected the API key identifier (AUTH_INVALID_API_KEY). "
-                        "Confirm EXN_API_KEY is the active API key identifier issued for "
-                        "this account and that the credential pair belongs together. "
-                        "This is distinct from a signature rejection. Do not expose secrets."
+                        " Exness returned AUTH_INVALID_API_KEY (1000), which means the "
+                        "API key identifier was rejected. This is different from a "
+                        "signature error. Do not expose secrets."
+                    )
+                elif provider_code in {"AUTH_INVALID_SIGNATURE", "1001"}:
+                    auth_hint = (
+                        " Exness returned AUTH_INVALID_SIGNATURE (1001), which means "
+                        "the signed request or timestamp was rejected. Check the exact "
+                        "signed path and query, timestamp, payload bytes, and signature "
+                        "generation; this response does not mean the API key identifier "
+                        "was rejected. Do not expose secrets."
                     )
                 else:
                     auth_hint = (
-                        " Authentication rejected. Verify EXN_API_KEY and EXN_PRIVATE_KEY "
-                        "are the matching Exness API credentials for EXN_ACCOUNT_ID; "
-                        "remove accidental quotes/whitespace and redeploy the service. "
-                        "Do not expose either secret in logs or client responses."
+                        " Exness rejected the authenticated request. Check the provider "
+                        "code and signed-request diagnostics; do not expose secrets."
                     )
                 raise MarketUnavailable(
                     f"Exness REST authentication failed (HTTP {exc.code}, provider_code={provider_code or 'unknown'}).{auth_hint}"
