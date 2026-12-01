@@ -1956,24 +1956,51 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
     # Analyze every request. Duplicate notification protection belongs to the
     # persisted signal key, not a symbol-wide timer that hides new opportunities.
     try:
-        data = fetch_timeframe_market(symbol, timeframe)
-        data["timeframe"] = timeframe
-
-        # Require an aligned higher-timeframe trend for 5m, 15m, and 1h signals.
+        # Fetch the requested timeframe and every required directional-context
+        # timeframe together. The shared provider semaphore in market.py keeps
+        # aggregate upstream concurrency bounded across all instruments.
         higher_map = {"5m": "15m", "15m": "1h", "30m": "1h", "1h": "4h"}
         higher_tf = higher_map.get(timeframe)
-        higher_candles = None
-        higher_error = None
+        required_context = {
+            "5m": ("15m", "1h", "4h"),
+            "15m": ("1h", "4h"),
+            "30m": ("1h", "4h"),
+            "1h": ("4h",),
+            "4h": (),
+        }.get(timeframe, ())
+        timeframe_requests = tuple(dict.fromkeys((timeframe, *required_context)))
+        fetched_frames: dict[str, dict] = {}
+        fetch_errors: dict[str, str] = {}
+
+        def fetch_one_timeframe(requested_tf: str):
+            if requested_tf == timeframe:
+                return fetch_timeframe_market(symbol, requested_tf)
+            return fetch_market(symbol, requested_tf)
+
+        with ThreadPoolExecutor(max_workers=min(4, len(timeframe_requests))) as executor:
+            pending = {
+                executor.submit(fetch_one_timeframe, requested_tf): requested_tf
+                for requested_tf in timeframe_requests
+            }
+            for future in as_completed(pending):
+                requested_tf = pending[future]
+                try:
+                    fetched_frames[requested_tf] = future.result()
+                except MarketUnavailable as exc:
+                    fetch_errors[requested_tf] = str(exc)
+
+        if timeframe not in fetched_frames:
+            raise MarketUnavailable(fetch_errors.get(timeframe, "Requested timeframe data is unavailable."))
+        data = dict(fetched_frames[timeframe])
+        data["timeframe"] = timeframe
+        higher_data = fetched_frames.get(higher_tf) if higher_tf else None
+        higher_candles = higher_data.get("candles", []) if higher_data else None
+        higher_error = fetch_errors.get(higher_tf) if higher_tf else None
         if higher_tf:
-            try:
-                higher_data = fetch_market(symbol, higher_tf)
-                higher_candles = higher_data.get("candles", [])
-                data["higher_timeframe"] = higher_tf
-                data["higher_timeframe_status"] = higher_data.get("status", "UNKNOWN")
-            except MarketUnavailable as exc:
-                higher_error = str(exc)
-                data["higher_timeframe"] = higher_tf
-                data["higher_timeframe_status"] = "UNAVAILABLE"
+            data["higher_timeframe"] = higher_tf
+            data["higher_timeframe_status"] = (
+                higher_data.get("status", "UNKNOWN") if higher_data else "UNAVAILABLE"
+            )
 
         # Normalize provider ordering before charting or signal calculations.
         data["candles"] = normalize_candles(data.get("candles", []))
@@ -2028,24 +2055,13 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
         # 4H/1H are directional context; 15m is the structure timeframe;
         # 5m is the execution-confirmation timeframe. A conflict creates a
         # visible developing candidate, never an actionable BUY/SELL.
-        required_context = {
-            "5m": ("15m", "1h", "4h"),
-            "15m": ("1h", "4h"),
-            "30m": ("1h", "4h"),
-            "1h": ("4h",),
-            "4h": (),
-        }.get(timeframe, ())
         alignment = []
         for upper_tf in required_context:
-            try:
-                if upper_tf == higher_tf and higher_candles is not None:
-                    context_candles = higher_candles
-                else:
-                    upper_data = fetch_market(symbol, upper_tf)
-                    context_candles = upper_data.get("candles", [])
-                upper_trend = calculate_trend(context_candles, upper_tf)
-            except MarketUnavailable:
+            context_data = fetched_frames.get(upper_tf)
+            if context_data is None:
                 upper_trend = "UNKNOWN"
+            else:
+                upper_trend = calculate_trend(context_data.get("candles", []), upper_tf)
             alignment.append({"timeframe": upper_tf, "trend": upper_trend})
         signal["higher_timeframe_alignment"] = alignment
 

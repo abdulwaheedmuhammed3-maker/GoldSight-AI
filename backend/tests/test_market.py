@@ -1602,3 +1602,109 @@ def test_analyze_keeps_bos_candidate_watching_until_retest_is_confirmed(monkeypa
     assert result["candidate_side"] == "BUY"
     assert result["entry"] is None
     assert any("retest" in item.lower() for item in result["pending_conditions"])
+
+
+
+def test_oanda_instrument_catalog_is_cached_for_account(monkeypatch):
+    from app import market
+
+    account = "cache-test-account"
+    monkeypatch.setenv("OANDA_ACCOUNT_ID", account)
+    monkeypatch.setattr(market, "_oanda_base", lambda: "https://oanda-cache-test.invalid")
+    cache_key = ("https://oanda-cache-test.invalid", account)
+    market._OANDA_INSTRUMENT_CACHE.pop(cache_key, None)
+    calls = []
+
+    def fake_json(path, params=None):
+        calls.append(path)
+        return {"instruments": [{"name": "EUR_USD"}, {"name": "GBP_USD"}]}
+
+    monkeypatch.setattr(market, "_oanda_json", fake_json)
+    try:
+        first = market._oanda_available_instruments(account)
+        second = market._oanda_available_instruments(account)
+        assert first == second == frozenset({"EUR_USD", "GBP_USD"})
+        assert len(calls) == 1
+    finally:
+        market._OANDA_INSTRUMENT_CACHE.pop(cache_key, None)
+
+
+def test_fresh_tracked_quote_rejects_wrong_provider_and_stale_quote(monkeypatch):
+    from datetime import datetime, timezone, timedelta
+    from app import market, market_data_manager
+
+    fresh = {
+        "symbol": "EURUSD", "status": "LIVE", "provider": "OANDA v20 API · pricing feed",
+        "quote_type": "broker_quote", "bid": 1.1, "ask": 1.1002,
+        "price": 1.1001, "spread": 0.0002,
+        "updated_at": datetime.now(timezone.utc).isoformat(), "digits": 5,
+    }
+    monkeypatch.setattr(market_data_manager, "get_tracked_quote", lambda symbol: dict(fresh))
+    accepted = market._fresh_tracked_quote("EURUSD", "OANDA", {"broker_quote"})
+    assert accepted is not None
+    assert accepted["price"] == pytest.approx(1.1001)
+    assert accepted["spread"] == pytest.approx(0.0002)
+
+    wrong_provider = {**fresh, "provider": "BiQuote REST"}
+    monkeypatch.setattr(market_data_manager, "get_tracked_quote", lambda symbol: wrong_provider)
+    assert market._fresh_tracked_quote("EURUSD", "OANDA", {"broker_quote"}) is None
+
+    stale = {**fresh, "updated_at": (datetime.now(timezone.utc) - timedelta(seconds=61)).isoformat()}
+    monkeypatch.setattr(market_data_manager, "get_tracked_quote", lambda symbol: stale)
+    assert market._fresh_tracked_quote("EURUSD", "OANDA", {"broker_quote"}) is None
+
+
+def test_fetch_market_provider_concurrency_is_globally_bounded(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Lock
+    import time
+    from app import market
+
+    state_lock = Lock()
+    active = 0
+    maximum_active = 0
+
+    candles = [
+        {"time": 1_800_000_000 + index * 300, "open": 1.1, "high": 1.2, "low": 1.0, "close": 1.1}
+        for index in range(45)
+    ]
+
+    def fake_fetch(symbol, timeframe, limit):
+        nonlocal active, maximum_active
+        with state_lock:
+            active += 1
+            maximum_active = max(maximum_active, active)
+        time.sleep(0.02)
+        with state_lock:
+            active -= 1
+        return {"candles": candles}
+
+    monkeypatch.setattr(market, "_fetch_market_unchecked", fake_fetch)
+    monkeypatch.setattr(market, "validate_candle_continuity", lambda *args: None)
+    with ThreadPoolExecutor(max_workers=12) as executor:
+        results = list(executor.map(lambda _: market.fetch_market("EURUSD", "5m"), range(12)))
+
+    assert len(results) == 12
+    assert 1 < maximum_active <= market.MARKET_FETCH_MAX_CONCURRENCY
+
+
+
+def test_binance_preferred_host_is_cached_after_success(monkeypatch):
+    from app import market
+
+    market._BINANCE_HOST_CACHE.pop("btc", None)
+    original_monotonic = market.monotonic
+    clock = {"value": 100.0}
+    monkeypatch.setattr(market, "monotonic", lambda: clock["value"])
+    try:
+        assert market._binance_base_urls() == market.BINANCE_REST_HOSTS
+        preferred = "https://data-api.binance.vision"
+        market._remember_binance_host(preferred)
+        assert market._binance_base_urls() == (
+            preferred, "https://api.binance.com"
+        )
+        clock["value"] += market.BINANCE_HOST_CACHE_SECONDS + 1
+        assert market._binance_base_urls() == market.BINANCE_REST_HOSTS
+    finally:
+        market._BINANCE_HOST_CACHE.pop("btc", None)
+        monkeypatch.setattr(market, "monotonic", original_monotonic)

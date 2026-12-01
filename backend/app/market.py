@@ -16,14 +16,29 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import time
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 from time import monotonic
 
 from .supply_demand import detect_supply_demand_zones
 
 TIMEFRAME_SECONDS = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
 BINANCE_INTERVAL = {"5m": "5m", "15m": "15m", "30m": "30m", "1h": "1h", "4h": "4h"}
+BINANCE_REST_HOSTS = ("https://api.binance.com", "https://data-api.binance.vision")
+BINANCE_HOST_CACHE_SECONDS = 900.0
+_BINANCE_HOST_CACHE_LOCK = Lock()
+_BINANCE_HOST_CACHE: dict[str, tuple[float, str]] = {}
 MT5_LOCK = Lock()
+
+# Recorder/API scans may request several timeframes per instrument. Keep the
+# total number of provider candle requests bounded across all request threads.
+MARKET_FETCH_MAX_CONCURRENCY = 4
+MARKET_FETCH_SEMAPHORE = BoundedSemaphore(MARKET_FETCH_MAX_CONCURRENCY)
+
+# OANDA account instrument metadata changes rarely; cache the account catalogue
+# so every candle/quote request does not spend another round-trip listing it.
+OANDA_INSTRUMENT_CACHE_SECONDS = 900.0
+_OANDA_INSTRUMENT_CACHE_LOCK = Lock()
+_OANDA_INSTRUMENT_CACHE: dict[tuple[str, str], tuple[float, frozenset[str]]] = {}
 
 # Parallel timeframe fetches share one short-lived, validated SiftingIO quote.
 # The cache is deliberately brief; signal eligibility still enforces its own 60s age limit.
@@ -82,6 +97,52 @@ def _parse_quote_pair(raw_bid: Any, raw_ask: Any, provider: str) -> tuple[float,
         raise MarketUnavailable(f"{provider} returned an invalid bid/ask.")
     _quote_midpoint_spread(bid, ask, provider)
     return bid, ask
+
+
+def _fresh_tracked_quote(
+    symbol: str,
+    provider_prefix: str,
+    quote_types: set[str],
+) -> dict[str, Any] | None:
+    """Reuse only a fresh quote already validated by this symbol's live tracker.
+
+    A failed, stale, mismatched-provider, or unrecognized quote never becomes a
+    signal input; callers fall back to their normal provider quote request.
+    """
+    try:
+        # Import lazily because market_data_manager itself imports this module.
+        from app.market_data_manager import get_tracked_quote
+        quote = get_tracked_quote(symbol)
+    except Exception:
+        return None
+    if not isinstance(quote, dict) or str(quote.get("status") or "").upper() != "LIVE":
+        return None
+    if not str(quote.get("provider") or "").startswith(provider_prefix):
+        return None
+    if quote.get("quote_type") not in quote_types:
+        return None
+    stamp = quote.get("updated_at")
+    if not isinstance(stamp, str) or not stamp.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            return None
+        age = datetime.now(timezone.utc).timestamp() - parsed.timestamp()
+        if not math.isfinite(age) or age < -5 or age > 60:
+            return None
+        bid, ask = _parse_quote_pair(quote.get("bid"), quote.get("ask"), provider_prefix)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    midpoint, spread = _quote_midpoint_spread(bid, ask, provider_prefix)
+    return {
+        **quote,
+        "price": midpoint,
+        "bid": bid,
+        "ask": ask,
+        "spread": spread,
+        "quote_age_seconds": max(0.0, age),
+    }
 
 
 _NOW_TS_UNSET = object()
@@ -329,6 +390,25 @@ def mt5_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, Any]:
         return _mt5_market_locked(symbol, timeframe, limit)
 
 
+def _binance_base_urls() -> tuple[str, ...]:
+    """Try the last successful public Binance host first for the next 15 minutes."""
+    now = monotonic()
+    with _BINANCE_HOST_CACHE_LOCK:
+        cached = _BINANCE_HOST_CACHE.get("btc")
+        if cached is not None and now - cached[0] < BINANCE_HOST_CACHE_SECONDS:
+            preferred = cached[1]
+            return (preferred, *(host for host in BINANCE_REST_HOSTS if host != preferred))
+    return BINANCE_REST_HOSTS
+
+
+def _remember_binance_host(base: str) -> None:
+    """Remember a working public market-data host without caching prices."""
+    if base not in BINANCE_REST_HOSTS:
+        return
+    with _BINANCE_HOST_CACHE_LOCK:
+        _BINANCE_HOST_CACHE["btc"] = (monotonic(), base)
+
+
 def binance_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
     """Free public BTCUSDT spot feed; tries Binance's alternate market-data host."""
     query = urllib.parse.urlencode({
@@ -339,13 +419,19 @@ def binance_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
     errors: list[str] = []
     # Some cloud regions receive HTTP 451 from api.binance.com. The Vision
     # host serves public market data and is a compatible fallback.
-    for base in ("https://api.binance.com", "https://data-api.binance.vision"):
+    for base in _binance_base_urls():
         try:
             rows = _http_json(f"{base}/api/v3/klines?{query}")
-            ticker = _http_json(f"{base}/api/v3/ticker/bookTicker?symbol=BTCUSDT")
             if not isinstance(rows, list) or len(rows) < 40:
                 raise MarketUnavailable(f"{base} returned insufficient BTCUSDT candles.")
-            bid, ask = _parse_quote_pair(ticker["bidPrice"], ticker["askPrice"], "Binance")
+            tracked_quote = _fresh_tracked_quote("BTCUSD", "Binance", {"reference_quote"})
+            if tracked_quote is None:
+                ticker = _http_json(f"{base}/api/v3/ticker/bookTicker?symbol=BTCUSDT")
+                bid, ask = _parse_quote_pair(ticker["bidPrice"], ticker["askPrice"], "Binance")
+                updated_at = datetime.now(timezone.utc).isoformat()
+            else:
+                bid, ask = tracked_quote["bid"], tracked_quote["ask"]
+                updated_at = tracked_quote["updated_at"]
             if (
                 not math.isfinite(bid) or not math.isfinite(ask)
                 or bid <= 0 or ask <= 0 or ask < bid
@@ -390,12 +476,13 @@ def binance_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
             candles = [candles_by_time[stamp] for stamp in sorted(candles_by_time)]
             if len(candles) < 40:
                 raise MarketUnavailable(f"{base} returned fewer than 40 distinct valid BTCUSDT candles.")
+            _remember_binance_host(base)
             return {
                 "symbol": "BTCUSD", "provider_symbol": "BTCUSDT",
                 "provider": "Binance public spot API (Vision fallback)" if "vision" in base else "Binance public spot API",
                 "status": "LIVE", "price": _quote_midpoint_spread(bid, ask, "Binance")[0], "bid": bid, "ask": ask,
                 "spread": _quote_midpoint_spread(bid, ask, "Binance")[1], "digits": 2,
-                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": updated_at,
                 "candles": candles,
             }
         except (MarketUnavailable, KeyError, TypeError, ValueError) as exc:
@@ -443,6 +530,28 @@ def _oanda_json(path: str, params: dict[str, str] | None = None) -> Any:
         raise MarketUnavailable(f"OANDA HTTP {exc.code}: {detail}") from exc
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
         raise MarketUnavailable(f"OANDA request failed: {exc}") from exc
+
+def _oanda_available_instruments(account: str) -> frozenset[str]:
+    """Return an account's validated instrument catalogue with a short TTL."""
+    cache_key = (_oanda_base(), account)
+    now = monotonic()
+    with _OANDA_INSTRUMENT_CACHE_LOCK:
+        cached = _OANDA_INSTRUMENT_CACHE.get(cache_key)
+        if cached is not None and now - cached[0] < OANDA_INSTRUMENT_CACHE_SECONDS:
+            return cached[1]
+        listed = _oanda_json(
+            f"/v3/accounts/{urllib.parse.quote(account, safe='')}/instruments"
+        )
+        rows = listed.get("instruments") if isinstance(listed, dict) else None
+        if not isinstance(rows, list):
+            raise MarketUnavailable("OANDA returned an invalid account instrument catalogue.")
+        names = frozenset(
+            item.get("name") for item in rows
+            if isinstance(item, dict) and isinstance(item.get("name"), str)
+        )
+        _OANDA_INSTRUMENT_CACHE[cache_key] = (monotonic(), names)
+        return names
+
 
 def _validated_oanda_candle(row: dict[str, Any]) -> dict[str, Any]:
     """Parse one OANDA candle, rejecting invalid timestamp, OHLC geometry, or volume."""
@@ -514,8 +623,7 @@ def _oanda_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, An
     instrument_defaults = {"XAUUSD": "XAU_USD", "BTCUSD": "BTC_USD", "EURUSD": "EUR_USD", "GBPUSD": "GBP_USD", "USDJPY": "USD_JPY", "AUDUSD": "AUD_USD", "USDCAD": "USD_CAD", "USDCHF": "USD_CHF", "NZDUSD": "NZD_USD", "USDNGN": "USD_NGN", "EURGBP": "EUR_GBP"}
     instrument = os.getenv(instrument_env, instrument_defaults[symbol]).strip().upper()
     # Verify availability for this account/region before fetching prices.
-    listed = _oanda_json(f"/v3/accounts/{urllib.parse.quote(account, safe='')}/instruments")
-    available = {item.get("name") for item in listed.get("instruments", [])}
+    available = _oanda_available_instruments(account)
     if instrument not in available:
         raise MarketUnavailable(f"{instrument} is not available on this OANDA account/region. Check the account's available instruments; set {instrument_env} only to a valid listed instrument.")
     candle_data = _oanda_json(
@@ -536,27 +644,30 @@ def _oanda_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, An
     candles = normalize_candles(candles)
     if len(candles) < 40:
         raise MarketUnavailable(f"OANDA returned only {len(candles)} distinct valid {timeframe} candles for {instrument}; at least 40 are required.")
-    pricing = _oanda_json(f"/v3/accounts/{urllib.parse.quote(account, safe='')}/pricing", {"instruments": instrument})
-    prices = pricing.get("prices", [])
-    if not prices:
-        raise MarketUnavailable(f"OANDA returned no current price for {instrument}.")
-    quote = prices[0]
-    bids = quote.get("bids") or []
-    asks = quote.get("asks") or []
-    if not bids or not asks:
-        raise MarketUnavailable(f"OANDA quote for {instrument} has no valid bid/ask.")
-    bid, ask = _parse_quote_pair(bids[0]["price"], asks[0]["price"], "OANDA")
-    updated = quote.get("time")
-    _oanda_quote_age(updated)
-    if (
-        not math.isfinite(bid) or not math.isfinite(ask)
-        or bid <= 0 or ask <= 0 or ask < bid
-    ):
-        raise MarketUnavailable("OANDA returned an invalid bid/ask.")
+    tracked_quote = _fresh_tracked_quote(symbol, "OANDA", {"broker_quote"})
+    if tracked_quote is None:
+        pricing = _oanda_json(f"/v3/accounts/{urllib.parse.quote(account, safe='')}/pricing", {"instruments": instrument})
+        prices = pricing.get("prices", [])
+        if not prices:
+            raise MarketUnavailable(f"OANDA returned no current price for {instrument}.")
+        quote = prices[0]
+        bids = quote.get("bids") or []
+        asks = quote.get("asks") or []
+        if not bids or not asks:
+            raise MarketUnavailable(f"OANDA quote for {instrument} has no valid bid/ask.")
+        bid, ask = _parse_quote_pair(bids[0]["price"], asks[0]["price"], "OANDA")
+        updated = quote.get("time")
+        _oanda_quote_age(updated)
+        digits = _provider_price_digits(bids[0]["price"])
+    else:
+        bid, ask = tracked_quote["bid"], tracked_quote["ask"]
+        updated = tracked_quote["updated_at"]
+        digits = tracked_quote.get("digits", 5)
+    midpoint, spread = _quote_midpoint_spread(bid, ask, "OANDA")
     return {
         "symbol": symbol, "provider_symbol": instrument, "provider": "OANDA v20 API",
-        "status": "LIVE", "price": _quote_midpoint_spread(bid, ask, "OANDA")[0], "bid": bid, "ask": ask,
-        "spread": _quote_midpoint_spread(bid, ask, "OANDA")[1], "digits": _provider_price_digits(bids[0]["price"]),
+        "status": "LIVE", "price": midpoint, "bid": bid, "ask": ask,
+        "spread": spread, "digits": digits,
         "updated_at": updated, "candles": candles,
     }
 
@@ -602,7 +713,7 @@ def binance_quote(symbol: str) -> dict[str, Any]:
     if symbol != "BTCUSD":
         raise MarketUnavailable("Binance public quote adapter currently supports BTCUSD only.")
     errors: list[str] = []
-    for base in ("https://api.binance.com", "https://data-api.binance.vision"):
+    for base in _binance_base_urls():
         try:
             server_time = _http_json(f"{base}/api/v3/time")
             ticker = _http_json(f"{base}/api/v3/ticker/bookTicker?symbol=BTCUSDT")
@@ -611,6 +722,7 @@ def binance_quote(symbol: str) -> dict[str, Any]:
                 raise MarketUnavailable(f"{base} returned an invalid server timestamp.")
             bid, ask = _parse_quote_pair(ticker.get("bidPrice"), ticker.get("askPrice"), "Binance")
             midpoint, spread = _quote_midpoint_spread(bid, ask, "Binance")
+            _remember_binance_host(base)
             return {
                 "symbol": "BTCUSD", "provider_symbol": "BTCUSDT",
                 "provider": "Binance public spot API · book ticker",
@@ -632,8 +744,7 @@ def _oanda_quote(symbol: str) -> dict[str, Any]:
         raise MarketUnavailable("OANDA quote credentials are not configured.")
     defaults = {"XAUUSD":"XAU_USD", "BTCUSD":"BTC_USD", "EURUSD":"EUR_USD", "GBPUSD":"GBP_USD", "USDJPY":"USD_JPY", "AUDUSD":"AUD_USD", "USDCAD":"USD_CAD", "USDCHF":"USD_CHF", "NZDUSD":"NZD_USD", "USDNGN":"USD_NGN", "EURGBP":"EUR_GBP"}
     instrument = os.getenv("OANDA_INSTRUMENT_" + symbol, defaults[symbol]).strip().upper()
-    listed = _oanda_json(f"/v3/accounts/{urllib.parse.quote(account, safe='')}/instruments")
-    if instrument not in {item.get("name") for item in listed.get("instruments", [])}:
+    if instrument not in _oanda_available_instruments(account):
         raise MarketUnavailable(f"{instrument} is not available on this OANDA account.")
     data = _oanda_json(f"/v3/accounts/{urllib.parse.quote(account, safe='')}/pricing", {"instruments": instrument})
     prices = data.get("prices", [])
@@ -1005,7 +1116,9 @@ def biquote_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, A
     candles = normalize_candles(candles)
     if len(candles) < 40:
         raise MarketUnavailable(f"BiQuote returned only {len(candles)} valid completed USDNGN candles.")
-    quote = biquote_quote(symbol)
+    quote = _fresh_tracked_quote(symbol, "BiQuote", {"fx_reference"})
+    if quote is None:
+        quote = biquote_quote(symbol)
     quote.update({"candles": candles, "timeframe": timeframe, "provider": "BiQuote REST OHLC + quote"})
     return quote
 
@@ -1309,7 +1422,8 @@ def validate_candle_continuity(
 
 def fetch_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, Any]:
     """Fetch provider data and reject suspicious intraday candle gaps."""
-    result = _fetch_market_unchecked(symbol, timeframe, limit)
+    with MARKET_FETCH_SEMAPHORE:
+        result = _fetch_market_unchecked(symbol, timeframe, limit)
     candles = result.get("candles")
     if not isinstance(candles, list):
         raise MarketUnavailable("Market provider returned no candle list.")
