@@ -248,12 +248,12 @@ def test_xaus_quote_rejects_stale_reference_data(monkeypatch):
         market.xaus_quote("XAUUSD")
 
 
-def test_xauusd_siftingio_override_is_honored_without_cross_provider_fallback(monkeypatch):
+def test_xauusd_siftingio_override_has_quote_only_exness_fallback(monkeypatch):
     monkeypatch.setenv("MARKET_DATA_PROVIDER_XAUUSD", "siftingio")
     monkeypatch.setenv("MARKET_DATA_PROVIDER", "oanda")
     monkeypatch.setenv("MARKET_DATA_FALLBACK_PROVIDER", "oanda")
     assert market._primary_provider("XAUUSD") == "siftingio"
-    assert market._fallback_quote_provider("XAUUSD") == ""
+    assert market._fallback_quote_provider("XAUUSD") == "exness"
     assert market._fallback_provider("XAUUSD") == ""
 
 
