@@ -349,3 +349,47 @@ def test_demo_setup_queue_opens_at_saved_entry_without_margin_or_quote_gate() ->
     assert "calculate_position_size" not in queue
     assert "risk_ok" not in queue
     assert "margin_ok" not in queue
+
+
+def test_demo_batch_reuses_one_database_connection_in_recorder_order(monkeypatch) -> None:
+    from app.demo_trading import process_demo_market_batch
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+    connection = FakeConnection()
+    calls = []
+
+    monkeypatch.setattr("app.demo_trading.database_configured", lambda: True)
+    monkeypatch.setattr("app.demo_trading.psycopg.connect", lambda *args, **kwargs: connection)
+
+    def fake_process(symbol, timeframe, market_data, allow_new_entries=True, _connection=None):
+        calls.append((symbol, _connection))
+        market_data["demo_entry_diagnostics"] = {
+            "status": "NO_NEW_SETUP",
+            "reason": "No persisted setup for this test.",
+        }
+
+    monkeypatch.setattr("app.demo_trading.process_demo_market", fake_process)
+    items = [
+        ("XAUUSD", "5m", {}, True),
+        ("BTCUSD", "5m", {}, True),
+        ("EURUSD", "5m", {}, True),
+    ]
+
+    metrics = process_demo_market_batch(items)
+
+    assert [symbol for symbol, _ in calls] == ["XAUUSD", "BTCUSD", "EURUSD"]
+    assert all(shared is connection for _, shared in calls)
+    assert len(metrics["item_durations_seconds"]) == 3
+    assert metrics["duration_seconds"] >= 0
+
+
+def test_demo_batch_keeps_existing_global_open_trade_limit() -> None:
+    from app.demo_trading import MAX_OPEN_TRADES
+
+    assert MAX_OPEN_TRADES == 3
