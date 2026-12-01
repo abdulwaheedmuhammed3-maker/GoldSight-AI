@@ -292,7 +292,7 @@ def initialize_demo_store() -> None:
               WHERE status IN ('OPEN','CLOSED')
             )
         """, (STARTING_BALANCE, STARTING_BALANCE, now))
-        conn.execute("UPDATE goldsight_demo_account SET auto_trade=TRUE,updated_at=%s WHERE id=1", (now,))
+        conn.execute("UPDATE goldsight_demo_account SET auto_trade=TRUE,updated_at=%s WHERE id=1 AND auto_trade IS DISTINCT FROM TRUE", (now,))
         conn.commit()
 
 def _account(conn, for_update: bool = False):
@@ -725,6 +725,7 @@ def process_demo_market(
 ) -> None:
     """Automatically open every persisted BUY/SELL setup at its saved entry.
 
+    allow_new_entries is retained for compatibility and intentionally ignored.
     Live completed candles remain in use for managing existing positions, but
     no quote, broker, feed authentication, exact-bar, symbol whitelist, auto
     toggle, margin, or risk-budget check can block a new paper entry. Only three
@@ -753,7 +754,7 @@ def process_demo_market(
         account = _account(conn, for_update=True)
 
         # Setup History is the durable source for exact levels and deduplication.
-        if allow_new_entries and side in {"BUY", "SELL"} and signal_time:
+        if side in {"BUY", "SELL"} and signal_time:
             try:
                 key = _demo_signal_key(symbol, timeframe, str(side), str(signal_time))
             except (TypeError, ValueError):
