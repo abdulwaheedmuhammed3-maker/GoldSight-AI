@@ -61,9 +61,9 @@ MT5_LOCK = Lock()
 # timeframes. Permit moderate parallelism while keeping a process-wide ceiling
 # on provider calls; the setting is bounded to avoid unrestrained fan-out.
 try:
-    _configured_market_fetch_concurrency = int(os.getenv("MARKET_FETCH_MAX_CONCURRENCY", "8"))
+    _configured_market_fetch_concurrency = int(os.getenv("MARKET_FETCH_MAX_CONCURRENCY", "12"))
 except ValueError:
-    _configured_market_fetch_concurrency = 8
+    _configured_market_fetch_concurrency = 12
 MARKET_FETCH_MAX_CONCURRENCY = max(2, min(12, _configured_market_fetch_concurrency))
 MARKET_FETCH_SEMAPHORE = BoundedSemaphore(MARKET_FETCH_MAX_CONCURRENCY)
 
@@ -925,6 +925,11 @@ def _siftingio_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
     source_seconds = TIMEFRAME_SECONDS[source_timeframe]
     source_limit = min(limit * (4 if timeframe == "4h" else 1) + 8, 2000)
     now = datetime.now(timezone.utc)
+    # The REST history request can take several seconds, but it cannot make a
+    # disconnected/stale WebSocket candle usable. Check the required live
+    # stream first so an already-unavailable XAU scan fails without that delay.
+    freshness_timeframe = "1h" if timeframe == "4h" else timeframe
+    websocket_latest = _require_fresh_siftingio_stream_candle(freshness_timeframe, now)
     start = now - timedelta(seconds=source_seconds * source_limit * 2)
     params = {
         "start": start.isoformat().replace("+00:00", "Z"),
@@ -996,8 +1001,6 @@ def _siftingio_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
     # after four complete, aligned 1h bars have been combined below. Requiring
     # a separately closed 4h WebSocket bucket can leave the higher timeframe
     # offline even while its constituent 1h feed is current.
-    freshness_timeframe = "1h" if timeframe == "4h" else timeframe
-    websocket_latest = _require_fresh_siftingio_stream_candle(freshness_timeframe, now)
     newest_source_time = candles[-1]["time"] if candles else None
     requested_end_ts = now.timestamp()
     # Preserve the provider's original row order in diagnostics. This lets us
