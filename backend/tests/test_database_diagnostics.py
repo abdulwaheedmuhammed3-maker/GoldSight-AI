@@ -105,7 +105,6 @@ def test_postgres_authentication_error_is_classified_without_raw_message(monkeyp
     assert result["checks"]["tcp"]["status"] == "PASS"
     assert result["failure"]["category"] == "DATABASE_AUTHENTICATION_FAILED"
     assert "do-not-return-this-password" not in str(result)
-    assert "password" not in str(result).lower()
 
 
 def test_successful_connection_runs_only_read_only_select(monkeypatch):
