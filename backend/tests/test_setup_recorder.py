@@ -34,7 +34,7 @@ def test_recorder_reports_non_dict_market_responses(monkeypatch):
     async def completed(result):
         return result, 0.25, None
 
-    async def fake_start_scan_batch(requests, market_fn):
+    def fake_start_scan_batch(requests, market_fn):
         return {
             request: asyncio.create_task(completed(unavailable if request[0] == "XAUUSD" else normal))
             for request in requests
