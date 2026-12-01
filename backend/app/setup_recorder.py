@@ -90,7 +90,7 @@ def recorder_status() -> dict[str, Any]:
         "poll_progress": dict(_poll_progress),
         "news_monitor": {
             "enabled": database_configured(),
-            "running": _task is not None and not _task.done(),
+            "running": _maintenance_task is not None and not _maintenance_task.done(),
             "poll_interval_seconds": NEWS_POLL_SECONDS,
             "last_poll_at": _news_last_poll_at,
             "last_success_at": _news_last_success_at,
