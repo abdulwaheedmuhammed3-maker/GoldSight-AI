@@ -23,6 +23,10 @@ from .supply_demand import detect_supply_demand_zones
 
 TIMEFRAME_SECONDS = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
 BINANCE_INTERVAL = {"5m": "5m", "15m": "15m", "30m": "30m", "1h": "1h", "4h": "4h"}
+BINANCE_REST_HOSTS = ("https://api.binance.com", "https://data-api.binance.vision")
+BINANCE_HOST_CACHE_SECONDS = 900.0
+_BINANCE_HOST_CACHE_LOCK = Lock()
+_BINANCE_HOST_CACHE: dict[str, tuple[float, str]] = {}
 MT5_LOCK = Lock()
 
 # Recorder/API scans may request several timeframes per instrument. Keep the
@@ -386,6 +390,25 @@ def mt5_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, Any]:
         return _mt5_market_locked(symbol, timeframe, limit)
 
 
+def _binance_base_urls() -> tuple[str, ...]:
+    """Try the last successful public Binance host first for the next 15 minutes."""
+    now = monotonic()
+    with _BINANCE_HOST_CACHE_LOCK:
+        cached = _BINANCE_HOST_CACHE.get("btc")
+        if cached is not None and now - cached[0] < BINANCE_HOST_CACHE_SECONDS:
+            preferred = cached[1]
+            return (preferred, *(host for host in BINANCE_REST_HOSTS if host != preferred))
+    return BINANCE_REST_HOSTS
+
+
+def _remember_binance_host(base: str) -> None:
+    """Remember a working public market-data host without caching prices."""
+    if base not in BINANCE_REST_HOSTS:
+        return
+    with _BINANCE_HOST_CACHE_LOCK:
+        _BINANCE_HOST_CACHE["btc"] = (monotonic(), base)
+
+
 def binance_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
     """Free public BTCUSDT spot feed; tries Binance's alternate market-data host."""
     query = urllib.parse.urlencode({
@@ -396,7 +419,7 @@ def binance_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
     errors: list[str] = []
     # Some cloud regions receive HTTP 451 from api.binance.com. The Vision
     # host serves public market data and is a compatible fallback.
-    for base in ("https://api.binance.com", "https://data-api.binance.vision"):
+    for base in _binance_base_urls():
         try:
             rows = _http_json(f"{base}/api/v3/klines?{query}")
             if not isinstance(rows, list) or len(rows) < 40:
@@ -453,6 +476,7 @@ def binance_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
             candles = [candles_by_time[stamp] for stamp in sorted(candles_by_time)]
             if len(candles) < 40:
                 raise MarketUnavailable(f"{base} returned fewer than 40 distinct valid BTCUSDT candles.")
+            _remember_binance_host(base)
             return {
                 "symbol": "BTCUSD", "provider_symbol": "BTCUSDT",
                 "provider": "Binance public spot API (Vision fallback)" if "vision" in base else "Binance public spot API",
@@ -689,7 +713,7 @@ def binance_quote(symbol: str) -> dict[str, Any]:
     if symbol != "BTCUSD":
         raise MarketUnavailable("Binance public quote adapter currently supports BTCUSD only.")
     errors: list[str] = []
-    for base in ("https://api.binance.com", "https://data-api.binance.vision"):
+    for base in _binance_base_urls():
         try:
             server_time = _http_json(f"{base}/api/v3/time")
             ticker = _http_json(f"{base}/api/v3/ticker/bookTicker?symbol=BTCUSDT")
@@ -698,6 +722,7 @@ def binance_quote(symbol: str) -> dict[str, Any]:
                 raise MarketUnavailable(f"{base} returned an invalid server timestamp.")
             bid, ask = _parse_quote_pair(ticker.get("bidPrice"), ticker.get("askPrice"), "Binance")
             midpoint, spread = _quote_midpoint_spread(bid, ask, "Binance")
+            _remember_binance_host(base)
             return {
                 "symbol": "BTCUSD", "provider_symbol": "BTCUSDT",
                 "provider": "Binance public spot API · book ticker",
