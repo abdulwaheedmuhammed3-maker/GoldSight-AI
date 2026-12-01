@@ -305,14 +305,17 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
     updated = 0
     outcome_events: list[dict[str, Any]] = []
     with _get_pool().connection() as conn:
-        conn.row_factory = dict_row
-        rows = conn.execute(
-            """SELECT id, side, signal_time, entry, stop_loss, take_profits,
-                      status, entered_at, reached_target, targets_hit, outcome_at, outcome_price
-               FROM goldsight_setup_history
-               WHERE symbol=%s AND timeframe=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT')
-               ORDER BY signal_time""", (symbol, timeframe)
-        ).fetchall()
+        # Keep dict rows scoped to this cursor. Mutating conn.row_factory on a
+        # pooled connection would leak into the next borrower of that session.
+        with conn.cursor(row_factory=dict_row) as cursor:
+            cursor.execute(
+                """SELECT id, side, signal_time, entry, stop_loss, take_profits,
+                          status, entered_at, reached_target, targets_hit, outcome_at, outcome_price
+                   FROM goldsight_setup_history
+                   WHERE symbol=%s AND timeframe=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT')
+                   ORDER BY signal_time""", (symbol, timeframe)
+            )
+            rows = cursor.fetchall()
         for row in rows:
             side = row["side"]
             entry, stop = float(row["entry"]), float(row["stop_loss"])
@@ -605,15 +608,17 @@ def list_setups(limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
     if not database_configured():
         return []
     with _get_pool().connection() as conn:
-        conn.row_factory = dict_row
-        rows = conn.execute("""
-            SELECT id, symbol, timeframe, side, signal_time, detected_at, entry,
-                   stop_loss, take_profits, rr, confidence, trend, reasons,
-                   invalidation, provider, status, trade_type, entry_style, news_context, outcome_at, outcome_price, entered_at, reached_target, targets_hit
-            FROM goldsight_setup_history
-            ORDER BY detected_at DESC
-            LIMIT %s OFFSET %s
-        """, (max(1, min(limit, 200)), max(0, offset))).fetchall()
+        # Scope mapping rows to this cursor; preserve the pooled session default.
+        with conn.cursor(row_factory=dict_row) as cursor:
+            cursor.execute("""
+                SELECT id, symbol, timeframe, side, signal_time, detected_at, entry,
+                       stop_loss, take_profits, rr, confidence, trend, reasons,
+                       invalidation, provider, status, trade_type, entry_style, news_context, outcome_at, outcome_price, entered_at, reached_target, targets_hit
+                FROM goldsight_setup_history
+                ORDER BY detected_at DESC
+                LIMIT %s OFFSET %s
+            """, (max(1, min(limit, 200)), max(0, offset)))
+            rows = cursor.fetchall()
     for row in rows:
         row["signal_time"] = row["signal_time"].isoformat()
         row["detected_at"] = row["detected_at"].isoformat()
