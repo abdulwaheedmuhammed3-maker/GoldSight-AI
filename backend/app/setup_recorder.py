@@ -19,11 +19,12 @@ from app.market_data_manager import SYMBOLS
 logger = logging.getLogger(__name__)
 POLL_SECONDS = max(60, int(os.getenv("SETUP_RECORDER_INTERVAL_SECONDS", "60")))
 try:
-    _configured_scan_concurrency = int(os.getenv("SETUP_RECORDER_SCAN_CONCURRENCY", "3"))
+    _configured_scan_concurrency = int(os.getenv("SETUP_RECORDER_SCAN_CONCURRENCY", "6"))
 except ValueError:
-    _configured_scan_concurrency = 3
-# Bound parallel provider requests to protect external feeds and the small Render instance.
-SCAN_CONCURRENCY = max(1, min(4, _configured_scan_concurrency))
+    _configured_scan_concurrency = 6
+# Six symbol scans can overlap; market.py independently caps provider HTTP calls.
+# Keep this bounded for Render's small instance and external provider rate limits.
+SCAN_CONCURRENCY = max(1, min(6, _configured_scan_concurrency))
 # Keep the fast management loop frequent while staggering slower signal scans.
 # A 5m market request already fetches 15m confirmation internally.
 FIFTEEN_MINUTE_EVERY = max(1, 300 // POLL_SECONDS)
@@ -133,6 +134,51 @@ def _start_scan_batch(
     }
 
 
+async def _persist_scan_result(
+    symbol: str,
+    timeframe: str,
+    scan_task: asyncio.Task,
+    semaphore: asyncio.Semaphore,
+):
+    """Persist completed scans concurrently before their ordered demo evaluation."""
+    result, scan_duration, scan_error = await scan_task
+    if scan_error is not None or not isinstance(result, dict):
+        return result, scan_duration, scan_error, False, 0.0
+
+    started = perf_counter()
+    try:
+        async with semaphore:
+            inserted = await asyncio.to_thread(record_setup, symbol, timeframe, result)
+        persist_error = None
+    except Exception as exc:
+        inserted = False
+        persist_error = exc
+        logger.warning(
+            "Setup persistence task failed for %s %s: %s",
+            symbol, timeframe, type(exc).__name__,
+        )
+    return result, scan_duration, persist_error, bool(inserted), round(perf_counter() - started, 2)
+
+
+async def _refresh_outcomes_bounded(
+    symbol: str,
+    timeframe: str,
+    result: dict[str, Any],
+    semaphore: asyncio.Semaphore,
+) -> float:
+    """Refresh one symbol's outcomes without serially blocking the next demo scan."""
+    started = perf_counter()
+    try:
+        async with semaphore:
+            await asyncio.to_thread(refresh_setup_outcomes, symbol, timeframe, result)
+    except Exception as exc:
+        logger.warning(
+            "Setup outcome refresh unavailable for %s %s: %s",
+            symbol, timeframe, type(exc).__name__,
+        )
+    return round(perf_counter() - started, 2)
+
+
 async def _poll_once(
     include_15m: bool = False,
     include_1h: bool = False,
@@ -174,6 +220,17 @@ async def _poll_once(
         len(symbols), ",".join(timeframes), SCAN_CONCURRENCY,
     )
     scan_tasks = _start_scan_batch(scan_requests, market)
+    # Persist each result as soon as its fetch finishes. These writes can overlap
+    # while demo entry processing below remains strictly ordered and sequential.
+    persistence_semaphore = asyncio.Semaphore(4)
+    persist_tasks = {
+        key: asyncio.create_task(
+            _persist_scan_result(key[0], key[1], task, persistence_semaphore)
+        )
+        for key, task in scan_tasks.items()
+    }
+    outcome_semaphore = asyncio.Semaphore(4)
+    outcome_tasks: list[tuple[dict[str, Any], asyncio.Task]] = []
     _poll_progress.update({"phase": "SCANNING_AND_PROCESSING", "symbol": None, "timeframe": None})
     for symbol in symbols:
         for timeframe in timeframes:
@@ -183,10 +240,11 @@ async def _poll_once(
                 # uniqueness prevents duplicate alerts while allowing new setups
                 # across candles and timeframes without a symbol-wide cooldown.
                 scan_setups = True
-                result, scan_duration, scan_error = await scan_tasks[(symbol, timeframe)]
+                result, scan_duration, scan_error, was_recorded, persist_duration = await persist_tasks[(symbol, timeframe)]
                 if scan_error is not None:
                     raise scan_error
                 if isinstance(result, dict):
+                    recorded += int(was_recorded)
                     # Persist the exact scanner signal before demo evaluation.
                     signal_data = result.get("signal") if isinstance(result.get("signal"), dict) else {}
                     signal_status = signal_data.get("status") or signal_data.get("side") or result.get("side")
@@ -200,10 +258,13 @@ async def _poll_once(
                             signal_reasons[reason_key] = signal_reasons.get(reason_key, 0) + 1
                         logger.info("Scanner NO SETUP: %s %s signal=%s reasons=%s", symbol, timeframe, signal_status, reasons)
 
-                    recorded += int(record_setup(symbol, timeframe, result))
                     # Demo persistence is a downstream consumer. A demo-store
                     # outage must never abort signal diagnostics or outcome scans.
+                    demo_started = perf_counter()
                     try:
+                        # Keep this step sequential: the shared demo account's
+                        # three-open-trade ceiling and order of eligible setups
+                        # must be evaluated against committed state.
                         await asyncio.to_thread(process_demo_market, symbol, timeframe, result, scan_setups)
                     except Exception as demo_exc:
                         logger.warning(
@@ -215,13 +276,14 @@ async def _poll_once(
                             "status": "ERROR",
                             "reason": "Demo storage or execution processing is temporarily unavailable.",
                         }
+                    demo_duration = round(perf_counter() - demo_started, 2)
                     demo_diagnostics = result.get("demo_entry_diagnostics") or {}
                     demo_status = str(demo_diagnostics.get("status") or "NOT_REPORTED")[:80]
                     demo_entry_statuses[demo_status] = demo_entry_statuses.get(demo_status, 0) + 1
                     demo_reason = str(demo_diagnostics.get("reason") or "No demo-entry reason reported.")[:180]
                     demo_entry_reasons[demo_reason] = demo_entry_reasons.get(demo_reason, 0) + 1
                     signal_age = signal_data.get("signal_age_seconds")
-                    scan_diagnostics.append({
+                    diagnostic = {
                         "symbol": symbol,
                         "timeframe": timeframe,
                         "provider": str(result.get("provider") or "unknown")[:80],
@@ -233,19 +295,34 @@ async def _poll_once(
                         "demo_status": demo_status,
                         "demo_reason": demo_reason,
                         "scan_duration_seconds": scan_duration,
-                    })
-                    try:
-                        await asyncio.to_thread(refresh_setup_outcomes, symbol, timeframe, result)
-                    except Exception as outcome_exc:
-                        logger.warning(
-                            "Setup outcome refresh unavailable for %s %s: %s",
-                            symbol, timeframe, type(outcome_exc).__name__,
-                        )
+                        "setup_persist_duration_seconds": persist_duration,
+                        "demo_processing_duration_seconds": demo_duration,
+                        "outcome_refresh_duration_seconds": None,
+                    }
+                    scan_diagnostics.append(diagnostic)
+                    outcome_tasks.append((
+                        diagnostic,
+                        asyncio.create_task(
+                            _refresh_outcomes_bounded(
+                                symbol, timeframe, result, outcome_semaphore
+                            )
+                        ),
+                    ))
             except Exception as exc:  # keep one provider failure from stopping all monitoring
                 logger.warning("Setup recorder poll failed for %s %s: %s", symbol, timeframe, exc)
                 errors.append(f"{symbol} {timeframe}: {str(exc)[:180]}")
             finally:
                 _poll_progress["completed_scans"] = int(_poll_progress["completed_scans"]) + 1
+    if outcome_tasks:
+        refresh_durations = await asyncio.gather(
+            *(task for _, task in outcome_tasks),
+            return_exceptions=True,
+        )
+        for (diagnostic, _), duration in zip(outcome_tasks, refresh_durations):
+            diagnostic["outcome_refresh_duration_seconds"] = (
+                duration if isinstance(duration, (int, float)) else None
+            )
+
     _poll_progress.update({"phase": "COMPLETE", "symbol": None, "timeframe": None, "fetched_scans": len(scan_tasks)})
     poll_finished = datetime.now(timezone.utc)
     _last_poll_at = poll_finished.isoformat()
