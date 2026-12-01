@@ -183,8 +183,10 @@ def _json_request(base_url: str, path: str) -> dict[str, Any]:
                 if provider_code in {"AUTH_INVALID_API_KEY", "1000"}:
                     auth_hint = (
                         " Exness returned AUTH_INVALID_API_KEY (1000), which means the "
-                        "API key identifier was rejected. This is different from a "
-                        "signature error. Do not expose secrets."
+                        "API key identifier was rejected. Confirm EXN_API_KEY is the "
+                        "active identifier for the account and that the credential pair "
+                        "belongs together. This is different from a signature error. "
+                        "Do not expose secrets."
                     )
                 elif provider_code in {"AUTH_INVALID_SIGNATURE", "1001"}:
                     auth_hint = (
