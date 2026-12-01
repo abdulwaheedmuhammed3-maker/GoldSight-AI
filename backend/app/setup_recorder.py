@@ -66,6 +66,33 @@ _news_last_headline_count: int = 0
 _news_last_notifications_delivered: int = 0
 _news_last_error: str | None = None
 
+# Outcome history is evaluated only when a new completed candle arrives.
+# The signal scan still runs every recorder poll; this cache only prevents
+# repeating identical PostgreSQL reads/writes for an unchanged closed candle.
+_last_outcome_refresh_candle: dict[tuple[str, str], int] = {}
+_TIMEFRAME_SECONDS = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
+
+
+def _latest_completed_candle_time(
+    market_data: dict[str, Any],
+    timeframe: str,
+    now_ts: float | None = None,
+) -> int | None:
+    """Return the newest completed candle epoch, excluding still-forming bars."""
+    seconds = _TIMEFRAME_SECONDS.get(timeframe)
+    if not seconds:
+        return None
+    cutoff = datetime.now(timezone.utc).timestamp() if now_ts is None else now_ts
+    completed: list[int] = []
+    for candle in market_data.get("candles") or []:
+        try:
+            stamp = int(candle.get("time"))
+            if candle.get("closed") is not False and stamp + seconds <= cutoff:
+                completed.append(stamp)
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            continue
+    return max(completed) if completed else None
+
 
 def recorder_status() -> dict[str, Any]:
     return {
@@ -179,18 +206,20 @@ async def _refresh_outcomes_bounded(
     timeframe: str,
     result: dict[str, Any],
     semaphore: asyncio.Semaphore,
-) -> float:
-    """Refresh one symbol's outcomes without serially blocking the next demo scan."""
+) -> tuple[float, bool]:
+    """Refresh outcomes once per new completed candle, with bounded DB concurrency."""
     started = perf_counter()
+    succeeded = False
     try:
         async with semaphore:
             await asyncio.to_thread(refresh_setup_outcomes, symbol, timeframe, result)
+        succeeded = True
     except Exception as exc:
         logger.warning(
             "Setup outcome refresh unavailable for %s %s: %s",
             symbol, timeframe, type(exc).__name__,
         )
-    return round(perf_counter() - started, 2)
+    return round(perf_counter() - started, 2), succeeded
 
 
 async def _poll_once(
@@ -236,15 +265,15 @@ async def _poll_once(
     scan_tasks = _start_scan_batch(scan_requests, market)
     # Persist each result as soon as its fetch finishes. These writes can overlap
     # while demo entry processing below remains strictly ordered and sequential.
-    persistence_semaphore = asyncio.Semaphore(4)
+    persistence_semaphore = asyncio.Semaphore(2)
     persist_tasks = {
         key: asyncio.create_task(
             _persist_scan_result(key[0], key[1], task, persistence_semaphore)
         )
         for key, task in scan_tasks.items()
     }
-    outcome_semaphore = asyncio.Semaphore(4)
-    outcome_tasks: list[tuple[dict[str, Any], asyncio.Task]] = []
+    outcome_semaphore = asyncio.Semaphore(2)
+    outcome_tasks: list[tuple[dict[str, Any], asyncio.Task, tuple[str, str], int]] = []
     demo_batch_items: list[tuple[str, str, dict[str, Any], bool]] = []
     demo_diagnostic_pairs: list[tuple[dict[str, Any], dict[str, Any], str, str]] = []
     _poll_progress.update({"phase": "SCANNING_AND_PROCESSING", "symbol": None, "timeframe": None})
@@ -296,14 +325,29 @@ async def _poll_once(
                     scan_diagnostics.append(diagnostic)
                     demo_batch_items.append((symbol, timeframe, result, scan_setups))
                     demo_diagnostic_pairs.append((result, diagnostic, symbol, timeframe))
-                    outcome_tasks.append((
-                        diagnostic,
-                        asyncio.create_task(
-                            _refresh_outcomes_bounded(
-                                symbol, timeframe, result, outcome_semaphore
-                            )
-                        ),
-                    ))
+                    outcome_candle_time = _latest_completed_candle_time(result, timeframe)
+                    outcome_key = (symbol, timeframe)
+                    if outcome_candle_time is None:
+                        diagnostic["outcome_refresh_status"] = "NO_COMPLETED_CANDLE"
+                        diagnostic["outcome_refresh_duration_seconds"] = 0.0
+                    elif (
+                        not was_recorded
+                        and _last_outcome_refresh_candle.get(outcome_key) == outcome_candle_time
+                    ):
+                        diagnostic["outcome_refresh_status"] = "UNCHANGED_COMPLETED_CANDLE"
+                        diagnostic["outcome_refresh_duration_seconds"] = 0.0
+                    else:
+                        diagnostic["outcome_refresh_status"] = "PENDING"
+                        outcome_tasks.append((
+                            diagnostic,
+                            asyncio.create_task(
+                                _refresh_outcomes_bounded(
+                                    symbol, timeframe, result, outcome_semaphore
+                                )
+                            ),
+                            outcome_key,
+                            outcome_candle_time,
+                        ))
                 else:
                     # market() returns a JSONResponse for provider failures.
                     # Do not silently omit that instrument from diagnostics.
@@ -387,14 +431,26 @@ async def _poll_once(
                 errors.append(f"demo {symbol} {timeframe}: processing error")
 
     if outcome_tasks:
-        refresh_durations = await asyncio.gather(
-            *(task for _, task in outcome_tasks),
+        refresh_results = await asyncio.gather(
+            *(task for _, task, _, _ in outcome_tasks),
             return_exceptions=True,
         )
-        for (diagnostic, _), duration in zip(outcome_tasks, refresh_durations):
-            diagnostic["outcome_refresh_duration_seconds"] = (
-                duration if isinstance(duration, (int, float)) else None
-            )
+        for (diagnostic, _, outcome_key, candle_time), refresh_result in zip(
+            outcome_tasks, refresh_results
+        ):
+            if (
+                isinstance(refresh_result, tuple)
+                and len(refresh_result) == 2
+                and isinstance(refresh_result[0], (int, float))
+            ):
+                duration, succeeded = refresh_result
+                diagnostic["outcome_refresh_duration_seconds"] = duration
+                diagnostic["outcome_refresh_status"] = "REFRESHED" if succeeded else "ERROR"
+                if succeeded:
+                    _last_outcome_refresh_candle[outcome_key] = candle_time
+            else:
+                diagnostic["outcome_refresh_duration_seconds"] = None
+                diagnostic["outcome_refresh_status"] = "ERROR"
 
     _poll_progress.update({"phase": "COMPLETE", "symbol": None, "timeframe": None, "fetched_scans": len(scan_tasks)})
     poll_finished = datetime.now(timezone.utc)

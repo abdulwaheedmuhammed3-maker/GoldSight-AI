@@ -34,7 +34,7 @@ def _get_pool() -> ConnectionPool:
                 _pool = ConnectionPool(
                     conninfo=_database_url(),
                     min_size=1,
-                    max_size=4,
+                    max_size=2,
                     timeout=10,
                     kwargs={"connect_timeout": 8},
                     reconnect_timeout=30,

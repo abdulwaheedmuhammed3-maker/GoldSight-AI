@@ -87,3 +87,63 @@ def test_scan_batch_uses_dedicated_market_executor(monkeypatch):
         assert all(result[0]["scan_setups"] is True for result in results)
     finally:
         executor.shutdown(wait=True)
+
+
+
+def test_latest_completed_candle_time_ignores_forming_and_not_yet_closed_bars():
+    from app.setup_recorder import _latest_completed_candle_time
+
+    market = {
+        "candles": [
+            {"time": 1000, "closed": True},
+            {"time": 1300, "closed": False},
+            {"time": 1600, "closed": True},
+        ]
+    }
+    assert _latest_completed_candle_time(market, "5m", now_ts=1850) == 1000
+    assert _latest_completed_candle_time(market, "5m", now_ts=1900) == 1600
+    assert _latest_completed_candle_time({"candles": [{"time": 1000, "closed": False}]}, "5m", now_ts=9999) is None
+
+
+def test_outcome_history_refresh_skips_unchanged_completed_candle(monkeypatch):
+    from app import setup_recorder
+
+    monkeypatch.setattr(setup_recorder, "SYMBOLS", ("EURUSD",))
+    monkeypatch.setattr(setup_recorder, "_last_outcome_refresh_candle", {})
+    monkeypatch.setattr(setup_recorder, "refresh_setup_outcomes", lambda *args, **kwargs: None)
+    was_recorded_values = iter([False, False, True])
+    monkeypatch.setattr(setup_recorder, "record_setup", lambda *args, **kwargs: next(was_recorded_values))
+    monkeypatch.setattr(
+        "app.demo_trading.process_demo_market_batch",
+        lambda items: {"duration_seconds": 0.0, "item_durations_seconds": [0.0] * len(items)},
+    )
+    candle_time = 1_700_000_000
+    market = {
+        "symbol": "EURUSD",
+        "provider": "test provider",
+        "status": "LIVE",
+        "signal": {"status": "NO SETUP", "signal_fresh": False},
+        "candles": [{"time": candle_time, "closed": True}],
+    }
+    refresh_calls = []
+    monkeypatch.setattr(
+        setup_recorder,
+        "_refresh_outcomes_bounded",
+        lambda *args, **kwargs: asyncio.sleep(0, result=(0.01, refresh_calls.append(args[1]) is None)),
+    )
+
+    async def completed():
+        return market, 0.01, None
+
+    def fake_start_scan_batch(requests, market_fn):
+        return {request: asyncio.create_task(completed()) for request in requests}
+
+    monkeypatch.setattr(setup_recorder, "_start_scan_batch", fake_start_scan_batch)
+
+    asyncio.run(setup_recorder._poll_once())
+    asyncio.run(setup_recorder._poll_once())
+    # A newly persisted setup must still be evaluated even when its signal candle
+    # matches the last candle already checked earlier in this process.
+    asyncio.run(setup_recorder._poll_once())
+
+    assert refresh_calls == ["5m", "5m"]
