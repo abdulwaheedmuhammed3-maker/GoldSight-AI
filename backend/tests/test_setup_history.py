@@ -75,7 +75,11 @@ def test_distinct_timeframe_setups_are_not_blocked_by_symbol_cooldown(monkeypatc
         def commit(self):
             statements.append(("COMMIT", None))
 
-    monkeypatch.setattr(history.psycopg, "connect", lambda *args, **kwargs: FakeConnection())
+    class FakePool:
+        def connection(self):
+            return FakeConnection()
+
+    monkeypatch.setattr(history, "_get_pool", lambda: FakePool())
     monkeypatch.setattr(notifications, "classify_order_type", lambda *args: "MARKET")
     monkeypatch.setattr(notifications, "send_setup_notification", lambda *args, **kwargs: None)
 

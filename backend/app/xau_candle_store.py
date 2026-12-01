@@ -9,7 +9,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 
-from app.setup_history import database_configured, _database_url
+from app.setup_history import database_configured, _database_url, _get_pool
 
 LOGGER = logging.getLogger("goldsight.xau_candle_store")
 TIMEFRAMES = ("5m", "15m", "30m", "1h", "4h")
@@ -77,7 +77,7 @@ def save_completed_candle(timeframe: str, candle: dict[str, Any]) -> bool:
         str(candle.get("source", "SiftingIO WebSocket com ticks")),
         datetime.now(timezone.utc),
     )
-    with psycopg.connect(_database_url(), connect_timeout=5) as conn:
+    with _get_pool().connection() as conn:
         conn.execute("""
             INSERT INTO goldsight_xau_live_candles
                 (symbol,timeframe,candle_time,open,high,low,close,tick_count,source,completed_at)
@@ -95,15 +95,17 @@ def load_recent_candles(limit_per_timeframe: int = 500) -> dict[str, list[dict[s
     if not database_configured():
         return result
     limit = max(1, min(int(limit_per_timeframe), 500))
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        for timeframe in TIMEFRAMES:
-            rows = conn.execute("""
-                SELECT candle_time, open, high, low, close, tick_count, source
-                FROM goldsight_xau_live_candles
-                WHERE symbol=%s AND timeframe=%s
-                ORDER BY candle_time DESC LIMIT %s
-            """, ("XAUUSD", timeframe, limit)).fetchall()
-            result[timeframe] = [
+    with _get_pool().connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cursor:
+            for timeframe in TIMEFRAMES:
+                cursor.execute("""
+                    SELECT candle_time, open, high, low, close, tick_count, source
+                    FROM goldsight_xau_live_candles
+                    WHERE symbol=%s AND timeframe=%s
+                    ORDER BY candle_time DESC LIMIT %s
+                """, ("XAUUSD", timeframe, limit))
+                rows = cursor.fetchall()
+                result[timeframe] = [
                 {
                     "time": int(row["candle_time"]),
                     "open": float(row["open"]), "high": float(row["high"]),
@@ -165,7 +167,7 @@ def save_active_candles(candles: dict[str, dict[str, Any]]) -> int:
 
     if not values:
         return 0
-    with psycopg.connect(_database_url(), connect_timeout=3) as conn:
+    with _get_pool().connection() as conn:
         with conn.cursor() as cursor:
             cursor.executemany(
                 """
@@ -190,14 +192,16 @@ def load_active_candles() -> dict[str, dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
     if not database_configured():
         return result
-    with psycopg.connect(_database_url(), connect_timeout=3, row_factory=dict_row) as conn:
-        rows = conn.execute(
-            """
-            SELECT timeframe,candle_time,open,high,low,close,tick_count,
-                   last_tick_ms,source
-            FROM goldsight_xau_active_candles
-            """
-        ).fetchall()
+    with _get_pool().connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cursor:
+            cursor.execute(
+                """
+                SELECT timeframe,candle_time,open,high,low,close,tick_count,
+                       last_tick_ms,source
+                FROM goldsight_xau_active_candles
+                """
+            )
+            rows = cursor.fetchall()
     for row in rows:
         timeframe = row.get("timeframe")
         if timeframe not in TIMEFRAMES:

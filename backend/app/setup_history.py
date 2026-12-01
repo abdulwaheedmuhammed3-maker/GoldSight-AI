@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import math
+import threading
 from datetime import datetime, timezone, timedelta
 from typing import Any
 
@@ -16,14 +17,30 @@ from psycopg_pool import ConnectionPool
 from psycopg.rows import dict_row
 
 _pool: ConnectionPool | None = None
+_pool_lock = threading.Lock()
+
 
 def _get_pool() -> ConnectionPool:
+    """Return the process-wide bounded pool used by hot-path persistence.
+
+    Aiven connections are reused instead of opening a fresh TLS/PostgreSQL
+    session for every candle or setup operation. The lock prevents concurrent
+    first requests from creating duplicate pools during API startup.
+    """
     global _pool
     if _pool is None:
-        _pool = ConnectionPool(
-            conninfo=_database_url(), min_size=0, max_size=4,
-            timeout=3, kwargs={"connect_timeout": 3}, open=True,
-        )
+        with _pool_lock:
+            if _pool is None:
+                _pool = ConnectionPool(
+                    conninfo=_database_url(),
+                    min_size=1,
+                    max_size=4,
+                    timeout=10,
+                    kwargs={"connect_timeout": 8},
+                    reconnect_timeout=30,
+                    name="tradesight-postgres",
+                    open=True,
+                )
     return _pool
 
 
@@ -146,7 +163,7 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
         return False
     side = signal["status"]
     key = f"{symbol}:{timeframe}:{side}:{parsed_signal_time.isoformat()}"
-    with psycopg.connect(_database_url(), connect_timeout=8) as conn:
+    with _get_pool().connection() as conn:
         # signal_key uniquely identifies symbol + timeframe + side + completed
         # signal candle. This blocks duplicate alerts, not distinct opportunities.
         result = conn.execute("""
@@ -287,14 +304,18 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                   key=lambda bar: int(bar.get("time", 0)))
     updated = 0
     outcome_events: list[dict[str, Any]] = []
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        rows = conn.execute(
-            """SELECT id, side, signal_time, entry, stop_loss, take_profits,
-                      status, entered_at, reached_target, targets_hit, outcome_at, outcome_price
-               FROM goldsight_setup_history
-               WHERE symbol=%s AND timeframe=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT')
-               ORDER BY signal_time""", (symbol, timeframe)
-        ).fetchall()
+    with _get_pool().connection() as conn:
+        # Keep dict rows scoped to this cursor. Mutating conn.row_factory on a
+        # pooled connection would leak into the next borrower of that session.
+        with conn.cursor(row_factory=dict_row) as cursor:
+            cursor.execute(
+                """SELECT id, side, signal_time, entry, stop_loss, take_profits,
+                          status, entered_at, reached_target, targets_hit, outcome_at, outcome_price
+                   FROM goldsight_setup_history
+                   WHERE symbol=%s AND timeframe=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT')
+                   ORDER BY signal_time""", (symbol, timeframe)
+            )
+            rows = cursor.fetchall()
         for row in rows:
             side = row["side"]
             entry, stop = float(row["entry"]), float(row["stop_loss"])
@@ -586,15 +607,18 @@ def import_local_setups(items: list[dict[str, Any]]) -> dict[str, int]:
 def list_setups(limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
     if not database_configured():
         return []
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        rows = conn.execute("""
-            SELECT id, symbol, timeframe, side, signal_time, detected_at, entry,
-                   stop_loss, take_profits, rr, confidence, trend, reasons,
-                   invalidation, provider, status, trade_type, entry_style, news_context, outcome_at, outcome_price, entered_at, reached_target, targets_hit
-            FROM goldsight_setup_history
-            ORDER BY detected_at DESC
-            LIMIT %s OFFSET %s
-        """, (max(1, min(limit, 200)), max(0, offset))).fetchall()
+    with _get_pool().connection() as conn:
+        # Scope mapping rows to this cursor; preserve the pooled session default.
+        with conn.cursor(row_factory=dict_row) as cursor:
+            cursor.execute("""
+                SELECT id, symbol, timeframe, side, signal_time, detected_at, entry,
+                       stop_loss, take_profits, rr, confidence, trend, reasons,
+                       invalidation, provider, status, trade_type, entry_style, news_context, outcome_at, outcome_price, entered_at, reached_target, targets_hit
+                FROM goldsight_setup_history
+                ORDER BY detected_at DESC
+                LIMIT %s OFFSET %s
+            """, (max(1, min(limit, 200)), max(0, offset)))
+            rows = cursor.fetchall()
     for row in rows:
         row["signal_time"] = row["signal_time"].isoformat()
         row["detected_at"] = row["detected_at"].isoformat()

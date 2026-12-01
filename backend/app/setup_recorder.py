@@ -38,6 +38,10 @@ _demo_entry_reasons_last_poll: dict[str, int] = {}
 _scan_diagnostics_last_poll: list[dict[str, Any]] = []
 _poll_progress: dict[str, Any] = {"symbol": None, "timeframe": None, "completed_scans": 0, "total_scans": 0, "started_at": None}
 _task: asyncio.Task | None = None
+_history_store_initialized = False
+_demo_store_initialized = False
+_last_store_init_attempt = 0.0
+STORE_INIT_RETRY_SECONDS = 30.0
 _news_last_poll_at: str | None = None
 _news_last_success_at: str | None = None
 _news_last_status: str = "NOT_STARTED"
@@ -50,6 +54,8 @@ def recorder_status() -> dict[str, Any]:
     return {
         "enabled": database_configured(),
         "running": _task is not None and not _task.done(),
+        "history_store_initialized": _history_store_initialized,
+        "demo_store_initialized": _demo_store_initialized,
         "poll_interval_seconds": POLL_SECONDS,
         "scan_schedule": {
             "5m": "every poll",
@@ -120,6 +126,7 @@ async def _poll_once(
         timeframes.append("4h")
     symbols = SYMBOLS
     _poll_progress = {"symbol": None, "timeframe": None, "completed_scans": 0, "total_scans": len(symbols) * len(timeframes), "started_at": poll_started.isoformat()}
+    logger.info("Scanner poll started: symbols=%s timeframes=%s", len(symbols), ",".join(timeframes))
     for symbol in symbols:
         for timeframe in timeframes:
             _poll_progress.update({"symbol": symbol, "timeframe": timeframe})
@@ -146,7 +153,20 @@ async def _poll_once(
                         logger.info("Scanner NO SETUP: %s %s signal=%s reasons=%s", symbol, timeframe, signal_status, reasons)
 
                     recorded += int(record_setup(symbol, timeframe, result))
-                    await asyncio.to_thread(process_demo_market, symbol, timeframe, result, scan_setups)
+                    # Demo persistence is a downstream consumer. A demo-store
+                    # outage must never abort signal diagnostics or outcome scans.
+                    try:
+                        await asyncio.to_thread(process_demo_market, symbol, timeframe, result, scan_setups)
+                    except Exception as demo_exc:
+                        logger.warning(
+                            "Demo processing unavailable for %s %s: %s",
+                            symbol, timeframe, type(demo_exc).__name__,
+                        )
+                        errors.append(f"demo {symbol} {timeframe}: {type(demo_exc).__name__}")
+                        result["demo_entry_diagnostics"] = {
+                            "status": "ERROR",
+                            "reason": "Demo storage or execution processing is temporarily unavailable.",
+                        }
                     demo_diagnostics = result.get("demo_entry_diagnostics") or {}
                     demo_status = str(demo_diagnostics.get("status") or "NOT_REPORTED")[:80]
                     demo_entry_statuses[demo_status] = demo_entry_statuses.get(demo_status, 0) + 1
@@ -166,7 +186,13 @@ async def _poll_once(
                         "demo_reason": demo_reason,
                         "scan_duration_seconds": scan_duration,
                     })
-                    await asyncio.to_thread(refresh_setup_outcomes, symbol, timeframe, result)
+                    try:
+                        await asyncio.to_thread(refresh_setup_outcomes, symbol, timeframe, result)
+                    except Exception as outcome_exc:
+                        logger.warning(
+                            "Setup outcome refresh unavailable for %s %s: %s",
+                            symbol, timeframe, type(outcome_exc).__name__,
+                        )
             except Exception as exc:  # keep one provider failure from stopping all monitoring
                 logger.warning("Setup recorder poll failed for %s %s: %s", symbol, timeframe, exc)
                 errors.append(f"{symbol} {timeframe}: {str(exc)[:180]}")
@@ -188,29 +214,63 @@ async def _poll_once(
     _last_error = "; ".join(errors[:3]) if errors else None
 
 
+async def _initialize_stores_if_needed() -> None:
+    """Retry transient database initialization without disabling live scanning."""
+    global _history_store_initialized, _demo_store_initialized, _last_store_init_attempt
+    if not database_configured() or (_history_store_initialized and _demo_store_initialized):
+        return
+    now = perf_counter()
+    if now - _last_store_init_attempt < STORE_INIT_RETRY_SECONDS:
+        return
+    _last_store_init_attempt = now
+
+    if not _history_store_initialized:
+        try:
+            from app.setup_history import initialize_history_store
+            await asyncio.to_thread(initialize_history_store)
+            _history_store_initialized = True
+            logger.info("SETUP_HISTORY_STORE_READY")
+        except Exception:
+            logger.exception("Setup history store initialization failed; live scanning will continue and initialization will retry.")
+
+    if _history_store_initialized and not _demo_store_initialized:
+        try:
+            from app.demo_trading import initialize_demo_store
+            await asyncio.to_thread(initialize_demo_store)
+            _demo_store_initialized = True
+            logger.info("DEMO_STORE_READY")
+        except Exception:
+            logger.exception("Demo store initialization failed; setup scanning will continue and demo initialization will retry.")
+
+
 async def _run() -> None:
-    # Recover durable notifications before the first potentially long market
-    # scan. Setup/history rows and outbox events are committed atomically.
     global _last_error, _poll_count
-    try:
-        from app.push_notifications import (
-            retry_pending_setup_notifications,
-            retry_pending_trade_outcome_notifications,
-        )
-        recovered_setups = await asyncio.to_thread(retry_pending_setup_notifications, 100)
-        recovered_outcomes = await asyncio.to_thread(retry_pending_trade_outcome_notifications, 100)
-        if recovered_setups or recovered_outcomes:
-            logger.info(
-                "Restart recovery delivered pending notifications: setups=%s outcomes=%s",
-                recovered_setups, recovered_outcomes,
-            )
-    except Exception:
-        logger.exception("Startup recovery of pending setup/trade-outcome notifications failed.")
+    startup_recovery_complete = False
 
     # Poll 5m every cycle; stagger 15m, 1h and 4h scans at their natural
-    # monitoring cadence to reduce duplicate Exness requests and rate-limit risk.
+    # monitoring cadence to reduce duplicate provider requests and rate-limit risk.
     while True:
         try:
+            await _initialize_stores_if_needed()
+            # Notification recovery is dependent on the history/outbox tables;
+            # do it once after storage becomes available, not before first boot.
+            if _history_store_initialized and not startup_recovery_complete:
+                try:
+                    from app.push_notifications import (
+                        retry_pending_setup_notifications,
+                        retry_pending_trade_outcome_notifications,
+                    )
+                    recovered_setups = await asyncio.to_thread(retry_pending_setup_notifications, 100)
+                    recovered_outcomes = await asyncio.to_thread(retry_pending_trade_outcome_notifications, 100)
+                    if recovered_setups or recovered_outcomes:
+                        logger.info(
+                            "Restart recovery delivered pending notifications: setups=%s outcomes=%s",
+                            recovered_setups, recovered_outcomes,
+                        )
+                except Exception:
+                    logger.exception("Startup recovery of pending setup/trade-outcome notifications failed.")
+                startup_recovery_complete = True
+
             _poll_count += 1
             # Start with the fast 5m pass only. Add slower timeframes on their
             # natural cadence instead of forcing all evaluations into cycle one.
@@ -270,20 +330,14 @@ async def _run() -> None:
 
 
 async def start_recorder() -> None:
+    """Start scanning immediately; retry storage initialization in the task."""
     global _task
-    if not database_configured():
-        logger.warning("Setup history recorder is disabled: DATABASE_URL is not configured.")
-        return
-    from app.setup_history import initialize_history_store
-    try:
-        await asyncio.to_thread(initialize_history_store)
-        from app.demo_trading import initialize_demo_store
-        await asyncio.to_thread(initialize_demo_store)
-    except Exception:
-        logger.exception("Could not initialize persistent setup history store")
-        return
     if _task is None or _task.done():
         _task = asyncio.create_task(_run(), name="goldsight-setup-recorder")
+        logger.info(
+            "SETUP_RECORDER_TASK_STARTED database_configured=%s",
+            database_configured(),
+        )
 
 
 async def stop_recorder() -> None:
