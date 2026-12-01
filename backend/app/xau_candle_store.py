@@ -96,15 +96,16 @@ def load_recent_candles(limit_per_timeframe: int = 500) -> dict[str, list[dict[s
         return result
     limit = max(1, min(int(limit_per_timeframe), 500))
     with _get_pool().connection() as conn:
-        conn.row_factory = dict_row
-        for timeframe in TIMEFRAMES:
-            rows = conn.execute("""
-                SELECT candle_time, open, high, low, close, tick_count, source
-                FROM goldsight_xau_live_candles
-                WHERE symbol=%s AND timeframe=%s
-                ORDER BY candle_time DESC LIMIT %s
-            """, ("XAUUSD", timeframe, limit)).fetchall()
-            result[timeframe] = [
+        with conn.cursor(row_factory=dict_row) as cursor:
+            for timeframe in TIMEFRAMES:
+                cursor.execute("""
+                    SELECT candle_time, open, high, low, close, tick_count, source
+                    FROM goldsight_xau_live_candles
+                    WHERE symbol=%s AND timeframe=%s
+                    ORDER BY candle_time DESC LIMIT %s
+                """, ("XAUUSD", timeframe, limit))
+                rows = cursor.fetchall()
+                result[timeframe] = [
                 {
                     "time": int(row["candle_time"]),
                     "open": float(row["open"]), "high": float(row["high"]),
@@ -192,14 +193,15 @@ def load_active_candles() -> dict[str, dict[str, Any]]:
     if not database_configured():
         return result
     with _get_pool().connection() as conn:
-        conn.row_factory = dict_row
-        rows = conn.execute(
-            """
-            SELECT timeframe,candle_time,open,high,low,close,tick_count,
-                   last_tick_ms,source
-            FROM goldsight_xau_active_candles
-            """
-        ).fetchall()
+        with conn.cursor(row_factory=dict_row) as cursor:
+            cursor.execute(
+                """
+                SELECT timeframe,candle_time,open,high,low,close,tick_count,
+                       last_tick_ms,source
+                FROM goldsight_xau_active_candles
+                """
+            )
+            rows = cursor.fetchall()
     for row in rows:
         timeframe = row.get("timeframe")
         if timeframe not in TIMEFRAMES:
