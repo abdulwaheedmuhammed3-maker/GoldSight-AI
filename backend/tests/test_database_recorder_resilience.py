@@ -22,7 +22,7 @@ def test_shared_database_pool_is_singleton_and_bounded(monkeypatch):
     assert first is second
     assert len(created) == 1
     assert first.options["min_size"] == 1
-    assert first.options["max_size"] == 4
+    assert first.options["max_size"] == 2
     assert first.options["timeout"] == 10
     assert first.options["kwargs"]["connect_timeout"] == 8
     assert first.options["reconnect_timeout"] == 30
