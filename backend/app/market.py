@@ -1219,8 +1219,15 @@ def _primary_provider(symbol: str) -> str:
     return os.getenv(f"MARKET_DATA_PROVIDER_{symbol}", defaults[symbol]).strip().lower()
 
 
-def _fallback_quote_provider(symbol: str) -> str:
-    """Return only an explicitly configured fallback; gold has no indicative fallback."""
+def _fallback_quote_provider(symbol: str, primary: str | None = None) -> str:
+    """Choose an independent quote-only fallback; candle routing remains unchanged."""
+    if symbol == "XAUUSD":
+        configured = os.getenv("MARKET_DATA_FALLBACK_PROVIDER_XAUUSD", "").strip().lower()
+        if configured:
+            return configured if configured in {"exness", "siftingio", "mt5"} else ""
+        # Keep an independent provider ready for the live quote display. A fallback
+        # quote is explicitly marked reference-only and cannot trigger demo entries.
+        return "siftingio" if primary == "exness" else "exness"
     return _fallback_provider(symbol)
 
 
@@ -1233,7 +1240,7 @@ def fetch_live_quote(symbol: str) -> dict[str, Any]:
     try:
         return _quote_from_provider(symbol, primary)
     except MarketUnavailable as primary_error:
-        fallback = _fallback_quote_provider(symbol)
+        fallback = _fallback_quote_provider(symbol, primary)
         if not fallback or fallback == primary:
             raise
         try:
@@ -1241,6 +1248,9 @@ def fetch_live_quote(symbol: str) -> dict[str, Any]:
             quote["provider_role"] = "FALLBACK"
             quote["primary_provider"] = primary
             quote["primary_provider_error"] = str(primary_error)[:240]
+            if symbol == "XAUUSD":
+                quote["signal_eligible"] = False
+                quote["data_role"] = "reference_only"
             return quote
         except MarketUnavailable as fallback_error:
             raise MarketUnavailable(
