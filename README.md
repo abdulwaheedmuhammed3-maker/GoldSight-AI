@@ -139,6 +139,10 @@ The Render blueprint currently allows cross-origin GET requests from any origin 
 - Endpoints: `/api/v1/setups/history?limit=50` and `/api/v1/setups/recorder-status`.
 - This is observation history, not a record of every possible intrabar setup. The service must remain running; sleeping/free web services pause monitoring, so dependable 24/7 capture needs an always-on worker or scheduled service. Configure a persistent database before expecting history to survive deploys/restarts.
 - The recorder cannot recreate setups from before it was enabled unless you run an explicit historical replay, which is not performed automatically.
+- All web and Android clients read the same paginated server history. The frontend fetches every page (200 records per request) and treats the local snapshot as an offline fallback, not as the shared source of truth.
+- When a device contains older local-only setups, the Signal history panel offers **Back up local setups to server**. This one-time migration uses the API's existing `GOLDSIGHT_AUDIT_TOKEN` as the `X-GoldSight-Audit-Token` header; keep this token in the backend environment and enter it only when the local backup button requests it.
+- The migration endpoint is `POST /api/v1/admin/setup-history/import-local`. It validates records, deduplicates by instrument/timeframe/side/signal-candle, and preserves more advanced TP/SL outcome progress. Re-importing the same snapshot is safe.
+- A new installation can retrieve only records already committed to the shared PostgreSQL database. Keep `DATABASE_URL` connected to a persistent, reachable PostgreSQL service; local browser storage does not sync between phones.
 
 
 ## Fundamental news feed

@@ -23,7 +23,7 @@ from app.timeframes import aggregate_15m_to_45m
 from app.exness import exness_historical_candles, exness_quote
 from app.exness import _json_request
 from app.market_hours import xauusd_market_status
-from app.setup_history import database_configured, list_setups
+from app.setup_history import database_configured, list_setups, import_local_setups
 from app.setup_performance import summarize_setup_performance
 from app.setup_recorder import recorder_status, start_recorder, stop_recorder
 from app.fundamentals import get_fundamental_news, get_fundamental_news_fast, classify_trade_context
@@ -868,6 +868,29 @@ def setup_history(
         return {"status": "ok", "count": len(items), "items": items, "limit": limit, "offset": offset}
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Setup history database is unavailable.") from exc
+
+@app.post("/api/v1/admin/setup-history/import-local")
+def import_local_setup_history(
+    payload: dict = Body(...),
+    x_audit_token: str | None = Header(default=None, alias="X-GoldSight-Audit-Token"),
+):
+    """Merge a bounded, authenticated local snapshot into shared setup history."""
+    configured_token = os.getenv("GOLDSIGHT_AUDIT_TOKEN", "").strip()
+    if len(configured_token) < 32:
+        raise HTTPException(status_code=503, detail="History backup is locked. Configure a strong GOLDSIGHT_AUDIT_TOKEN in the backend environment.")
+    if not x_audit_token or not hmac.compare_digest(x_audit_token, configured_token):
+        raise HTTPException(status_code=403, detail="History backup authorization failed.")
+    if not database_configured():
+        raise HTTPException(status_code=503, detail="Persistent setup history is not configured.")
+    items = payload.get("items") if isinstance(payload, dict) else None
+    if not isinstance(items, list) or len(items) > 2000:
+        raise HTTPException(status_code=422, detail="Provide an items array containing no more than 2,000 local setup records.")
+    try:
+        return {"status": "ok", **import_local_setups(items)}
+    except Exception as exc:
+        # Never return database connection details or submitted local record data.
+        raise HTTPException(status_code=503, detail="Could not back up local setup history. Check the shared database connection.") from exc
+
 
 @app.post("/api/v1/admin/setup-audit/exness-candles")
 def export_exness_setup_audit_candles(

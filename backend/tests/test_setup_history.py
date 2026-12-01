@@ -274,3 +274,73 @@ def test_same_candle_sl_without_target_remains_sl_and_emits_no_tp():
         status, price, stamp, set(touched), targets, None,
     ) == ("SL_HIT", 3990.0, stamp)
 
+def test_import_local_setup_snapshot_is_deduplicated_and_preserves_outcome_progress(monkeypatch):
+    import app.setup_history as history
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test")
+    statements = []
+
+    class FakeResult:
+        def fetchone(self):
+            return (501,)
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, sql, params=None):
+            statements.append((sql, params))
+            return FakeResult()
+
+        def commit(self):
+            statements.append(("COMMIT", None))
+
+    monkeypatch.setattr(history.psycopg, "connect", lambda *args, **kwargs: FakeConnection())
+    record = {
+        "symbol": "XAUUSD",
+        "tf": "5m",
+        "side": "BUY",
+        "time": "2026-11-27T12:10:00+01:00",
+        "candleTime": "2026-11-27T11:55:00Z",
+        "entry": 4000.0,
+        "stop_loss": 3990.0,
+        "take_profits": [4010.0, 4020.0, 4030.0],
+        "rr": [1.0, 2.0, 3.0],
+        "confidence": 82,
+        "trend": "BULLISH",
+        "reasons": ["Confirmed structure break."],
+        "invalidation": "Close below support.",
+        "provider": "Test provider",
+        "status": "TP2_HIT",
+        "outcomeAt": "2026-11-27T12:05:00Z",
+        "outcomePrice": 4020.0,
+        "enteredAt": "2026-11-27T12:00:00Z",
+        "reachedTarget": 2,
+        "targetsHit": [0, 1],
+    }
+
+    result = history.import_local_setups([record, {"symbol": "bad symbol"}])
+
+    assert result == {"received": 2, "saved_or_updated": 1, "skipped": 1}
+    insert = next(item for item in statements if "INSERT INTO goldsight_setup_history" in item[0])
+    sql, params = insert
+    assert "ON CONFLICT (signal_key) DO UPDATE" in sql
+    assert "targets_hit =" in sql
+    assert params[0] == "XAUUSD:5m:BUY:2026-11-27T11:55:00+00:00"
+    assert params[15] == "TP2_HIT"
+    assert params[21] == 2
+    assert params[22] == "[0, 1]"
+    assert statements[-1][0] == "COMMIT"
+
+
+def test_import_local_setup_snapshot_requires_persistent_database(monkeypatch):
+    import pytest
+    from app.setup_history import import_local_setups
+
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(RuntimeError, match="Persistent setup history is not configured"):
+        import_local_setups([])
+
