@@ -333,6 +333,7 @@ def test_demo_auto_execution_is_always_enabled_and_not_quote_gated() -> None:
     assert 'account["auto_trade"]' not in process
     assert "MAX_OPEN_TRADES" in process
     assert "signal_fresh" not in process
+    assert "allow_new_entries and" not in process
 
 
 def test_demo_setup_queue_opens_at_saved_entry_without_margin_or_quote_gate() -> None:
