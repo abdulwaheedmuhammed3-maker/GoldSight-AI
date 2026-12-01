@@ -365,6 +365,7 @@ def test_demo_batch_reuses_one_database_connection_in_recorder_order(monkeypatch
     calls = []
 
     monkeypatch.setattr("app.demo_trading.database_configured", lambda: True)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test:test@localhost/test")
     monkeypatch.setattr("app.demo_trading.psycopg.connect", lambda *args, **kwargs: connection)
 
     def fake_process(symbol, timeframe, market_data, allow_new_entries=True, _connection=None):
