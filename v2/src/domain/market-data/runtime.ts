@@ -178,6 +178,12 @@ function installRuntimeRecoveryListeners(): void {
     void recoverMarketDataConnections("app foregrounded");
   };
 
+  window.addEventListener("offline", () => {
+    // Stop retry loops while the device has no network. The cached last-known-good
+    // quote remains visible as OFFLINE and online/resume events start feeds again.
+    marketEngine.disconnectAll();
+    console.info("TradeSight market feeds paused while the device is offline.");
+  });
   window.addEventListener("online", () => {
     void recoverMarketDataConnections("network restored");
   });
