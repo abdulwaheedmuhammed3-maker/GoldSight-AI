@@ -940,7 +940,7 @@ export default function App() {
   useEffect(() => { if (Object.keys(africaFeedHealth).length) writeAppCache('goldsight-africa-feed-health-v1', africaFeedHealth) }, [africaFeedHealth])
   useEffect(() => { if (africaFeedCoverage) writeAppCache('goldsight-africa-feed-coverage-v1', africaFeedCoverage) }, [africaFeedCoverage])
   useEffect(() => {
-    if (fundamentalItems.length) writeAppCache('goldsight-fundamental-news-cache', { saved_at: new Date().toISOString(), items: fundamentalItems.slice(0, 150) })
+    if (fundamentalItems.length) writeAppCache('goldsight-fundamental-news-cache', { saved_at: new Date().toISOString(), items: fundamentalItems })
   }, [fundamentalItems])
   useEffect(() => {
     if (ngxData && typeof ngxData === 'object' && Array.isArray(ngxData.watchlist) && ngxData.watchlist.length) {
@@ -1460,7 +1460,7 @@ export default function App() {
       if (!cancelled) setFundamentalRefreshing(true)
       try {
         const refreshQuery = forceRefresh ? '&refresh=true' : ''
-        const response = await fetch(`${API}/api/v1/fundamentals/news?limit=100&all=true${refreshQuery}`, { cache: 'no-store' })
+        const response = await fetch(`${API}/api/v1/fundamentals/news?all=true${refreshQuery}`, { cache: 'no-store' })
         const raw = await response.text()
         let json: { status: string; updated_at: string; items: FundamentalItem[]; feeds: Array<{source: string; status: string; count: number; error?: string | null}>; refresh_in_progress?: boolean; refresh_last_error?: string | null; africa_feed_health?: Record<string, AfricaFeedHealth>; africa_feed_coverage?: { country_count: number; covered_country_count: number; coverage_gap_country_codes: string[] }; note?: string }
         try { json = raw ? JSON.parse(raw) : {} as typeof json } catch { throw new Error(`Fundamental feed returned an invalid response (${response.status}).`) }
@@ -1474,7 +1474,6 @@ export default function App() {
             items.forEach(item => merged.set(item.id, item))
             return Array.from(merged.values())
               .sort((a, b) => new Date(b.published_at || '').getTime() - new Date(a.published_at || '').getTime())
-              .slice(0, 150)
           })
           if (items.length) {
             // The merged state is persisted by the snapshot effect; do not overwrite it with a partial response.
