@@ -24,6 +24,7 @@ from app.exness import exness_historical_candles, exness_quote
 from app.exness import _json_request
 from app.market_hours import xauusd_market_status
 from app.setup_history import database_configured, list_setups, import_local_setups
+from app.database_diagnostics import run_database_diagnostics
 from app.setup_performance import summarize_setup_performance
 from app.setup_recorder import recorder_status, start_recorder, stop_recorder
 from app.fundamentals import get_fundamental_news, get_fundamental_news_fast, classify_trade_context
@@ -310,6 +311,19 @@ def exness_auth_diagnostics():
         result["error_category"] = classify_error(exc)
         result["error"] = str(exc)[:400]
     return result
+
+
+@app.get("/api/v1/admin/database/diagnostics")
+def database_connection_diagnostics(
+    x_audit_token: str | None = Header(default=None, alias="X-GoldSight-Audit-Token"),
+):
+    """Run token-gated, read-only DNS/TCP/PostgreSQL checks without returning secrets."""
+    configured_token = os.getenv("GOLDSIGHT_AUDIT_TOKEN", "").strip()
+    if len(configured_token) < 32:
+        raise HTTPException(status_code=503, detail="Database diagnostics are locked. Configure a strong GOLDSIGHT_AUDIT_TOKEN in the backend environment.")
+    if not x_audit_token or not hmac.compare_digest(x_audit_token, configured_token):
+        raise HTTPException(status_code=403, detail="Database diagnostic authorization failed.")
+    return run_database_diagnostics()
 
 
 @app.get("/api/v1/instruments/audit")
