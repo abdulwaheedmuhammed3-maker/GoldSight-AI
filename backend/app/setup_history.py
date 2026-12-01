@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import math
+import threading
 from datetime import datetime, timezone, timedelta
 from typing import Any
 
@@ -16,14 +17,30 @@ from psycopg_pool import ConnectionPool
 from psycopg.rows import dict_row
 
 _pool: ConnectionPool | None = None
+_pool_lock = threading.Lock()
+
 
 def _get_pool() -> ConnectionPool:
+    """Return the process-wide bounded pool used by hot-path persistence.
+
+    Aiven connections are reused instead of opening a fresh TLS/PostgreSQL
+    session for every candle or setup operation. The lock prevents concurrent
+    first requests from creating duplicate pools during API startup.
+    """
     global _pool
     if _pool is None:
-        _pool = ConnectionPool(
-            conninfo=_database_url(), min_size=0, max_size=4,
-            timeout=3, kwargs={"connect_timeout": 3}, open=True,
-        )
+        with _pool_lock:
+            if _pool is None:
+                _pool = ConnectionPool(
+                    conninfo=_database_url(),
+                    min_size=1,
+                    max_size=4,
+                    timeout=10,
+                    kwargs={"connect_timeout": 8},
+                    reconnect_timeout=30,
+                    name="tradesight-postgres",
+                    open=True,
+                )
     return _pool
 
 
@@ -146,7 +163,7 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
         return False
     side = signal["status"]
     key = f"{symbol}:{timeframe}:{side}:{parsed_signal_time.isoformat()}"
-    with psycopg.connect(_database_url(), connect_timeout=8) as conn:
+    with _get_pool().connection() as conn:
         # signal_key uniquely identifies symbol + timeframe + side + completed
         # signal candle. This blocks duplicate alerts, not distinct opportunities.
         result = conn.execute("""
@@ -287,7 +304,8 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                   key=lambda bar: int(bar.get("time", 0)))
     updated = 0
     outcome_events: list[dict[str, Any]] = []
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+    with _get_pool().connection() as conn:
+        conn.row_factory = dict_row
         rows = conn.execute(
             """SELECT id, side, signal_time, entry, stop_loss, take_profits,
                       status, entered_at, reached_target, targets_hit, outcome_at, outcome_price
@@ -586,7 +604,8 @@ def import_local_setups(items: list[dict[str, Any]]) -> dict[str, int]:
 def list_setups(limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
     if not database_configured():
         return []
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+    with _get_pool().connection() as conn:
+        conn.row_factory = dict_row
         rows = conn.execute("""
             SELECT id, symbol, timeframe, side, signal_time, detected_at, entry,
                    stop_loss, take_profits, rr, confidence, trend, reasons,
