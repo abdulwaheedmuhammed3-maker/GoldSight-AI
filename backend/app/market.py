@@ -1385,8 +1385,17 @@ def fetch_live_quote(symbol: str) -> dict[str, Any]:
     if symbol not in supported:
         raise MarketUnavailable("Unsupported symbol.")
     primary = _primary_provider(symbol)
+    temporary_btc_fallback = (
+        symbol == "BTCUSD" and primary == "binance"
+        and _provider_auth_failure_active(symbol, "exness")
+        and os.getenv("MARKET_DATA_PROVIDER_BTCUSD", "exness").strip().lower() == "exness"
+    )
     try:
-        return _quote_from_provider(symbol, primary)
+        quote = _quote_from_provider(symbol, primary)
+        if temporary_btc_fallback:
+            quote["provider_role"] = "FALLBACK"
+            quote["primary_provider"] = "exness"
+        return quote
     except MarketUnavailable as primary_error:
         _remember_provider_auth_failure(symbol, primary, primary_error)
         fallback = _fallback_quote_provider(symbol)
@@ -1414,8 +1423,17 @@ def _fetch_market_unchecked(symbol: str, timeframe: str, limit: int = 240) -> di
     if not isinstance(limit, int) or limit < 45 or limit > 1000:
         raise MarketUnavailable("Candle limit must be an integer between 45 and 1000.")
     primary = _primary_provider(symbol)
+    temporary_btc_fallback = (
+        symbol == "BTCUSD" and primary == "binance"
+        and _provider_auth_failure_active(symbol, "exness")
+        and os.getenv("MARKET_DATA_PROVIDER_BTCUSD", "exness").strip().lower() == "exness"
+    )
     try:
-        return _market_from_provider(symbol, timeframe, limit, primary)
+        result = _market_from_provider(symbol, timeframe, limit, primary)
+        if temporary_btc_fallback:
+            result["provider_role"] = "FALLBACK"
+            result["primary_provider"] = "exness"
+        return result
     except MarketUnavailable as primary_error:
         _remember_provider_auth_failure(symbol, primary, primary_error)
         fallback = _fallback_provider(symbol)
