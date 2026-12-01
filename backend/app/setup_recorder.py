@@ -98,15 +98,15 @@ def recorder_status() -> dict[str, Any]:
     }
 
 
-async def _fetch_scan_batch(
+def _start_scan_batch(
     requests: list[tuple[str, str]],
     market_fn,
-) -> dict[tuple[str, str], tuple[Any, float, Exception | None]]:
-    """Fetch scheduled market analyses concurrently, with a strict provider-call limit.
+) -> dict[tuple[str, str], asyncio.Task]:
+    """Start bounded market fetches while keeping downstream processing ordered.
 
-    Only market-data analysis is parallelized. Persistence and demo processing stay
-    sequential in _poll_once so shared demo limits (including max open trades) cannot
-    race when multiple symbols produce setups in the same polling cycle.
+    _poll_once awaits and processes each task in the original symbol/timeframe
+    order. This allows provider requests to overlap without delaying an early
+    result behind all other scans or racing the shared demo trade limit.
     """
     semaphore = asyncio.Semaphore(SCAN_CONCURRENCY)
 
@@ -120,22 +120,17 @@ async def _fetch_scan_batch(
                 result = None
                 error = exc
             duration = round(perf_counter() - started, 2)
-            return symbol, timeframe, result, duration, error
+            _poll_progress.update({
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "fetched_scans": int(_poll_progress.get("fetched_scans", 0)) + 1,
+            })
+            return result, duration, error
 
-    tasks = [
-        asyncio.create_task(fetch_one(symbol, timeframe))
+    return {
+        (symbol, timeframe): asyncio.create_task(fetch_one(symbol, timeframe))
         for symbol, timeframe in requests
-    ]
-    results: dict[tuple[str, str], tuple[Any, float, Exception | None]] = {}
-    for completed in asyncio.as_completed(tasks):
-        symbol, timeframe, result, duration, error = await completed
-        results[(symbol, timeframe)] = (result, duration, error)
-        _poll_progress.update({
-            "symbol": symbol,
-            "timeframe": timeframe,
-            "fetched_scans": len(results),
-        })
-    return results
+    }
 
 
 async def _poll_once(
@@ -178,7 +173,7 @@ async def _poll_once(
         "Scanner poll started: symbols=%s timeframes=%s concurrency=%s",
         len(symbols), ",".join(timeframes), SCAN_CONCURRENCY,
     )
-    scan_results = await _fetch_scan_batch(scan_requests, market)
+    scan_tasks = _start_scan_batch(scan_requests, market)
     _poll_progress.update({"phase": "PROCESSING", "symbol": None, "timeframe": None})
     for symbol in symbols:
         for timeframe in timeframes:
@@ -188,7 +183,7 @@ async def _poll_once(
                 # uniqueness prevents duplicate alerts while allowing new setups
                 # across candles and timeframes without a symbol-wide cooldown.
                 scan_setups = True
-                result, scan_duration, scan_error = scan_results[(symbol, timeframe)]
+                result, scan_duration, scan_error = await scan_tasks[(symbol, timeframe)]
                 if scan_error is not None:
                     raise scan_error
                 if isinstance(result, dict):
@@ -251,7 +246,7 @@ async def _poll_once(
                 errors.append(f"{symbol} {timeframe}: {str(exc)[:180]}")
             finally:
                 _poll_progress["completed_scans"] = int(_poll_progress["completed_scans"]) + 1
-    _poll_progress.update({"phase": "COMPLETE", "symbol": None, "timeframe": None, "fetched_scans": len(scan_results)})
+    _poll_progress.update({"phase": "COMPLETE", "symbol": None, "timeframe": None, "fetched_scans": len(scan_tasks)})
     poll_finished = datetime.now(timezone.utc)
     _last_poll_at = poll_finished.isoformat()
     _last_poll_duration_seconds = round((poll_finished - poll_started).total_seconds(), 2)
