@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import math
 from datetime import datetime, timezone, timedelta
 from typing import Any
 
@@ -421,6 +422,166 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
             import logging
             logging.getLogger(__name__).exception("Trade-outcome notification delivery is unavailable.")
     return updated
+
+def import_local_setups(items: list[dict[str, Any]]) -> dict[str, int]:
+    """Safely merge a user's legacy device-local setup snapshot into shared history.
+
+    Records are keyed with the same symbol/timeframe/side/signal-candle key used by
+    the live recorder. Re-importing a snapshot is idempotent and can advance stored
+    TP progress/outcomes without downgrading a more advanced server record.
+    """
+    if not database_configured():
+        raise RuntimeError("Persistent setup history is not configured.")
+
+    allowed_timeframes = {"5m", "15m", "30m", "1h", "4h"}
+    allowed_statuses = {"DETECTED", "ACTIVE", "VOID", "SL_HIT", "TP1_HIT", "TP2_HIT", "TP3_HIT"}
+
+    def parse_stamp(value: Any) -> datetime | None:
+        if not isinstance(value, str) or not value.strip():
+            return None
+        try:
+            stamp = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone(timezone.utc)
+
+    def finite_number(value: Any) -> float | None:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if math.isfinite(number) else None
+
+    saved = 0
+    skipped = 0
+    with psycopg.connect(_database_url(), connect_timeout=8) as conn:
+        for item in items:
+            if not isinstance(item, dict):
+                skipped += 1
+                continue
+            symbol = str(item.get("symbol") or "").strip().upper()
+            timeframe = str(item.get("timeframe") or item.get("tf") or "").strip().lower()
+            side = str(item.get("side") or "").strip().upper()
+            signal_time = parse_stamp(item.get("signal_time") or item.get("candleTime") or item.get("time"))
+            detected_at = parse_stamp(item.get("detected_at") or item.get("time")) or signal_time
+            entry = finite_number(item.get("entry"))
+            stop_loss = finite_number(item.get("stop_loss"))
+            targets_raw = item.get("take_profits")
+            targets = [finite_number(value) for value in targets_raw] if isinstance(targets_raw, list) else []
+            if (
+                not symbol or len(symbol) > 12 or not symbol.isalnum()
+                or timeframe not in allowed_timeframes or side not in {"BUY", "SELL"}
+                or signal_time is None or detected_at is None
+                or entry is None or stop_loss is None
+                or not targets or any(value is None for value in targets)
+            ):
+                skipped += 1
+                continue
+
+            targets = [float(value) for value in targets if value is not None][:3]
+            if not targets:
+                skipped += 1
+                continue
+            status = str(item.get("status") or "DETECTED").strip().upper()
+            if status not in allowed_statuses:
+                status = "DETECTED"
+            rr_raw = item.get("rr")
+            rr_values = [finite_number(value) for value in rr_raw] if isinstance(rr_raw, list) else None
+            rr_json = json.dumps([value for value in rr_values if value is not None]) if rr_values is not None else None
+            reasons = item.get("reasons") if isinstance(item.get("reasons"), list) else []
+            reasons = [str(value)[:500] for value in reasons[:30]]
+            targets_hit_raw = item.get("targets_hit", item.get("targetsHit", []))
+            targets_hit = sorted({
+                int(value) for value in targets_hit_raw
+                if isinstance(value, (int, float)) and math.isfinite(float(value))
+                and int(value) in {0, 1, 2}
+            }) if isinstance(targets_hit_raw, list) else []
+            reached_target_raw = item.get("reached_target", item.get("reachedTarget"))
+            try:
+                reached_target = int(reached_target_raw) if reached_target_raw is not None else None
+            except (TypeError, ValueError):
+                reached_target = None
+            if reached_target not in {1, 2, 3}:
+                reached_target = None
+            confidence_raw = item.get("confidence")
+            try:
+                confidence = int(confidence_raw) if confidence_raw is not None else None
+            except (TypeError, ValueError):
+                confidence = None
+            outcome_at = parse_stamp(item.get("outcome_at") or item.get("outcomeAt"))
+            entered_at = parse_stamp(item.get("entered_at") or item.get("enteredAt"))
+            outcome_price = finite_number(item.get("outcome_price", item.get("outcomePrice")))
+            signal_key = f"{symbol}:{timeframe}:{side}:{signal_time.isoformat()}"
+
+            result = conn.execute("""
+                INSERT INTO goldsight_setup_history (
+                    signal_key, symbol, timeframe, side, signal_time, detected_at,
+                    entry, stop_loss, take_profits, rr, confidence, trend, reasons,
+                    invalidation, provider, status, trade_type, entry_style,
+                    outcome_at, outcome_price, entered_at, reached_target, targets_hit
+                ) VALUES (
+                    %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb,
+                    %s, %s, %s::jsonb, %s, %s, %s, %s, %s,
+                    %s, %s, %s, %s, %s::jsonb
+                )
+                ON CONFLICT (signal_key) DO UPDATE SET
+                    status = CASE
+                        WHEN EXCLUDED.reached_target > COALESCE(goldsight_setup_history.reached_target, 0)
+                            THEN EXCLUDED.status
+                        WHEN goldsight_setup_history.status IN ('DETECTED', 'ACTIVE')
+                             AND EXCLUDED.status NOT IN ('DETECTED', 'ACTIVE')
+                            THEN EXCLUDED.status
+                        ELSE goldsight_setup_history.status
+                    END,
+                    outcome_at = CASE
+                        WHEN EXCLUDED.outcome_at IS NOT NULL AND (
+                            goldsight_setup_history.outcome_at IS NULL OR
+                            COALESCE(EXCLUDED.reached_target, 0) >
+                                COALESCE(goldsight_setup_history.reached_target, 0)
+                        ) THEN EXCLUDED.outcome_at
+                        ELSE goldsight_setup_history.outcome_at
+                    END,
+                    outcome_price = CASE
+                        WHEN EXCLUDED.outcome_at IS NOT NULL AND (
+                            goldsight_setup_history.outcome_at IS NULL OR
+                            COALESCE(EXCLUDED.reached_target, 0) >
+                                COALESCE(goldsight_setup_history.reached_target, 0)
+                        ) THEN EXCLUDED.outcome_price
+                        ELSE goldsight_setup_history.outcome_price
+                    END,
+                    entered_at = COALESCE(goldsight_setup_history.entered_at, EXCLUDED.entered_at),
+                    reached_target = CASE
+                        WHEN EXCLUDED.reached_target IS NULL THEN goldsight_setup_history.reached_target
+                        ELSE GREATEST(COALESCE(goldsight_setup_history.reached_target, 0), EXCLUDED.reached_target)
+                    END,
+                    targets_hit = (
+                        SELECT COALESCE(jsonb_agg(target_index ORDER BY target_index), '[]'::jsonb)
+                        FROM (
+                            SELECT DISTINCT value::integer AS target_index
+                            FROM jsonb_array_elements_text(
+                                COALESCE(goldsight_setup_history.targets_hit, '[]'::jsonb) || EXCLUDED.targets_hit
+                            ) AS target_values(value)
+                        ) AS merged_targets
+                    )
+                RETURNING id
+            """, (
+                signal_key, symbol, timeframe, side, signal_time, detected_at,
+                entry, stop_loss, json.dumps(targets), rr_json, confidence,
+                str(item.get("trend") or "")[:80] or None, json.dumps(reasons),
+                str(item.get("invalidation") or "")[:1000] or None,
+                str(item.get("provider") or "")[:120] or None, status,
+                str(item.get("trade_type") or "TECHNICAL TRADE")[:80],
+                str(item.get("entry_style") or "STANDARD")[:40],
+                outcome_at, outcome_price, entered_at, reached_target,
+                json.dumps(targets_hit),
+            ))
+            if result.fetchone() is not None:
+                saved += 1
+        conn.commit()
+    return {"received": len(items), "saved_or_updated": saved, "skipped": skipped}
+
 
 def list_setups(limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
     if not database_configured():
