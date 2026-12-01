@@ -14,6 +14,18 @@ When the user presses **Start background monitoring** in Signal Centre:
 
 The native service is a process-continuity aid. The quote WebSockets, signal scanner and TP2/SL evaluation still run in the TradeSight JavaScript engine. This integration does **not** move the complete market feed and outcome engine into a standalone native process. Reliable monitoring with the WebView destroyed, after force-stop, or under every manufacturer battery policy is therefore not yet guaranteed.
 
+## Recovery after a connection or app interruption
+
+The V2 runtime now reconciles its active market feeds when the WebView returns to the foreground, receives a browser `online` event, regains focus, or is restored from the back-forward cache. When the browser reports `offline`, active feeds are closed cleanly to stop retry loops; the last valid prices remain visible as OFFLINE until recovery.
+
+- BTCUSD reconnects when its live quote is missing, stale, or disconnected.
+- Selected SiftingIO instruments are checked together. If any selected stream is stale or disconnected, TradeSight recreates the shared adapter/socket using the credential already stored in Android Keystore.
+- A healthy feed is left alone, and repeated resume events are coalesced to avoid reconnect storms.
+- Replaced socket callbacks are ignored, so a late close/error from an old connection cannot overwrite the status of its replacement.
+- The last valid quote and cached candles remain visible during recovery, but cached/reference snapshots remain STALE/OFFLINE and cannot generate signals or TP/SL milestones.
+
+This improves recovery after ordinary network changes and app suspension. It does not provide a permanently independent monitor after Android destroys the WebView/process, the user force-stops the app, the foreground-service time quota is exhausted, or the manufacturer blocks background execution. Those cases still require reopening TradeSight and starting a new monitoring session. Outcome milestones that occur entirely during a network outage cannot be reconstructed from ticks the device never received.
+
 ## Android limits
 
 The service declares the dataSync foreground-service type and its matching permission. On Android 15 / API 35 and later, Android applies a six-hour total time limit per 24-hour period to dataSync foreground services. TradeSight also schedules its partial wake lock to release just before that limit. After Android ends a session, the user must reopen TradeSight and start a new session.

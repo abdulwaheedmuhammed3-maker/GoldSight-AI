@@ -24,6 +24,9 @@ function readSavedSiftingIoSelection(): SiftingIoInstrument[] {
 /** The symbols used by the currently applied SiftingIO connection, not just saved preferences. */
 export const FEED_CONNECTION_CHANGED_EVENT = "tradesight:feed-connection-changed";
 let appliedSiftingIoSymbols: SiftingIoInstrument[] = [];
+let runtimeRecoveryListenersInstalled = false;
+let runtimeRecoveryInFlight: Promise<void> | null = null;
+let lastRuntimeRecoveryAtMs = 0;
 
 export function getAppliedSiftingIoSymbols(): SiftingIoInstrument[] {
   return [...appliedSiftingIoSymbols];
@@ -105,6 +108,92 @@ export function disconnectSiftingIoFeeds(): void {
   announceFeedConnectionChanged();
 }
 
+function feedNeedsRecovery(instrumentId: string, maxQuoteAgeMs: number): boolean {
+  const state = marketEngine.getState(instrumentId);
+  if (state.feedStatus === "CONNECTING") return false;
+  return !(
+    state.feedStatus === "CONNECTED" &&
+    state.quote.freshness === "LIVE" &&
+    state.quote.quote !== null &&
+    state.quote.quoteAgeMs !== null &&
+    state.quote.quoteAgeMs <= maxQuoteAgeMs
+  );
+}
+
+/**
+ * Browser and Android WebView timers/sockets can be suspended while the app is
+ * backgrounded. Reconcile active feeds on return instead of trusting an old
+ * CONNECTED flag. Cached quotes remain visible but cannot be used as live input.
+ */
+export function recoverMarketDataConnections(reason = "app resumed"): Promise<void> {
+  if (typeof window === "undefined" || typeof navigator !== "undefined" && navigator.onLine === false) {
+    return Promise.resolve();
+  }
+  if (runtimeRecoveryInFlight) return runtimeRecoveryInFlight;
+
+  const now = Date.now();
+  if (now - lastRuntimeRecoveryAtMs < 10_000) return Promise.resolve();
+  lastRuntimeRecoveryAtMs = now;
+
+  runtimeRecoveryInFlight = (async () => {
+    const restarted: string[] = [];
+
+    if (marketEngine.reconnectIfNeeded("BTCUSD", "Binance Spot", 5_000)) {
+      restarted.push("BTCUSD");
+    }
+
+    const selectedSymbols = [...appliedSiftingIoSymbols];
+    if (selectedSymbols.some((symbol) =>
+      feedNeedsRecovery(symbol, 30_000),
+    )) {
+      try {
+        const savedKey = await readSiftingIoCredential();
+        if (savedKey && selectedSymbols.length > 0) {
+          // Recreate the shared provider adapter/socket once, rather than
+          // attempting to reuse a possibly half-open WebSocket after Doze.
+          connectSiftingIoFeeds(savedKey, selectedSymbols);
+          restarted.push(...selectedSymbols);
+        }
+      } catch (error) {
+        console.warn("TradeSight could not restore SiftingIO after app resume.", error);
+      }
+    }
+
+    if (restarted.length > 0) {
+      console.info("TradeSight feed recovery requested:", reason, restarted.join(", "));
+    }
+  })().finally(() => {
+    runtimeRecoveryInFlight = null;
+  });
+
+  return runtimeRecoveryInFlight;
+}
+
+function installRuntimeRecoveryListeners(): void {
+  if (runtimeRecoveryListenersInstalled || typeof window === "undefined") return;
+  runtimeRecoveryListenersInstalled = true;
+
+  const recoverOnResume = () => {
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    void recoverMarketDataConnections("app foregrounded");
+  };
+
+  window.addEventListener("offline", () => {
+    // Stop retry loops while the device has no network. The cached last-known-good
+    // quote remains visible as OFFLINE and online/resume events start feeds again.
+    marketEngine.disconnectAll();
+    console.info("TradeSight market feeds paused while the device is offline.");
+  });
+  window.addEventListener("online", () => {
+    void recoverMarketDataConnections("network restored");
+  });
+  window.addEventListener("focus", recoverOnResume);
+  window.addEventListener("pageshow", recoverOnResume);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", recoverOnResume);
+  }
+}
+
 let startup: Promise<void> | null = null;
 
 export function startMarketDataRuntime(): Promise<void> {
@@ -153,6 +242,8 @@ export function startMarketDataRuntime(): Promise<void> {
     } catch (error) {
       console.warn("TradeSight could not restore the saved SiftingIO connection.", error);
     }
+
+    installRuntimeRecoveryListeners();
   })();
   return startup;
 }

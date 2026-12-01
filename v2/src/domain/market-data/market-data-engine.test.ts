@@ -27,8 +27,10 @@ class FakeAdapter implements MarketFeedAdapter {
   readonly providerId = "test-stream";
   readonly supportedInstrumentIds = ["XAUUSD"];
   callbacks: FeedCallbacks | null = null;
+  connectCalls = 0;
 
   connect(_instrumentId: string, callbacks: FeedCallbacks): FeedConnection {
+    this.connectCalls += 1;
     this.callbacks = callbacks;
     callbacks.onStatus("CONNECTED");
     return { close: () => callbacks.onStatus("DISCONNECTED") };
@@ -53,6 +55,37 @@ function setup() {
 }
 
 describe("MarketDataEngine shared price path", () => {
+  it("does not reconnect an already healthy live feed", () => {
+    const { engine, adapter } = setup();
+    // The live tick must be received at or after the simulated socket-connect time.
+    adapter.emit(makeQuote(4_073.45, fixedNow + 10_000, 2));
+
+    expect(engine.reconnectIfNeeded("XAUUSD", "test-stream", 30_000)).toBe(false);
+    expect(adapter.connectCalls).toBe(1);
+  });
+
+  it("reconnects an interrupted feed and ignores delayed callbacks from the old socket", () => {
+    const { engine, adapter } = setup();
+    const previousConnection = adapter.callbacks;
+    expect(previousConnection).not.toBeNull();
+
+    engine.disconnect("XAUUSD");
+    expect(engine.reconnectIfNeeded("XAUUSD", "test-stream", 30_000)).toBe(true);
+    expect(adapter.connectCalls).toBe(2);
+    expect(engine.getState("XAUUSD").feedStatus).toBe("CONNECTED");
+
+    previousConnection?.onStatus("ERROR", "late close from replaced socket");
+    expect(engine.getState("XAUUSD").feedStatus).toBe("CONNECTED");
+  });
+
+  it("reconnects a connected socket when its quote is not live", () => {
+    const { engine, adapter } = setup();
+
+    expect(engine.getState("XAUUSD").feedStatus).toBe("CONNECTED");
+    expect(engine.reconnectIfNeeded("XAUUSD", "test-stream", 30_000)).toBe(true);
+    expect(adapter.connectCalls).toBe(2);
+  });
+
   it("publishes one accepted quote to watch state and every active candle", () => {
     const { engine, adapter } = setup();
     const tick = makeQuote(4_073.45);
