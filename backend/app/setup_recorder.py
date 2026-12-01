@@ -17,7 +17,8 @@ from app.setup_history import database_configured, record_setup, refresh_setup_o
 from app.market_data_manager import SYMBOLS
 
 logger = logging.getLogger(__name__)
-POLL_SECONDS = max(60, int(os.getenv("SETUP_RECORDER_INTERVAL_SECONDS", "60")))
+POLL_SECONDS = max(30, int(os.getenv("SETUP_RECORDER_INTERVAL_SECONDS", "30")))
+NEWS_POLL_SECONDS = max(60, int(os.getenv("NEWS_MONITOR_INTERVAL_SECONDS", "60")))
 try:
     _configured_scan_concurrency = int(os.getenv("SETUP_RECORDER_SCAN_CONCURRENCY", "6"))
 except ValueError:
@@ -45,6 +46,8 @@ _demo_entry_reasons_last_poll: dict[str, int] = {}
 _scan_diagnostics_last_poll: list[dict[str, Any]] = []
 _poll_progress: dict[str, Any] = {"symbol": None, "timeframe": None, "completed_scans": 0, "total_scans": 0, "started_at": None}
 _task: asyncio.Task | None = None
+_maintenance_task: asyncio.Task | None = None
+_demo_batch_duration_seconds: float | None = None
 _history_store_initialized = False
 _demo_store_initialized = False
 _last_store_init_attempt = 0.0
@@ -74,6 +77,7 @@ def recorder_status() -> dict[str, Any]:
         "last_poll_at": _last_poll_at,
         "last_poll_started_at": _last_poll_started_at,
         "last_poll_duration_seconds": _last_poll_duration_seconds,
+        "demo_batch_duration_seconds": _demo_batch_duration_seconds,
         "poll_cycles_completed": _last_poll_cycles_completed,
         "last_error": _last_error,
         "recorded_last_poll": _recorded_last_poll,
@@ -87,7 +91,7 @@ def recorder_status() -> dict[str, Any]:
         "news_monitor": {
             "enabled": database_configured(),
             "running": _task is not None and not _task.done(),
-            "poll_interval_seconds": POLL_SECONDS,
+            "poll_interval_seconds": NEWS_POLL_SECONDS,
             "last_poll_at": _news_last_poll_at,
             "last_success_at": _news_last_success_at,
             "last_status": _news_last_status,
@@ -188,9 +192,9 @@ async def _poll_once(
     global _last_poll_cycles_completed, _last_error, _recorded_last_poll, _poll_progress
     global _no_setup_last_poll, _cooldown_skips_last_poll, _signal_reasons_last_poll
     global _demo_entry_statuses_last_poll, _demo_entry_reasons_last_poll
-    global _scan_diagnostics_last_poll
+    global _scan_diagnostics_last_poll, _demo_batch_duration_seconds
     from app.main import market
-    from app.demo_trading import process_demo_market
+    from app.demo_trading import process_demo_market_batch
 
     poll_started = datetime.now(timezone.utc)
     _last_poll_started_at = poll_started.isoformat()
@@ -231,6 +235,8 @@ async def _poll_once(
     }
     outcome_semaphore = asyncio.Semaphore(4)
     outcome_tasks: list[tuple[dict[str, Any], asyncio.Task]] = []
+    demo_batch_items: list[tuple[str, str, dict[str, Any], bool]] = []
+    demo_diagnostic_pairs: list[tuple[dict[str, Any], dict[str, Any], str, str]] = []
     _poll_progress.update({"phase": "SCANNING_AND_PROCESSING", "symbol": None, "timeframe": None})
     for symbol in symbols:
         for timeframe in timeframes:
@@ -258,31 +264,8 @@ async def _poll_once(
                             signal_reasons[reason_key] = signal_reasons.get(reason_key, 0) + 1
                         logger.info("Scanner NO SETUP: %s %s signal=%s reasons=%s", symbol, timeframe, signal_status, reasons)
 
-                    # Demo persistence is a downstream consumer. A demo-store
-                    # outage must never abort signal diagnostics or outcome scans.
-                    demo_started = perf_counter()
-                    try:
-                        # Keep this step sequential: the shared demo account's
-                        # three-open-trade ceiling and order of eligible setups
-                        # must be evaluated against committed state.
-                        await asyncio.to_thread(process_demo_market, symbol, timeframe, result, scan_setups)
-                    except Exception as demo_exc:
-                        logger.warning(
-                            "Demo processing unavailable for %s %s: %s",
-                            symbol, timeframe, type(demo_exc).__name__,
-                        )
-                        errors.append(f"demo {symbol} {timeframe}: {type(demo_exc).__name__}")
-                        result["demo_entry_diagnostics"] = {
-                            "status": "ERROR",
-                            "reason": "Demo storage or execution processing is temporarily unavailable.",
-                        }
-                    demo_duration = round(perf_counter() - demo_started, 2)
-                    demo_diagnostics = result.get("demo_entry_diagnostics") or {}
-                    demo_status = str(demo_diagnostics.get("status") or "NOT_REPORTED")[:80]
-                    demo_entry_statuses[demo_status] = demo_entry_statuses.get(demo_status, 0) + 1
-                    demo_reason = str(demo_diagnostics.get("reason") or "No demo-entry reason reported.")[:180]
-                    demo_entry_reasons[demo_reason] = demo_entry_reasons.get(demo_reason, 0) + 1
-                    signal_age = signal_data.get("signal_age_seconds")
+                    # Demo execution is collected and processed in one bounded DB
+                    # connection after all scan results have been persisted.
                     diagnostic = {
                         "symbol": symbol,
                         "timeframe": timeframe,
@@ -292,14 +275,16 @@ async def _poll_once(
                         "signal_fresh": signal_data.get("signal_fresh"),
                         "signal_age_seconds": signal_age if isinstance(signal_age, (int, float)) else None,
                         "last_completed_candle_time": signal_data.get("last_completed_candle_time"),
-                        "demo_status": demo_status,
-                        "demo_reason": demo_reason,
+                        "demo_status": "BATCH_PENDING",
+                        "demo_reason": "Waiting for shared demo batch processing.",
                         "scan_duration_seconds": scan_duration,
                         "setup_persist_duration_seconds": persist_duration,
-                        "demo_processing_duration_seconds": demo_duration,
+                        "demo_processing_duration_seconds": None,
                         "outcome_refresh_duration_seconds": None,
                     }
                     scan_diagnostics.append(diagnostic)
+                    demo_batch_items.append((symbol, timeframe, result, scan_setups))
+                    demo_diagnostic_pairs.append((result, diagnostic, symbol, timeframe))
                     outcome_tasks.append((
                         diagnostic,
                         asyncio.create_task(
@@ -313,6 +298,38 @@ async def _poll_once(
                 errors.append(f"{symbol} {timeframe}: {str(exc)[:180]}")
             finally:
                 _poll_progress["completed_scans"] = int(_poll_progress["completed_scans"]) + 1
+    _poll_progress.update({"phase": "DEMO_BATCH", "symbol": None, "timeframe": None})
+    if demo_batch_items:
+        batch_started = perf_counter()
+        try:
+            batch_metrics = await asyncio.to_thread(process_demo_market_batch, demo_batch_items)
+            _demo_batch_duration_seconds = float(batch_metrics.get("duration_seconds") or (perf_counter() - batch_started))
+            item_durations = batch_metrics.get("item_durations_seconds") or []
+        except Exception as batch_exc:
+            _demo_batch_duration_seconds = round(perf_counter() - batch_started, 3)
+            item_durations = []
+            errors.append(f"demo batch: {type(batch_exc).__name__}")
+            for result, _, _, _ in demo_diagnostic_pairs:
+                result["demo_entry_diagnostics"] = {
+                    "status": "ERROR",
+                    "reason": "Demo storage or execution processing is temporarily unavailable.",
+                }
+
+        for index, (result, diagnostic, symbol, timeframe) in enumerate(demo_diagnostic_pairs):
+            demo_diagnostics = result.get("demo_entry_diagnostics") or {}
+            demo_status = str(demo_diagnostics.get("status") or "NOT_REPORTED")[:80]
+            demo_reason = str(demo_diagnostics.get("reason") or "No demo-entry reason reported.")[:180]
+            demo_duration = item_durations[index] if index < len(item_durations) else None
+            diagnostic.update({
+                "demo_status": demo_status,
+                "demo_reason": demo_reason,
+                "demo_processing_duration_seconds": demo_duration,
+            })
+            demo_entry_statuses[demo_status] = demo_entry_statuses.get(demo_status, 0) + 1
+            demo_entry_reasons[demo_reason] = demo_entry_reasons.get(demo_reason, 0) + 1
+            if demo_status == "ERROR":
+                errors.append(f"demo {symbol} {timeframe}: processing error")
+
     if outcome_tasks:
         refresh_durations = await asyncio.gather(
             *(task for _, task in outcome_tasks),
@@ -369,16 +386,43 @@ async def _initialize_stores_if_needed() -> None:
 
 
 async def _run() -> None:
-    global _last_error, _poll_count
-    startup_recovery_complete = False
+    global _last_error, _poll_count, _maintenance_task
+    await _initialize_stores_if_needed()
+    if _maintenance_task is None or _maintenance_task.done():
+        _maintenance_task = asyncio.create_task(
+            _maintenance_loop(), name="goldsight-background-maintenance"
+        )
 
-    # Poll 5m every cycle; stagger 15m, 1h and 4h scans at their natural
-    # monitoring cadence to reduce duplicate provider requests and rate-limit risk.
+    # Start-to-start cadence: background maintenance cannot add another full
+    # interval after scanning, and slow cycles never overlap one another.
     while True:
+        cycle_started = perf_counter()
         try:
             await _initialize_stores_if_needed()
-            # Notification recovery is dependent on the history/outbox tables;
-            # do it once after storage becomes available, not before first boot.
+            _poll_count += 1
+            await _poll_once(
+                include_15m=(_poll_count > 1 and _poll_count % FIFTEEN_MINUTE_EVERY == 0),
+                include_1h=(_poll_count > 1 and _poll_count % ONE_HOUR_EVERY == 0),
+                include_4h=(_poll_count > 1 and _poll_count % FOUR_HOUR_EVERY == 0),
+            )
+        except Exception:
+            logger.exception("Unexpected setup recorder loop error")
+            _last_error = "Unexpected polling error; check backend logs."
+        remaining = POLL_SECONDS - (perf_counter() - cycle_started)
+        await asyncio.sleep(max(0.0, remaining))
+
+
+
+
+
+async def _maintenance_loop() -> None:
+    """Run news and notification work away from the time-sensitive market scan."""
+    global _news_last_poll_at, _news_last_success_at, _news_last_status
+    global _news_last_headline_count, _news_last_notifications_delivered, _news_last_error
+    startup_recovery_complete = False
+
+    while True:
+        try:
             if _history_store_initialized and not startup_recovery_complete:
                 try:
                     from app.push_notifications import (
@@ -393,46 +437,36 @@ async def _run() -> None:
                             recovered_setups, recovered_outcomes,
                         )
                 except Exception:
-                    logger.exception("Startup recovery of pending setup/trade-outcome notifications failed.")
+                    logger.exception("Startup recovery of pending notifications failed.")
                 startup_recovery_complete = True
 
-            _poll_count += 1
-            # Start with the fast 5m pass only. Add slower timeframes on their
-            # natural cadence instead of forcing all evaluations into cycle one.
-            await _poll_once(
-                include_15m=(_poll_count > 1 and _poll_count % FIFTEEN_MINUTE_EVERY == 0),
-                include_1h=(_poll_count > 1 and _poll_count % ONE_HOUR_EVERY == 0),
-                include_4h=(_poll_count > 1 and _poll_count % FOUR_HOUR_EVERY == 0),
-            )
-            # Retry setup events previously persisted but not accepted by FCM/Web Push.
-            # This keeps delivery retries active even when the user does not re-register
-            # their device or reopen the app after an initial provider hiccup.
-            try:
-                from app.push_notifications import retry_pending_setup_notifications, retry_pending_trade_outcome_notifications
-                retried = await asyncio.to_thread(retry_pending_setup_notifications, 30)
-                outcome_retried = await asyncio.to_thread(retry_pending_trade_outcome_notifications, 50)
-                if retried:
-                    logger.info("Delivered %s pending setup push notification(s).", retried)
-                if outcome_retried:
-                    logger.info("Delivered %s pending trade-outcome push notification(s).", outcome_retried)
-            except Exception:
-                logger.exception("Pending setup/trade-outcome notification retry failed.")
-            # Scan publisher feeds on every recorder cycle (60s by default).
-            # RSS has no universal push/webhook mechanism, so new stories are
-            # notified as soon as the next poll detects them; DB event keys dedupe.
-            if _poll_count >= 1:
-                global _news_last_poll_at, _news_last_success_at, _news_last_status
-                global _news_last_headline_count, _news_last_notifications_delivered, _news_last_error
-                _news_last_poll_at = datetime.now(timezone.utc).isoformat()
-                _news_last_notifications_delivered = 0
+            if _history_store_initialized:
                 try:
-                    from app.fundamentals import get_fundamental_news
-                    news = await asyncio.to_thread(get_fundamental_news, 100, True)
-                    _news_last_status = str(news.get("status") or "UNKNOWN")
-                    _news_last_headline_count = len(news.get("items") or [])
-                    if news.get("status") == "LIVE":
-                        _news_last_success_at = _news_last_poll_at
-                        _news_last_error = None
+                    from app.push_notifications import (
+                        retry_pending_setup_notifications,
+                        retry_pending_trade_outcome_notifications,
+                    )
+                    retried = await asyncio.to_thread(retry_pending_setup_notifications, 30)
+                    outcome_retried = await asyncio.to_thread(retry_pending_trade_outcome_notifications, 50)
+                    if retried or outcome_retried:
+                        logger.info(
+                            "Delivered pending notifications: setups=%s outcomes=%s",
+                            retried, outcome_retried,
+                        )
+                except Exception:
+                    logger.exception("Pending notification retry failed.")
+
+            _news_last_poll_at = datetime.now(timezone.utc).isoformat()
+            _news_last_notifications_delivered = 0
+            try:
+                from app.fundamentals import get_fundamental_news
+                news = await asyncio.to_thread(get_fundamental_news, 100, True)
+                _news_last_status = str(news.get("status") or "UNKNOWN")
+                _news_last_headline_count = len(news.get("items") or [])
+                if news.get("status") == "LIVE":
+                    _news_last_success_at = _news_last_poll_at
+                    _news_last_error = None
+                    if _history_store_initialized:
                         from app.push_notifications import send_news_notification
                         for item in news.get("items", []):
                             try:
@@ -441,17 +475,19 @@ async def _run() -> None:
                             except Exception as exc:
                                 logger.exception("News push delivery failed for headline %s", item.get("id"))
                                 _news_last_error = str(exc)[:180]
-                    else:
-                        _news_last_error = "News fetch returned no live headlines."
-                        logger.warning("News monitor poll status=%s headline_count=%s", _news_last_status, _news_last_headline_count)
-                except Exception as exc:
-                    _news_last_status = "ERROR"
-                    _news_last_error = str(exc)[:180]
-                    logger.exception("News notification polling failed")
+                else:
+                    _news_last_error = "News fetch returned no live headlines."
+                    logger.warning(
+                        "News monitor poll status=%s headline_count=%s",
+                        _news_last_status, _news_last_headline_count,
+                    )
+            except Exception as exc:
+                _news_last_status = "ERROR"
+                _news_last_error = str(exc)[:180]
+                logger.exception("News notification polling failed")
         except Exception:
-            logger.exception("Unexpected setup recorder loop error")
-            _last_error = "Unexpected polling error; check backend logs."
-        await asyncio.sleep(POLL_SECONDS)
+            logger.exception("Unexpected background maintenance error")
+        await asyncio.sleep(NEWS_POLL_SECONDS)
 
 
 async def start_recorder() -> None:
@@ -466,7 +502,7 @@ async def start_recorder() -> None:
 
 
 async def stop_recorder() -> None:
-    global _task
+    global _task, _maintenance_task
     if _task is not None:
         _task.cancel()
         try:
@@ -474,3 +510,10 @@ async def stop_recorder() -> None:
         except asyncio.CancelledError:
             pass
         _task = None
+    if _maintenance_task is not None:
+        _maintenance_task.cancel()
+        try:
+            await _maintenance_task
+        except asyncio.CancelledError:
+            pass
+        _maintenance_task = None
