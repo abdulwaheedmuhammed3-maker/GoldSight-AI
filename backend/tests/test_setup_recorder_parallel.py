@@ -32,7 +32,11 @@ def test_fetch_scan_batch_respects_configured_concurrency(monkeypatch):
         ("USDJPY", "5m"),
         ("BAD", "5m"),
     ]
-    results = asyncio.run(setup_recorder._fetch_scan_batch(requests, fake_market))
+    async def run_batch():
+        tasks = setup_recorder._start_scan_batch(requests, fake_market)
+        return {key: await tasks[key] for key in requests}
+
+    results = asyncio.run(run_batch())
 
     assert max_active == 2
     assert set(results) == set(requests)
