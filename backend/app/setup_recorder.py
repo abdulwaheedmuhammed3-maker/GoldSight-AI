@@ -7,6 +7,7 @@ or scheduled worker for dependable 24/7 monitoring.
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import json
 import logging
 import os
@@ -21,12 +22,17 @@ logger = logging.getLogger(__name__)
 POLL_SECONDS = max(30, int(os.getenv("SETUP_RECORDER_INTERVAL_SECONDS", "30")))
 NEWS_POLL_SECONDS = max(60, int(os.getenv("NEWS_MONITOR_INTERVAL_SECONDS", "60")))
 try:
-    _configured_scan_concurrency = int(os.getenv("SETUP_RECORDER_SCAN_CONCURRENCY", "6"))
+    _configured_scan_concurrency = int(os.getenv("SETUP_RECORDER_SCAN_CONCURRENCY", "10"))
 except ValueError:
-    _configured_scan_concurrency = 6
-# Six symbol scans can overlap; market.py independently caps provider HTTP calls.
-# Keep this bounded for Render's small instance and external provider rate limits.
-SCAN_CONCURRENCY = max(1, min(6, _configured_scan_concurrency))
+    _configured_scan_concurrency = 10
+# Market scans are I/O-bound. Use an explicit pool so Python's default executor
+# size (which can be only five workers on a one-CPU host) cannot serialize scans.
+# market.py still applies a separate process-wide cap to upstream provider calls.
+SCAN_CONCURRENCY = max(1, min(10, _configured_scan_concurrency))
+_SCAN_EXECUTOR = ThreadPoolExecutor(
+    max_workers=SCAN_CONCURRENCY,
+    thread_name_prefix="tradesight-market-scan",
+)
 # Keep the fast management loop frequent while staggering slower signal scans.
 # A 5m market request already fetches 15m confirmation internally.
 FIFTEEN_MINUTE_EVERY = max(1, 300 // POLL_SECONDS)
@@ -120,7 +126,10 @@ def _start_scan_batch(
         async with semaphore:
             started = perf_counter()
             try:
-                result = await asyncio.to_thread(market_fn, symbol, timeframe, True)
+                loop = asyncio.get_running_loop()
+                result = await loop.run_in_executor(
+                    _SCAN_EXECUTOR, market_fn, symbol, timeframe, True
+                )
                 error = None
             except Exception as exc:
                 result = None
