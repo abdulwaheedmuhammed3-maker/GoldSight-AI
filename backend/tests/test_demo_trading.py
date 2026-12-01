@@ -203,30 +203,34 @@ def test_demo_entry_requires_exact_persisted_setup_levels() -> None:
     assert conn.params == ("key", "XAUUSD", "5m", "BUY")
 
 
-def test_demo_entry_candidate_is_loaded_from_setup_history_not_scanner_signal() -> None:
+def test_demo_entry_uses_persisted_setup_levels_and_signal_identity() -> None:
     from pathlib import Path
 
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
-    process = code[code.index("def process_demo_market("):code.index("\ndef get_demo_account(")]
-    assert 'market_data.get("signal")' not in process
-    assert "FROM goldsight_setup_history h" in process
-    assert "NOT EXISTS" in process
-    assert 'saved_setup["entry"]' in process
-    assert 'saved_setup["stop_loss"]' in process
-    assert 'saved_setup["take_profits"]' in process
-    assert 'saved_setup["id"]' in process
-    assert "setup_id" in process
+    process = code[code.index("def process_demo_market("):code.index("\ndef set_demo_automation(")]
+    assert 'market_data.get("signal")' in process
+    assert "FROM goldsight_setup_history" in process
+    assert "_demo_signal_key" in process
+    assert 'setup["id"]' in process
+    assert 'setup["entry"]' in process
+    assert "INSERT INTO goldsight_demo_pending_orders" in process
+    assert "ON CONFLICT (signal_key) DO NOTHING" in process
 
 
-def test_demo_setup_selection_requires_exact_latest_completed_candle() -> None:
+def test_demo_entry_queue_has_only_the_three_open_trade_capacity_gate() -> None:
     from pathlib import Path
 
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
-    assert "EXTRACT(EPOCH FROM h.signal_time)::BIGINT=%s" in code
-    assert "h.status='DETECTED'" in code
-    assert "WHERE d.signal_key=h.signal_key" in code
+    queue = code[code.index("def _drain_demo_setup_queue("):code.index("\ndef process_demo_market(")]
+    assert "WHERE p.status='PENDING'" in queue
+    assert "MAX_OPEN_TRADES" in queue
+    assert "get_tracked_quote" not in queue
+    assert "calculate_position_size" not in queue
+    assert "risk_ok" not in queue
+    assert "margin_ok" not in queue
+    assert "signal_fresh" not in queue
 
 
 def test_setup_history_persists_setup_identity_into_notification_payload() -> None:
@@ -308,3 +312,39 @@ def test_pending_demo_order_waits_for_correct_live_entry_side():
     assert not pending_order_triggered('SELL STOP', 100, 100.1, 100.2)
     assert pending_order_triggered('SELL STOP', 100, 99.8, 99.9)
     assert not pending_order_triggered('BUY LIMIT', 100, 101, 100)
+
+
+def test_demo_uses_fallback_lot_for_any_detected_symbol() -> None:
+    from app.demo_trading import _demo_lot_size
+
+    assert _demo_lot_size("XAUUSD") == 0.01
+    assert _demo_lot_size("BTCUSD") == 0.03
+    assert _demo_lot_size("XPDUSD") == 0.01
+    assert _demo_lot_size("USDNGN") == 0.01
+
+
+def test_demo_auto_execution_is_always_enabled_and_not_quote_gated() -> None:
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    process = code[code.index("def process_demo_market("):code.index("\ndef set_demo_automation(")]
+    assert "get_tracked_quote" not in process
+    assert 'account["auto_trade"]' not in process
+    assert "MAX_OPEN_TRADES" in process
+    assert "signal_fresh" not in process
+
+
+def test_demo_setup_queue_opens_at_saved_entry_without_margin_or_quote_gate() -> None:
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    queue = code[code.index("def _drain_demo_setup_queue("):code.index("\ndef process_demo_market(")]
+    assert 'float(queued["entry"])' in queue
+    assert "estimated_margin" in queue
+    assert "ON CONFLICT (signal_key) DO NOTHING" in queue
+    assert "get_tracked_quote" not in queue
+    assert "calculate_position_size" not in queue
+    assert "risk_ok" not in queue
+    assert "margin_ok" not in queue
