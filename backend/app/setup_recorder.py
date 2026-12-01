@@ -266,6 +266,7 @@ async def _poll_once(
 
                     # Demo execution is collected and processed in one bounded DB
                     # connection after all scan results have been persisted.
+                    signal_age = signal_data.get("signal_age_seconds")
                     diagnostic = {
                         "symbol": symbol,
                         "timeframe": timeframe,
