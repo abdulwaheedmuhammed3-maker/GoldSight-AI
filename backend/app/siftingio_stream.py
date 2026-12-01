@@ -20,7 +20,14 @@ FUTURE_TOLERANCE_SECONDS = 5.0
 TIMEFRAME_SECONDS = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
 MAX_CANDLES_PER_TIMEFRAME = 500
 MAX_ACTIVE_CANDLE_TICK_GAP_SECONDS = 30.0
-ACTIVE_CANDLE_PERSIST_INTERVAL_SECONDS = 3.0
+try:
+    # These snapshots are crash-recovery hints, not signal inputs. Persisting
+    # every three seconds creates unnecessary Aiven connection pressure.
+    ACTIVE_CANDLE_PERSIST_INTERVAL_SECONDS = max(
+        10.0, min(float(os.getenv("XAU_ACTIVE_CANDLE_PERSIST_INTERVAL_SECONDS", "15")), 60.0)
+    )
+except (TypeError, ValueError):
+    ACTIVE_CANDLE_PERSIST_INTERVAL_SECONDS = 15.0
 
 _lock = threading.RLock()
 _stop_event = threading.Event()
