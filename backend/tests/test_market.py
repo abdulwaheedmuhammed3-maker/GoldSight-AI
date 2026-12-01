@@ -1686,3 +1686,25 @@ def test_fetch_market_provider_concurrency_is_globally_bounded(monkeypatch):
 
     assert len(results) == 12
     assert 1 < maximum_active <= market.MARKET_FETCH_MAX_CONCURRENCY
+
+
+
+def test_binance_preferred_host_is_cached_after_success(monkeypatch):
+    from app import market
+
+    market._BINANCE_HOST_CACHE.pop("btc", None)
+    original_monotonic = market.monotonic
+    clock = {"value": 100.0}
+    monkeypatch.setattr(market, "monotonic", lambda: clock["value"])
+    try:
+        assert market._binance_base_urls() == market.BINANCE_REST_HOSTS
+        preferred = "https://data-api.binance.vision"
+        market._remember_binance_host(preferred)
+        assert market._binance_base_urls() == (
+            preferred, "https://api.binance.com"
+        )
+        clock["value"] += market.BINANCE_HOST_CACHE_SECONDS + 1
+        assert market._binance_base_urls() == market.BINANCE_REST_HOSTS
+    finally:
+        market._BINANCE_HOST_CACHE.pop("btc", None)
+        monkeypatch.setattr(market, "monotonic", original_monotonic)
