@@ -27,6 +27,34 @@ BINANCE_REST_HOSTS = ("https://api.binance.com", "https://data-api.binance.visio
 BINANCE_HOST_CACHE_SECONDS = 900.0
 _BINANCE_HOST_CACHE_LOCK = Lock()
 _BINANCE_HOST_CACHE: dict[str, tuple[float, str]] = {}
+PROVIDER_AUTH_FAILURE_COOLDOWN_SECONDS = 900.0
+_PROVIDER_AUTH_FAILURE_LOCK = Lock()
+_PROVIDER_AUTH_FAILURES: dict[tuple[str, str], float] = {}
+
+
+def _remember_provider_auth_failure(symbol: str, provider: str, error: Exception) -> None:
+    """Temporarily bypass a provider after a hard authentication rejection."""
+    if provider != "exness" or symbol != "BTCUSD":
+        return
+    message = str(error).upper()
+    if "HTTP 401" not in message and "HTTP 403" not in message and "AUTH_INVALID_API_KEY" not in message and "AUTH_INVALID_SIGNATURE" not in message:
+        return
+    with _PROVIDER_AUTH_FAILURE_LOCK:
+        _PROVIDER_AUTH_FAILURES[(symbol, provider)] = monotonic() + PROVIDER_AUTH_FAILURE_COOLDOWN_SECONDS
+
+
+def _provider_auth_failure_active(symbol: str, provider: str) -> bool:
+    key = (symbol, provider)
+    with _PROVIDER_AUTH_FAILURE_LOCK:
+        until = _PROVIDER_AUTH_FAILURES.get(key)
+        if until is None:
+            return False
+        if monotonic() >= until:
+            _PROVIDER_AUTH_FAILURES.pop(key, None)
+            return False
+        return True
+
+
 MT5_LOCK = Lock()
 
 # The recorder scans several symbols, and each 5m analysis fetches up to four
@@ -1334,7 +1362,16 @@ def _primary_provider(symbol: str) -> str:
     }
     if symbol not in defaults:
         raise MarketUnavailable("Unsupported symbol.")
-    return os.getenv(f"MARKET_DATA_PROVIDER_{symbol}", defaults[symbol]).strip().lower()
+    primary = os.getenv(f"MARKET_DATA_PROVIDER_{symbol}", defaults[symbol]).strip().lower()
+    # An Exness 401/403 for the BTC REST API is a credential rejection, not a
+    # transient market gap. Use the already-supported Binance public feed for
+    # 15 minutes rather than paying the same failed authentication round-trip
+    # on every 5m scan. A service restart or cooldown expiry retries Exness.
+    if symbol == "BTCUSD" and primary == "exness" and _provider_auth_failure_active(symbol, primary):
+        fallback = _fallback_provider(symbol)
+        if fallback and fallback != primary:
+            return fallback
+    return primary
 
 
 def _fallback_quote_provider(symbol: str) -> str:
@@ -1351,6 +1388,7 @@ def fetch_live_quote(symbol: str) -> dict[str, Any]:
     try:
         return _quote_from_provider(symbol, primary)
     except MarketUnavailable as primary_error:
+        _remember_provider_auth_failure(symbol, primary, primary_error)
         fallback = _fallback_quote_provider(symbol)
         if not fallback or fallback == primary:
             raise
@@ -1379,6 +1417,7 @@ def _fetch_market_unchecked(symbol: str, timeframe: str, limit: int = 240) -> di
     try:
         return _market_from_provider(symbol, timeframe, limit, primary)
     except MarketUnavailable as primary_error:
+        _remember_provider_auth_failure(symbol, primary, primary_error)
         fallback = _fallback_provider(symbol)
         if not fallback or fallback == primary:
             raise
