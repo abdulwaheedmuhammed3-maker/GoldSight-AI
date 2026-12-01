@@ -29,9 +29,14 @@ _BINANCE_HOST_CACHE_LOCK = Lock()
 _BINANCE_HOST_CACHE: dict[str, tuple[float, str]] = {}
 MT5_LOCK = Lock()
 
-# Recorder/API scans may request several timeframes per instrument. Keep the
-# total number of provider candle requests bounded across all request threads.
-MARKET_FETCH_MAX_CONCURRENCY = 4
+# The recorder scans several symbols, and each 5m analysis fetches up to four
+# timeframes. Permit moderate parallelism while keeping a process-wide ceiling
+# on provider calls; the setting is bounded to avoid unrestrained fan-out.
+try:
+    _configured_market_fetch_concurrency = int(os.getenv("MARKET_FETCH_MAX_CONCURRENCY", "8"))
+except ValueError:
+    _configured_market_fetch_concurrency = 8
+MARKET_FETCH_MAX_CONCURRENCY = max(2, min(12, _configured_market_fetch_concurrency))
 MARKET_FETCH_SEMAPHORE = BoundedSemaphore(MARKET_FETCH_MAX_CONCURRENCY)
 
 # OANDA account instrument metadata changes rarely; cache the account catalogue
