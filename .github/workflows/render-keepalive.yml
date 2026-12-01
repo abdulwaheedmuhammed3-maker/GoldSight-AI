@@ -52,6 +52,6 @@ jobs:
           )
           if status.get("enabled") is not True:
               raise SystemExit("Setup recorder is not enabled: DATABASE_URL may be missing.")
-          if status.get("running') is not True:
+          if status.get("running") is not True:
               raise SystemExit("Setup recorder task is not running.")
           '
