@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0e13">
+  <meta name="robots" content="noindex,nofollow,noarchive">
+  <meta http-equiv="Cache-Control" content="no-store">
+  <title>TradeSight Database Check</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background:#0b0e13; color:#edf1f7; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; background:radial-gradient(ellipse at top,#172232 0%,#0b0e13 58%); }
+    main { width:min(100% - 28px,560px); margin:0 auto; padding:38px 0 max(38px,env(safe-area-inset-bottom)); }
+    .brand { display:flex; align-items:center; gap:11px; margin-bottom:32px; color:#b9c5d5; font-size:13px; letter-spacing:.12em; text-transform:uppercase; font-weight:700; }
+    .mark { width:34px;height:34px;border-radius:11px;display:grid;place-items:center;background:#162b3d;border:1px solid #2c536c;color:#72d6ca;font-weight:900;font-size:17px; }
+    h1 { margin:0 0 10px; font-size:clamp(27px,7vw,36px); letter-spacing:-.04em; }
+    .sub { margin:0 0 25px; color:#aab6c5; font-size:15px; line-height:1.55; }
+    .panel { background:rgba(20,27,37,.94); border:1px solid #293748; border-radius:18px; padding:20px; box-shadow:0 14px 46px rgba(0,0,0,.22); }
+    label { display:block; margin:0 0 9px; font-size:13px; font-weight:650; color:#d4dce7; }
+    input { width:100%; min-height:52px; padding:0 14px; border-radius:11px; border:1px solid #435166; background:#0c121b; color:#f4f7fb; font-size:16px; outline:none; }
+    input:focus { border-color:#55cabb; box-shadow:0 0 0 3px rgba(85,202,187,.13); }
+    .hint { color:#8897a9; font-size:12px; line-height:1.5; margin:9px 0 17px; }
+    button { appearance:none; border:0; border-radius:11px; min-height:50px; padding:0 17px; width:100%; color:#061313; font-size:15px; font-weight:750; background:#68d6c6; cursor:pointer; }
+    button:disabled { opacity:.55; cursor:wait; }
+    .status { min-height:22px; margin:14px 0 0; color:#aab6c5; font-size:13px; line-height:1.45; }
+    .result { display:none; margin-top:18px; }
+    .result-head { display:flex; justify-content:space-between; align-items:center; gap:10px; margin:0 0 12px; }
+    .result-head h2 { font-size:16px; margin:0; }
+    .pill { border-radius:999px; padding:5px 9px; font-size:11px; font-weight:800; background:#293544; color:#e4eaf1; }
+    .pill.ok { background:#13392f; color:#7ee3bd; }
+    .pill.fail { background:#482423; color:#ffaaa3; }
+    .checks { display:grid; gap:9px; margin:0 0 13px; }
+    .check { display:flex; justify-content:space-between; align-items:center; gap:12px; border:1px solid #2b3948; border-radius:10px; padding:11px 12px; font-size:13px; }
+    .check span:last-child { font-weight:750; font-size:11px; color:#aebccc; text-align:right; }
+    .check .pass { color:#7ee3bd !important; }
+    .check .bad { color:#ffaaa3 !important; }
+    pre { white-space:pre-wrap; overflow-wrap:anywhere; background:#080d13; border:1px solid #263342; border-radius:10px; padding:13px; color:#c9d6e4; font-size:11px; line-height:1.5; max-height:350px; overflow:auto; }
+    .secondary { margin-top:10px; background:#243244; color:#eaf0f7; border:1px solid #384c62; }
+    .foot { margin:20px 2px 0; color:#8290a2; font-size:12px; line-height:1.55; }
+    .warning { margin-top:14px; color:#e5c98a; font-size:12px; line-height:1.55; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand"><div class="mark">T</div> TradeSight · System tools</div>
+    <h1>Database connection check</h1>
+    <p class="sub">Run a secure, read-only check from the TradeSight API to Aiven PostgreSQL. This identifies where the connection is failing.</p>
+    <section class="panel" aria-label="Database diagnostic form">
+      <form id="diagnostic-form">
+        <label for="audit-token">GOLDSIGHT_AUDIT_TOKEN</label>
+        <input id="audit-token" name="audit-token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter your existing audit token" required>
+        <p class="hint">Your token is sent only in the request header to the TradeSight API. It is not added to the URL or saved in browser storage.</p>
+        <button id="run-button" type="submit">Run database test</button>
+      </form>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <section id="result" class="result" aria-live="polite">
+        <div class="result-head"><h2>Diagnostic result</h2><span id="overall" class="pill">—</span></div>
+        <div id="checks" class="checks"></div>
+        <pre id="details"></pre>
+        <button id="copy-button" class="secondary" type="button">Copy diagnostic result</button>
+      </section>
+    </section>
+    <p class="warning">This test runs DNS, TCP, PostgreSQL login and a read-only SELECT 1. It does not create, update or delete database records.</p>
+    <p class="foot">Never share your audit token in a message or screenshot. When you send the result back, send only the diagnostic output shown below the checks.</p>
+  </main>
+  <script>
+    const API = "https://goldsight-ai-api.onrender.com/api/v1/admin/database/diagnostics";
+    const form = document.getElementById("diagnostic-form");
+    const tokenInput = document.getElementById("audit-token");
+    const button = document.getElementById("run-button");
+    const statusEl = document.getElementById("status");
+    const resultEl = document.getElementById("result");
+    const overallEl = document.getElementById("overall");
+    const checksEl = document.getElementById("checks");
+    const detailsEl = document.getElementById("details");
+    const copyButton = document.getElementById("copy-button");
+    let lastReport = "";
+
+    const labels = {
+      dns: "DNS hostname lookup",
+      tcp: "TCP network connection",
+      postgresql: "PostgreSQL login",
+      read_only_query: "Read-only database query"
+    };
+    function safeText(value) { return String(value ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c])); }
+    function render(report) {
+      const checks = report.checks || {};
+      checksEl.innerHTML = Object.entries(labels).map(([key, label]) => {
+        const check = checks[key] || { status: "NOT_RUN" };
+        const state = String(check.status || "NOT_RUN").toUpperCase();
+        const cls = state === "PASS" ? "pass" : state === "FAIL" ? "bad" : "";
+        return '<div class="check"><span>' + safeText(label) + '</span><span class="' + cls + '">' + safeText(state) + '</span></div>';
+      }).join("");
+      const good = report.status === "ok";
+      overallEl.textContent = good ? "CONNECTED" : (report.failure?.category || "FAILED");
+      overallEl.className = "pill " + (good ? "ok" : "fail");
+      detailsEl.textContent = JSON.stringify(report, null, 2);
+      lastReport = detailsEl.textContent;
+      resultEl.style.display = "block";
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const token = tokenInput.value.trim();
+      if (!token) return;
+      button.disabled = true;
+      statusEl.textContent = "Checking DNS, network and PostgreSQL…";
+      resultEl.style.display = "none";
+      try {
+        const response = await fetch(API, {
+          method: "GET",
+          headers: { "X-GoldSight-Audit-Token": token },
+          cache: "no-store"
+        });
+        const data = await response.json().catch(() => ({}));
+        if (response.status === 403) throw new Error("The audit token was rejected. Check that you entered the existing backend token.");
+        if (!response.ok) throw new Error(data.detail || ("Diagnostic request failed (HTTP " + response.status + ")."));
+        render(data);
+        statusEl.textContent = data.status === "ok"
+          ? "All database checks passed. The API can reach PostgreSQL."
+          : "The diagnostic found the connection failure. Send the result to TradeSight support.";
+      } catch (error) {
+        statusEl.textContent = error instanceof TypeError
+          ? "Could not reach the diagnostic endpoint. Check your connection and reload this page."
+          : (error?.message || "The diagnostic request failed.");
+      } finally {
+        tokenInput.value = "";
+        button.disabled = false;
+      }
+    });
+
+    copyButton.addEventListener("click", async () => {
+      if (!lastReport) return;
+      try {
+        await navigator.clipboard.writeText(lastReport);
+        copyButton.textContent = "Copied";
+        setTimeout(() => { copyButton.textContent = "Copy diagnostic result"; }, 1800);
+      } catch {
+        detailsEl.focus?.();
+        statusEl.textContent = "Select and copy the diagnostic text above.";
+      }
+    });
+  </script>
+</body>
+</html>
