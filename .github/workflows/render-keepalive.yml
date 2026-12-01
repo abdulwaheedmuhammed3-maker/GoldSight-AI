@@ -27,7 +27,6 @@ jobs:
       - name: Request recorder status
         env:
           RECORDER_STATUS_URL: https://goldsight-ai-api.onrender.com/api/v1/setups/recorder-status
-          RECORDER_HISTORY_URL: https://goldsight-ai-api.onrender.com/api/v1/setups/history?limit=1
         shell: bash
         run: |
           set -euo pipefail
@@ -70,7 +69,7 @@ jobs:
             --connect-timeout 15 \
             --max-time 60 \
             "$RECORDER_HISTORY_URL")"
-          printf '%s\\n' "$response" | python -c '
+          printf '%s\n' "$response" | python -c '
           import json
           import sys
 
