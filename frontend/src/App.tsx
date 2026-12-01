@@ -1474,7 +1474,6 @@ export default function App() {
             items.forEach(item => merged.set(item.id, item))
             return Array.from(merged.values())
               .sort((a, b) => new Date(b.published_at || '').getTime() - new Date(a.published_at || '').getTime())
-              
           })
           if (items.length) {
             // The merged state is persisted by the snapshot effect; do not overwrite it with a partial response.
