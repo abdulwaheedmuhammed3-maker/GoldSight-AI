@@ -695,7 +695,7 @@ export default function App() {
   const dashboardGreeting = greetingHour < 12 ? 'Good morning,' : greetingHour < 17 ? 'Good afternoon,' : 'Good evening,'
   const [showLaunchScreen, setShowLaunchScreen] = useState(true)
   useEffect(() => {
-    const timer = window.setTimeout(() => setShowLaunchScreen(false), 2400)
+    const timer = window.setTimeout(() => setShowLaunchScreen(false), 650)
     return () => window.clearTimeout(timer)
   }, [])
   useEffect(() => {
