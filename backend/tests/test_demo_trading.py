@@ -368,8 +368,11 @@ def test_demo_batch_reuses_one_database_connection_in_recorder_order(monkeypatch
     monkeypatch.setenv("DATABASE_URL", "postgresql://test:test@localhost/test")
     monkeypatch.setattr("app.demo_trading.psycopg.connect", lambda *args, **kwargs: connection)
 
-    def fake_process(symbol, timeframe, market_data, allow_new_entries=True, _connection=None):
+    queue_states = []
+
+    def fake_process(symbol, timeframe, market_data, allow_new_entries=True, _connection=None, _queue_state=None):
         calls.append((symbol, _connection))
+        queue_states.append(_queue_state)
         market_data["demo_entry_diagnostics"] = {
             "status": "NO_NEW_SETUP",
             "reason": "No persisted setup for this test.",
@@ -386,6 +389,8 @@ def test_demo_batch_reuses_one_database_connection_in_recorder_order(monkeypatch
 
     assert [symbol for symbol, _ in calls] == ["XAUUSD", "BTCUSD", "EURUSD"]
     assert all(shared is connection for _, shared in calls)
+    assert all(state is queue_states[0] for state in queue_states)
+    assert queue_states[0] == {"drained": False, "remaining": 0}
     assert len(metrics["item_durations_seconds"]) == 3
     assert metrics["duration_seconds"] >= 0
 
