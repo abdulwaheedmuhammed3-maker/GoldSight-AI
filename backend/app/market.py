@@ -1222,11 +1222,12 @@ def _primary_provider(symbol: str) -> str:
 def _fallback_quote_provider(symbol: str, primary: str | None = None) -> str:
     """Choose an independent quote-only fallback; candle routing remains unchanged."""
     if symbol == "XAUUSD":
+        primary = primary or _primary_provider(symbol)
         configured = os.getenv("MARKET_DATA_FALLBACK_PROVIDER_XAUUSD", "").strip().lower()
         if configured:
             return configured if configured in {"exness", "siftingio", "mt5"} else ""
-        # Keep an independent provider ready for the live quote display. A fallback
-        # quote is explicitly marked reference-only and cannot trigger demo entries.
+        # Gold can fail over for the quote display only. Candle selection keeps
+        # the existing no-cross-provider policy, and demo entries reject fallback.
         return "siftingio" if primary == "exness" else "exness"
     return _fallback_provider(symbol)
 
