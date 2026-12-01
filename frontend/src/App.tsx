@@ -32,6 +32,68 @@ const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
 
 const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
 type TF = '5m' | '15m' | '1h' | '4h'
+type SetupHistoryEntry = {
+  key: string; symbol: string; tf: TF; side: string; time: string; candleTime?: string | null;
+  entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null;
+  confidence: number | null; trend?: string; reasons: string[]; invalidation?: string; provider?: string;
+  trade_type?: string; entry_style?: string; status?: string; outcomeAt?: string | null;
+  outcomePrice?: number | null; enteredAt?: string | null; reachedTarget?: number | null; targetsHit?: number[];
+};
+
+const mapSetupHistoryItem = (item: any): SetupHistoryEntry => {
+  const symbol = String(item.symbol || '').toUpperCase();
+  const timeframe = String(item.timeframe || item.tf || '15m').toLowerCase() as TF;
+  const side = String(item.side || '').toUpperCase();
+  const candleTime = item.signal_time || item.candleTime || item.time || '';
+  return {
+    key: `${symbol}:${timeframe}:${side}:${candleTime}`,
+    symbol, tf: timeframe, side,
+    time: item.detected_at || item.time || candleTime,
+    candleTime: candleTime || null,
+    entry: typeof item.entry === 'number' && Number.isFinite(item.entry) ? item.entry : null,
+    stop_loss: typeof item.stop_loss === 'number' && Number.isFinite(item.stop_loss) ? item.stop_loss : null,
+    take_profits: Array.isArray(item.take_profits) ? item.take_profits.map(Number).filter(Number.isFinite) : [],
+    rr: Array.isArray(item.rr) ? item.rr.map(Number).filter(Number.isFinite) : null,
+    confidence: typeof item.confidence === 'number' ? item.confidence : null,
+    trend: item.trend,
+    reasons: Array.isArray(item.reasons) ? item.reasons : [],
+    invalidation: item.invalidation,
+    provider: item.provider,
+    trade_type: typeof item.trade_type === 'string' ? item.trade_type : 'TECHNICAL TRADE',
+    entry_style: typeof item.entry_style === 'string' ? item.entry_style : 'STANDARD',
+    status: typeof item.status === 'string' ? item.status : 'DETECTED',
+    outcomeAt: item.outcome_at || item.outcomeAt || null,
+    outcomePrice: typeof item.outcome_price === 'number' ? item.outcome_price : (typeof item.outcomePrice === 'number' ? item.outcomePrice : null),
+    enteredAt: item.entered_at || item.enteredAt || null,
+    reachedTarget: typeof item.reached_target === 'number' ? item.reached_target : (typeof item.reachedTarget === 'number' ? item.reachedTarget : null),
+    targetsHit: Array.isArray(item.targets_hit) ? item.targets_hit.map(Number).filter(Number.isInteger) : (Array.isArray(item.targetsHit) ? item.targetsHit.map(Number).filter(Number.isInteger) : []),
+  };
+};
+
+const mergeSetupHistory = (server: SetupHistoryEntry[], local: SetupHistoryEntry[]): SetupHistoryEntry[] => {
+  const merged = new Map<string, SetupHistoryEntry>();
+  local.forEach(item => merged.set(item.key, item));
+  // The server copy wins for records already shared; local-only records remain
+  // visible until the user backs them up to the central history store.
+  server.forEach(item => merged.set(item.key, item));
+  return Array.from(merged.values()).sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
+};
+
+const fetchCompleteServerHistory = async (): Promise<SetupHistoryEntry[]> => {
+  const collected: SetupHistoryEntry[] = [];
+  let offset = 0;
+  while (true) {
+    const response = await fetch(`${API}/api/v1/setups/history?limit=200&offset=${offset}`, { cache: 'no-store' });
+    const json = await response.json();
+    if (!response.ok) throw new Error(json.detail || `History API error ${response.status}`);
+    if (!Array.isArray(json.items)) throw new Error('History API returned an invalid response.');
+    const page = json.items.map(mapSetupHistoryItem);
+    collected.push(...page);
+    if (page.length < 200) return collected;
+    offset += page.length;
+    if (offset > 100000) throw new Error('History pagination safety limit reached.');
+  }
+};
 type Symbol = 'XAUUSD' | 'BTCUSD' | 'EURUSD' | 'GBPUSD' | 'USDJPY' | 'AUDUSD' | 'USDCAD' | 'USDCHF' | 'NZDUSD' | 'USDNGN' | 'EURGBP'
 type Candle = CandlestickData<Time> & { volume?: number }
 type Signal = { status: string; side: string; setup_state?: 'FORMING' | 'DEVELOPING' | 'WATCHING' | 'INVALIDATED' | 'CONFIRMED'; candidate_currently_valid?: boolean; candidate_side?: 'BUY' | 'SELL' | null; pending_conditions?: string[]; signal_fresh?: boolean; signal_age_seconds?: number | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; confidence_label?: string; reasons: string[]; invalidation: string; signal_time: string | null; trend: string; trade_type?: string; entry_style?: string; supply_demand_context?: {side: string; status: 'IN_ZONE' | 'NEAR_ZONE' | 'DISTANT' | 'NO_CONFIRMED_ZONE'; nearest_zone: {lower: number; upper: number; midpoint: number; pivot_count: number; touch_count: number; strength_score: number; last_seen: number; last_reaction: number | null} | null; distance_atr: number | null; evidence_label: string} | null; news_context?: {title?: string; url?: string; source?: string; published_at?: string; impact?: string; minutes_before_signal?: number; causality_confirmed?: boolean} | null; news_context_status?: string; news_context_note?: string }
@@ -783,7 +845,9 @@ export default function App() {
   const marketMemoryRef = useRef<Record<string, Partial<Record<TF, Market>>>>({})
   const [, setLoading] = useState(true)
   const [lastError, setLastError] = useState('')
-  const [history, setHistory] = useState<Array<{ key: string; symbol: string; tf: TF; side: string; time: string; candleTime?: string | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; trend?: string; reasons: string[]; invalidation?: string; provider?: string; trade_type?: string; entry_style?: string; status?: string; outcomeAt?: string | null; outcomePrice?: number | null; enteredAt?: string | null; reachedTarget?: number | null; targetsHit?: number[] }>>(() => { try { const cached = JSON.parse(window.localStorage.getItem('goldsight-setup-history-cache') || '[]'); return Array.isArray(cached) ? cached : [] } catch { return [] } })
+  const [history, setHistory] = useState<SetupHistoryEntry[]>(() => { try { const cached = JSON.parse(window.localStorage.getItem('goldsight-setup-history-cache') || '[]'); return Array.isArray(cached) ? cached.map(mapSetupHistoryItem) : [] } catch { return [] } })
+  const [serverHistoryCount, setServerHistoryCount] = useState<number | null>(null)
+  const [historySyncBusy, setHistorySyncBusy] = useState(false)
   const [selectedHistoryKey, setSelectedHistoryKey] = useState<string | null>(null)
   const [selectedSetup, setSelectedSetup] = useState<any>(null)
   const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
@@ -1234,53 +1298,23 @@ export default function App() {
       if (cancelled || requestInFlight || document.visibilityState !== 'visible') return
       requestInFlight = true
       try {
-        const response = await fetch(`${API}/api/v1/setups/history?limit=50`, { cache: 'no-store' })
-        const json = await response.json()
-        if (!response.ok) throw new Error(json.detail || `History API error ${response.status}`)
-        const items = Array.isArray(json.items) ? json.items : []
+        const serverHistory = await fetchCompleteServerHistory()
         if (!cancelled) {
-          const serverHistory = items.map((item: any) => ({
-            key: String(item.id ?? `${item.symbol}:${item.timeframe}:${item.side}:${item.signal_time}`),
-            symbol: item.symbol,
-            tf: item.timeframe as TF,
-            side: item.side,
-            // detected_at is when the recorder actually saved/dropped the alert.
-            // signal_time remains the candle timestamp and is shown separately.
-            time: item.detected_at || item.signal_time,
-            candleTime: item.signal_time || null,
-            entry: typeof item.entry === 'number' ? item.entry : null,
-            stop_loss: typeof item.stop_loss === 'number' ? item.stop_loss : null,
-            take_profits: Array.isArray(item.take_profits) ? item.take_profits.map(Number).filter(Number.isFinite) : [],
-            rr: Array.isArray(item.rr) ? item.rr.map(Number).filter(Number.isFinite) : null,
-            confidence: typeof item.confidence === 'number' ? item.confidence : null,
-            trend: item.trend,
-            reasons: Array.isArray(item.reasons) ? item.reasons : [],
-            invalidation: item.invalidation,
-            provider: item.provider,
-            trade_type: typeof item.trade_type === 'string' ? item.trade_type : 'TECHNICAL TRADE',
-            entry_style: typeof item.entry_style === 'string' ? item.entry_style : 'STANDARD',
-            status: typeof item.status === 'string' ? item.status : 'DETECTED',
-            outcomeAt: item.outcome_at || null,
-            outcomePrice: typeof item.outcome_price === 'number' ? item.outcome_price : null,
-            enteredAt: item.entered_at || null,
-            reachedTarget: typeof item.reached_target === 'number' ? item.reached_target : null,
-            targetsHit: Array.isArray(item.targets_hit) ? item.targets_hit.map(Number).filter(Number.isInteger) : [],
-          }))
-          // An empty/partial response must never erase a useful local history snapshot.
-          if (serverHistory.length) {
-            setHistory(previous => {
-              const merged = new Map(previous.map(entry => [entry.key, entry]))
-              serverHistory.forEach((entry: (typeof history)[number]) => merged.set(entry.key, entry))
-              const retained = Array.from(merged.values()).sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime()).slice(0, 200)
-              try { window.localStorage.setItem('goldsight-setup-history-cache', JSON.stringify(retained)) } catch {}
-              return retained
-            })
-          }
-          setHistoryStatus(serverHistory.length ? 'Server history synced · local snapshot retained' : 'No new server records · saved history retained')
+          setServerHistoryCount(serverHistory.length)
+          setHistory(previous => {
+            const combined = mergeSetupHistory(serverHistory, previous)
+            try { window.localStorage.setItem('goldsight-setup-history-cache', JSON.stringify(combined)) } catch {}
+            return combined
+          })
+          setHistoryStatus(serverHistory.length
+            ? `Server history checked · ${serverHistory.length} saved on server`
+            : 'Server history is empty · any local snapshot has been retained')
         }
       } catch (e) {
         if (!cancelled) {
-          setHistoryStatus(e instanceof Error ? e.message : 'Server history is unavailable.')
+          setHistoryStatus(e instanceof Error
+            ? `Server history unavailable · local snapshot retained: ${e.message}`
+            : 'Server history unavailable · local snapshot retained')
         }
       } finally {
         requestInFlight = false
@@ -2649,7 +2683,7 @@ export default function App() {
     })}
     <CollapsibleSection title="Signal history" visible={activeTab === 'trade'}><section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="panel-head"><div><p className="eyebrow">PRICE-TRACKED OUTCOMES</p><h2>Signal history</h2></div><span className="history-count">{history.length} saved</span></div>
-      <div className="news-filters history-status-filters">{[{id:'ALL',label:'All'},{id:'ACTIVE',label:'Active'},{id:'VOID',label:'Void'},{id:'SL_HIT',label:'SL hit'},{id:'TP_HIT',label:'TP hit'}].map(filter => <button key={filter.id} className={historyFilter===filter.id?'selected':''} onClick={async()=>{setHistoryFilter(filter.id as typeof historyFilter);setShowAllHistory(false);if(filter.id!=='ALL'){try{const collected:any[]=[];let offset=0;while(true){const response=await fetch(`${API}/api/v1/setups/history?limit=200&offset=${offset}`,{cache:'no-store'});const json=await response.json();if(!response.ok)throw Error(json.detail||'History request failed');const page=Array.isArray(json.items)?json.items:[];collected.push(...page);if(page.length<200)break;offset+=page.length}setHistory(collected.map((item:any)=>({key:String(item.id??`${item.symbol}:${item.timeframe}:${item.side}:${item.signal_time}`),symbol:item.symbol,tf:item.timeframe as TF,side:item.side,time:item.detected_at||item.signal_time,candleTime:item.signal_time||null,entry:typeof item.entry==='number'?item.entry:null,stop_loss:typeof item.stop_loss==='number'?item.stop_loss:null,take_profits:Array.isArray(item.take_profits)?item.take_profits.map(Number).filter(Number.isFinite):[],rr:Array.isArray(item.rr)?item.rr.map(Number).filter(Number.isFinite):null,confidence:typeof item.confidence==='number'?item.confidence:null,trend:item.trend,reasons:Array.isArray(item.reasons)?item.reasons:[],invalidation:item.invalidation,provider:item.provider,trade_type:typeof item.trade_type==='string'?item.trade_type:'TECHNICAL TRADE',entry_style:typeof item.entry_style==='string'?item.entry_style:'STANDARD',status:typeof item.status==='string'?item.status:'DETECTED',outcomeAt:item.outcome_at||null,outcomePrice:typeof item.outcome_price==='number'?item.outcome_price:null,enteredAt:item.entered_at||null,reachedTarget:typeof item.reached_target==='number'?item.reached_target:null,targetsHit:Array.isArray(item.targets_hit)?item.targets_hit.map(Number).filter(Number.isFinite):[]})));setHistoryStatus(`Loaded ${collected.length} saved setups`)}catch(error){setHistoryStatus(error instanceof Error?error.message:'Could not load full setup history')}}}}>{filter.label}</button>)}</div>
+      <div className="news-filters history-status-filters">{[{id:'ALL',label:'All'},{id:'ACTIVE',label:'Active'},{id:'VOID',label:'Void'},{id:'SL_HIT',label:'SL hit'},{id:'TP_HIT',label:'TP hit'}].map(filter => <button key={filter.id} className={historyFilter===filter.id?'selected':''} onClick={() => {setHistoryFilter(filter.id as typeof historyFilter);setShowAllHistory(false)}}>{filter.label}</button>)}</div>
       {history.length ? (() => {
         const matchesFilter = (item: typeof history[number]) => historyFilter === 'ALL' || (historyFilter === 'ACTIVE' ? ['DETECTED','ACTIVE'].includes(item.status || 'DETECTED') : historyFilter === 'TP_HIT' ? ((item.targetsHit?.length || 0) > 0 || (item.status || '').startsWith('TP')) : item.status === historyFilter);
         const sorted = [...history].filter(matchesFilter).sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
@@ -2689,6 +2723,32 @@ export default function App() {
         </div>;
       })() : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
       {history.length > 5 && <button className="refresh history-toggle" onClick={() => setShowAllHistory(value => !value)}>{showAllHistory ? 'Show less' : 'View more'}</button>}
+      {serverHistoryCount !== null && history.length > serverHistoryCount && <div className="history-sync-notice">
+        <span>{history.length - serverHistoryCount} setups are still only on this device. Back them up so other phones can access them.</span>
+        <button type="button" className="refresh history-toggle" disabled={historySyncBusy} onClick={async () => {
+          const token = window.prompt('Enter the GOLDSIGHT_AUDIT_TOKEN configured in the TradeSight API environment. This token is used only for this one-time backup.');
+          if (!token) return;
+          setHistorySyncBusy(true);
+          try {
+            const response = await fetch(`${API}/api/v1/admin/setup-history/import-local`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'X-GoldSight-Audit-Token': token },
+              body: JSON.stringify({ items: history }),
+            });
+            const json = await response.json();
+            if (!response.ok) throw new Error(json.detail || `History backup failed (${response.status})`);
+            const serverSnapshot = await fetchCompleteServerHistory();
+            setHistory(serverSnapshot);
+            setServerHistoryCount(serverSnapshot.length);
+            try { window.localStorage.setItem('goldsight-setup-history-cache', JSON.stringify(serverSnapshot)) } catch {}
+            setHistoryStatus(`Backup complete · ${serverSnapshot.length} setups now available from the server`);
+          } catch (error) {
+            setHistoryStatus(error instanceof Error ? error.message : 'Could not back up local setup history.');
+          } finally {
+            setHistorySyncBusy(false);
+          }
+        }}>{historySyncBusy ? 'Backing up…' : 'Back up local setups to server'}</button>
+      </div>}
       <p className="chart-foot">{historyStatus}</p>
     </section></CollapsibleSection>
 
