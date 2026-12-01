@@ -108,7 +108,7 @@ export function disconnectSiftingIoFeeds(): void {
   announceFeedConnectionChanged();
 }
 
-function feedNeedsRecovery(instrumentId: string, providerId: string, maxQuoteAgeMs: number): boolean {
+function feedNeedsRecovery(instrumentId: string, maxQuoteAgeMs: number): boolean {
   const state = marketEngine.getState(instrumentId);
   if (state.feedStatus === "CONNECTING") return false;
   return !(
@@ -144,7 +144,7 @@ export function recoverMarketDataConnections(reason = "app resumed"): Promise<vo
 
     const selectedSymbols = [...appliedSiftingIoSymbols];
     if (selectedSymbols.some((symbol) =>
-      feedNeedsRecovery(symbol, "SiftingIO Market Data", 30_000),
+      feedNeedsRecovery(symbol, 30_000),
     )) {
       try {
         const savedKey = await readSiftingIoCredential();
