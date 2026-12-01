@@ -368,8 +368,11 @@ def test_demo_batch_reuses_one_database_connection_in_recorder_order(monkeypatch
     monkeypatch.setenv("DATABASE_URL", "postgresql://test:test@localhost/test")
     monkeypatch.setattr("app.demo_trading.psycopg.connect", lambda *args, **kwargs: connection)
 
-    def fake_process(symbol, timeframe, market_data, allow_new_entries=True, _connection=None):
+    queue_states = []
+
+    def fake_process(symbol, timeframe, market_data, allow_new_entries=True, _connection=None, _queue_state=None):
         calls.append((symbol, _connection))
+        queue_states.append(_queue_state)
         market_data["demo_entry_diagnostics"] = {
             "status": "NO_NEW_SETUP",
             "reason": "No persisted setup for this test.",
@@ -386,6 +389,8 @@ def test_demo_batch_reuses_one_database_connection_in_recorder_order(monkeypatch
 
     assert [symbol for symbol, _ in calls] == ["XAUUSD", "BTCUSD", "EURUSD"]
     assert all(shared is connection for _, shared in calls)
+    assert all(state is queue_states[0] for state in queue_states)
+    assert queue_states[0] == {"drained": False, "remaining": 0}
     assert len(metrics["item_durations_seconds"]) == 3
     assert metrics["duration_seconds"] >= 0
 
@@ -394,3 +399,47 @@ def test_demo_batch_keeps_existing_global_open_trade_limit() -> None:
     from app.demo_trading import MAX_OPEN_TRADES
 
     assert MAX_OPEN_TRADES == 3
+
+
+
+def test_demo_position_management_fast_path_skips_legacy_entry_queries(monkeypatch):
+    from datetime import datetime, timezone
+    from app.demo_trading import _manage_demo_market
+
+    class FakeCursor:
+        def fetchall(self):
+            return []
+
+        def fetchone(self):
+            return None
+
+    class FakeConnection:
+        def __init__(self):
+            self.queries = []
+
+        def execute(self, query, params=None):
+            self.queries.append(query)
+            return FakeCursor()
+
+    connection = FakeConnection()
+    monkeypatch.setattr("app.demo_trading.database_configured", lambda: True)
+    monkeypatch.setattr(
+        "app.demo_trading._account",
+        lambda *args, **kwargs: pytest.fail("no-entry management must not re-read/lock the account"),
+    )
+    candle_time = int(datetime.now(timezone.utc).timestamp()) - 600
+    market_data = {
+        "status": "LIVE",
+        "candles": [{
+            "time": candle_time, "open": 100, "high": 101,
+            "low": 99, "close": 100, "closed": True,
+        }],
+    }
+
+    changed = _manage_demo_market(
+        "EURUSD", "5m", market_data, allow_new_entries=False, connection=connection
+    )
+
+    assert changed is False
+    assert len(connection.queries) == 1
+    assert "SELECT * FROM goldsight_demo_trades WHERE status='OPEN'" in connection.queries[0]

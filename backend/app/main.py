@@ -4,7 +4,8 @@ import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import hmac
-from time import perf_counter
+from threading import Lock
+from time import monotonic, perf_counter
 from fastapi import FastAPI, HTTPException, Query, Header, Body
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
@@ -41,6 +42,52 @@ from app.mt5_bridge import initialize_bridge_store, pair_device, record_heartbea
 
 
 LIVE_QUOTE_MAX_AGE_SECONDS = 60
+
+# Lower-timeframe setup scans use higher timeframes only as directional context.
+# Cache those candle snapshots until shortly after their next expected close so
+# eleven instruments do not refetch the same 15m/1h/4h history on every poll.
+_CONTEXT_FRAME_CACHE_TTL_SECONDS = {"15m": 180.0, "1h": 300.0, "4h": 600.0}
+_CONTEXT_FRAME_CACHE_LOCK = Lock()
+_CONTEXT_FRAME_MARKET_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
+
+
+def _fetch_cached_context_market(symbol: str, timeframe: str) -> dict:
+    """Reuse a recent, validated higher-timeframe candle snapshot for context only.
+
+    The requested scan timeframe is always fetched live. A context snapshot is
+    invalidated at its forming candle's close boundary, and the signal's own
+    completed-candle/freshness gates remain unchanged.
+    """
+    ttl = _CONTEXT_FRAME_CACHE_TTL_SECONDS.get(timeframe)
+    if ttl is None:
+        return fetch_market(symbol, timeframe)
+
+    key = (symbol.upper(), timeframe)
+    now_mono = monotonic()
+    now_epoch = datetime.now(timezone.utc).timestamp()
+    seconds = {"15m": 900, "1h": 3600, "4h": 14400}[timeframe]
+
+    with _CONTEXT_FRAME_CACHE_LOCK:
+        cached = _CONTEXT_FRAME_MARKET_CACHE.get(key)
+
+    if cached is not None:
+        cached_at, cached_data = cached
+        candles = cached_data.get("candles") or []
+        latest = max(candles, key=lambda candle: int(candle.get("time", 0)), default=None)
+        forming_bar_expired = bool(
+            latest
+            and latest.get("closed") is False
+            and int(latest.get("time", 0)) + seconds <= now_epoch
+        )
+        if now_mono - cached_at < ttl and not forming_bar_expired:
+            # Copy the outer object so request handlers cannot mutate the cache.
+            return dict(cached_data)
+
+    fresh = fetch_market(symbol, timeframe)
+    if fresh.get("status") == "LIVE" and isinstance(fresh.get("candles"), list):
+        with _CONTEXT_FRAME_CACHE_LOCK:
+            _CONTEXT_FRAME_MARKET_CACHE[key] = (monotonic(), dict(fresh))
+    return fresh
 
 # Maximum post-close delay accepted for a fresh setup. Values allow the
 # recorder's staggered scan cadence, but reject delayed multi-hour signals.
@@ -1974,8 +2021,9 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
 
         def fetch_one_timeframe(requested_tf: str):
             if requested_tf == timeframe:
+                # Always fetch the execution timeframe live.
                 return fetch_timeframe_market(symbol, requested_tf)
-            return fetch_market(symbol, requested_tf)
+            return _fetch_cached_context_market(symbol, requested_tf)
 
         with ThreadPoolExecutor(max_workers=min(4, len(timeframe_requests))) as executor:
             pending = {

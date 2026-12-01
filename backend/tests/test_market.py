@@ -1708,3 +1708,60 @@ def test_binance_preferred_host_is_cached_after_success(monkeypatch):
     finally:
         market._BINANCE_HOST_CACHE.pop("btc", None)
         monkeypatch.setattr(market, "monotonic", original_monotonic)
+
+
+
+def test_higher_timeframe_context_cache_reuses_recent_live_candles(monkeypatch):
+    from datetime import datetime, timezone
+    from app import main
+
+    main._CONTEXT_FRAME_MARKET_CACHE.clear()
+    calls = []
+    candles = [{
+        "time": int(datetime.now(timezone.utc).timestamp()),
+        "open": 100, "high": 101, "low": 99, "close": 100,
+        "closed": False,
+    }]
+
+    def fake_fetch(symbol, timeframe):
+        calls.append((symbol, timeframe))
+        return {"symbol": symbol, "timeframe": timeframe, "status": "LIVE", "candles": candles}
+
+    monkeypatch.setattr(main, "fetch_market", fake_fetch)
+    first = main._fetch_cached_context_market("EURUSD", "15m")
+    second = main._fetch_cached_context_market("EURUSD", "15m")
+
+    assert calls == [("EURUSD", "15m")]
+    assert first is not second
+    assert second["candles"] is candles
+
+
+def test_higher_timeframe_context_cache_expires_at_forming_bar_close(monkeypatch):
+    from datetime import datetime, timezone
+    from app import main
+
+    main._CONTEXT_FRAME_MARKET_CACHE.clear()
+    now = int(datetime.now(timezone.utc).timestamp())
+    expired_bar = [{
+        "time": now - 901,
+        "open": 100, "high": 101, "low": 99, "close": 100,
+        "closed": False,
+    }]
+    calls = []
+
+    def fake_fetch(symbol, timeframe):
+        calls.append((symbol, timeframe))
+        return {
+            "symbol": symbol, "timeframe": timeframe, "status": "LIVE",
+            "candles": [{"time": now, "open": 100, "high": 101, "low": 99, "close": 100, "closed": False}],
+        }
+
+    monkeypatch.setattr(main, "fetch_market", fake_fetch)
+    main._CONTEXT_FRAME_MARKET_CACHE[("EURUSD", "15m")] = (
+        main.monotonic(), {"symbol": "EURUSD", "timeframe": "15m", "status": "LIVE", "candles": expired_bar}
+    )
+
+    result = main._fetch_cached_context_market("EURUSD", "15m")
+
+    assert calls == [("EURUSD", "15m")]
+    assert result["candles"][0]["time"] == now

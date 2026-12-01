@@ -7,6 +7,7 @@ or scheduled worker for dependable 24/7 monitoring.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from datetime import datetime, timezone
@@ -294,6 +295,51 @@ async def _poll_once(
                             )
                         ),
                     ))
+                else:
+                    # market() returns a JSONResponse for provider failures.
+                    # Do not silently omit that instrument from diagnostics.
+                    response_code = getattr(result, "status_code", None)
+                    response_payload: dict[str, Any] = {}
+                    response_body = getattr(result, "body", None)
+                    if isinstance(response_body, (bytes, bytearray)):
+                        try:
+                            decoded = json.loads(response_body.decode("utf-8"))
+                            if isinstance(decoded, dict):
+                                response_payload = decoded
+                        except (UnicodeDecodeError, ValueError, TypeError):
+                            pass
+                    response_status = str(response_payload.get("status") or "OFFLINE")[:40]
+                    response_signal = response_payload.get("signal") if isinstance(response_payload.get("signal"), dict) else {}
+                    response_reasons = response_signal.get("reasons") if isinstance(response_signal.get("reasons"), list) else []
+                    detail = response_payload.get("detail") or (response_reasons[0] if response_reasons else None)
+                    reason = (
+                        f"Market endpoint returned HTTP {response_code} ({response_status}): {detail}"
+                        if response_code is not None and detail
+                        else f"Market endpoint returned HTTP {response_code} ({response_status}) without market data."
+                        if response_code is not None
+                        else f"Market endpoint returned {type(result).__name__} without market data."
+                    )
+                    no_setup += 1
+                    reason_key = reason[:180]
+                    signal_reasons[reason_key] = signal_reasons.get(reason_key, 0) + 1
+                    errors.append(f"{symbol} {timeframe}: {reason[:150]}")
+                    scan_diagnostics.append({
+                        "symbol": symbol,
+                        "timeframe": timeframe,
+                        "provider": str(response_payload.get("provider") or "unknown")[:80],
+                        "market_status": response_status,
+                        "signal_status": "NO SETUP",
+                        "signal_fresh": False,
+                        "signal_age_seconds": None,
+                        "last_completed_candle_time": None,
+                        "demo_status": "NOT_EVALUATED",
+                        "demo_reason": "No live market result was supplied; demo entry was not attempted.",
+                        "scan_duration_seconds": scan_duration,
+                        "setup_persist_duration_seconds": persist_duration,
+                        "demo_processing_duration_seconds": None,
+                        "outcome_refresh_duration_seconds": None,
+                    })
+                    logger.warning("Scanner market response unavailable: %s %s %s", symbol, timeframe, reason)
             except Exception as exc:  # keep one provider failure from stopping all monitoring
                 logger.warning("Setup recorder poll failed for %s %s: %s", symbol, timeframe, exc)
                 errors.append(f"{symbol} {timeframe}: {str(exc)[:180]}")

@@ -308,30 +308,34 @@ def _account(conn, for_update: bool = False):
         raise RuntimeError("Demo account has not been initialized.")
     return row
 
-def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any], allow_new_entries: bool = False, connection=None) -> None:
+def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any], allow_new_entries: bool = False, connection=None) -> bool:
     """Manage existing demo exits from completed candles only. New entries use the queue below."""
     diagnostics = {"status": "NOT_EVALUATED", "reason": "Demo trading requires configured database and LIVE market data."}
     market_data["demo_entry_diagnostics"] = diagnostics
     if not database_configured() or market_data.get("status") != "LIVE":
-        return
+        return False
     # Scanner signal payloads are never used as demo-entry candidates.
     # Current candles/provider context are used only for management and validation.
     candles = market_data.get("candles") or []
     if not candles:
         diagnostics.update(status="NOT_EVALUATED", reason="No candles supplied for demo evaluation.")
-        return
+        return False
     # API market endpoint has already filtered signal candles; for trade management,
     # use the last fully completed candle only.
     from app.market import completed_candles
     bars = completed_candles(candles, timeframe)
     if not bars:
         diagnostics.update(status="NOT_EVALUATED", reason="No completed candle available for demo evaluation.")
-        return
+        return False
     bar = bars[-1]
     now = datetime.now(timezone.utc)
+    trade_state_changed = False
     connection_context = psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) if connection is None else nullcontext(connection)
     with connection_context as conn:
-        account = _account(conn, for_update=True)
+        # The normal recorder path already holds the account lock in
+        # process_demo_market. Keep the legacy lock only for direct entry mode.
+        if allow_new_entries:
+            account = _account(conn, for_update=True)
         open_trades = conn.execute("SELECT * FROM goldsight_demo_trades WHERE status='OPEN' ORDER BY opened_at").fetchall()
         for trade in open_trades:
             if trade["symbol"] != symbol or trade["timeframe"] != timeframe or int(bar["time"]) <= int(trade.get("signal_candle_time") or 0):
@@ -382,6 +386,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                   exit_price=%s,pnl=%s,close_reason=%s,lot_size=0 WHERE id=%s""",
                   (now, exit_price, total_pnl, reason, trade["id"]))
                 conn.execute("UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1", (final_pnl, now))
+                trade_state_changed = True
                 continue
 
             # Strong setup: 50% at TP1, 25% at TP2, final 25% at TP3.
@@ -412,6 +417,13 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                    tp1_done, tp2_done, partial_pnl, partial_pnl, reason, trade["id"]))
             if newly_realized:
                 conn.execute("UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1", (newly_realized, now))
+                trade_state_changed = True
+
+        # Recorder-driven automatic demo execution takes its saved-setup queue
+        # path below. Avoid the legacy quote/risk/capacity path entirely when
+        # allow_new_entries is false; it only repeated account/count queries.
+        if not allow_new_entries:
+            return trade_state_changed
 
         # Refresh account and capacity after closes.
         account = _account(conn)
@@ -624,6 +636,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                     diagnostics.update(status="REJECTED", reason=f"Demo position sizing error: {sizing_exc}")
                     logger.warning("Demo sizing rejected %s %s: %s", symbol, timeframe, sizing_exc)
         conn.commit()
+    return trade_state_changed
 
 
 def _demo_lot_size(symbol: str) -> float:
@@ -725,6 +738,7 @@ def process_demo_market(
     market_data: dict[str, Any],
     allow_new_entries: bool = True,
     _connection=None,
+    _queue_state: dict[str, Any] | None = None,
 ) -> None:
     """Automatically open every persisted BUY/SELL setup at its saved entry.
 
@@ -752,9 +766,16 @@ def process_demo_market(
 
     connection_context = psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) if _connection is None else nullcontext(_connection)
     with connection_context as conn:
-        if market_data.get("status") == "LIVE" and market_data.get("candles"):
-            _manage_demo_market(symbol, timeframe, market_data, allow_new_entries=False, connection=conn)
+        # Hold the singleton account lock across position management and queue
+        # processing, then refresh its balance only when an exit changed it.
         account = _account(conn, for_update=True)
+        managed_changed = False
+        if market_data.get("status") == "LIVE" and market_data.get("candles"):
+            managed_changed = _manage_demo_market(
+                symbol, timeframe, market_data, allow_new_entries=False, connection=conn
+            )
+        if managed_changed:
+            account = _account(conn)
 
         # Setup History is the durable source for exact levels and deduplication.
         if side in {"BUY", "SELL"} and signal_time:
@@ -792,7 +813,20 @@ def process_demo_market(
                     else:
                         diagnostics.update(status="QUEUED", reason="Setup accepted for automatic demo execution.")
 
-        opened, remaining = _drain_demo_setup_queue(conn, account, now)
+        should_drain_queue = (
+            _queue_state is None
+            or not bool(_queue_state.get("drained"))
+            or managed_changed
+            or queued_this_signal
+        )
+        if should_drain_queue:
+            opened, remaining = _drain_demo_setup_queue(conn, account, now)
+            if _queue_state is not None:
+                _queue_state["drained"] = True
+                _queue_state["remaining"] = remaining
+        else:
+            opened = 0
+            remaining = int(_queue_state.get("remaining") or 0)
         conn.commit()
 
     if opened:
@@ -839,13 +873,14 @@ def process_demo_market_batch(items: list[tuple[str, str, dict[str, Any], bool]]
             item_durations.append(0.0)
         return {"duration_seconds": 0.0, "item_durations_seconds": item_durations}
 
+    queue_state: dict[str, Any] = {"drained": False, "remaining": 0}
     with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
         for symbol, timeframe, market_data, allow_new_entries in items:
             item_started = perf_counter()
             try:
                 process_demo_market(
                     symbol, timeframe, market_data, allow_new_entries,
-                    _connection=conn,
+                    _connection=conn, _queue_state=queue_state,
                 )
             except Exception as exc:
                 # Roll back only this instrument's uncommitted work. Previous
