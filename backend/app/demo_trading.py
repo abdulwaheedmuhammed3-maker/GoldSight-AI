@@ -463,7 +463,10 @@ def process_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             quote = get_tracked_quote(symbol)
         except Exception:
             quote = {}
-        quote_live = quote.get('status') == 'LIVE'
+        quote_live = (
+            quote.get('status') == 'LIVE'
+            and quote.get('signal_eligible', quote.get('provider_role') != 'FALLBACK')
+        )
         bid, ask = quote.get('bid'), quote.get('ask')
         pending_triggered = False
         queued_pending = False
