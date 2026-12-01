@@ -4,7 +4,6 @@ import MarketChartPanel from "./components/MarketChartPanel";
 import FeedSettingsPanel from "./components/FeedSettingsPanel";
 import BackupRestorePanel from "./components/BackupRestorePanel";
 import SignalCentre from "./components/SignalCentre";
-import JournalWorkspace from "./components/JournalWorkspace";
 import PortfolioDashboard from "./components/PortfolioDashboard";
 import type { SupportedTimeframe } from "./domain/market-data/market-data-engine";
 import { getQuoteDisplayFreshness } from "./domain/market-data/quote-store";
@@ -35,12 +34,11 @@ const navigation = [
   { id: "markets", label: "Markets", icon: "markets" },
   { id: "signals", label: "Signals", icon: "signals" },
   { id: "portfolio", label: "Portfolio", icon: "portfolio" },
-  { id: "journal", label: "Journal", icon: "journal" },
   { id: "news", label: "News", icon: "more" },
   { id: "settings", label: "Settings", icon: "settings" },
 ] as const;
 
-type AppIconName = "home" | "markets" | "signals" | "portfolio" | "journal" | "more" | "settings";
+type AppIconName = "home" | "markets" | "signals" | "portfolio" | "more" | "settings";
 
 function AppIcon({ name, className }: { name: AppIconName; className?: string }) {
   return (
@@ -80,11 +78,6 @@ function AppIcon({ name, className }: { name: AppIconName; className?: string })
           <path d="M7 6.5V5.2A2.2 2.2 0 0 1 9.2 3h5.6A2.2 2.2 0 0 1 17 5.2v1.3M3 11h18" />
           <path d="M15.5 14.5h2.8" />
         </>
-      ) : name === "journal" ? (
-        <>
-          <path d="M6 3.5h13.5v17H6zM6 7H4.5v13.5H6" />
-          <path d="M9.5 8h6.5M9.5 12h6.5M9.5 16h4.5" />
-        </>
       ) : name === "settings" ? (
         <>
           <path d="M4 6h16M4 12h16M4 18h16" />
@@ -108,7 +101,6 @@ const pageDescriptions: Record<string, string> = {
   markets: "Track your selected instruments, plus Gold and Bitcoin, without losing the last accepted quote.",
   signals: "Multi-timeframe analysis, setup reasoning and TP/SL outcome monitoring.",
   portfolio: "Review performance from your completed trades, measured in risk multiples.",
-  journal: "Record executions, review decisions and learn from your trading history.",
   news: "A sourced market news feed is planned for the next build stage.",
   settings: "Connect permitted market-data feeds and manage your local workspace.",
 };
@@ -422,7 +414,6 @@ export default function App() {
 
           {activePage === "signals" ? <SignalCentre /> : null}
           {activePage === "portfolio" ? <PortfolioDashboard /> : null}
-          {activePage === "journal" ? <JournalWorkspace /> : null}
           {activePage === "news" ? <ComingSoon /> : null}
           {activePage === "settings" ? (
             <>
@@ -439,7 +430,6 @@ export default function App() {
           { id: "markets", label: "Markets", icon: "markets" },
           { id: "signals", label: "Signals", icon: "signals" },
           { id: "portfolio", label: "Portfolio", icon: "portfolio" },
-          { id: "journal", label: "Journal", icon: "journal" },
           { id: "settings", label: "More", icon: "more" },
         ].map((item) => (
           <button className={activePage === item.id ? "active" : ""} key={item.id} onClick={() => setActivePage(item.id)} type="button" aria-current={activePage === item.id ? "page" : undefined}>
