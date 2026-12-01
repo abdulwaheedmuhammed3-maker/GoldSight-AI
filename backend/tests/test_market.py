@@ -1765,3 +1765,20 @@ def test_higher_timeframe_context_cache_expires_at_forming_bar_close(monkeypatch
 
     assert calls == [("EURUSD", "15m")]
     assert result["candles"][0]["time"] == now
+
+
+
+def test_siftingio_stale_stream_fails_before_rest_history_fetch(monkeypatch):
+    from app import market
+
+    def reject_stale_stream(*args, **kwargs):
+        raise market.MarketUnavailable("stale websocket candle")
+
+    def unexpected_history_fetch(*args, **kwargs):
+        pytest.fail("REST history must not be fetched when the required live stream is stale")
+
+    monkeypatch.setattr(market, "_require_fresh_siftingio_stream_candle", reject_stale_stream)
+    monkeypatch.setattr(market, "_siftingio_history_pages", unexpected_history_fetch)
+
+    with pytest.raises(market.MarketUnavailable, match="stale websocket candle"):
+        market._siftingio_market("5m", limit=240)
