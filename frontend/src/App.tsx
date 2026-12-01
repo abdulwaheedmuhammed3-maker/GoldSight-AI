@@ -695,7 +695,7 @@ export default function App() {
   const dashboardGreeting = greetingHour < 12 ? 'Good morning,' : greetingHour < 17 ? 'Good afternoon,' : 'Good evening,'
   const [showLaunchScreen, setShowLaunchScreen] = useState(true)
   useEffect(() => {
-    const timer = window.setTimeout(() => setShowLaunchScreen(false), 2400)
+    const timer = window.setTimeout(() => setShowLaunchScreen(false), 650)
     return () => window.clearTimeout(timer)
   }, [])
   useEffect(() => {
@@ -1266,7 +1266,7 @@ export default function App() {
     const start = () => {
       if (cancelled || document.visibilityState !== 'visible' || timer !== undefined) return
       void refreshPriorityQuotes()
-      timer = window.setInterval(() => { void refreshPriorityQuotes() }, 5000)
+      timer = window.setInterval(() => { void refreshPriorityQuotes() }, 15000)
     }
     const stop = () => {
       if (timer !== undefined) { window.clearInterval(timer); timer = undefined }

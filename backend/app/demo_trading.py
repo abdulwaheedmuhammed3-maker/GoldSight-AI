@@ -4,6 +4,7 @@ import json
 import logging
 import math
 import os
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from typing import Any
 import psycopg
@@ -307,7 +308,7 @@ def _account(conn, for_update: bool = False):
         raise RuntimeError("Demo account has not been initialized.")
     return row
 
-def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any], allow_new_entries: bool = False) -> None:
+def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any], allow_new_entries: bool = False, connection=None) -> None:
     """Manage existing demo exits from completed candles only. New entries use the queue below."""
     diagnostics = {"status": "NOT_EVALUATED", "reason": "Demo trading requires configured database and LIVE market data."}
     market_data["demo_entry_diagnostics"] = diagnostics
@@ -328,7 +329,8 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
         return
     bar = bars[-1]
     now = datetime.now(timezone.utc)
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+    connection_context = psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) if connection is None else nullcontext(connection)
+    with connection_context as conn:
         account = _account(conn, for_update=True)
         open_trades = conn.execute("SELECT * FROM goldsight_demo_trades WHERE status='OPEN' ORDER BY opened_at").fetchall()
         for trade in open_trades:
@@ -722,6 +724,7 @@ def process_demo_market(
     timeframe: str,
     market_data: dict[str, Any],
     allow_new_entries: bool = True,
+    _connection=None,
 ) -> None:
     """Automatically open every persisted BUY/SELL setup at its saved entry.
 
@@ -737,11 +740,8 @@ def process_demo_market(
         diagnostics.update(status="DISABLED", reason="Persistent demo database is not configured.")
         return
 
-    # Existing positions are managed from completed candles only. This call
-    # cannot create positions because its entry path is disabled.
-    if market_data.get("status") == "LIVE" and market_data.get("candles"):
-        _manage_demo_market(symbol, timeframe, market_data, allow_new_entries=False)
-
+    # Existing positions are managed from completed candles only. The batch
+    # runner supplies one shared connection for every instrument in this poll.
     signal = market_data.get("signal") if isinstance(market_data.get("signal"), dict) else {}
     side = str(signal.get("status") or signal.get("side") or "").upper()
     signal_time = signal.get("signal_time")
@@ -750,7 +750,10 @@ def process_demo_market(
     remaining = 0
     now = datetime.now(timezone.utc)
 
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+    connection_context = psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) if _connection is None else nullcontext(_connection)
+    with connection_context as conn:
+        if market_data.get("status") == "LIVE" and market_data.get("candles"):
+            _manage_demo_market(symbol, timeframe, market_data, allow_new_entries=False, connection=conn)
         account = _account(conn, for_update=True)
 
         # Setup History is the durable source for exact levels and deduplication.
@@ -810,6 +813,58 @@ def process_demo_market(
     elif diagnostics["status"] == "NOT_EVALUATED":
         diagnostics.update(status="NO_NEW_SETUP", reason="No new persisted BUY/SELL setup was supplied.")
     market_data["demo_entry_diagnostics"] = diagnostics
+
+
+
+
+def process_demo_market_batch(items: list[tuple[str, str, dict[str, Any], bool]]) -> dict[str, Any]:
+    """Process one recorder cycle on one PostgreSQL connection.
+
+    Items are deliberately evaluated in recorder order. Setup History remains
+    the source of truth, pending orders retain FIFO order, and the existing
+    queue enforces the single account-wide MAX_OPEN_TRADES limit.
+    """
+    from time import perf_counter
+
+    batch_started = perf_counter()
+    item_durations: list[float] = []
+    if not items:
+        return {"duration_seconds": 0.0, "item_durations_seconds": []}
+    if not database_configured():
+        for _, _, market_data, _ in items:
+            market_data["demo_entry_diagnostics"] = {
+                "status": "DISABLED",
+                "reason": "Persistent demo database is not configured.",
+            }
+            item_durations.append(0.0)
+        return {"duration_seconds": 0.0, "item_durations_seconds": item_durations}
+
+    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+        for symbol, timeframe, market_data, allow_new_entries in items:
+            item_started = perf_counter()
+            try:
+                process_demo_market(
+                    symbol, timeframe, market_data, allow_new_entries,
+                    _connection=conn,
+                )
+            except Exception as exc:
+                # Roll back only this instrument's uncommitted work. Previous
+                # items have committed and remain durable; later items may proceed.
+                try:
+                    conn.rollback()
+                except Exception:
+                    logger.exception("Demo batch connection could not roll back after %s %s.", symbol, timeframe)
+                logger.warning("Demo batch item failed for %s %s: %s", symbol, timeframe, type(exc).__name__)
+                market_data["demo_entry_diagnostics"] = {
+                    "status": "ERROR",
+                    "reason": "Demo storage or execution processing is temporarily unavailable.",
+                }
+            item_durations.append(round(perf_counter() - item_started, 3))
+
+    return {
+        "duration_seconds": round(perf_counter() - batch_started, 3),
+        "item_durations_seconds": item_durations,
+    }
 
 
 def set_demo_automation(enabled: bool) -> dict[str, Any]:
