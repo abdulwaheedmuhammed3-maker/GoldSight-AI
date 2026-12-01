@@ -166,21 +166,22 @@ def save_active_candles(candles: dict[str, dict[str, Any]]) -> int:
     if not values:
         return 0
     with psycopg.connect(_database_url(), connect_timeout=3) as conn:
-        conn.executemany(
-            """
-            INSERT INTO goldsight_xau_active_candles
-                (timeframe,candle_time,open,high,low,close,tick_count,last_tick_ms,source,updated_at)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-            ON CONFLICT (timeframe) DO UPDATE SET
-                candle_time=EXCLUDED.candle_time,
-                open=EXCLUDED.open, high=EXCLUDED.high, low=EXCLUDED.low,
-                close=EXCLUDED.close, tick_count=EXCLUDED.tick_count,
-                last_tick_ms=EXCLUDED.last_tick_ms, source=EXCLUDED.source,
-                updated_at=EXCLUDED.updated_at
-            WHERE EXCLUDED.last_tick_ms >= goldsight_xau_active_candles.last_tick_ms
-            """,
-            values,
-        )
+        with conn.cursor() as cursor:
+            cursor.executemany(
+                """
+                INSERT INTO goldsight_xau_active_candles
+                    (timeframe,candle_time,open,high,low,close,tick_count,last_tick_ms,source,updated_at)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                ON CONFLICT (timeframe) DO UPDATE SET
+                    candle_time=EXCLUDED.candle_time,
+                    open=EXCLUDED.open, high=EXCLUDED.high, low=EXCLUDED.low,
+                    close=EXCLUDED.close, tick_count=EXCLUDED.tick_count,
+                    last_tick_ms=EXCLUDED.last_tick_ms, source=EXCLUDED.source,
+                    updated_at=EXCLUDED.updated_at
+                WHERE EXCLUDED.last_tick_ms >= goldsight_xau_active_candles.last_tick_ms
+                """,
+                values,
+            )
     return len(values)
 
 
