@@ -483,12 +483,12 @@ function PositionSizer({ symbol }: { symbol: Symbol }) {
   if (symbol !== 'XAUUSD') return <section className="panel pip-panel"><div className="panel-head"><div><p className="eyebrow">RISK MANAGEMENT</p><h2>Position Size Calculator</h2><p className="muted">{symbol} · Broker contract profile required</p></div></div><div className="chart-offline"><b>Position sizing is not enabled for this instrument yet</b><p>Live price analysis and pip calculation remain available. We must verify this instrument’s contract size, profit currency, account-currency conversion, volume limits and margin rules with the broker before calculating a lot size.</p></div></section>
   return <section className="panel pip-panel">
     <div className="panel-head"><div><p className="eyebrow">RISK MANAGEMENT</p><h2>Position Size Calculator</h2><p className="muted">{symbol} · Exness broker profile</p></div><span className="history-count">BROKER SPECS</span></div>
-    {symbol === 'XAUUSD' && <div className="spec-chips"><span>NGN</span><span>₦100K demo</span><span>1:200</span><span>1% risk</span><details><summary>Broker specs</summary><p>Exness XAUUSD · Contract 100 · 2 digits · Margin XAU · Profit USD · Min lot 0.01 · Step 0.01 · Max 1,000.</p></details></div>}
+    {symbol === 'XAUUSD' && <div className="spec-chips"><span>NGN</span><span>₦100K reference balance</span><span>1:200</span><span>1% risk</span><details><summary>Broker specs</summary><p>Exness XAUUSD · Contract 100 · 2 digits · Margin XAU · Profit USD · Min lot 0.01 · Step 0.01 · Max 1,000.</p></details></div>}
     <div className="pip-direction"><button className={side === 'BUY' ? 'selected buy' : ''} onClick={() => setSide('BUY')}>BUY</button><button className={side === 'SELL' ? 'selected sell' : ''} onClick={() => setSide('SELL')}>SELL</button></div>
     <div className="pip-fields">
       <label>Account balance<input inputMode="decimal" value={balance} onChange={e => setBalance(e.target.value)} /></label>
       <label>Account currency<select value={currency} onChange={e => { setCurrency(e.target.value as 'NGN' | 'USD'); setResult(null) }}><option value="NGN">NGN · Naira</option><option value="USD">USD · US dollar</option></select></label>
-      <label>Risk per trade (%)<input inputMode="decimal" value={riskPct} onChange={e => setRiskPct(e.target.value)} /><small>Demo default: 1%. Maximum allowed: 5%.</small></label>
+      <label>Risk per trade (%)<input inputMode="decimal" value={riskPct} onChange={e => setRiskPct(e.target.value)} /><small>Default: 1%. Maximum allowed: 5%.</small></label>
       <label>Leverage<input inputMode="numeric" value={leverage} onChange={e => setLeverage(e.target.value)} /></label>
       <label>Entry price<input inputMode="decimal" value={entry} onChange={e => setEntry(e.target.value)} /></label>
       <label>Stop-loss price<input inputMode="decimal" value={stop} onChange={e => setStop(e.target.value)} /></label>
@@ -918,7 +918,7 @@ export default function App() {
   const [spotPoints, setSpotPoints] = useState<SpotPoint[]>(() => readAppCache<SpotPoint[]>('goldsight-xaus-spot-points-v1', []))
   const [spotError, setSpotError] = useState('')
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
-  const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved demo account while the server refreshes…' : 'Loading demo account…')
+  const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved practice account while the server refreshes…' : 'Loading trading account…')
   const [demoBusy, setDemoBusy] = useState(false)
   const marketRequestId = useRef(0)
   const marketLoadInFlight = useRef<Partial<Record<Symbol, boolean>>>({})
@@ -1712,14 +1712,14 @@ export default function App() {
       try {
         const response = await fetch(`${API}/api/v1/demo/account`, { cache: 'no-store' })
         const json = await response.json()
-        if (!response.ok) throw new Error(json.detail || 'Demo account unavailable.')
+        if (!response.ok) throw new Error(json.detail || 'Trading account unavailable.')
         if (!cancelled) {
           setDemoAccount(json)
           writeAppCache('goldsight-demo-account-snapshot-v1', json)
-          setDemoStatus('Persistent demo account · server-side trade management')
+          setDemoStatus('Practice account · server-side position management')
         }
       } catch (error) {
-        if (!cancelled) setDemoStatus(error instanceof Error ? error.message : 'Demo account unavailable.')
+        if (!cancelled) setDemoStatus(error instanceof Error ? error.message : 'Trading account unavailable.')
       } finally {
         requestInFlight = false
       }
@@ -1746,8 +1746,8 @@ export default function App() {
   }, [])
 
   const resetDemo = async () => {
-    if (!window.confirm('Reset the demo account to ₦300,000? This permanently deletes all demo trades and demo trade history.')) return
-    const resetToken = window.prompt('Enter the demo reset token configured by the administrator:')
+    if (!window.confirm('Reset the practice account to ₦300,000? This permanently deletes all simulated positions and trading history.')) return
+    const resetToken = window.prompt('Enter the account reset token configured by the administrator:')
     if (!resetToken) return
     setDemoBusy(true)
     try {
@@ -1756,12 +1756,12 @@ export default function App() {
         headers: { 'X-Demo-Reset-Token': resetToken },
       })
       const json = await response.json()
-      if (!response.ok) throw new Error(json.detail || 'Could not reset demo account.')
+      if (!response.ok) throw new Error(json.detail || 'Could not reset trading account.')
       setDemoAccount(json)
       writeAppCache('goldsight-demo-account-snapshot-v1', json)
-      setDemoStatus('Demo history cleared. Demo balance restored to ₦300,000.')
+      setDemoStatus('Practice history cleared. Balance restored to ₦300,000.')
     } catch (error) {
-      setDemoStatus(error instanceof Error ? error.message : 'Demo reset failed.')
+      setDemoStatus(error instanceof Error ? error.message : 'Account reset failed.')
     } finally { setDemoBusy(false) }
   }
 
@@ -2406,8 +2406,8 @@ export default function App() {
       </section>
       <section className="dashboard-account-card">
         <div className="dashboard-account-top">
-          <div><span>DEMO ACCOUNT</span><small>Paper trading · No broker orders</small></div>
-          <span className="dashboard-simulated-tag">SIMULATED</span>
+          <div><span>TRADING ACCOUNT</span><small>Practice account · No broker orders</small></div>
+          <span className="dashboard-simulated-tag">PRACTICE</span>
         </div>
         <strong className="dashboard-balance">{demoAccount ? `₦${fmt(demoAccount.balance, 2)}` : "Loading balance…"}</strong>
         <div className="dashboard-account-bottom">
@@ -2425,7 +2425,7 @@ export default function App() {
           <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18h16M6 15l4-5 3 3 5-7M17 6h1v1" /></svg></span><b>Trade setups</b><small>Analysis & entry levels</small>
         </button>
         <button type="button" onClick={() => setActiveTab("trade")}>
-          <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM8 7V4h8v3M8 12h8M8 16h5" /></svg></span><b>Demo trading</b><small>Positions & performance</small>
+          <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM8 7V4h8v3M8 12h8M8 16h5" /></svg></span><b>Trading account</b><small>Positions & performance</small>
         </button>
         <button type="button" onClick={() => setActiveTab("news")}>
           <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" /></svg></span><b>Market news</b><small>Nigeria, Africa & global</small>
@@ -2468,7 +2468,7 @@ export default function App() {
     <nav className="market-tabs" aria-label="Markets" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}>{marketOrder.map(market => <button key={market} data-market-symbol={market} className={symbol === market ? 'active' : ''} onClick={() => switchMarket(market)}>{marketLabels[market]} <small>{market}</small></button>)}<button className="refresh" onClick={() => void load(true)}>↻ Refresh</button></nav>
     <section className="reference-trade-heading" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}>
       <div><p className="eyebrow">MARKET OVERVIEW</p><h1>{symbol}</h1><p>{marketLabels[symbol]} · {isLive ? 'Live market feed' : 'Quote unavailable'}</p></div>
-      <button type="button" className="reference-icon-button" onClick={() => setActiveTab('trade')} aria-label="Open demo trading">⇄</button>
+      <button type="button" className="reference-icon-button" onClick={() => setActiveTab('trade')} aria-label="Open trading account">⇄</button>
     </section>
     <section className="intro" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}><div><p className="eyebrow">MARKET OVERVIEW / {symbol}</p><h1>Trade the evidence.<br/><em>Not the impulse.</em></h1><p className="muted">Confirmed-candle analysis with transparent entry, risk and invalidation levels.</p></div><div className={`session ${isLive ? 'live-session' : ''}`}><span className="pulse" /> {isLive ? 'LIVE MARKET FEED' : current?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'}<small>{current?.provider || 'Waiting for provider'}</small></div></section>
     <section className="metrics" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}>
@@ -2739,15 +2739,15 @@ export default function App() {
     </section></CollapsibleSection>
     <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></div></CollapsibleSection>
     <section className="reference-demo-heading" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <p className="eyebrow">PAPER EXECUTION · NO BROKER ORDERS</p><h1>Demo Trading</h1><p>Practice your setups and track staged exits.</p>
+      <p className="eyebrow">ACCOUNT SIMULATION · NO BROKER ORDERS</p><h1>Trading account</h1><p>Practice your setups and track staged exits.</p>
     </section>
-    <CollapsibleSection title="Demo trading account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <div className="panel-head"><div><p className="eyebrow">SIMULATED ACCOUNT · NO BROKER ORDERS</p><h2>Demo trading</h2></div><span className="demo-power-switch is-on" aria-label="Demo auto-execution is always on"><span className="demo-power-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2v10M6.3 5.8a8 8 0 1 0 11.4 0"/></svg></span><span>AUTO ON</span></span></div>
+    <CollapsibleSection title="Trading account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+      <div className="panel-head"><div><p className="eyebrow">PRACTICE ACCOUNT · NO BROKER ORDERS</p><h2>Trading account</h2></div><span className="demo-power-switch is-on" aria-label="Automatic practice entries are enabled"><span className="demo-power-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2v10M6.3 5.8a8 8 0 1 0 11.4 0"/></svg></span><span>AUTO ON</span></span></div>
       
       <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Starting balance ₦300,000 · Realized P/L: ₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</small></div>
       <div className="metrics demo-metrics">
         <article className="metric"><span>LIVE FLOATING P/L</span><strong className={demoUnrealizedPnl >= 0 ? 'green' : 'red'}>{demoPnlAvailable ? `₦${fmt(demoUnrealizedPnl, 2)}` : '—'}</strong><small>{demoPnlAvailable ? 'Open positions · live quotes' : 'Waiting for live quotes'}</small></article>
-        <article className="metric"><span>TOTAL DEMO EQUITY</span><strong>{demoPnlAvailable ? `₦${fmt(demoEquity, 2)}` : '—'}</strong><small>Balance + floating P/L</small></article>
+        <article className="metric"><span>ACCOUNT EQUITY</span><strong>{demoPnlAvailable ? `₦${fmt(demoEquity, 2)}` : '—'}</strong><small>Balance + floating P/L</small></article>
         <article className="metric"><span>REALIZED P/L</span><strong className={(demoAccount?.realized_pnl ?? 0) >= 0 ? 'green' : 'red'}>₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</strong><small>Closed positions</small></article>
       </div>
       <div className="metrics demo-metrics">
@@ -2756,7 +2756,7 @@ export default function App() {
       </div>
 
       
-      <div className="panel-head demo-trades-head"><h2>Demo positions & history</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
+      <div className="panel-head demo-trades-head"><h2>Positions & history</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
       {demoAccount?.trades?.length ? <div className="history-list">{demoAccount.trades.map((trade: any) => {
         const mark = trade.status === 'OPEN' ? getDemoMark(trade) : null
         const pnlLabel = trade.status === 'OPEN'
@@ -2771,8 +2771,8 @@ export default function App() {
           {trade.status === 'OPEN' && <small className="demo-quote-detail">Lot: {trade.lot_size ?? 'legacy R-based'} · Margin: {trade.estimated_margin == null ? '—' : `₦${fmt(trade.estimated_margin, 2)}`} · Mark: {mark?.price == null ? '—' : fmt(mark.price, priceDigitsFor(trade.symbol))} · SL {fmt(trade.stop_loss, priceDigitsFor(trade.symbol))} · TP1 {fmt(trade.take_profit, priceDigitsFor(trade.symbol))}</small>}
           <time>{dateFmt(trade.opened_at)}</time>
         </div>
-      })}</div> : <div className="history-empty">No demo trades yet. GoldSight will wait for a fresh, fully aligned setup.</div>}
-      <p className="chart-foot">{demoStatus}. If the backend sleeps, automatic monitoring pauses too.</p>
+      })}</div> : <div className="history-empty">No positions yet. TradeSight will wait for a fresh, fully aligned setup.</div>}
+      <p className="chart-foot">{demoStatus}. These are simulated positions; no broker orders are sent. If the backend sleeps, automatic monitoring pauses too.</p>
     </section></CollapsibleSection>
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
     <CollapsibleSection title="Profile & settings" visible={activeTab === 'settings'}>
