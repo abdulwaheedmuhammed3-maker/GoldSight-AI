@@ -13,8 +13,12 @@ describe("SiftingIO weekly candle history pagination", () => {
   it("collects enough hourly pages to build at least 40 completed weekly candles", async () => {
     const now = Date.now();
     const weekMs = 7 * 24 * 60 * 60 * 1_000;
-    const currentMonday = Math.floor(now / weekMs) * weekMs -
-      (((new Date(now).getUTCDay() + 6) % 7) * 24 * 60 * 60 * 1_000);
+    const today = new Date(now);
+    const currentMonday = Date.UTC(
+      today.getUTCFullYear(),
+      today.getUTCMonth(),
+      today.getUTCDate() - ((today.getUTCDay() + 6) % 7),
+    );
     const firstMonday = currentMonday - 41 * weekMs;
     const rows = Array.from({ length: 41 * 168 }, (_, index) => {
       const time = firstMonday + index * 60 * 60 * 1_000;
