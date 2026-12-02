@@ -93,13 +93,14 @@ def test_websocket_waits_for_auth_ack_before_subscribing(monkeypatch):
     assert state["authenticated"] is False
     assert state["status"] == "AUTHENTICATING"
 
-    stream._on_message(ws, '{"f":"ack","op":"auth","tier":"free","max_conn":1,"max_subs":5}')
+    stream._on_message(ws, '{"f":"ack","op":"auth","tier":"free","max_conn":1,"max_subs":5,"active_conn":1}')
     assert len(sent) == 1
     assert __import__("json").loads(sent[0]) == {
         "op": "subscribe", "product": "com", "symbols": ["XAUUSD"]
     }
     assert state["authenticated"] is True
     assert state["max_connections"] == 1
+    assert state["active_connections"] == 1
     assert state["max_subscriptions"] == 5
     assert len(started_threads) == 1
 

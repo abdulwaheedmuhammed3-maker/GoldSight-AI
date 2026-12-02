@@ -55,7 +55,7 @@ _state: dict[str, Any] = {
 _last_tick_ms = 0
 _last_arrival_monotonic: float | None = None
 _last_provider_tick_ms: int | None = None
-_state.update({"connection_count": 0, "last_connected_at": None, "last_disconnected_at": None, "last_arrival_gap_seconds": None, "max_arrival_gap_seconds": 0.0, "last_provider_timestamp_gap_seconds": None, "max_provider_timestamp_gap_seconds": 0.0, "provider_timestamp_gap_events": 0, "validation_rejections_by_reason": {}, "partial_candles_discarded": 0, "recovered_active_candles": 0, "active_candles_not_signal_eligible": 0})
+_state.update({"connection_count": 0, "provider_tier": None, "max_connections": None, "active_connections": None, "max_subscriptions": None, "last_connected_at": None, "last_disconnected_at": None, "last_arrival_gap_seconds": None, "max_arrival_gap_seconds": 0.0, "last_provider_timestamp_gap_seconds": None, "max_provider_timestamp_gap_seconds": 0.0, "provider_timestamp_gap_events": 0, "validation_rejections_by_reason": {}, "partial_candles_discarded": 0, "recovered_active_candles": 0, "active_candles_not_signal_eligible": 0})
 _candles: dict[str, list[dict[str, Any]]] = {timeframe: [] for timeframe in TIMEFRAME_SECONDS}
 _active_candles: dict[str, dict[str, Any]] = {}
 
@@ -420,7 +420,15 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
                     last_error=None,
                     provider_tier=str(message.get("tier") or "")[:40] or None,
                     max_connections=message.get("max_conn"),
+                    active_connections=message.get("active_conn"),
                     max_subscriptions=message.get("max_subs"),
+                )
+                LOGGER.info(
+                    "SiftingIO WebSocket authenticated tier=%s active_connections=%s max_connections=%s max_subscriptions=%s",
+                    str(message.get("tier") or "unknown")[:40],
+                    message.get("active_conn"),
+                    message.get("max_conn"),
+                    message.get("max_subs"),
                 )
                 ws.send(json.dumps({"op": "subscribe", "product": "com", "symbols": [SYMBOL]}))
                 threading.Thread(

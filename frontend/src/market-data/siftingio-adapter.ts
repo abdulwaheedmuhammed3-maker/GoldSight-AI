@@ -4,6 +4,25 @@ import type { FeedCallbacks, FeedConnection, HistoricalCandle, MarketFeedAdapter
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "https://goldsight-ai-api.onrender.com").replace(/\/$/, "");
 
+async function siftingIoResponseError(response: Response, operation: string): Promise<Error> {
+  let detail = "";
+  try {
+    const payload: unknown = await response.json();
+    if (payload && typeof payload === "object") {
+      const record = payload as Record<string, unknown>;
+      const candidate = record.detail ?? record.message ?? record.error;
+      if (typeof candidate === "string") detail = candidate.slice(0, 220);
+      else if (candidate !== undefined) detail = (JSON.stringify(candidate) ?? "").slice(0, 220);
+    }
+  } catch {
+    // Keep the HTTP status even when the proxy/provider response is not JSON.
+  }
+  return new Error(
+    operation + " returned HTTP " + response.status + (detail ? ": " + detail : "."),
+  );
+}
+
+
 interface SiftingFrame {
   f?: string;
   s?: string;
@@ -21,6 +40,7 @@ interface SiftingFrame {
   tier?: string;
   max_subs?: number;
   max_conn?: number;
+  active_conn?: number;
 }
 
 const PRODUCT_BY_SYMBOL: Record<string, "com" | "fx"> = Object.fromEntries([
@@ -449,7 +469,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
             cache: "no-store",
             signal: controller.signal,
           });
-          if (!response.ok) throw new Error("SiftingIO Forex snapshot returned HTTP " + response.status + ".");
+          if (!response.ok) throw await siftingIoResponseError(response, "SiftingIO Forex snapshot");
           const payload: unknown = await response.json();
           const data = payload && typeof payload === "object" && Array.isArray((payload as { data?: unknown }).data)
             ? (payload as { data: SiftingFrame[] }).data
@@ -502,7 +522,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
             cache: "no-store",
             signal: controller.signal,
           });
-          if (!response.ok) throw new Error("SiftingIO " + symbol + " quote returned HTTP " + response.status + ".");
+          if (!response.ok) throw await siftingIoResponseError(response, "SiftingIO " + symbol + " quote");
           const payload: unknown = await response.json();
           if (!payload || typeof payload !== "object") throw new Error("SiftingIO returned an invalid " + symbol + " quote.");
           // A live WebSocket subscription may have been acknowledged while this
@@ -560,6 +580,23 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           this.maxSubscriptions = Number.isSafeInteger(message.max_subs) && Number(message.max_subs) >= 0
             ? Number(message.max_subs)
             : null;
+          const maxConnections = Number.isSafeInteger(message.max_conn) && Number(message.max_conn) >= 0
+            ? Number(message.max_conn)
+            : null;
+          const activeConnections = Number.isSafeInteger(message.active_conn) && Number(message.active_conn) >= 0
+            ? Number(message.active_conn)
+            : null;
+          const finalConnectionSlot =
+            maxConnections !== null &&
+            (maxConnections === 1 || (activeConnections !== null && activeConnections >= maxConnections));
+          if (finalConnectionSlot) {
+            this.notifyStreamSymbols(
+              "DISCONNECTED",
+              "This connection would use the final SiftingIO WebSocket slot. TradeSight reserves one slot for the backend XAUUSD signal feed; this client is switching to REST snapshots.",
+            );
+            socket.close(1000, "TradeSight backend stream reserved");
+            return;
+          }
           this.sendSubscriptions();
           return;
         }
@@ -574,6 +611,15 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
         }
 
         if (message.f === "error") {
+          if (String(message.code ?? "").toLowerCase() === "max_connections") {
+            this.notifyStreamSymbols(
+              "DISCONNECTED",
+              "SiftingIO's concurrent-connection limit is occupied. This client is switching to REST snapshots and pausing WebSocket retries so the backend can use the available slot.",
+            );
+            void this.pollRestSnapshots();
+            socket.close(1000, "max connections");
+            return;
+          }
           const detail = "SiftingIO: " + String(message.code ?? "provider_error") + " · " + String(message.message ?? "Subscription rejected.");
           const affected = resolveSiftingIoErrorSymbols(
             message,
@@ -630,6 +676,18 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       this.subscribed.clear();
       this.pendingInitialSnapshots.clear();
       if (this.stopped || this.activeStreamSymbols().length === 0) return;
+      const yieldedToBackend = closeReason.toLowerCase().includes("backend stream reserved");
+      const connectionLimitReached = /max[_ -]?connections/i.test(closeReason);
+      if (yieldedToBackend || connectionLimitReached) {
+        this.notifyStreamSymbols(
+          "DISCONNECTED",
+          yieldedToBackend
+            ? "This one-connection SiftingIO tier is reserved for TradeSight's backend XAUUSD signal feed. REST snapshots remain active in this client."
+            : "SiftingIO's connection slot is already occupied. REST snapshots remain active; WebSocket retries are paused to avoid competing with the backend feed.",
+        );
+        void this.pollRestSnapshots();
+        return;
+      }
       this.notifyStreamSymbols("DISCONNECTED", detail + " REST snapshots continue while WebSocket reconnects.");
       void this.pollRestSnapshots();
       const delay = this.retryDelayMs;
@@ -735,7 +793,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
       cache: "no-store",
     });
-    if (!response.ok) throw new Error("SiftingIO candle history returned HTTP " + response.status + ".");
+    if (!response.ok) throw await siftingIoResponseError(response, "SiftingIO candle history");
 
     const payload: unknown = await response.json();
     if (!payload || typeof payload !== "object" || !Array.isArray((payload as { data?: unknown }).data)) {
