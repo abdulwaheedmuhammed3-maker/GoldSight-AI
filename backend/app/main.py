@@ -807,6 +807,28 @@ def demo_account():
         raise HTTPException(status_code=503, detail=f"Demo account unavailable: {exc}") from exc
 
 
+@app.post("/api/v1/demo/trades/{setup_id}/take")
+def take_demo_trade(setup_id: int):
+    from app.demo_trading import take_demo_setup
+    try:
+        return take_demo_setup(setup_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not open the selected demo trade.") from exc
+
+
+@app.post("/api/v1/demo/trades/{trade_id}/exit")
+def exit_demo_trade(trade_id: int):
+    from app.demo_trading import close_demo_trade
+    try:
+        return close_demo_trade(trade_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not close the selected demo trade.") from exc
+
+
 @app.post("/api/v1/demo/automation")
 def demo_automation(enabled: bool = Query(...)):
     """Turn demo auto-execution on or off; this never sends broker orders."""
