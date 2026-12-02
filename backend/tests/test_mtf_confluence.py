@@ -4,10 +4,18 @@ from app.mtf_confluence import score_mtf_confluence
 
 
 def test_all_timeframes_aligned_bullish_produces_full_confluence():
-    result = score_mtf_confluence({"4H": "bullish", "1H": "bullish", "15M": "bullish", "5M": "bullish"})
+    result = score_mtf_confluence({"1W": "bullish", "4H": "bullish", "1H": "bullish", "15M": "bullish", "5M": "bullish"})
     assert result["bias"] == "bullish"
     assert result["confluence_score"] == 100
-    assert result["coverage"] == ["4H", "1H", "15M", "5M"]
+    assert result["coverage"] == ["1W", "4H", "1H", "15M", "5M"]
+
+
+def test_weekly_context_has_the_highest_individual_confluence_weight():
+    result = score_mtf_confluence({"1W": "bullish", "4H": "bearish"})
+    assert result["bias"] == "bullish"
+    assert result["bullish_weight"] == 5
+    assert result["bearish_weight"] == 4
+    assert result["coverage"] == ["1W", "4H"]
 
 
 def test_higher_timeframe_alignment_outweighs_lower_timeframe_opposition():
