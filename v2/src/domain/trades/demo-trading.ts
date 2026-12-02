@@ -309,9 +309,56 @@ export class DemoTradingEngine {
     });
   }
 
-  /** Signals are never executed automatically; the user must explicitly take each setup. */
-  async onValidatedSignal(_signal: TradingSignal, _state: InstrumentQuoteState): Promise<void> {
-    return;
+  async onValidatedSignal(signal: TradingSignal, state: InstrumentQuoteState): Promise<void> {
+    await this.enqueue(async () => {
+      const account = this.snapshot.account;
+      const quote = state.quote;
+      if (!account || !account.autoTrading || !quote || !isFreshExecutableQuote(signal, state, quote)) return;
+      if (!isValidSignalGeometry(signal)) return;
+      if (this.snapshot.positions.some((position) => position.id === signal.id)) return;
+
+      const openPositions = this.snapshot.positions.filter((position) => position.status === "OPEN");
+      if (openPositions.length >= DEMO_MAX_OPEN_POSITIONS) return;
+      // Avoid stacking 4H/1H/15M/5M entries on the same symbol.
+      if (openPositions.some((position) => position.signal.instrumentId === signal.instrumentId)) return;
+
+      const executableEntry = signal.side === "BUY" ? quote.ask : quote.bid;
+      if (executableEntry === null || !Number.isFinite(executableEntry) || executableEntry <= 0) return;
+      const zoneTolerance = Math.max(Math.abs(signal.entry) * 0.000001, 0.0000001);
+      if (Math.abs(executableEntry - signal.entry) > zoneTolerance) return;
+
+      let riskAmount: number;
+      try {
+        riskAmount = calculateDemoRiskAmount(account.balance, account.riskPercent);
+      } catch {
+        return;
+      }
+      const position: DemoPosition = Object.freeze({
+        id: signal.id,
+        signal,
+        status: "OPEN",
+        entryPrice: executableEntry,
+        stopLoss: signal.stopLoss,
+        takeProfits: signal.takeProfits,
+        riskPercent: account.riskPercent,
+        riskAmount,
+        realizedPnl: 0,
+        remainingFraction: 1,
+        reachedTargets: [],
+        openedAtMs: this.now(),
+        closedAtMs: null,
+        exitPrice: null,
+        closeReason: null,
+        lastMarkPrice: executableEntry,
+        unrealizedPnl: 0,
+      });
+      await this.repository.savePosition(position);
+      this.snapshot = Object.freeze({
+        ...this.snapshot,
+        positions: Object.freeze([position, ...this.snapshot.positions]),
+      });
+      this.publish();
+    });
   }
 
   async takeTrade(signal: TradingSignal): Promise<void> {
