@@ -7,16 +7,16 @@ from __future__ import annotations
 from typing import Any
 
 
-_TIMEFRAME_WEIGHTS = {"4H": 4.0, "1H": 3.0, "15M": 2.0, "5M": 1.0}
+_TIMEFRAME_WEIGHTS = {"1W": 5.0, "4H": 4.0, "1H": 3.0, "15M": 2.0, "5M": 1.0}
 _BULLISH = {"BULLISH", "BULL", "BUY", "UP", "LONG"}
 _BEARISH = {"BEARISH", "BEAR", "SELL", "DOWN", "SHORT"}
 
 
 def score_mtf_confluence(timeframe_directions: dict[str, Any]) -> dict[str, Any]:
-    """Score directional agreement across 4H, 1H, 15M, and 5M inputs.
+    """Score directional agreement across 1W, 4H, 1H, 15M, and 5M inputs.
 
     Missing/unknown readings are excluded from the denominator; no timeframe is
-    inferred. Higher timeframes carry more weight. Neutral readings contribute
+    inferred. Weekly context has the highest individual weight. Neutral readings contribute
     to coverage but neither bullish nor bearish weight.
     """
     bullish_weight = 0.0
