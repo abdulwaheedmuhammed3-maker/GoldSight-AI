@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { analyzeTradingSignal } from "../domain/signals/signal-engine";
-import type { SignalRejectionCode, TradingSignal } from "../domain/signals/signal-engine";
-import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
+import type { SignalRejectionCode, TradingSignal, SignalTimeframe } from "../domain/signals/signal-engine";
 import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
 import { isSnapshotQuote } from "../domain/market-data/types";
 import { isMarketSessionOpen } from "../domain/market-data/market-session";
@@ -26,13 +25,12 @@ import {
 } from "../native/market-monitor";
 
 type Instrument = VisibleInstrumentSymbol;
-const TIMEFRAMES: SupportedTimeframe[] = ["1w", "4h", "1h", "15m", "5m"];
-const TIMEFRAME_SECONDS: Record<SupportedTimeframe, number> = {
+const TIMEFRAMES: SignalTimeframe[] = ["4h", "1h", "15m", "5m"];
+const TIMEFRAME_SECONDS: Record<SignalTimeframe, number> = {
   "5m": 300,
   "15m": 900,
   "1h": 3_600,
   "4h": 14_400,
-  "1w": 604_800,
 };
 
 const REJECTION_LABELS: Record<SignalRejectionCode, string> = {
@@ -173,7 +171,6 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
   const quoteSubscription = useCanonicalQuote(instrumentId);
   const marketState = useInstrumentMarketState(instrumentId);
 
-  const candles1w = useCandles(instrumentId, "1w", providerId);
   const candles4h = useCandles(instrumentId, "4h", providerId);
   const candles1h = useCandles(instrumentId, "1h", providerId);
   const candles15m = useCandles(instrumentId, "15m", providerId);
@@ -199,7 +196,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
           timeframe: TIMEFRAMES[index],
           result,
         }))
-        .filter((item): item is { timeframe: SupportedTimeframe; result: PromiseRejectedResult } =>
+        .filter((item): item is { timeframe: SignalTimeframe; result: PromiseRejectedResult } =>
           item.result.status === "rejected",
         );
       const historyIssues = results
@@ -259,7 +256,6 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       instrumentId,
       quoteState: analysisQuoteState,
       candles: {
-        "1w": candles1w,
         "4h": candles4h,
         "1h": candles1h,
         "15m": candles15m,
@@ -270,7 +266,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       nowMs: clock,
       targetTimeframe: timeframe,
     }),
-  })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles1w, candles4h, candles1h, candles15m, candles5m, providerId, clock]);
+  })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles4h, candles1h, candles15m, candles5m, providerId, clock]);
 
   const result = timeframeResults.find((item) => item.timeframe === "5m")?.result ?? timeframeResults[0].result;
   const fullChainDiagnostics = result.diagnostics;
