@@ -405,6 +405,7 @@ def _send_application_pings(ws: websocket.WebSocketApp) -> None:
 
 def _on_open(ws: websocket.WebSocketApp) -> None:
     """Mark the transport open, but wait for SiftingIO's auth ACK before subscribing."""
+    LOGGER.warning("SIFTING_DIAGNOSTIC websocket_transport_open")
     with _lock:
         _state["connection_count"] = int(_state.get("connection_count", 0)) + 1
         _state["last_connected_at"] = datetime.now(timezone.utc).isoformat()
@@ -449,8 +450,8 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
                     active_connections=message.get("active_conn"),
                     max_subscriptions=message.get("max_subs"),
                 )
-                LOGGER.info(
-                    "SiftingIO WebSocket authenticated tier=%s active_connections=%s max_connections=%s max_subscriptions=%s",
+                LOGGER.warning(
+                    "SIFTING_DIAGNOSTIC authenticated tier=%s active_connections=%s max_connections=%s max_subscriptions=%s",
                     str(message.get("tier") or "unknown")[:40],
                     message.get("active_conn"),
                     message.get("max_conn"),
@@ -466,7 +467,7 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             return
         if operation == "subscribe":
             _set_state(subscribed=True, status="SUBSCRIBED")
-            LOGGER.info("SiftingIO WebSocket subscription acknowledged product=com symbol=%s", SYMBOL)
+            LOGGER.warning("SIFTING_DIAGNOSTIC subscription_acknowledged product=com symbol=%s", SYMBOL)
         return
     if frame == "pong":
         with _lock:
@@ -476,7 +477,7 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             last_application_pong_at=datetime.now(timezone.utc).isoformat(),
         )
         if pong_count == 1:
-            LOGGER.info("SiftingIO application heartbeat pong received")
+            LOGGER.warning("SIFTING_DIAGNOSTIC application_heartbeat_pong_received")
         return
     if frame == "error":
         code = str(message.get("code") or "provider_error")[:80]
@@ -596,7 +597,7 @@ def _run() -> None:
     attempt = 0
     while not _stop_event.is_set():
         attempt += 1
-        LOGGER.info("SiftingIO XAUUSD WebSocket connection attempt=%s", attempt)
+        LOGGER.warning("SIFTING_DIAGNOSTIC connection_attempt=%s", attempt)
         key = os.getenv("SIFTING_API_KEY", "").strip()
         if not key:
             _set_state(status="OFFLINE", connected=False, last_error="SIFTING_API_KEY is not configured.")
@@ -659,8 +660,8 @@ def start_xau_stream() -> None:
         _thread = threading.Thread(target=_run, name="siftingio-xau-stream", daemon=True)
         _thread.start()
     _set_state(status="CONNECTING", connected=False, authenticated=False, subscribed=False, last_error=None)
-    LOGGER.info(
-        "SiftingIO XAUUSD stream worker started api_key_configured=true "
+    LOGGER.warning(
+        "SIFTING_DIAGNOSTIC worker_started api_key_configured=true "
         "startup_stagger_seconds=%.1f application_ping_interval_seconds=%.1f",
         STARTUP_STAGGER_SECONDS, APPLICATION_PING_INTERVAL_SECONDS,
     )
