@@ -57,7 +57,7 @@ async def _get_provider_json(url: str, key: str, params: dict | None = None) -> 
         for name in ("Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining")
         if name in response.headers
     }
-    status_code = response.status_code if 200 <= response.status_code < 600 else 502
+    status_code = response.status_code if response.is_success or 400 <= response.status_code < 600 else 502
     if not response.is_success:
         error_code = ""
         if isinstance(payload, dict):
