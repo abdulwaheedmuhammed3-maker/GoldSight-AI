@@ -78,6 +78,7 @@ function createInput(overrides: Partial<Parameters<typeof analyzeTradingSignal>[
     instrumentId: "XAUUSD",
     quoteState: quoteState(),
     candles: {
+        "1w": bars(604_800),
       "5m": bars(300),
       "15m": bars(900),
       "1h": bars(3600),
@@ -141,6 +142,7 @@ describe("multi-timeframe signal engine", () => {
       instrumentId: "BTCUSD",
       quoteState: btcQuoteState,
       candles: {
+        "1w": bars(604_800),
         "5m": bars(300),
         "15m": bars(900),
         "1h": bars(3_600),
@@ -165,9 +167,10 @@ describe("multi-timeframe signal engine", () => {
     expect(result.diagnostics.rejectionCodes).toContain("SOURCE_MISMATCH");
   });
 
-  it("reports completed candle counts and minimum history for every timeframe", () => {
+  it("reports completed candle counts and minimum history for all five context timeframes", () => {
     const input = createInput({
       candles: {
+        "1w": bars(604_800),
         "5m": bars(300, 12),
         "15m": bars(900),
         "1h": bars(3_600),
@@ -177,7 +180,13 @@ describe("multi-timeframe signal engine", () => {
     const result = analyzeTradingSignal(input);
     const fiveMinute = result.diagnostics.candles["5m"];
     const fourHour = result.diagnostics.candles["4h"];
+    const weekly = result.diagnostics.candles["1w"];
 
+    expect(weekly.required).toBe(true);
+    expect(weekly.receivedCount).toBe(96);
+    expect(weekly.completedCount).toBe(96);
+    expect(weekly.sufficientHistory).toBe(true);
+    expect(result.diagnostics.trend1w).toBe("BULLISH");
     expect(fiveMinute.required).toBe(true);
     expect(fiveMinute.receivedCount).toBe(12);
     expect(fiveMinute.completedCount).toBe(12);
@@ -195,6 +204,7 @@ describe("multi-timeframe signal engine", () => {
     }));
     const result = analyzeTradingSignal(createInput({
       candles: {
+        "1w": bars(604_800),
         "5m": bars(300),
         "15m": bars(900),
         "1h": bars(3_600),
@@ -212,6 +222,7 @@ describe("multi-timeframe signal engine", () => {
   it("records insufficient candle history instead of inventing missing bars", () => {
     const input = createInput({
       candles: {
+        "1w": bars(604_800),
         "5m": bars(300, 12),
         "15m": bars(900),
         "1h": bars(3600),
@@ -223,7 +234,7 @@ describe("multi-timeframe signal engine", () => {
     expect(result.diagnostics.rejectionCodes).toContain("INSUFFICIENT_HISTORY");
   });
 
-  it("generates a structured 5M signal when all four timeframes confirm", () => {
+  it("generates a structured 5M signal when all five context timeframes confirm", () => {
     const input = createInput();
     const result = analyzeTradingSignal(input);
     expect(result.status).toBe("SIGNAL");
@@ -234,10 +245,27 @@ describe("multi-timeframe signal engine", () => {
     expect(result.signal?.riskReward).toEqual({ tp1: 1, tp2: 2, tp3: 3 });
   });
 
+  it("rejects a setup when the weekly trend opposes the 4H directional bias", () => {
+    const result = analyzeTradingSignal(createInput({
+      candles: {
+        "1w": bars(604_800, 96, 100, -1),
+        "5m": bars(300),
+        "15m": bars(900),
+        "1h": bars(3_600),
+        "4h": bars(14_400),
+      },
+    }));
+
+    expect(result.status).toBe("NO_SETUP");
+    expect(result.signal).toBeNull();
+    expect(result.diagnostics.trend1w).toBe("BEARISH");
+    expect(result.diagnostics.rejectionCodes).toContain("HIGHER_TIMEFRAME_CONFLICT");
+  });
+
   it("can validate a 4H opportunity without requiring lower-timeframe candles", () => {
     const input = createInput({
       targetTimeframe: "4h",
-      candles: { "4h": bars(14_400), "1h": [], "15m": [], "5m": [] },
+      candles: { "1w": bars(604_800), "4h": bars(14_400), "1h": [], "15m": [], "5m": [] },
     });
     const result = analyzeTradingSignal(input);
     expect(result.status).toBe("SIGNAL");
@@ -248,7 +276,7 @@ describe("multi-timeframe signal engine", () => {
   it("can validate a 1H opportunity without requiring 15M or 5M history", () => {
     const input = createInput({
       targetTimeframe: "1h",
-      candles: { "4h": bars(14_400), "1h": bars(3_600), "15m": [], "5m": [] },
+      candles: { "1w": bars(604_800), "4h": bars(14_400), "1h": bars(3_600), "15m": [], "5m": [] },
     });
     const result = analyzeTradingSignal(input);
     expect(result.status).toBe("SIGNAL");
@@ -259,7 +287,7 @@ describe("multi-timeframe signal engine", () => {
   it("can validate a 15M opportunity without requiring 5M history", () => {
     const input = createInput({
       targetTimeframe: "15m",
-      candles: { "4h": bars(14_400), "1h": bars(3_600), "15m": bars(900), "5m": [] },
+      candles: { "1w": bars(604_800), "4h": bars(14_400), "1h": bars(3_600), "15m": bars(900), "5m": [] },
     });
     const result = analyzeTradingSignal(input);
     expect(result.status).toBe("SIGNAL");
@@ -277,6 +305,7 @@ describe("multi-timeframe signal engine", () => {
 
     const result = analyzeTradingSignal(createInput({
       candles: {
+        "1w": bars(604_800),
         "5m": fiveMinute,
         "15m": bars(900),
         "1h": bars(3_600),
@@ -291,6 +320,7 @@ describe("multi-timeframe signal engine", () => {
   it("rejects a 5M entry when the 15M setup has no directional confirmation", () => {
     const input = createInput({
       candles: {
+        "1w": bars(604_800),
         "5m": bars(300),
         "15m": bars(900, 96, 100, 1, false),
         "1h": bars(3_600),
@@ -305,6 +335,7 @@ describe("multi-timeframe signal engine", () => {
   it("requires a confirmed 5M structure break, not a wick sweep alone", () => {
     const input = createInput({
       candles: {
+        "1w": bars(604_800),
         "5m": bars(300, 96, 100, 1, false),
         "15m": bars(900),
         "1h": bars(3_600),
@@ -319,6 +350,7 @@ describe("multi-timeframe signal engine", () => {
   it("rejects lower-timeframe signals when 1H structure conflicts with 4H bias", () => {
     const input = createInput({
       candles: {
+        "1w": bars(604_800),
         "5m": bars(300),
         "15m": bars(900),
         "1h": bars(3_600, 96, 100, -1),
