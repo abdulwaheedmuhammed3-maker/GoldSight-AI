@@ -22,6 +22,8 @@ def _stream_url_for_key(key: str) -> str:
     """Build the provider URL without allowing reserved key characters to alter its query."""
     return f"{STREAM_URL}?{urlencode({'key': key})}"
 APPLICATION_PING_INTERVAL_SECONDS = 20.0
+STARTUP_STAGGER_SECONDS = 15.0
+MAX_CONNECTION_RETRY_SECONDS = 60.0
 STALE_AFTER_SECONDS = 30.0
 FUTURE_TOLERANCE_SECONDS = 5.0
 TIMEFRAME_SECONDS = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
@@ -379,6 +381,15 @@ def get_xau_stream_candles(timeframe: str, limit: int = 200) -> dict[str, Any]:
     }
 
 
+def _next_retry_delay(previous_seconds: float, close_reason: str | None) -> float:
+    """Back off more after max_connections; the occupied provider slot may belong to a predecessor."""
+    previous = max(1.0, float(previous_seconds))
+    reason = str(close_reason or "").lower().replace("_", " ")
+    if "max connections" in reason:
+        return min(max(previous * 2, 15.0), MAX_CONNECTION_RETRY_SECONDS)
+    return min(previous * 2, 30.0)
+
+
 def _send_application_pings(ws: websocket.WebSocketApp) -> None:
     """Send SiftingIO's JSON heartbeat without assuming it supports client control pings."""
     while not _stop_event.wait(APPLICATION_PING_INTERVAL_SECONDS):
@@ -577,7 +588,14 @@ def _on_close(ws: websocket.WebSocketApp, close_status_code: Any, close_msg: Any
 def _run() -> None:
     global _ws
     retry_seconds = 1.0
+    # Render rolling deployments start the replacement before stopping the old
+    # instance. Give the predecessor time to close its single SiftingIO socket.
+    if _stop_event.wait(STARTUP_STAGGER_SECONDS):
+        return
+    attempt = 0
     while not _stop_event.is_set():
+        attempt += 1
+        LOGGER.info("SiftingIO XAUUSD WebSocket connection attempt=%s", attempt)
         key = os.getenv("SIFTING_API_KEY", "").strip()
         if not key:
             _set_state(status="OFFLINE", connected=False, last_error="SIFTING_API_KEY is not configured.")
@@ -608,9 +626,15 @@ def _run() -> None:
             with _lock:
                 if _ws is app:
                     _ws = None
+        state = get_xau_stream_status()
+        close_reason = str(state.get("last_close_reason") or state.get("last_error") or "")
+        retry_seconds = _next_retry_delay(retry_seconds, close_reason)
+        LOGGER.warning(
+            "SiftingIO XAUUSD reconnect scheduled in %.1fs after close reason=%s",
+            retry_seconds, close_reason[:120] or "unknown",
+        )
         if _stop_event.wait(retry_seconds):
             break
-        retry_seconds = min(retry_seconds * 2, 30.0)
     _set_state(status="STOPPED", connected=False, subscribed=False)
 
 
