@@ -438,6 +438,7 @@ configured_origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "").split(","
 default_origins = [
     "https://goldsight-ai-web.onrender.com",
     "https://tradesight-web.onrender.com",
+    "https://tradesight-v2.abdulwaheedmuhammed3-996.workers.dev",
     "http://localhost:5173",
     "http://127.0.0.1:5173",
     # Capacitor Android WebView origins (native bundled frontend).

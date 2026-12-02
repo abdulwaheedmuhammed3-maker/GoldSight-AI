@@ -21,6 +21,8 @@ interface SiftingFrame {
   max_conn?: number;
 }
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "https://goldsight-ai-api.onrender.com").replace(/\/$/, "");
+
 const PRODUCT_BY_SYMBOL: Record<string, "com" | "fx"> = Object.fromEntries([
   ...COMMODITY_SYMBOLS.map((symbol) => [symbol, "com"] as const),
   ...SIFTING_IO_FOREX_SYMBOLS.map((symbol) => [symbol, "fx"] as const),
@@ -396,7 +398,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
 
       if (fxSymbols.length > 0) {
         try {
-          const url = new URL("https://api.sifting.io/v1/snapshot/forex");
+          const url = new URL(API_BASE + "/api/v1/direct-feed/siftingio/snapshot/forex");
           url.searchParams.set("symbols", fxSymbols.join(","));
           const response = await fetch(url, {
             headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
@@ -449,7 +451,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
         if (this.isStreamingSymbol(symbol)) continue;
         try {
           const url = new URL(
-            "https://api.sifting.io/v1/last/quote/commodities/" + encodeURIComponent(symbol),
+            API_BASE + "/api/v1/direct-feed/siftingio/quote/commodities/" + encodeURIComponent(symbol),
           );
           const response = await fetch(url, {
             headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
@@ -563,14 +565,23 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     };
 
     socket.onerror = () => this.notifyStreamSymbols("ERROR", "SiftingIO WebSocket error.");
-    socket.onclose = () => {
+    socket.onclose = (event: CloseEvent) => {
+      const wasAuthenticated = this.authenticated;
+      const closeCode = Number.isFinite(event.code) ? event.code : 0;
+      const closeReason = String(event.reason || "").trim().slice(0, 120);
+      const closeDetail = !wasAuthenticated
+        ? "SiftingIO closed before authentication was acknowledged"
+        : "SiftingIO closed the stream";
+      const detail = closeDetail + " (WebSocket " + closeCode +
+        (closeReason ? ": " + closeReason : "") +
+        "). Check the API key's market-data access and the account's concurrent-connection limit.";
       this.clearPing();
       this.socket = null;
       this.authenticated = false;
       this.subscribed.clear();
       this.pendingInitialSnapshots.clear();
       if (this.stopped || this.activeStreamSymbols().length === 0) return;
-      this.notifyStreamSymbols("DISCONNECTED", "SiftingIO stream disconnected; REST snapshots continue while WebSocket reconnects.");
+      this.notifyStreamSymbols("DISCONNECTED", detail + " REST snapshots continue while WebSocket reconnects.");
       void this.pollRestSnapshots();
       const delay = this.retryDelayMs;
       this.reconnectTimer = setTimeout(() => {
@@ -661,9 +672,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     const start = new Date(now - sourceSeconds * sourceLimit * 2_000).toISOString();
     const end = new Date(now).toISOString();
 
-    const url = new URL("https://api.sifting.io/v1/hist/" +
-      (PRODUCT_BY_SYMBOL[instrumentId] === "com" ? "commodities/" : "forex/") +
-      instrumentId + "/bars");
+    const url = new URL(API_BASE + "/api/v1/direct-feed/siftingio/history/" + encodeURIComponent(instrumentId));
     url.searchParams.set("start", start);
     url.searchParams.set("end", end);
     url.searchParams.set("interval", sourceTimeframe);
