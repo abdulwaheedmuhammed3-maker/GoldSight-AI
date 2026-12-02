@@ -38,6 +38,7 @@ TIMEFRAMES = {
     "30m": ("M30", 1800),
     "1h": ("H1", 3600),
     "4h": ("H4", 14400),
+    "1w": ("W1", 604800),
 }
 _LOCK = Lock()
 _ACCESS_POINT: str | None = None
