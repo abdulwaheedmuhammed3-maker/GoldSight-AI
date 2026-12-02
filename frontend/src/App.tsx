@@ -62,6 +62,7 @@ const mapSetupHistoryItem = (item: any): SetupHistoryEntry => {
   const side = String(item.side || '').toUpperCase();
   const candleTime = item.signal_time || item.candleTime || item.time || '';
   return {
+    id: item.id != null && item.id !== '' && Number.isSafeInteger(Number(item.id)) ? Number(item.id) : undefined,
     key: `${symbol}:${timeframe}:${side}:${candleTime}`,
     symbol, tf: timeframe, side,
     time: item.detected_at || item.time || candleTime,
