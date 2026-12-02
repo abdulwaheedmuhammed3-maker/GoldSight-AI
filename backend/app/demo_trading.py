@@ -268,6 +268,9 @@ def initialize_demo_store() -> None:
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS partial_pnl DOUBLE PRECISION NOT NULL DEFAULT 0")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS confidence DOUBLE PRECISION")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS staged_management BOOLEAN NOT NULL DEFAULT FALSE")
+        # Preserve the original stop after staged management moves the active stop to breakeven.
+        conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS initial_stop_loss DOUBLE PRECISION")
+        conn.execute("UPDATE goldsight_demo_trades SET initial_stop_loss=stop_loss WHERE initial_stop_loss IS NULL AND tp1_done=FALSE")
         # Nullable for historical trades; new trades reference their exact setup row.
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS setup_id BIGINT")
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_trades_setup_id_idx ON goldsight_demo_trades (setup_id)")
@@ -626,9 +629,9 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                         signal_dt = datetime.fromisoformat(str(signal_time).replace("Z", "+00:00"))
                         signal_candle_time = int(signal_dt.timestamp())
                         conn.execute("""INSERT INTO goldsight_demo_trades
-                          (setup_id,signal_key,symbol,timeframe,side,entry,stop_loss,take_profit,risk_amount,status,opened_at,signal_candle_time,lot_size,estimated_margin,quote_to_account_rate,contract_size,target_levels,confidence,staged_management)
-                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (signal_key) DO NOTHING""",
-                          (saved_setup["id"], key, symbol, timeframe, side, float(entry), float(stop), float(targets[0]),
+                          (setup_id,signal_key,symbol,timeframe,side,entry,stop_loss,initial_stop_loss,take_profit,risk_amount,status,opened_at,signal_candle_time,lot_size,estimated_margin,quote_to_account_rate,contract_size,target_levels,confidence,staged_management)
+                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (signal_key) DO NOTHING""",
+                          (saved_setup["id"], key, symbol, timeframe, side, float(entry), float(stop), float(stop), float(targets[0]),
                            float(sizing["estimated_loss"]), now, signal_candle_time,
                            float(sizing["recommended_lot"]), float(sizing["estimated_margin"]), fx_rate, contract_size,
                            json.dumps([float(value) for value in targets[:3]]), float(saved_setup.get("confidence") or 0), bool(len(targets) >= 3)))
@@ -695,11 +698,11 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
 
         inserted = conn.execute(
             """INSERT INTO goldsight_demo_trades
-               (setup_id,signal_key,symbol,timeframe,side,entry,stop_loss,take_profit,
+               (setup_id,signal_key,symbol,timeframe,side,entry,stop_loss,initial_stop_loss,take_profit,
                 risk_amount,status,opened_at,signal_candle_time,lot_size,
                 estimated_margin,quote_to_account_rate,contract_size,target_levels,
                 confidence,staged_management)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,0,NULL,NULL,%s,%s,%s)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,0,NULL,NULL,%s,%s,%s)
                ON CONFLICT (signal_key) DO NOTHING
                RETURNING id""",
             (
@@ -961,25 +964,25 @@ def _demo_mark_for_trade(trade: dict[str, Any], quote: dict[str, Any] | None) ->
                 raise ValueError("Invalid saved contract-sizing metadata.")
         else:
             risk_amount = float(trade.get("risk_amount") or 0)
-            stop_loss = float(trade.get("stop_loss") or 0)
-            risk_distance = abs(entry - stop_loss)
+            original_stop = trade.get("initial_stop_loss")
+            if original_stop is None:
+                original_stop = trade.get("stop_loss")
+            risk_distance = abs(entry - float(original_stop or 0))
             staged = bool(trade.get("staged_management"))
             tp1_done = bool(trade.get("tp1_done"))
             tp2_done = bool(trade.get("tp2_done"))
-            if staged:
+            if risk_distance <= 0 and staged:
+                # Older staged trades may already have moved stop_loss to breakeven
+                # before initial_stop_loss was introduced. Use TP1 as the legacy 1R fallback.
                 targets = trade.get("target_levels") or []
                 if isinstance(targets, str):
                     try:
                         targets = json.loads(targets)
-                    except (TypeError, ValueError, json.JSONDecodeError):
+                    except (TypeError, ValueError):
                         targets = []
                 if isinstance(targets, list) and targets:
                     try:
-                        first_target_distance = abs(float(targets[0]) - entry)
-                        if math.isfinite(first_target_distance) and first_target_distance > 0:
-                            # The stop moves to breakeven after TP1, so TP1 preserves
-                            # the original 1R distance needed for consistent marking.
-                            risk_distance = first_target_distance
+                        risk_distance = abs(float(targets[0]) - entry)
                     except (TypeError, ValueError, OverflowError):
                         pass
             remaining_fraction = 0.25 if tp2_done else 0.5 if tp1_done else 1.0
