@@ -19,6 +19,7 @@ interface SiftingFrame {
   tier?: string;
   max_subs?: number;
   max_conn?: number;
+  active_conn?: number;
 }
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "https://goldsight-ai-api.onrender.com").replace(/\/$/, "");
@@ -31,7 +32,7 @@ async function siftingIoResponseError(response: Response, operation: string): Pr
       const record = payload as Record<string, unknown>;
       const candidate = record.detail ?? record.message ?? record.error;
       if (typeof candidate === "string") detail = candidate.slice(0, 220);
-      else if (candidate !== undefined) detail = JSON.stringify(candidate).slice(0, 220);
+      else if (candidate !== undefined) detail = (JSON.stringify(candidate) ?? "").slice(0, 220);
     }
   } catch {
     // Keep the HTTP status even when the proxy/provider response is not JSON.
