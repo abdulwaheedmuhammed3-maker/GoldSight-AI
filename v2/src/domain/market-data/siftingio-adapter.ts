@@ -763,9 +763,13 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     const sourceTimeframe = timeframe === "4h" || timeframe === "1w" ? "1h" : timeframe;
     const sourceSeconds = TIMEFRAME_SECONDS[sourceTimeframe];
     const multiplier = timeframe === "4h" ? 4 : timeframe === "1w" ? 168 : 1;
+    // Weekly context needs a full year of completed weeks, not just one
+    // 2,000-row hourly response (which contains fewer than 12 weeks).
     const sourceLimit = Math.min(2_000, Math.max(45, limit * multiplier + 8));
     const now = Date.now();
-    const start = new Date(now - sourceSeconds * sourceLimit * 2_000).toISOString();
+    const start = new Date(now - (timeframe === "1w"
+      ? 60 * 7 * 24 * 60 * 60 * 1_000
+      : sourceSeconds * sourceLimit * 2_000)).toISOString();
     const end = new Date(now).toISOString();
 
     const url = new URL(API_BASE + "/api/v1/direct-feed/siftingio/history/" + encodeURIComponent(instrumentId));
@@ -775,18 +779,32 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     url.searchParams.set("limit", String(sourceLimit));
     url.searchParams.set("order", "desc");
 
-    const response = await fetch(url, {
-      headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
-      cache: "no-store",
-    });
-    if (!response.ok) throw await siftingIoResponseError(response, "SiftingIO candle history");
+    const rows: unknown[] = [];
+    const seenCursors = new Set<string>();
+    let cursor: string | null = null;
+    const maxPages = timeframe === "1w" ? 8 : 1;
+    for (let page = 0; page < maxPages; page += 1) {
+      const pageUrl = new URL(url);
+      if (cursor) pageUrl.searchParams.set("cursor", cursor);
+      const response = await fetch(pageUrl, {
+        headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
+        cache: "no-store",
+      });
+      if (!response.ok) throw await siftingIoResponseError(response, "SiftingIO candle history");
 
-    const payload: unknown = await response.json();
-    if (!payload || typeof payload !== "object" || !Array.isArray((payload as { data?: unknown }).data)) {
-      throw new Error("SiftingIO returned an invalid candle history payload.");
+      const payload: unknown = await response.json();
+      if (!payload || typeof payload !== "object" || !Array.isArray((payload as { data?: unknown }).data)) {
+        throw new Error("SiftingIO returned an invalid candle history payload.");
+      }
+      rows.push(...(payload as { data: unknown[] }).data);
+      const meta = (payload as { meta?: { next_cursor?: unknown } }).meta;
+      const nextCursor = typeof meta?.next_cursor === "string" ? meta.next_cursor : null;
+      if (!nextCursor || seenCursors.has(nextCursor)) break;
+      seenCursors.add(nextCursor);
+      cursor = nextCursor;
     }
 
-    const sourceBars = (payload as { data: unknown[] }).data
+    const sourceBars = rows
       .map((row) => normalizeCandle(row, sourceSeconds, now))
       .filter((bar): bar is HistoricalCandle => bar !== null)
       .sort((a, b) => a.time - b.time);
