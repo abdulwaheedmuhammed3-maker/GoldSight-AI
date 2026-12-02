@@ -188,21 +188,7 @@ export default function DemoAccountPanel() {
           </div>
 
           <div className="demo-controls">
-            <div className="demo-control-row">
-              <div><strong>Automatic demo trading</strong><small>Only newly validated setups with a fresh live tick can open positions.</small></div>
-              <button
-                type="button"
-                className={account.autoTrading ? "demo-toggle enabled" : "demo-toggle"}
-                aria-pressed={account.autoTrading}
-                disabled={busy}
-                onClick={() => void runAction(
-                  () => demoTradingEngine.setAutoTrading(!account.autoTrading),
-                  account.autoTrading ? "Automatic demo trading paused." : "Automatic demo trading enabled.",
-                )}
-              >
-                {account.autoTrading ? "ON" : "OFF"}
-              </button>
-            </div>
+            <div className="demo-control-row"><div><strong>Execution mode</strong><small>Manual approval required. No signal opens a demo position without your click.</small></div><span className="demo-account-chip">MANUAL</span></div>
             <div className="demo-control-row demo-risk-control">
               <div><strong>Risk per trade <b>{account.riskPercent.toFixed(2)}%</b></strong><small>Hard maximum: 5% of the balance when the trade opens.</small></div>
               <input
@@ -261,12 +247,13 @@ export default function DemoAccountPanel() {
             {openPositions.length ? (
               <div className="demo-position-list">
                 {openPositions.map((position) => (
-                  <DemoPositionCard
-                    key={position.id}
-                    position={position}
-                    onOpen={() => setSelectedPositionId((current) => current === position.id ? null : position.id)}
-                  />
-                  <button type="button" className="secondary-btn" disabled={busy} onClick={() => void runAction(() => demoTradingEngine.closeTrade(position.id), "Demo trade exited at the latest simulated price.")}>Exit Trade</button>
+                  <div className="demo-position-action-group" key={position.id}>
+                    <DemoPositionCard
+                      position={position}
+                      onOpen={() => setSelectedPositionId((current) => current === position.id ? null : position.id)}
+                    />
+                    <button type="button" className="secondary-btn" disabled={busy} onClick={() => void runAction(() => demoTradingEngine.closeTrade(position.id), "Demo trade exited at the latest simulated price.")}>Exit Trade</button>
+                  </div>
                 ))}
                 {selectedPosition ? (
                   <TradeSetupChart
