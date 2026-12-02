@@ -143,6 +143,7 @@ describe("Demo automatic execution", () => {
     const repository = new MemoryDemoRepository();
     const engine = new DemoTradingEngine(repository, () => 1_000);
     await engine.createAccount(300_000);
+    await engine.setAutoTrading(true);
     await engine.setRiskPercent(5);
 
     const quote = makeQuote("XAUUSD", 1_000, 99.99, 100);
@@ -160,6 +161,7 @@ describe("Demo automatic execution", () => {
     const repository = new MemoryDemoRepository();
     const engine = new DemoTradingEngine(repository, () => 1_000);
     await engine.createAccount(100_000);
+    await engine.setAutoTrading(true);
 
     const signal = makeSignal("XAUUSD", "xau-first");
     const restQuote = { ...makeQuote("XAUUSD", 1_000, 99.99, 100), transport: "REST_SNAPSHOT" as const };
@@ -179,6 +181,7 @@ describe("Demo automatic execution", () => {
     const repository = new MemoryDemoRepository();
     const engine = new DemoTradingEngine(repository, () => 1_000);
     await engine.createAccount(300_000);
+    await engine.setAutoTrading(true);
     const symbols = ["XAUUSD", "EURUSD", "GBPUSD", "AUDUSD"];
     for (const symbol of symbols) {
       const quote = makeQuote(symbol, 1_000, 99.99, 100);
@@ -191,6 +194,7 @@ describe("Demo automatic execution", () => {
     const repository = new MemoryDemoRepository();
     const engine = new DemoTradingEngine(repository, () => 1_000);
     await engine.createAccount(300_000);
+    await engine.setAutoTrading(true);
     await engine.setRiskPercent(5);
     const signal = makeSignal("XAUUSD", "xau-tp1-sl");
     const initialQuote = makeQuote("XAUUSD", 1_000, 99.99, 100);
@@ -208,10 +212,27 @@ describe("Demo automatic execution", () => {
     expect(engine.getSnapshot().account?.balance).toBeCloseTo(295_000);
   });
 
+  it("keeps automatic execution OFF by default and requires manual approval", async () => {
+    const repository = new MemoryDemoRepository();
+    const engine = new DemoTradingEngine(repository, () => 1_000);
+    await engine.createAccount(100_000);
+
+    const signal = makeSignal("XAUUSD", "xau-manual-approval");
+    const quote = makeQuote("XAUUSD", 1_000, 99.99, 100);
+    await engine.onValidatedSignal(signal, makeState(quote));
+    expect(engine.getSnapshot().positions).toHaveLength(0);
+
+    await engine.takeTrade(signal);
+    expect(engine.getSnapshot().positions).toHaveLength(1);
+    expect(engine.getSnapshot().positions[0]?.status).toBe("OPEN");
+    expect(engine.getSnapshot().account?.autoTrading).toBe(false);
+  });
+
   it("supports deposits and pauses new entries without closing existing positions", async () => {
     const repository = new MemoryDemoRepository();
     const engine = new DemoTradingEngine(repository, () => 1_000);
     await engine.createAccount(50_000);
+    expect(engine.getSnapshot().account?.autoTrading).toBe(false);
     await engine.addFunds(25_000);
     await engine.setAutoTrading(false);
     const quote = makeQuote("XAUUSD", 1_000, 99.99, 100);
