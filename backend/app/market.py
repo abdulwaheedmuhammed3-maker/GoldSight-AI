@@ -379,7 +379,7 @@ def _mt5_market_locked(symbol: str, timeframe: str, limit: int = 240) -> dict[st
         actual = _mt5_symbol(mt5, symbol)
         tf_map = {
             "5m": mt5.TIMEFRAME_M5, "15m": mt5.TIMEFRAME_M15,
-            "30m": mt5.TIMEFRAME_M30, "1h": mt5.TIMEFRAME_H1, "4h": mt5.TIMEFRAME_H4,
+            "30m": mt5.TIMEFRAME_M30, "1h": mt5.TIMEFRAME_H1, "4h": mt5.TIMEFRAME_H4, "1w": mt5.TIMEFRAME_W1,
         }
         ticks = mt5.copy_rates_from_pos(actual, tf_map[timeframe], 0, limit)
         if ticks is None or len(ticks) < 40:
@@ -524,7 +524,7 @@ def binance_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
 
 
 
-OANDA_GRANULARITY = {"5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4"}
+OANDA_GRANULARITY = {"5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4", "1w": "W"}
 
 def _oanda_base() -> str:
     env = os.getenv("OANDA_ENVIRONMENT", "practice").strip().lower()
