@@ -161,7 +161,7 @@ def _apply_batch_timeframe_context(
     signal: dict,
     timeframe: str,
     trends: dict[str, str],
-    timeframes: tuple[str, ...] = ("5m", "15m", "1h", "4h"),
+    timeframes: tuple[str, ...] = ("5m", "15m", "1h", "4h", "1w"),
 ) -> dict:
     """Keep developing candidates visible while reserving trade levels for aligned setups."""
     result = dict(signal)
@@ -1790,11 +1790,12 @@ def market_batch(symbol: str):
     if symbol not in {"XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP"}:
         raise HTTPException(status_code=404, detail="Supported symbols: XAUUSD, BTCUSD, EURUSD, GBPUSD and EURGBP.")
 
-    # Analyze all supported timeframes on every batch request. Persistence
-    # deduplicates an identical signal candle without suppressing other setups.
+    # Four execution timeframes create setup candidates; 1W supplies mandatory
+    # directional context and is never treated as an entry timeframe.
     scan_setups = True
 
-    timeframes = ("5m", "15m", "1h", "4h")
+    setup_timeframes = ("5m", "15m", "1h", "4h")
+    timeframes = (*setup_timeframes, "1w")
     fetched = {}
     errors = {}
     fetch_timings_ms = {}
@@ -1804,7 +1805,7 @@ def market_batch(symbol: str):
 
     # One provider fetch per timeframe. The old per-timeframe route fetched the
     # same higher-timeframe candles repeatedly for each of the four requests.
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    with ThreadPoolExecutor(max_workers=5) as executor:
         pending = {}
         fetch_started = {}
         for tf in timeframes:
@@ -1826,9 +1827,31 @@ def market_batch(symbol: str):
         tf: calculate_trend(data.get("candles", []), tf)
         for tf, data in fetched.items()
     }
+    weekly_data = fetched.get("1w")
+    weekly_completed = (
+        completed_candles(normalize_candles(weekly_data.get("candles", [])), "1w")
+        if weekly_data else []
+    )
+    weekly_latest_age = None
+    if weekly_completed:
+        latest_week = weekly_completed[-1]
+        weekly_latest_age = max(
+            0.0,
+            datetime.now(timezone.utc).timestamp()
+            - (int(latest_week["time"]) + 604800),
+        )
+    weekly_ready = (
+        len(weekly_completed) >= 40
+        and weekly_latest_age is not None
+        and weekly_latest_age <= 14 * 24 * 60 * 60
+    )
+    if not weekly_ready:
+        # Unknown, insufficient or stale weekly data holds every candidate.
+        trends["1w"] = "UNKNOWN"
+
     results = {}
 
-    for timeframe in timeframes:
+    for timeframe in setup_timeframes:
         analysis_started = perf_counter()
         if timeframe not in fetched:
             reason = errors.get(timeframe, "Market data unavailable.")
@@ -1919,7 +1942,7 @@ def market_batch(symbol: str):
                 -30 <= candle_age <= _signal_freshness_window_seconds(timeframe)
             )
 
-        signal = _apply_batch_timeframe_context(signal, timeframe, trends)
+        signal = _apply_batch_timeframe_context(signal, timeframe, trends, timeframes=timeframes)
         if signal.get("status") in {"BUY", "SELL"}:
             signal.update(classify_trade_context(symbol, signal))
         else:
@@ -1936,6 +1959,77 @@ def market_batch(symbol: str):
         data["status"] = data["candle_status"]
         results[timeframe] = data
         analysis_timings_ms[timeframe] = round((perf_counter() - analysis_started) * 1000, 1)
+
+    # Publish weekly candles/trend as context only; no weekly entry is generated.
+    weekly_analysis_started = perf_counter()
+    if weekly_data:
+        data = dict(weekly_data)
+        data["timeframe"] = "1w"
+        data["candles"] = normalize_candles(data.get("candles", []))
+        weekly_trend = trends.get("1w", "UNKNOWN")
+        weekly_reason = (
+            "Weekly directional context is ready; 1W is not an entry timeframe."
+            if weekly_ready else
+            f"Weekly context is unavailable or stale: {len(weekly_completed)} completed candles; at least 40 fresh completed weekly candles are required."
+        )
+        data["signal"] = {
+            "status": "NO SETUP",
+            "side": "NO SETUP",
+            "entry": None,
+            "stop_loss": None,
+            "take_profits": [],
+            "rr": None,
+            "confidence": None,
+            "reasons": [weekly_reason],
+            "invalidation": "1W is directional context only; actionable entries are evaluated on 4H, 1H, 15M and 5M.",
+            "signal_time": None,
+            "trend": weekly_trend,
+            "signal_fresh": weekly_ready,
+            "signal_age_seconds": int(weekly_latest_age) if weekly_latest_age is not None else None,
+            "setup_state": "CONTEXT_ONLY" if weekly_ready else "WAITING",
+        }
+        data["quote_status"] = data.get("status", "OFFLINE")
+        data["candle_status"] = "LIVE" if weekly_ready else "STALE"
+        data["status"] = data["candle_status"]
+        data["market_intelligence"] = _market_intelligence(data, "1w")
+        results["1w"] = data
+    else:
+        weekly_reason = errors.get("1w", "Weekly candle history is unavailable.")
+        results["1w"] = {
+            "symbol": symbol,
+            "timeframe": "1w",
+            "status": "MARKET_CLOSED" if session_closed else "OFFLINE",
+            "market_status": session["market_status"] if session_closed else "OFFLINE",
+            "market_phase": session["market_phase"] if session_closed else None,
+            "next_open_at": session["next_open_at"] if session_closed else None,
+            "schedule_timezone": session["schedule_timezone"] if session_closed else None,
+            "provider": "none",
+            "price": None,
+            "bid": None,
+            "ask": None,
+            "spread": None,
+            "updated_at": None,
+            "candles": [],
+            "candle_status": "MARKET_CLOSED" if session_closed else "OFFLINE",
+            "signal": {
+                "status": "NO SETUP",
+                "side": "NO SETUP",
+                "entry": None,
+                "stop_loss": None,
+                "take_profits": [],
+                "rr": None,
+                "confidence": None,
+                "reasons": [weekly_reason],
+                "invalidation": "Waiting for at least 40 fresh completed weekly candles.",
+                "signal_time": None,
+                "trend": "UNKNOWN",
+                "signal_fresh": False,
+                "signal_age_seconds": None,
+                "setup_state": "WAITING",
+            },
+        }
+        results["1w"]["market_intelligence"] = _market_intelligence(results["1w"], "1w")
+    analysis_timings_ms["1w"] = round((perf_counter() - weekly_analysis_started) * 1000, 1)
 
     # Trend candles and Live Market Watch ticks are distinct provider reads.
     # A batch is LIVE only when every required timeframe has fresh completed candles.
