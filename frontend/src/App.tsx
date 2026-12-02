@@ -919,6 +919,7 @@ export default function App() {
   const [spotError, setSpotError] = useState('')
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
   const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved practice account while the server refreshes…' : 'Loading trading account…')
+  const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
   const [demoBusy, setDemoBusy] = useState(false)
   const marketRequestId = useRef(0)
   const marketLoadInFlight = useRef<Partial<Record<Symbol, boolean>>>({})
@@ -957,6 +958,12 @@ export default function App() {
   useEffect(() => { if (spotReference?.price != null) writeAppCache('goldsight-xaus-spot-reference-v1', spotReference) }, [spotReference])
   useEffect(() => { if (spotPoints.length) writeAppCache('goldsight-xaus-spot-points-v1', spotPoints.slice(-240)) }, [spotPoints])
   useEffect(() => { if (demoAccount) writeAppCache('goldsight-demo-account-snapshot-v1', demoAccount) }, [demoAccount])
+  useEffect(() => {
+    const syncMt5Snapshot = () => setMt5BridgeStatus(readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
+    syncMt5Snapshot()
+    const timer = window.setInterval(syncMt5Snapshot, 5000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   const load = useCallback(async (initial = false): Promise<boolean> => {
     if (marketLoadInFlight.current[symbol]) return false
@@ -1825,6 +1832,14 @@ export default function App() {
   }, [isLive, current?.price, current?.bid, current?.ask, current?.spread, current?.digits, current?.updated_at, symbol])
   const displayedQuote = isLive ? current : lastLiveQuotes[symbol]
   const quoteAgeNow = useQuoteAgeClock()
+  const mt5Account = mt5BridgeStatus?.snapshot && typeof mt5BridgeStatus.snapshot === 'object' ? mt5BridgeStatus.snapshot : null
+  const mt5Heartbeat = mt5BridgeStatus?.last_seen_at || mt5Account?.received_at || null
+  const mt5HeartbeatAge = mt5Heartbeat ? quoteAgeNow - new Date(mt5Heartbeat).getTime() : Number.POSITIVE_INFINITY
+  const mt5AccountFresh = Boolean(mt5Account?.connected === true && mt5HeartbeatAge >= 0 && mt5HeartbeatAge <= 90000)
+  const mt5AccountState = !mt5BridgeStatus ? 'NOT CONNECTED' : !mt5Account ? 'WAITING' : mt5AccountFresh ? 'CONNECTED' : mt5Account.connected ? 'LAST SYNC' : 'TERMINAL OFFLINE'
+  const accountMoneyFmt = (value: unknown) => typeof value === 'number' && Number.isFinite(value)
+    ? `${mt5Account?.account_currency || ''} ${value.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`.trim()
+    : '—'
   const digits = priceDigitsFor(symbol)
   const trendRows = useMemo(() => (['4h', '1h', '15m', '5m'] as TF[]).map(tf => {
     const market = allTf[tf]
@@ -2404,17 +2419,19 @@ export default function App() {
           <i />{isLive ? "LIVE MARKET DATA" : "MARKET DATA STATUS"}
         </span>
       </section>
-      <section className="dashboard-account-card">
+      <section className="dashboard-account-card" aria-label="MT5 account summary">
         <div className="dashboard-account-top">
-          <div><span>TRADING ACCOUNT</span><small>Practice account · No broker orders</small></div>
-          <span className="dashboard-simulated-tag">PRACTICE</span>
+          <div><span>MT5 ACCOUNT</span><small>{mt5Account ? `${mt5Account.broker || 'MetaTrader 5'} · ${mt5Account.account_currency || 'account'}${mt5Account.account_login ? ` · ••••${String(mt5Account.account_login).slice(-4)}` : ''}` : 'Read-only account connection'}</small></div>
+          <span className="dashboard-account-status">{mt5AccountState}</span>
         </div>
-        <strong className="dashboard-balance">{demoAccount ? `₦${fmt(demoAccount.balance, 2)}` : "Loading balance…"}</strong>
+        <strong className="dashboard-balance">{mt5Account?.balance != null ? accountMoneyFmt(mt5Account.balance) : '—'}</strong>
         <div className="dashboard-account-bottom">
-          <span>Realized P/L <b className={(demoAccount?.realized_pnl ?? 0) >= 0 ? "positive" : "negative"}>₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</b></span>
-          <span>Open positions <b>{demoAccount?.open_count ?? "—"} / 3</b></span>
-          <span>Risk per trade <b>{demoAccount?.risk_per_trade_pct ?? 1}%</b></span>
+          <span>Equity <b>{accountMoneyFmt(mt5Account?.equity)}</b></span>
+          <span>Free margin <b>{accountMoneyFmt(mt5Account?.free_margin)}</b></span>
+          <span>Open positions <b>{mt5Account?.open_positions ?? '—'}</b></span>
         </div>
+        <p className="dashboard-account-note">{mt5Account ? `Read-only MT5 figures · Last update ${dateFmt(mt5Account.received_at || mt5Heartbeat)}` : 'Connect an MT5 terminal to show your broker balance, equity and open positions here.'}</p>
+        {!mt5AccountFresh && <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>{mt5Account ? 'Review MT5 connection' : 'Connect MT5'}</button>}
       </section>
       </div>
       <section className="dashboard-quick-actions" aria-label="Quick access">
@@ -2425,7 +2442,7 @@ export default function App() {
           <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18h16M6 15l4-5 3 3 5-7M17 6h1v1" /></svg></span><b>Trade setups</b><small>Analysis & entry levels</small>
         </button>
         <button type="button" onClick={() => setActiveTab("trade")}>
-          <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM8 7V4h8v3M8 12h8M8 16h5" /></svg></span><b>Trading account</b><small>Positions & performance</small>
+          <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM8 7V4h8v3M8 12h8M8 16h5" /></svg></span><b>Practice positions</b><small>Simulated trade history</small>
         </button>
         <button type="button" onClick={() => setActiveTab("news")}>
           <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" /></svg></span><b>Market news</b><small>Nigeria, Africa & global</small>
@@ -2739,10 +2756,10 @@ export default function App() {
     </section></CollapsibleSection>
     <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></div></CollapsibleSection>
     <section className="reference-demo-heading" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <p className="eyebrow">ACCOUNT SIMULATION · NO BROKER ORDERS</p><h1>Trading account</h1><p>Practice your setups and track staged exits.</p>
+      <p className="eyebrow">PRACTICE TRADING</p><h1>Practice account</h1><p>Track simulated positions and staged exits. Live account figures appear on Home when MT5 is connected.</p>
     </section>
-    <CollapsibleSection title="Trading account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <div className="panel-head"><div><p className="eyebrow">PRACTICE ACCOUNT · NO BROKER ORDERS</p><h2>Trading account</h2></div><span className="demo-power-switch is-on" aria-label="Automatic practice entries are enabled"><span className="demo-power-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2v10M6.3 5.8a8 8 0 1 0 11.4 0"/></svg></span><span>AUTO ON</span></span></div>
+    <CollapsibleSection title="Practice account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+      <div className="panel-head"><div><p className="eyebrow">PRACTICE POSITIONS</p><h2>Practice account</h2></div><span className="demo-power-switch is-on" aria-label="Automatic practice entries are enabled"><span className="demo-power-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2v10M6.3 5.8a8 8 0 1 0 11.4 0"/></svg></span><span>AUTO ON</span></span></div>
       
       <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Starting balance ₦300,000 · Realized P/L: ₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</small></div>
       <div className="metrics demo-metrics">
@@ -2772,7 +2789,7 @@ export default function App() {
           <time>{dateFmt(trade.opened_at)}</time>
         </div>
       })}</div> : <div className="history-empty">No positions yet. TradeSight will wait for a fresh, fully aligned setup.</div>}
-      <p className="chart-foot">{demoStatus}. These are simulated positions; no broker orders are sent. If the backend sleeps, automatic monitoring pauses too.</p>
+      <p className="chart-foot">{demoStatus}. These positions are simulated and are not sent to MT5. If the backend sleeps, automatic monitoring pauses too.</p>
     </section></CollapsibleSection>
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
     <CollapsibleSection title="Profile & settings" visible={activeTab === 'settings'}>
