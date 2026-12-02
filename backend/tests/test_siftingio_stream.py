@@ -153,3 +153,56 @@ def test_websocket_control_ping_and_pong_are_recorded(monkeypatch):
     assert state["control_pong_frames_received"] == 1
     assert state["last_control_ping_at"]
     assert state["last_control_pong_at"]
+
+
+def test_application_heartbeat_uses_twenty_second_json_ping(monkeypatch):
+    state = {}
+    monkeypatch.setattr(stream, "_state", state)
+
+    class FakeStopEvent:
+        def __init__(self):
+            self.intervals = []
+        def wait(self, interval):
+            self.intervals.append(interval)
+            return len(self.intervals) > 1
+
+    class FakeWS:
+        def __init__(self):
+            self.sent = []
+        def send(self, message):
+            self.sent.append(message)
+
+    stop_event = FakeStopEvent()
+    ws = FakeWS()
+    monkeypatch.setattr(stream, "_stop_event", stop_event)
+
+    stream._send_application_pings(ws)
+
+    assert stop_event.intervals == [20.0, 20.0]
+    assert ws.sent == ['{"op": "ping"}']
+    assert state["application_pings_sent"] == 1
+    assert state["last_application_ping_at"]
+
+
+def test_websocket_error_preserves_auth_state_for_close_logging(monkeypatch):
+    state = {"authenticated": True, "subscribed": True, "ticks_received": 242}
+    monkeypatch.setattr(stream, "_state", state)
+
+    stream._on_error(object(), TimeoutError("provider timeout"))
+
+    assert state["connected"] is False
+    assert state["authenticated"] is True
+    assert state["subscribed"] is True
+    assert state["status"] == "ERROR"
+    assert state["last_error"] == "TimeoutError"
+
+
+def test_websocket_application_pong_is_recorded(monkeypatch):
+    state = {"application_pongs_received": 0}
+    monkeypatch.setattr(stream, "_state", state)
+
+    stream._on_message(object(), '{"f":"pong"}')
+
+    assert state["application_pongs_received"] == 1
+    assert state["last_application_pong_at"]
+    assert state["last_provider_frame_type"] == "pong"
