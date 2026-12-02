@@ -62,7 +62,7 @@ _state: dict[str, Any] = {
 _last_tick_ms = 0
 _last_arrival_monotonic: float | None = None
 _last_provider_tick_ms: int | None = None
-_state.update({"connection_count": 0, "provider_tier": None, "max_connections": None, "active_connections": None, "max_subscriptions": None, "last_connected_at": None, "last_disconnected_at": None, "last_arrival_gap_seconds": None, "max_arrival_gap_seconds": 0.0, "last_provider_timestamp_gap_seconds": None, "max_provider_timestamp_gap_seconds": 0.0, "provider_timestamp_gap_events": 0, "validation_rejections_by_reason": {}, "partial_candles_discarded": 0, "recovered_active_candles": 0, "active_candles_not_signal_eligible": 0, "control_ping_frames_received": 0, "control_pong_frames_received": 0, "last_control_ping_at": None, "last_control_pong_at": None, "application_pings_sent": 0, "last_application_ping_at": None, "last_provider_frame_at": None, "last_provider_frame_type": None})
+_state.update({"connection_count": 0, "provider_tier": None, "max_connections": None, "active_connections": None, "max_subscriptions": None, "last_connected_at": None, "last_disconnected_at": None, "last_arrival_gap_seconds": None, "max_arrival_gap_seconds": 0.0, "last_provider_timestamp_gap_seconds": None, "max_provider_timestamp_gap_seconds": 0.0, "provider_timestamp_gap_events": 0, "validation_rejections_by_reason": {}, "partial_candles_discarded": 0, "recovered_active_candles": 0, "active_candles_not_signal_eligible": 0, "control_ping_frames_received": 0, "control_pong_frames_received": 0, "last_control_ping_at": None, "last_control_pong_at": None, "application_pings_sent": 0, "last_application_ping_at": None, "application_pongs_received": 0, "last_application_pong_at": None, "last_provider_frame_at": None, "last_provider_frame_type": None})
 _candles: dict[str, list[dict[str, Any]]] = {timeframe: [] for timeframe in TIMEFRAME_SECONDS}
 _active_candles: dict[str, dict[str, Any]] = {}
 
@@ -458,6 +458,14 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             LOGGER.info("SiftingIO WebSocket subscription acknowledged product=com symbol=%s", SYMBOL)
         return
     if frame == "pong":
+        with _lock:
+            pong_count = int(_state.get("application_pongs_received", 0)) + 1
+        _set_state(
+            application_pongs_received=pong_count,
+            last_application_pong_at=datetime.now(timezone.utc).isoformat(),
+        )
+        if pong_count == 1:
+            LOGGER.info("SiftingIO application heartbeat pong received")
         return
     if frame == "error":
         code = str(message.get("code") or "provider_error")[:80]
