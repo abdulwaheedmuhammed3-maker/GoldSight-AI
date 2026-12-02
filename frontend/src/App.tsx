@@ -918,7 +918,7 @@ export default function App() {
   const [spotPoints, setSpotPoints] = useState<SpotPoint[]>(() => readAppCache<SpotPoint[]>('goldsight-xaus-spot-points-v1', []))
   const [spotError, setSpotError] = useState('')
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
-  const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved practice account while the server refreshes…' : 'Loading trading account…')
+  const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
   const [demoBusy, setDemoBusy] = useState(false)
   const marketRequestId = useRef(0)
@@ -1723,7 +1723,7 @@ export default function App() {
         if (!cancelled) {
           setDemoAccount(json)
           writeAppCache('goldsight-demo-account-snapshot-v1', json)
-          setDemoStatus('Practice account · server-side position management')
+          setDemoStatus('Trading account · server-side position management')
         }
       } catch (error) {
         if (!cancelled) setDemoStatus(error instanceof Error ? error.message : 'Trading account unavailable.')
@@ -1753,7 +1753,7 @@ export default function App() {
   }, [])
 
   const resetDemo = async () => {
-    if (!window.confirm('Reset the practice account to ₦300,000? This permanently deletes all simulated positions and trading history.')) return
+    if (!window.confirm('Reset the trading account to ₦300,000? This permanently deletes its simulated positions and history.')) return
     const resetToken = window.prompt('Enter the account reset token configured by the administrator:')
     if (!resetToken) return
     setDemoBusy(true)
@@ -1766,7 +1766,7 @@ export default function App() {
       if (!response.ok) throw new Error(json.detail || 'Could not reset trading account.')
       setDemoAccount(json)
       writeAppCache('goldsight-demo-account-snapshot-v1', json)
-      setDemoStatus('Practice history cleared. Balance restored to ₦300,000.')
+      setDemoStatus('Trading history cleared. Balance restored to ₦300,000.')
     } catch (error) {
       setDemoStatus(error instanceof Error ? error.message : 'Account reset failed.')
     } finally { setDemoBusy(false) }
@@ -2442,7 +2442,7 @@ export default function App() {
           <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18h16M6 15l4-5 3 3 5-7M17 6h1v1" /></svg></span><b>Trade setups</b><small>Analysis & entry levels</small>
         </button>
         <button type="button" onClick={() => setActiveTab("trade")}>
-          <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM8 7V4h8v3M8 12h8M8 16h5" /></svg></span><b>Practice positions</b><small>Simulated trade history</small>
+          <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM8 7V4h8v3M8 12h8M8 16h5" /></svg></span><b>Trading account</b><small>Positions & performance</small>
         </button>
         <button type="button" onClick={() => setActiveTab("news")}>
           <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" /></svg></span><b>Market news</b><small>Nigeria, Africa & global</small>
@@ -2756,10 +2756,10 @@ export default function App() {
     </section></CollapsibleSection>
     <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></div></CollapsibleSection>
     <section className="reference-demo-heading" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <p className="eyebrow">PRACTICE TRADING</p><h1>Practice account</h1><p>Track simulated positions and staged exits. Live account figures appear on Home when MT5 is connected.</p>
+      <p className="eyebrow">ACCOUNT OVERVIEW</p><h1>Trading account</h1><p>Review your balance, open positions and completed trades.</p>
     </section>
-    <CollapsibleSection title="Practice account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <div className="panel-head"><div><p className="eyebrow">PRACTICE POSITIONS</p><h2>Practice account</h2></div><span className="demo-power-switch is-on" aria-label="Automatic practice entries are enabled"><span className="demo-power-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2v10M6.3 5.8a8 8 0 1 0 11.4 0"/></svg></span><span>AUTO ON</span></span></div>
+    <CollapsibleSection title="Trading account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+      <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div><span className="demo-power-switch is-on" aria-label="Automatic position management is enabled"><span className="demo-power-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2v10M6.3 5.8a8 8 0 1 0 11.4 0"/></svg></span><span>AUTO ON</span></span></div>
       
       <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Starting balance ₦300,000 · Realized P/L: ₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</small></div>
       <div className="metrics demo-metrics">
@@ -2789,7 +2789,7 @@ export default function App() {
           <time>{dateFmt(trade.opened_at)}</time>
         </div>
       })}</div> : <div className="history-empty">No positions yet. TradeSight will wait for a fresh, fully aligned setup.</div>}
-      <p className="chart-foot">{demoStatus}. These positions are simulated and are not sent to MT5. If the backend sleeps, automatic monitoring pauses too.</p>
+      <p className="chart-foot">{demoStatus}. Position history shown here is simulated. Place and manage live orders in MT5. If the backend sleeps, automatic monitoring pauses too.</p>
     </section></CollapsibleSection>
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
     <CollapsibleSection title="Profile & settings" visible={activeTab === 'settings'}>

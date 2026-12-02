@@ -102,7 +102,7 @@ export default function WorkspaceManager() {
       <div className="workspace-switcher">
         {workspaces.map(item => <button type="button" key={item.id} className={item.id === active.id ? 'workspace-choice active' : 'workspace-choice'} aria-pressed={item.id === active.id} onClick={() => { setActiveId(item.id); setNotice(`Switched to ${item.name}.`) }}>
           <span className="workspace-choice-icon" aria-hidden="true">▦</span>
-          <span className="workspace-choice-text"><b>{item.name}</b><small>{item.broker} · {item.accountType === 'Demo' ? 'Practice' : 'Live'}</small></span>
+          <span className="workspace-choice-text"><b>{item.name}</b><small>{item.broker} · {item.accountType === 'Demo' ? 'Trading account' : 'Live account'}</small></span>
           {item.id === active.id && <span className="workspace-active-mark">ACTIVE</span>}
         </button>)}
       </div>
@@ -113,7 +113,7 @@ export default function WorkspaceManager() {
       <div className="workspace-fields">
         <label className="workspace-field workspace-field-wide"><span>Workspace name</span><input id="workspace-name" value={active.name} onChange={event => updateActive({name:event.target.value})} maxLength={48} placeholder="Name this workspace" /></label>
         <label className="workspace-field"><span>Broker</span><select id="workspace-broker" value={active.broker} onChange={event => updateActive({broker:event.target.value})}><option>Not connected</option><option>Exness</option><option>Headway</option><option>Other</option></select></label>
-        <label className="workspace-field"><span>Account environment</span><select id="workspace-account" value={active.accountType} onChange={event => updateActive({accountType:event.target.value as Workspace['accountType']})}><option value="Demo">Practice</option><option value="Live">Live</option></select></label>
+        <label className="workspace-field"><span>Account type</span><select id="workspace-account" value={active.accountType} onChange={event => updateActive({accountType:event.target.value as Workspace['accountType']})}><option value="Demo">Trading account</option><option value="Live">Live account</option></select></label>
       </div>
     </section>
 
@@ -121,7 +121,7 @@ export default function WorkspaceManager() {
       <div className="workspace-risk-head"><div><b>Preferred risk per trade</b><small>Risk preference for this workspace</small></div><strong>{active.riskPct.toFixed(2).replace(/0+$/,'').replace(/\.$/,'')}%</strong></div>
       <input className="workspace-risk-slider" id="workspace-risk" aria-label="Preferred risk per trade" type="range" min="0.25" max="2" step="0.25" value={active.riskPct} onChange={event => updateActive({riskPct:Number(event.target.value)})} />
       <div className="workspace-range-labels"><span>0.25% · Conservative</span><span>2% · Higher risk</span></div>
-      <p className="workspace-helper">Profile preference only. This does not connect a broker or execute live orders. Any execution service must enforce its own risk limits.</p>
+      <p className="workspace-helper">Display preference only. Live account figures require a connected MT5 account; this setting does not place orders.</p>
     </section>
 
     <section className="workspace-section" aria-label="Markets">
