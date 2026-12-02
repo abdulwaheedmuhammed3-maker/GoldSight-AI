@@ -1209,11 +1209,13 @@ def biquote_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, A
     """Fetch real BiQuote OHLC bars for USDNGN without filling gaps synthetically."""
     if symbol != "USDNGN":
         raise MarketUnavailable("BiQuote adapter currently supports USDNGN only.")
-    interval = {"5m": "5m", "15m": "15m", "1h": "1h", "4h": "4h"}.get(timeframe)
+    source_timeframe = "4h" if timeframe == "1w" else timeframe
+    interval = {"5m": "5m", "15m": "15m", "1h": "1h", "4h": "4h"}.get(source_timeframe)
     if interval is None:
-        raise MarketUnavailable("BiQuote timeframe must be 5m, 15m, 1h, or 4h.")
+        raise MarketUnavailable("BiQuote timeframe must be 5m, 15m, 1h, 4h, or 1w.")
+    source_limit = min(1000, max(40, limit * (42 if timeframe == "1w" else 1)))
     payload = _http_json("https://biquote.io/api/USDNGN/ohlc?" + urllib.parse.urlencode({
-        "interval": interval, "limit": min(limit, 1000)
+        "interval": interval, "limit": source_limit
     }))
     if not isinstance(payload, dict) or payload.get("symbol") != "USDNGN" or not isinstance(payload.get("bars"), list):
         raise MarketUnavailable("BiQuote returned an invalid USDNGN OHLC payload.")
@@ -1233,7 +1235,35 @@ def biquote_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, A
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
     candles = normalize_candles(candles)
-    if len(candles) < 40:
+    if timeframe == "1w":
+        now_ts = datetime.now(timezone.utc).timestamp()
+        buckets: dict[int, list[dict[str, Any]]] = {}
+        for candle in candles:
+            stamp = int(candle["time"])
+            candle_dt = datetime.fromtimestamp(stamp, timezone.utc)
+            week_start = candle_dt.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=candle_dt.weekday())
+            bucket = int(week_start.timestamp())
+            if bucket + 604800 <= now_ts:
+                buckets.setdefault(bucket, []).append(candle)
+        weekly = []
+        for bucket, parts_unsorted in sorted(buckets.items()):
+            parts = sorted(parts_unsorted, key=lambda item: int(item["time"]))
+            if not parts:
+                continue
+            weekly.append({
+                "time": bucket, "open": float(parts[0]["open"]),
+                "high": max(float(part["high"]) for part in parts),
+                "low": min(float(part["low"]) for part in parts),
+                "close": float(parts[-1]["close"]),
+                "volume": sum(float(part.get("volume", 0) or 0) for part in parts),
+                "closed": True,
+                "source": "BiQuote real 4h candles aggregated to completed UTC weeks",
+            })
+        candles = normalize_candles(weekly)
+        if not candles:
+            raise MarketUnavailable("BiQuote returned no completed weekly USDNGN candles.")
+        candles = candles[-max(1, min(limit, 1000)):]
+    elif len(candles) < 40:
         raise MarketUnavailable(f"BiQuote returned only {len(candles)} valid completed USDNGN candles.")
     quote = _fresh_tracked_quote(symbol, "BiQuote", {"fx_reference"})
     if quote is None:
