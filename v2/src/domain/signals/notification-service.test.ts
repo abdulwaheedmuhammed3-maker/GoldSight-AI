@@ -58,7 +58,7 @@ describe("notifySignalSetups", () => {
       invalidationPrice: 58388.87,
       confidence: 74,
       structure: "BOS",
-      trends: { "4h": "BEARISH", "1h": "BEARISH", "15m": "BEARISH", "5m": "BEARISH" },
+      trends: { "1w": "BEARISH", "4h": "BEARISH", "1h": "BEARISH", "15m": "BEARISH", "5m": "BEARISH" },
       reasoning: [],
     } as unknown as TradingSignal);
 
