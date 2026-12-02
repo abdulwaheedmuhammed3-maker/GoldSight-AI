@@ -206,3 +206,15 @@ def test_websocket_application_pong_is_recorded(monkeypatch):
     assert state["application_pongs_received"] == 1
     assert state["last_application_pong_at"]
     assert state["last_provider_frame_type"] == "pong"
+
+
+def test_max_connections_uses_longer_bounded_retry_backoff():
+    assert stream._next_retry_delay(1.0, "max connections") == 15.0
+    assert stream._next_retry_delay(15.0, "1000: max connections") == 30.0
+    assert stream._next_retry_delay(30.0, "max_connections") == 60.0
+    assert stream._next_retry_delay(60.0, "max connections") == 60.0
+
+
+def test_other_disconnects_keep_standard_retry_backoff():
+    assert stream._next_retry_delay(1.0, "ping timeout") == 2.0
+    assert stream._next_retry_delay(15.0, "server closed") == 30.0
