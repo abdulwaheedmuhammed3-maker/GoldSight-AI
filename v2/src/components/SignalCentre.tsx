@@ -25,12 +25,13 @@ import {
 } from "../native/market-monitor";
 
 type Instrument = VisibleInstrumentSymbol;
-const TIMEFRAMES: SupportedTimeframe[] = ["4h", "1h", "15m", "5m"];
+const TIMEFRAMES: SupportedTimeframe[] = ["1w", "4h", "1h", "15m", "5m"];
 const TIMEFRAME_SECONDS: Record<SupportedTimeframe, number> = {
   "5m": 300,
   "15m": 900,
   "1h": 3_600,
   "4h": 14_400,
+  "1w": 604_800,
 };
 
 const REJECTION_LABELS: Record<SignalRejectionCode, string> = {
