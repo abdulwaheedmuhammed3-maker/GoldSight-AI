@@ -1,4 +1,4 @@
-"""Read-only SiftingIO REST proxy for browser clients.
+"""Read-only SiftingIO REST proxy for browser clients, including cursor-paged history.
 
 The client supplies its own provider key per request. TradeSight does not persist it.
 """
