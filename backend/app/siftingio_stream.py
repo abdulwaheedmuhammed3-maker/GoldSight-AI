@@ -9,12 +9,18 @@ import threading
 import time
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlencode
 
 import websocket
 
 LOGGER = logging.getLogger("goldsight.siftingio_stream")
 STREAM_URL = "wss://stream.sifting.io/ws/v1"
 SYMBOL = "XAUUSD"
+
+
+def _stream_url_for_key(key: str) -> str:
+    """Build the provider URL without allowing reserved key characters to alter its query."""
+    return f"{STREAM_URL}?{urlencode({'key': key})}"
 STALE_AFTER_SECONDS = 30.0
 FUTURE_TOLERANCE_SECONDS = 5.0
 TIMEFRAME_SECONDS = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
@@ -55,7 +61,7 @@ _state: dict[str, Any] = {
 _last_tick_ms = 0
 _last_arrival_monotonic: float | None = None
 _last_provider_tick_ms: int | None = None
-_state.update({"connection_count": 0, "provider_tier": None, "max_connections": None, "active_connections": None, "max_subscriptions": None, "last_connected_at": None, "last_disconnected_at": None, "last_arrival_gap_seconds": None, "max_arrival_gap_seconds": 0.0, "last_provider_timestamp_gap_seconds": None, "max_provider_timestamp_gap_seconds": 0.0, "provider_timestamp_gap_events": 0, "validation_rejections_by_reason": {}, "partial_candles_discarded": 0, "recovered_active_candles": 0, "active_candles_not_signal_eligible": 0})
+_state.update({"connection_count": 0, "provider_tier": None, "max_connections": None, "active_connections": None, "max_subscriptions": None, "last_connected_at": None, "last_disconnected_at": None, "last_arrival_gap_seconds": None, "max_arrival_gap_seconds": 0.0, "last_provider_timestamp_gap_seconds": None, "max_provider_timestamp_gap_seconds": 0.0, "provider_timestamp_gap_events": 0, "validation_rejections_by_reason": {}, "partial_candles_discarded": 0, "recovered_active_candles": 0, "active_candles_not_signal_eligible": 0, "control_ping_frames_received": 0, "control_pong_frames_received": 0, "last_control_ping_at": None, "last_control_pong_at": None, "application_pings_sent": 0, "last_application_ping_at": None, "last_provider_frame_at": None, "last_provider_frame_type": None})
 _candles: dict[str, list[dict[str, Any]]] = {timeframe: [] for timeframe in TIMEFRAME_SECONDS}
 _active_candles: dict[str, dict[str, Any]] = {}
 
@@ -373,10 +379,14 @@ def get_xau_stream_candles(timeframe: str, limit: int = 200) -> dict[str, Any]:
 
 
 def _send_application_pings(ws: websocket.WebSocketApp) -> None:
-    """SiftingIO requires a JSON ping frame periodically, not only WS control pings."""
-    while not _stop_event.wait(30):
+    """Send SiftingIO application pings; protocol-level ping/pong is tracked separately."""
+    while not _stop_event.wait(25):
         try:
             ws.send(json.dumps({"op": "ping"}))
+            _set_state(
+                application_pings_sent=int(_state.get("application_pings_sent", 0)) + 1,
+                last_application_ping_at=datetime.now(timezone.utc).isoformat(),
+            )
         except Exception:
             return
 
@@ -406,6 +416,10 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
     if not isinstance(message, dict):
         return
     frame = message.get("f")
+    _set_state(
+        last_provider_frame_at=datetime.now(timezone.utc).isoformat(),
+        last_provider_frame_type=str(frame or "unknown")[:24],
+    )
     if frame == "ack":
         operation = message.get("op")
         if operation == "auth":
@@ -440,6 +454,7 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             return
         if operation == "subscribe":
             _set_state(subscribed=True, status="SUBSCRIBED")
+            LOGGER.info("SiftingIO WebSocket subscription acknowledged product=com symbol=%s", SYMBOL)
         return
     if frame == "pong":
         return
@@ -494,10 +509,29 @@ def _on_error(ws: websocket.WebSocketApp, error: Any) -> None:
     LOGGER.warning("SiftingIO WebSocket error type=%s", error_type)
 
 
+def _on_ping(ws: websocket.WebSocketApp, payload: Any) -> None:
+    """Record provider control pings; websocket-client automatically replies with pong."""
+    _set_state(
+        control_ping_frames_received=int(_state.get("control_ping_frames_received", 0)) + 1,
+        last_control_ping_at=datetime.now(timezone.utc).isoformat(),
+    )
+
+
+def _on_pong(ws: websocket.WebSocketApp, payload: Any) -> None:
+    """Record control-pong replies from SiftingIO."""
+    _set_state(
+        control_pong_frames_received=int(_state.get("control_pong_frames_received", 0)) + 1,
+        last_control_pong_at=datetime.now(timezone.utc).isoformat(),
+    )
+
+
 def _on_close(ws: websocket.WebSocketApp, close_status_code: Any, close_msg: Any) -> None:
     with _lock:
         _state["last_disconnected_at"] = datetime.now(timezone.utc).isoformat()
         was_authenticated = bool(_state.get("authenticated"))
+        was_subscribed = bool(_state.get("subscribed"))
+        ticks_received = int(_state.get("ticks_received", 0))
+        last_provider_frame_type = _state.get("last_provider_frame_type")
     reason = str(close_msg or "")[:240]
     close_code = int(close_status_code) if isinstance(close_status_code, int) else None
     detail = reason or (
@@ -514,7 +548,10 @@ def _on_close(ws: websocket.WebSocketApp, close_status_code: Any, close_msg: Any
         last_close_reason=reason or None,
         last_error=f"{close_code}: {detail}" if close_code is not None else detail,
     )
-    LOGGER.warning("SiftingIO WebSocket closed code=%s reason=%s", close_code, detail)
+    LOGGER.warning(
+        "SiftingIO WebSocket closed code=%s reason=%s authenticated=%s subscribed=%s ticks_received=%s last_provider_frame=%s",
+        close_code, detail, was_authenticated, was_subscribed, ticks_received, last_provider_frame_type,
+    )
 
 
 def _run() -> None:
@@ -525,18 +562,22 @@ def _run() -> None:
         if not key:
             _set_state(status="OFFLINE", connected=False, last_error="SIFTING_API_KEY is not configured.")
             return
-        url = f"{STREAM_URL}?key={key}"
+        url = _stream_url_for_key(key)
         app = websocket.WebSocketApp(
             url,
             on_open=_on_open,
             on_message=_on_message,
             on_error=_on_error,
             on_close=_on_close,
+            on_ping=_on_ping,
+            on_pong=_on_pong,
         )
         with _lock:
             _ws = app
         try:
-            app.run_forever()
+            # Enable RFC 6455 control-frame keepalive as well as the provider's
+            # required JSON {"op":"ping"} application heartbeat above.
+            app.run_forever(ping_interval=25, ping_timeout=10, ping_payload="tradesight")
         except Exception as exc:
             _set_state(connected=False, status="ERROR", last_error=type(exc).__name__)
             LOGGER.warning("SiftingIO stream loop failed type=%s", type(exc).__name__)
