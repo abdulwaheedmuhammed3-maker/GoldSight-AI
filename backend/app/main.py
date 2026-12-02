@@ -1810,7 +1810,10 @@ def market_batch(symbol: str):
         fetch_started = {}
         for tf in timeframes:
             fetch_started[tf] = perf_counter()
-            pending[executor.submit(fetch_market, symbol, tf)] = tf
+            # 1W history is expensive (hourly pagination); refresh this context
+            # on its six-hour cache instead of downloading it on every scan.
+            fetcher = _fetch_cached_context_market if tf == "1w" else fetch_market
+            pending[executor.submit(fetcher, symbol, tf)] = tf
         for future in as_completed(pending):
             tf = pending[future]
             try:
