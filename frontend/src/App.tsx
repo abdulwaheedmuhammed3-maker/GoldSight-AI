@@ -685,7 +685,7 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
 
  return <div className="setup-chart-backdrop" role="dialog" aria-modal="true" aria-label="Trade setup chart"><section className="setup-chart-modal">
    <div className="panel-head"><div><p className="eyebrow">SAVED TRADE SETUP</p><h2>{setup.symbol} · {setup.side} · {String(setup.tf).toUpperCase()}</h2><p className="muted">{dateFmt(setup.time)}</p></div><button className="refresh" onClick={onClose}>Close ✕</button></div>
-   <div className="setup-chart-timeframes" role="group" aria-label="Chart timeframe">{(['5m','15m','1h','4h','1w'] as TF[]).map(tf=><button key={tf} className={chartTf===tf?'selected':''} onClick={()=>setChartTf(tf)} disabled={busy}>{tf.toUpperCase()}</button>)}</div>
+   <div className="setup-chart-timeframes" role="group" aria-label="Chart timeframe">{(['5m','15m','1h','4h'] as TF[]).map(tf=><button key={tf} className={chartTf===tf?'selected':''} onClick={()=>setChartTf(tf)} disabled={busy}>{tf.toUpperCase()}</button>)}</div>
    <div className="setup-chart-legend"><span className="entry-key">ENTRY</span><span className="sl-key">STOP LOSS</span>{(setup.take_profits||[]).map((_:number,index:number)=><span className="tp-key" key={index}>TP{index+1}</span>)}{setup.outcomePrice!=null&&<span style={{color:'#a78bfa'}}>RECORDED EXIT</span>}</div>
    <div className="setup-chart-controls" role="group" aria-label="Chart navigation">
      <button type="button" onClick={()=>zoomChart(1)} disabled={!candles.length} aria-label="Zoom in">＋</button>
@@ -1028,6 +1028,7 @@ export default function App() {
           const weekly = await weeklyResponse.json()
           if (!weeklyResponse.ok || !Array.isArray(weekly.candles) || weekly.candles.length === 0) throw new Error(weekly.detail || 'Weekly candle history is unavailable.')
           next['1w'] = { ...next['4h'], timeframe: '1w', candles: weekly.candles, provider: weekly.provider || next['4h'].provider, updated_at: weekly.updated_at || next['4h'].updated_at, signal: { ...emptySignal, signal_fresh: false, reasons: ['Weekly chart context only. Trade signals use the 4H, 1H, 15M and 5M execution chain.'] } } as Market
+          try { window.localStorage.setItem(chartCacheKey(symbol, '1w'), JSON.stringify({ candles: weekly.candles, savedAt: new Date().toISOString(), updated_at: weekly.updated_at || null, provider: weekly.provider || null })) } catch {}
         } catch (weeklyError) {
           next['1w'] = cachedMarkets['1w'] || { ...next['4h'], timeframe: '1w', status: 'OFFLINE', candles: [], signal: { ...emptySignal, signal_fresh: false, reasons: [weeklyError instanceof Error ? weeklyError.message : 'Weekly candle history is unavailable.'] } } as Market
         }
@@ -2033,7 +2034,7 @@ export default function App() {
     if (candidate.status !== 'BUY' && candidate.status !== 'SELL') return candidate
     const rank: Record<TF, number> = { '5m': 0, '15m': 1, '1h': 2, '4h': 3, '1w': 4 }
     const expectedTrend = candidate.status === 'BUY' ? 'BULLISH' : 'BEARISH'
-    const higher = (['5m', '15m', '1h', '4h', '1w'] as TF[]).filter(tf => rank[tf] > rank[timeframe])
+    const higher = (['5m', '15m', '1h', '4h'] as TF[]).filter(tf => rank[tf] > rank[timeframe])
     const missing = higher.filter(tf => allTf[tf]?.status !== 'LIVE' || allTf[tf]?.signal?.trend !== expectedTrend)
     if (missing.length) return { ...emptySignal, trend: candidate.trend, signal_time: candidate.signal_time, reasons: [`Setup rejected: higher timeframe confirmation is missing or opposed on ${missing.map(x => x.toUpperCase()).join(', ')}.`, ...candidate.reasons], invalidation: 'No active setup; wait until all higher timeframes align.' }
     return candidate
