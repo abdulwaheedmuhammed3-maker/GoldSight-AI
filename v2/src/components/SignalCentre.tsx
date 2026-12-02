@@ -388,6 +388,10 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         </div>
       </div>
 
+      <div className="signal-mtf-context-heading">
+        <span className="card-kicker">MULTI-TIMEFRAME CONTEXT</span>
+        <strong>Trend alignment</strong>
+      </div>
       <div className="signal-trend-grid">
         <TrendPill label="1W TREND" value={result.diagnostics.trend1w} />
         <TrendPill label="4H TREND" value={result.diagnostics.trend4h} />
