@@ -591,6 +591,7 @@ def _run() -> None:
     # Render rolling deployments start the replacement before stopping the old
     # instance. Give the predecessor time to close its single SiftingIO socket.
     if _stop_event.wait(STARTUP_STAGGER_SECONDS):
+        LOGGER.info("SiftingIO XAUUSD startup grace period cancelled during shutdown")
         return
     attempt = 0
     while not _stop_event.is_set():
@@ -640,17 +641,29 @@ def _run() -> None:
 
 def start_xau_stream() -> None:
     global _thread
-    if not os.getenv("SIFTING_API_KEY", "").strip():
-        _set_state(status="OFFLINE", connected=False, last_error="SIFTING_API_KEY is not configured.")
+    key_configured = bool(os.getenv("SIFTING_API_KEY", "").strip())
+    if not key_configured:
+        _set_state(status="OFFLINE", connected=False, authenticated=False, subscribed=False,
+                   last_error="SIFTING_API_KEY is not configured.")
+        LOGGER.error(
+            "SiftingIO XAUUSD stream worker not started reason=missing_api_key "
+            "environment_variable=SIFTING_API_KEY"
+        )
         return
     _start_active_persistence_worker()
     with _lock:
         if _thread is not None and _thread.is_alive():
+            LOGGER.info("SiftingIO XAUUSD stream worker already running")
             return
         _stop_event.clear()
         _thread = threading.Thread(target=_run, name="siftingio-xau-stream", daemon=True)
         _thread.start()
-    _set_state(status="CONNECTING", connected=False, subscribed=False, last_error=None)
+    _set_state(status="CONNECTING", connected=False, authenticated=False, subscribed=False, last_error=None)
+    LOGGER.info(
+        "SiftingIO XAUUSD stream worker started api_key_configured=true "
+        "startup_stagger_seconds=%.1f application_ping_interval_seconds=%.1f",
+        STARTUP_STAGGER_SECONDS, APPLICATION_PING_INTERVAL_SECONDS,
+    )
 
 
 def stop_xau_stream() -> None:
