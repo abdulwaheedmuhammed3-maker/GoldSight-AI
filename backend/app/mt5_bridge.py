@@ -116,7 +116,12 @@ def _safe_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(connected, bool):
         raise ValueError("connected must be boolean.")
 
+    account_type = text_field("account_type", 16).upper()
+    if account_type != "DEMO":
+        raise ValueError("TradeSight MT5 bridge is demo-only; attach it to an MT5 demo account.")
+
     snapshot: dict[str, Any] = {
+        "account_type": account_type,
         "broker": text_field("broker"),
         "server": text_field("server"),
         "account_login": text_field("account_login", 40),
