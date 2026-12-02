@@ -1971,7 +1971,7 @@ def market_batch(symbol: str):
 @app.get("/api/v1/market/{symbol}/history")
 def market_history(
     symbol: str,
-    timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4h)$"),
+    timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4h|1w)$"),
     start: int | None = Query(None, ge=0),
     end: int | None = Query(None, ge=0),
     limit: int = Query(1000, ge=45, le=1000),
@@ -1987,7 +1987,7 @@ def market_history(
     if symbol not in supported:
         raise HTTPException(status_code=404, detail="Unsupported market symbol.")
     now_ts = int(datetime.now(timezone.utc).timestamp())
-    seconds = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}[timeframe]
+    seconds = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1w": 604800}[timeframe]
     if start is not None and end is not None and start >= end + seconds:
         raise HTTPException(status_code=400, detail="History start must be before the requested end time.")
     try:
