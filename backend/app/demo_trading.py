@@ -985,9 +985,21 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
         if sizing.get("status") != "PASS":
             raise ValueError(str(sizing.get("reason") or "Demo risk or margin checks failed."))
         signal_time = setup.get("signal_time")
-        if signal_time and signal_time.tzinfo is None:
+        if not isinstance(signal_time, datetime):
+            raise ValueError("This setup has no valid signal timestamp and cannot be taken.")
+        if signal_time.tzinfo is None:
             signal_time = signal_time.replace(tzinfo=timezone.utc)
-        candle_time = int(signal_time.timestamp()) if signal_time else 0
+        max_age_seconds = {
+            "5m": 300, "15m": 900, "30m": 1800,
+            "1h": 3600, "4h": 14400, "1w": 604800,
+        }.get(timeframe)
+        age_seconds = (now - signal_time).total_seconds()
+        if max_age_seconds is None or age_seconds < 0 or age_seconds > max_age_seconds * 2:
+            raise ValueError("This setup has expired. Take a current validated setup instead.")
+        setup_status = str(setup.get("status") or "ACTIVE").upper()
+        if setup_status not in {"ACTIVE", "DETECTED"}:
+            raise ValueError("This setup is no longer active and cannot be taken.")
+        candle_time = int(signal_time.timestamp())
         lot_size = float(sizing.get("recommended_lot") or DEMO_FIXED_LOTS[symbol])
         contract_size = 100.0 if symbol == "XAUUSD" else 1.0 if symbol == "BTCUSD" else 100_000.0
         conn.execute(
