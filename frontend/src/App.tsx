@@ -1716,10 +1716,20 @@ export default function App() {
         if (!cancelled) {
           setDemoAccount(json)
           writeAppCache('goldsight-demo-account-snapshot-v1', json)
-          setDemoStatus('Persistent demo account · server-side trade management')
+          const quoteState = json.floating_pnl_status === 'STALE'
+            ? ' · using last known market marks'
+            : json.floating_pnl_status === 'PARTIAL' || json.floating_pnl_status === 'UNAVAILABLE'
+              ? ' · waiting for missing position quotes'
+              : ''
+          setDemoStatus(`Shared server demo account synced${quoteState}`)
         }
       } catch (error) {
-        if (!cancelled) setDemoStatus(error instanceof Error ? error.message : 'Demo account unavailable.')
+        if (!cancelled) {
+          const hasSavedSnapshot = Boolean(readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
+          setDemoStatus(hasSavedSnapshot
+            ? 'Server sync interrupted · showing the last saved account snapshot'
+            : error instanceof Error ? error.message : 'Demo account unavailable.')
+        }
       } finally {
         requestInFlight = false
       }
@@ -1736,12 +1746,21 @@ export default function App() {
       if (document.visibilityState === 'hidden') stopPolling()
       else startPolling()
     }
+    const refreshOnReturn = () => {
+      if (document.visibilityState !== 'hidden' && navigator.onLine !== false) void loadDemo()
+    }
     startPolling()
     document.addEventListener('visibilitychange', handleVisibilityChange)
+    window.addEventListener('focus', refreshOnReturn)
+    window.addEventListener('online', refreshOnReturn)
+    window.addEventListener('pageshow', refreshOnReturn)
     return () => {
       cancelled = true
       stopPolling()
       document.removeEventListener('visibilitychange', handleVisibilityChange)
+      window.removeEventListener('focus', refreshOnReturn)
+      window.removeEventListener('online', refreshOnReturn)
+      window.removeEventListener('pageshow', refreshOnReturn)
     }
   }, [])
 
@@ -1767,6 +1786,11 @@ export default function App() {
 
   const demoOpenTrades = (Array.isArray(demoAccount?.open_trades) ? demoAccount.open_trades : demoAccount?.trades || [])
     .filter((trade: any) => trade.status === 'OPEN')
+  const demoOpenCount = Number.isFinite(demoAccount?.open_count) ? Number(demoAccount.open_count) : demoOpenTrades.length
+  const demoDisplayTrades = [
+    ...demoOpenTrades,
+    ...(demoAccount?.trades || []).filter((trade: any) => trade.status !== 'OPEN'),
+  ]
   const getDemoMark = (trade: any) => ({
     price: typeof trade.mark_price === 'number' && Number.isFinite(trade.mark_price) ? trade.mark_price : null,
     pnl: typeof trade.mark_pnl === 'number' && Number.isFinite(trade.mark_pnl) ? trade.mark_pnl : null,
@@ -2736,13 +2760,13 @@ export default function App() {
         <article className="metric"><span>REALIZED P/L</span><strong className={(demoAccount?.realized_pnl ?? 0) >= 0 ? 'green' : 'red'}>₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</strong><small>Closed positions</small></article>
       </div>
       <div className="metrics demo-metrics">
-        <article className="metric"><span>OPEN POSITIONS</span><strong>{demoAccount?.open_count ?? 0} / 3</strong></article>
+        <article className="metric"><span>OPEN POSITIONS</span><strong>{demoOpenCount} / {demoAccount?.max_open_trades ?? 3}</strong></article>
         <article className="metric"><span>RISK PER TRADE</span><strong>{demoAccount?.risk_per_trade_pct ?? 1}%</strong><small>Of current balance</small></article>
       </div>
 
       
       <div className="panel-head demo-trades-head"><h2>Demo positions & history</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
-      {demoAccount?.trades?.length ? <div className="history-list">{demoAccount.trades.map((trade: any) => {
+      {demoDisplayTrades.length ? <div className="history-list">{demoDisplayTrades.map((trade: any) => {
         const mark = trade.status === 'OPEN' ? getDemoMark(trade) : null
         const pnlLabel = trade.status === 'OPEN'
           ? mark?.pnl == null ? mark?.reason || 'WAITING FOR QUOTE' : `${mark.status === 'STALE' ? 'LAST KNOWN' : 'LIVE'} · ₦${fmt(mark.pnl, 2)}`
