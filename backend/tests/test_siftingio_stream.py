@@ -100,6 +100,7 @@ def test_websocket_waits_for_auth_ack_before_subscribing(monkeypatch):
     }
     assert state["authenticated"] is True
     assert state["max_connections"] == 1
+    assert state["active_connections"] == 1
     assert state["max_subscriptions"] == 5
     assert len(started_threads) == 1
 
