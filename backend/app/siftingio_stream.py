@@ -55,7 +55,7 @@ _state: dict[str, Any] = {
 _last_tick_ms = 0
 _last_arrival_monotonic: float | None = None
 _last_provider_tick_ms: int | None = None
-_state.update({"connection_count": 0, "last_connected_at": None, "last_disconnected_at": None, "last_arrival_gap_seconds": None, "max_arrival_gap_seconds": 0.0, "last_provider_timestamp_gap_seconds": None, "max_provider_timestamp_gap_seconds": 0.0, "provider_timestamp_gap_events": 0, "validation_rejections_by_reason": {}, "partial_candles_discarded": 0, "recovered_active_candles": 0, "active_candles_not_signal_eligible": 0})
+_state.update({"connection_count": 0, "provider_tier": None, "max_connections": None, "active_connections": None, "max_subscriptions": None, "last_connected_at": None, "last_disconnected_at": None, "last_arrival_gap_seconds": None, "max_arrival_gap_seconds": 0.0, "last_provider_timestamp_gap_seconds": None, "max_provider_timestamp_gap_seconds": 0.0, "provider_timestamp_gap_events": 0, "validation_rejections_by_reason": {}, "partial_candles_discarded": 0, "recovered_active_candles": 0, "active_candles_not_signal_eligible": 0})
 _candles: dict[str, list[dict[str, Any]]] = {timeframe: [] for timeframe in TIMEFRAME_SECONDS}
 _active_candles: dict[str, dict[str, Any]] = {}
 
