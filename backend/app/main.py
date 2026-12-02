@@ -29,6 +29,7 @@ from app.database_diagnostics import run_database_diagnostics
 from app.setup_performance import summarize_setup_performance
 from app.setup_recorder import recorder_status, start_recorder, stop_recorder
 from app.fundamentals import get_fundamental_news, get_fundamental_news_fast, classify_trade_context
+from app.direct_feed import router as direct_feed_router
 
 from app.news_translation import translate_news
 from app.opportunity_news import get_opportunity_news, start_news_monitor, stop_news_monitor
@@ -279,6 +280,7 @@ def _require_live_spread(signal: dict, market_data: dict) -> dict:
     return signal
 
 app = FastAPI(title="GoldSight AI API", version="0.3.0", description="Live market data and explainable rule-based signals. No order execution.")
+app.include_router(direct_feed_router)
 
 @app.get("/api/v1/providers/exness/diagnostics")
 def exness_auth_diagnostics():

@@ -2,6 +2,8 @@ import { COMMODITY_SYMBOLS, SIFTING_IO_FOREX_SYMBOLS } from "./instrument-catalo
 import type { CanonicalQuote } from "./types";
 import type { FeedCallbacks, FeedConnection, HistoricalCandle, MarketFeedAdapter } from "./feed-adapter";
 
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "https://goldsight-ai-api.onrender.com").replace(/\/$/, "");
+
 interface SiftingFrame {
   f?: string;
   s?: string;
@@ -129,8 +131,7 @@ export function describeSiftingIoRequestError(error: unknown, operation: string)
     error instanceof TypeError &&
     /failed to fetch|networkerror|load failed/i.test(error.message)
   ) {
-    return "SiftingIO " + operation +
-      " failed before an HTTP response. Check device internet access and provider reachability; browser/PWA builds may also be blocked by provider CORS.";
+    return "TradeSight could not complete the " + operation + " request. Check the TradeSight API connection.";
   }
   return error instanceof Error
     ? error.message
@@ -441,7 +442,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
 
       if (fxSymbols.length > 0) {
         try {
-          const url = new URL("https://api.sifting.io/v1/snapshot/forex");
+          const url = new URL(API_BASE + "/api/v1/direct-feed/siftingio/snapshot/forex");
           url.searchParams.set("symbols", fxSymbols.join(","));
           const response = await fetch(url, {
             headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
@@ -494,7 +495,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
         if (this.isStreamingSymbol(symbol)) continue;
         try {
           const url = new URL(
-            "https://api.sifting.io/v1/last/quote/commodities/" + encodeURIComponent(symbol),
+            API_BASE + "/api/v1/direct-feed/siftingio/quote/commodities/" + encodeURIComponent(symbol),
           );
           const response = await fetch(url, {
             headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
@@ -714,9 +715,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     const start = new Date(now - sourceSeconds * sourceLimit * 2_000).toISOString();
     const end = new Date(now).toISOString();
 
-    const url = new URL("https://api.sifting.io/v1/hist/" +
-      (PRODUCT_BY_SYMBOL[instrumentId] === "com" ? "commodities/" : "forex/") +
-      instrumentId + "/bars");
+    const url = new URL(API_BASE + "/api/v1/direct-feed/siftingio/history/" + encodeURIComponent(instrumentId));
     url.searchParams.set("start", start);
     url.searchParams.set("end", end);
     url.searchParams.set("interval", sourceTimeframe);
