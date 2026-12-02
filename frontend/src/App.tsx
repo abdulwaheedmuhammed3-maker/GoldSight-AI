@@ -918,7 +918,7 @@ export default function App() {
   const [spotPoints, setSpotPoints] = useState<SpotPoint[]>(() => readAppCache<SpotPoint[]>('goldsight-xaus-spot-points-v1', []))
   const [spotError, setSpotError] = useState('')
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
-  const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved demo account while the server refreshes…' : 'Loading demo account…')
+  const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved practice account while the server refreshes…' : 'Loading trading account…')
   const [demoBusy, setDemoBusy] = useState(false)
   const marketRequestId = useRef(0)
   const marketLoadInFlight = useRef<Partial<Record<Symbol, boolean>>>({})
