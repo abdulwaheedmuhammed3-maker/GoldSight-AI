@@ -218,3 +218,22 @@ def test_max_connections_uses_longer_bounded_retry_backoff():
 def test_other_disconnects_keep_standard_retry_backoff():
     assert stream._next_retry_delay(1.0, "ping timeout") == 2.0
     assert stream._next_retry_delay(15.0, "server closed") == 30.0
+
+
+def test_missing_siftingio_api_key_logs_and_keeps_stream_offline(monkeypatch, caplog):
+    import logging
+
+    monkeypatch.delenv("SIFTING_API_KEY", raising=False)
+    state = {}
+    monkeypatch.setattr(stream, "_state", state)
+    monkeypatch.setattr(stream, "_start_active_persistence_worker", lambda: None)
+
+    with caplog.at_level(logging.INFO):
+        stream.start_xau_stream()
+
+    assert state["status"] == "OFFLINE"
+    assert state["connected"] is False
+    assert state["authenticated"] is False
+    assert state["subscribed"] is False
+    assert "reason=missing_api_key" in caplog.text
+    assert "SIFTING_API_KEY" in caplog.text
