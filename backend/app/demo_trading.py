@@ -778,13 +778,14 @@ def process_demo_market(
     _connection=None,
     _queue_state: dict[str, Any] | None = None,
 ) -> None:
-    """Automatically open every persisted BUY/SELL setup at its saved entry.
+    """Manage existing simulated positions and queue eligible automatic entries.
 
-    allow_new_entries is retained for compatibility and intentionally ignored.
-    Live completed candles remain in use for managing existing positions, but
-    no quote, broker, feed authentication, exact-bar, symbol whitelist, auto
-    toggle, margin, or risk-budget check can block a new paper entry. Only three
-    simultaneous open demo trades are allowed account-wide; the rest queue FIFO.
+    Existing positions are managed only from completed market candles. New
+    entries are considered only when the account's Auto Trade setting is ON.
+    Pending setups are revalidated for expiry, supported symbol, trade levels,
+    fixed-volume risk and margin before opening. Auto Trade OFF leaves new
+    setups for explicit manual approval through the Take This Trade endpoint.
+    This function never submits broker orders.
     """
     diagnostics = {"status": "NOT_EVALUATED", "reason": "No persisted BUY/SELL setup was supplied."}
     market_data["demo_entry_diagnostics"] = diagnostics
