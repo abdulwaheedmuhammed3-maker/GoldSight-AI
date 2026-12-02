@@ -43,6 +43,8 @@ export class MarketDataEngine {
   private readonly historyBootstraps = new Map<string, { running: boolean; retryAtMs: number }>();
   /** Coalesce chart, signal-panel and background bootstrap history requests per source/timeframe. */
   private readonly historyRequests = new Map<string, Promise<readonly HistoricalCandle[]>>();
+  /** 1W uses paginated hourly history; cache successful loads for six hours and failures for five minutes. */
+  private readonly weeklyHistoryRetryAtMs = new Map<string, number>();
 
   constructor(
     readonly quotes: QuoteStore,
@@ -366,11 +368,24 @@ export class MarketDataEngine {
     const key = this.key(instrumentId, timeframe, providerId);
     const existing = this.historyRequests.get(key);
     if (existing) return existing;
+    if (timeframe === "1w") {
+      const retryAtMs = this.weeklyHistoryRetryAtMs.get(key) ?? 0;
+      if (this.now() < retryAtMs) return this.getCandles(instrumentId, timeframe, providerId);
+    }
 
     const request = this.loadHistoryOnce(instrumentId, providerId, timeframe, limit);
     this.historyRequests.set(key, request);
     try {
-      return await request;
+      const candles = await request;
+      if (timeframe === "1w") {
+        this.weeklyHistoryRetryAtMs.set(key, this.now() + 6 * 60 * 60 * 1_000);
+      }
+      return candles;
+    } catch (error) {
+      if (timeframe === "1w") {
+        this.weeklyHistoryRetryAtMs.set(key, this.now() + 5 * 60 * 1_000);
+      }
+      throw error;
     } finally {
       if (this.historyRequests.get(key) === request) this.historyRequests.delete(key);
     }
