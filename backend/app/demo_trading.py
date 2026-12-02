@@ -917,39 +917,201 @@ def set_demo_automation(enabled: bool) -> dict[str, Any]:
         conn.commit()
     return get_demo_account()
 
+def _demo_mark_for_trade(trade: dict[str, Any], quote: dict[str, Any] | None) -> dict[str, Any]:
+    """Mark a paper position from the shared quote tracker, retaining stale marks honestly."""
+    unavailable = {
+        "mark_price": None,
+        "mark_pnl": None,
+        "mark_status": "UNAVAILABLE",
+        "mark_updated_at": None,
+        "mark_provider": None,
+        "mark_reason": "No retained executable quote is available for this position.",
+    }
+    if not isinstance(quote, dict):
+        return unavailable
+
+    side = str(trade.get("side") or "").upper()
+    close_field = "bid" if side == "BUY" else "ask" if side == "SELL" else None
+    close_price = quote.get(close_field) if close_field else None
+    if isinstance(close_price, bool) or not isinstance(close_price, (int, float)):
+        return {**unavailable, "mark_reason": "Executable bid/ask is unavailable."}
+    close_price = float(close_price)
+    if not math.isfinite(close_price) or close_price <= 0:
+        return {**unavailable, "mark_reason": "Executable bid/ask is invalid."}
+
+    entry = trade.get("entry")
+    if isinstance(entry, bool) or not isinstance(entry, (int, float)):
+        return {**unavailable, "mark_price": close_price, "mark_reason": "Trade entry is invalid."}
+    entry = float(entry)
+    if not math.isfinite(entry) or entry <= 0:
+        return {**unavailable, "mark_price": close_price, "mark_reason": "Trade entry is invalid."}
+
+    direction = 1.0 if side == "BUY" else -1.0
+    signed_move = (close_price - entry) * direction
+    lot_size = trade.get("lot_size")
+    contract_size = trade.get("contract_size")
+    conversion_rate = trade.get("quote_to_account_rate")
+
+    try:
+        if all(value is not None for value in (lot_size, contract_size, conversion_rate)):
+            numbers = (float(lot_size), float(contract_size), float(conversion_rate))
+            if all(math.isfinite(value) and value > 0 for value in numbers):
+                pnl = signed_move * numbers[0] * numbers[1] * numbers[2]
+            else:
+                raise ValueError("Invalid saved contract-sizing metadata.")
+        else:
+            risk_amount = float(trade.get("risk_amount") or 0)
+            stop_loss = float(trade.get("stop_loss") or 0)
+            risk_distance = abs(entry - stop_loss)
+            staged = bool(trade.get("staged_management"))
+            tp1_done = bool(trade.get("tp1_done"))
+            tp2_done = bool(trade.get("tp2_done"))
+            if staged:
+                targets = trade.get("target_levels") or []
+                if isinstance(targets, str):
+                    try:
+                        targets = json.loads(targets)
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        targets = []
+                if isinstance(targets, list) and targets:
+                    try:
+                        first_target_distance = abs(float(targets[0]) - entry)
+                        if math.isfinite(first_target_distance) and first_target_distance > 0:
+                            # The stop moves to breakeven after TP1, so TP1 preserves
+                            # the original 1R distance needed for consistent marking.
+                            risk_distance = first_target_distance
+                    except (TypeError, ValueError, OverflowError):
+                        pass
+            remaining_fraction = 0.25 if tp2_done else 0.5 if tp1_done else 1.0
+            if not math.isfinite(risk_amount) or risk_amount < 0 or not math.isfinite(risk_distance) or risk_distance <= 0:
+                raise ValueError("The trade does not contain a valid risk distance.")
+            pnl = risk_amount * remaining_fraction * signed_move / risk_distance
+    except (TypeError, ValueError, OverflowError):
+        return {
+            **unavailable,
+            "mark_price": close_price,
+            "mark_updated_at": quote.get("updated_at"),
+            "mark_provider": quote.get("provider"),
+            "mark_reason": "Could not calculate P/L from the saved position sizing.",
+        }
+
+    if not math.isfinite(pnl):
+        return {**unavailable, "mark_price": close_price, "mark_reason": "Calculated floating P/L is invalid."}
+
+    live = quote.get("status") == "LIVE"
+    return {
+        "mark_price": close_price,
+        "mark_pnl": round(pnl, 2),
+        "mark_status": "LIVE" if live else "STALE",
+        "mark_updated_at": quote.get("updated_at"),
+        "mark_provider": quote.get("provider"),
+        "mark_reason": "Shared live market quote." if live else "Last known quote; market feed is currently stale or offline.",
+    }
+
+
 def get_demo_account() -> dict[str, Any]:
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
     with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+        # Keep account totals, the full open-position list and recent history on
+        # one PostgreSQL snapshot so concurrent fills cannot produce mixed counts.
+        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         account = _account(conn)
-        # Keep the history payload bounded, but calculate account-wide metrics
-        # independently so the 100-row display limit cannot distort totals.
-        trades = conn.execute("SELECT * FROM goldsight_demo_trades ORDER BY opened_at DESC LIMIT 100").fetchall()
-        pending_orders = conn.execute("SELECT * FROM goldsight_demo_pending_orders WHERE status='PENDING' ORDER BY created_at DESC LIMIT 100").fetchall()
+        trades = conn.execute(
+            "SELECT * FROM goldsight_demo_trades ORDER BY opened_at DESC LIMIT 100"
+        ).fetchall()
+        open_trades = conn.execute(
+            "SELECT * FROM goldsight_demo_trades WHERE status='OPEN' ORDER BY opened_at DESC"
+        ).fetchall()
+        pending_orders = conn.execute(
+            "SELECT * FROM goldsight_demo_pending_orders WHERE status='PENDING' ORDER BY created_at DESC LIMIT 100"
+        ).fetchall()
         totals = conn.execute("""
           SELECT COUNT(*) FILTER (WHERE status='OPEN') AS open_count,
                  COALESCE(SUM(pnl) FILTER (WHERE status='CLOSED'), 0)
                  + COALESCE(SUM(partial_pnl) FILTER (WHERE status='OPEN'), 0) AS realized_pnl
           FROM goldsight_demo_trades
         """).fetchone()
+
+        # Quotes and floating P/L are calculated once on the API, not separately
+        # from whichever timeframe happens to be open in a browser or WebView.
+        try:
+            from app.market_data_manager import get_tracked_quote
+            quotes = {symbol: get_tracked_quote(symbol) for symbol in {str(t["symbol"]).upper() for t in open_trades}}
+        except Exception:
+            quotes = {}
+
+        marks_by_id: dict[int, dict[str, Any]] = {}
+        marked_open_trades = []
+        for trade in open_trades:
+            mark = _demo_mark_for_trade(trade, quotes.get(str(trade["symbol"]).upper()))
+            marks_by_id[int(trade["id"])] = mark
+            marked_open_trades.append(trade)
+
+        def serialize_trade(trade: dict[str, Any]) -> dict[str, Any]:
+            item = {
+                **trade,
+                "opened_at": trade["opened_at"].isoformat(),
+                "closed_at": trade["closed_at"].isoformat() if trade["closed_at"] else None,
+            }
+            if str(trade.get("status")) == "OPEN":
+                item.update(marks_by_id.get(int(trade["id"]), _demo_mark_for_trade(trade, None)))
+            return item
+
+        open_count = int(totals["open_count"] or 0)
         realized = float(totals["realized_pnl"] or 0)
+        balance = round(float(account["balance"]), 2)
+        available_marks = [
+            marks_by_id[int(trade["id"])]["mark_pnl"]
+            for trade in marked_open_trades
+            if isinstance(marks_by_id[int(trade["id"])].get("mark_pnl"), (int, float))
+        ]
+        missing_symbols = sorted({
+            str(trade["symbol"]).upper()
+            for trade in marked_open_trades
+            if marks_by_id[int(trade["id"])].get("mark_pnl") is None
+        })
+        if open_count == 0:
+            floating_pnl = 0.0
+            floating_status = "NO_OPEN_POSITIONS"
+        elif len(available_marks) == open_count:
+            floating_pnl = round(sum(float(value) for value in available_marks), 2)
+            floating_status = (
+                "LIVE" if all(marks_by_id[int(trade["id"])]["mark_status"] == "LIVE" for trade in marked_open_trades)
+                else "STALE"
+            )
+        else:
+            floating_pnl = None
+            floating_status = "PARTIAL" if available_marks else "UNAVAILABLE"
+
         return {
-          "status":"ok","currency":"NGN","balance":round(float(account["balance"]),2),
-          "starting_balance":float(account["starting_balance"]),
-          "realized_pnl":round(realized,2),"open_count":int(totals["open_count"] or 0),
-          "max_open_trades":MAX_OPEN_TRADES,"risk_per_trade_pct":RISK_FRACTION*100,
-          "max_margin_utilization_pct":MAX_MARGIN_UTILIZATION*100,
-          "auto_trade":True,
-          "management":"Trades with three saved targets scale out 50% at TP1, 25% at TP2 and the remaining 25% at TP3, regardless of confidence; stop moves to breakeven after TP1. Trades with fewer than three saved targets close at their available take-profit. SL closes the remaining volume. If SL and TP are touched in the same candle, SL is prioritized.",
-          "sizing_note":"Demo starts at ₦300,000. Every persisted BUY/SELL setup is automatically opened at its saved entry price, including instruments outside the legacy fixed-lot list (default simulated lot 0.01). The only entry limit is three simultaneous open demo trades across the account; additional setups wait in a FIFO capacity queue. No broker quote, Exness authentication, order-type trigger, margin calculation or risk-budget rejection is used for paper entry. Simulated P/L is normalized by the account 1% risk unit and setup stop distance; it is not a broker statement. Live completed candles are still used to manage TP/SL outcomes.",
-          "risk_engine":"SIGNAL_DRIVEN_PAPER_EXECUTION",
-          "fx_rate_configured":_quote_to_ngn_demo_rate("XAUUSD")[0] is not None,
-          "fx_rate_source":_quote_to_ngn_demo_rate("XAUUSD")[1],
-          "supported_demo_symbols":["XAUUSD","BTCUSD","EURUSD","GBPUSD","USDJPY","AUDUSD","USDCAD","USDCHF","NZDUSD","EURGBP"],
-          "pending_orders":[{**p,"created_at":p["created_at"].isoformat()} for p in pending_orders],
-          "pending_order_count":len(pending_orders),
-          "trades":[{**t,"opened_at":t["opened_at"].isoformat(),"closed_at":t["closed_at"].isoformat() if t["closed_at"] else None} for t in trades]
+          "status": "ok",
+          "currency": "NGN",
+          "balance": balance,
+          "starting_balance": float(account["starting_balance"]),
+          "realized_pnl": round(realized, 2),
+          "open_count": open_count,
+          "max_open_trades": MAX_OPEN_TRADES,
+          "risk_per_trade_pct": RISK_FRACTION * 100,
+          "max_margin_utilization_pct": MAX_MARGIN_UTILIZATION * 100,
+          "auto_trade": True,
+          "floating_pnl": floating_pnl,
+          "floating_pnl_partial": round(sum(float(value) for value in available_marks), 2),
+          "floating_pnl_status": floating_status,
+          "equity": round(balance + floating_pnl, 2) if floating_pnl is not None else None,
+          "mark_missing_symbols": missing_symbols,
+          "snapshot_at": datetime.now(timezone.utc).isoformat(),
+          "management": "Trades with three saved targets scale out 50% at TP1, 25% at TP2 and the remaining 25% at TP3, regardless of confidence; stop moves to breakeven after TP1. Trades with fewer than three saved targets close at their available take-profit. SL closes the remaining volume. If SL and TP are touched in the same candle, SL is prioritized.",
+          "sizing_note": "Demo starts at ₦300,000. Every persisted BUY/SELL setup is automatically opened at its saved entry price, including instruments outside the legacy fixed-lot list (default simulated lot 0.01). The only entry limit is three simultaneous open demo trades across the account; additional setups wait in a FIFO capacity queue. No broker quote, Exness authentication, order-type trigger, margin calculation or risk-budget rejection is used for paper entry. Simulated P/L is normalized by the account 1% risk unit and setup stop distance; it is not a broker statement. Live completed candles are still used to manage TP/SL outcomes.",
+          "risk_engine": "SIGNAL_DRIVEN_PAPER_EXECUTION",
+          "fx_rate_configured": _quote_to_ngn_demo_rate("XAUUSD")[0] is not None,
+          "fx_rate_source": _quote_to_ngn_demo_rate("XAUUSD")[1],
+          "supported_demo_symbols": ["XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP"],
+          "pending_orders": [{**p, "created_at": p["created_at"].isoformat()} for p in pending_orders],
+          "pending_order_count": len(pending_orders),
+          "open_trades": [serialize_trade(trade) for trade in marked_open_trades],
+          "trades": [serialize_trade(trade) for trade in trades],
         }
 
 def reset_demo_account() -> dict[str, Any]:
