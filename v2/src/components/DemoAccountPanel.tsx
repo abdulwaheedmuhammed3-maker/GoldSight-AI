@@ -26,11 +26,9 @@ function formatPrice(value: number, digits = 5): string {
 function DemoPositionCard({
   position,
   onOpen,
-  onExit,
 }: {
   position: DemoPosition;
   onOpen?: () => void;
-  onExit?: () => void;
 }) {
   const signal = position.signal;
   const pnl = position.status === "OPEN"
@@ -72,7 +70,6 @@ function DemoPositionCard({
         <strong className={pnlClass}>{pnl > 0 ? "+" : ""}{formatNgn(pnl)}</strong>
       </div>
       {onOpen ? <div className="demo-position-view-hint">TAP TO VIEW LIVE CHART <span>↗</span></div> : null}
-      {position.status === "OPEN" && onExit ? <button type="button" className="secondary-btn" onClick={(event) => { event.stopPropagation(); onExit(); }}>Exit Trade</button> : null}
     </article>
   );
 
@@ -268,8 +265,8 @@ export default function DemoAccountPanel() {
                     key={position.id}
                     position={position}
                     onOpen={() => setSelectedPositionId((current) => current === position.id ? null : position.id)}
-                    onExit={() => void runAction(() => demoTradingEngine.closeTrade(position.id), "Demo trade exited at the latest simulated price.")}
                   />
+                  <button type="button" className="secondary-btn" disabled={busy} onClick={() => void runAction(() => demoTradingEngine.closeTrade(position.id), "Demo trade exited at the latest simulated price.")}>Exit Trade</button>
                 ))}
                 {selectedPosition ? (
                   <TradeSetupChart
