@@ -172,6 +172,7 @@ export default function SignalCentre() {
   const quoteSubscription = useCanonicalQuote(instrumentId);
   const marketState = useInstrumentMarketState(instrumentId);
 
+  const candles1w = useCandles(instrumentId, "1w", providerId);
   const candles4h = useCandles(instrumentId, "4h", providerId);
   const candles1h = useCandles(instrumentId, "1h", providerId);
   const candles15m = useCandles(instrumentId, "15m", providerId);
@@ -257,6 +258,7 @@ export default function SignalCentre() {
       instrumentId,
       quoteState: analysisQuoteState,
       candles: {
+        "1w": candles1w,
         "4h": candles4h,
         "1h": candles1h,
         "15m": candles15m,
@@ -267,7 +269,7 @@ export default function SignalCentre() {
       nowMs: clock,
       targetTimeframe: timeframe,
     }),
-  })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles4h, candles1h, candles15m, candles5m, providerId, clock]);
+  })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles1w, candles4h, candles1h, candles15m, candles5m, providerId, clock]);
 
   const result = timeframeResults.find((item) => item.timeframe === "5m")?.result ?? timeframeResults[0].result;
   const fullChainDiagnostics = result.diagnostics;
