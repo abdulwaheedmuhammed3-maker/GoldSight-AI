@@ -31,7 +31,7 @@ type OverlayPlugin = {
 const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
 
 const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
-type TF = '5m' | '15m' | '1h' | '4h'
+type TF = '5m' | '15m' | '1h' | '4h' | '1w'
 type AppTheme = 'light' | 'dark'
 
 const chartThemeOptions = (theme: AppTheme) => {
@@ -685,7 +685,7 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
 
  return <div className="setup-chart-backdrop" role="dialog" aria-modal="true" aria-label="Trade setup chart"><section className="setup-chart-modal">
    <div className="panel-head"><div><p className="eyebrow">SAVED TRADE SETUP</p><h2>{setup.symbol} · {setup.side} · {String(setup.tf).toUpperCase()}</h2><p className="muted">{dateFmt(setup.time)}</p></div><button className="refresh" onClick={onClose}>Close ✕</button></div>
-   <div className="setup-chart-timeframes" role="group" aria-label="Chart timeframe">{(['5m','15m','1h','4h'] as TF[]).map(tf=><button key={tf} className={chartTf===tf?'selected':''} onClick={()=>setChartTf(tf)} disabled={busy}>{tf.toUpperCase()}</button>)}</div>
+   <div className="setup-chart-timeframes" role="group" aria-label="Chart timeframe">{(['5m','15m','1h','4h','1w'] as TF[]).map(tf=><button key={tf} className={chartTf===tf?'selected':''} onClick={()=>setChartTf(tf)} disabled={busy}>{tf.toUpperCase()}</button>)}</div>
    <div className="setup-chart-legend"><span className="entry-key">ENTRY</span><span className="sl-key">STOP LOSS</span>{(setup.take_profits||[]).map((_:number,index:number)=><span className="tp-key" key={index}>TP{index+1}</span>)}{setup.outcomePrice!=null&&<span style={{color:'#a78bfa'}}>RECORDED EXIT</span>}</div>
    <div className="setup-chart-controls" role="group" aria-label="Chart navigation">
      <button type="button" onClick={()=>zoomChart(1)} disabled={!candles.length} aria-label="Zoom in">＋</button>
