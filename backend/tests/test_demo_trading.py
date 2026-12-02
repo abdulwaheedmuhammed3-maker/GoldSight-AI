@@ -493,6 +493,25 @@ def test_server_demo_mark_retains_stale_quote_and_corrects_breakeven_stop() -> N
     assert "Last known" in mark["mark_reason"]
 
 
+
+def test_server_demo_mark_uses_saved_original_stop_after_breakeven_move() -> None:
+    from app.demo_trading import _demo_mark_for_trade
+
+    trade = {
+        "side": "BUY", "entry": 100.0, "stop_loss": 100.0,
+        "initial_stop_loss": 96.0, "risk_amount": 1000.0,
+        "staged_management": True, "tp1_done": True, "tp2_done": False,
+        "target_levels": "[105, 110, 115]",
+    }
+    quote = {
+        "status": "LIVE", "bid": 108.0, "ask": 108.1,
+        "updated_at": "2026-12-02T01:00:00+00:00", "provider": "Test feed",
+    }
+
+    mark = _demo_mark_for_trade(trade, quote)
+
+    assert mark["mark_pnl"] == 1000.0
+
 def test_server_demo_mark_rejects_missing_executable_quote() -> None:
     from app.demo_trading import _demo_mark_for_trade
 
