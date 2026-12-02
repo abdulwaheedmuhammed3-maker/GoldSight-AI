@@ -64,3 +64,72 @@ def test_tick_feed_telemetry_tracks_arrival_and_provider_gaps(monkeypatch):
     assert status["last_arrival_gap_seconds"] == 15.0
     assert status["last_provider_timestamp_gap_seconds"] == 15.0
     assert status["provider_timestamp_gap_events"] == 1
+
+
+
+def test_websocket_waits_for_auth_ack_before_subscribing(monkeypatch):
+    sent = []
+    started_threads = []
+    state = {}
+    monkeypatch.setattr(stream, "_state", state)
+
+    class FakeWS:
+        def send(self, message):
+            sent.append(message)
+
+    class FakeThread:
+        def __init__(self, *args, **kwargs):
+            started_threads.append(kwargs)
+
+        def start(self):
+            return None
+
+    monkeypatch.setattr(stream.threading, "Thread", FakeThread)
+    ws = FakeWS()
+
+    stream._on_open(ws)
+    assert sent == []
+    assert state["connected"] is True
+    assert state["authenticated"] is False
+    assert state["status"] == "AUTHENTICATING"
+
+    stream._on_message(ws, '{"f":"ack","op":"auth","tier":"free","max_conn":1,"max_subs":5}')
+    assert len(sent) == 1
+    assert __import__("json").loads(sent[0]) == {
+        "op": "subscribe", "product": "com", "symbols": ["XAUUSD"]
+    }
+    assert state["authenticated"] is True
+    assert state["max_connections"] == 1
+    assert state["max_subscriptions"] == 5
+    assert len(started_threads) == 1
+
+    # A duplicate auth acknowledgement must not duplicate subscriptions or pingers.
+    stream._on_message(ws, '{"f":"ack","op":"auth","tier":"free","max_conn":1,"max_subs":5}')
+    assert len(sent) == 1
+    assert len(started_threads) == 1
+
+    stream._on_message(ws, '{"f":"ack","op":"subscribe","symbols":["XAUUSD"]}')
+    assert state["subscribed"] is True
+    assert state["status"] == "SUBSCRIBED"
+
+
+def test_websocket_provider_errors_preserve_code_and_message(monkeypatch):
+    state = {}
+    monkeypatch.setattr(stream, "_state", state)
+    stream._on_message(
+        object(),
+        '{"f":"error","code":"max_connections","message":"connection limit reached"}',
+    )
+    assert state["status"] == "ERROR"
+    assert state["authenticated"] is False
+    assert state["last_error"] == "max_connections: connection limit reached"
+
+
+def test_websocket_close_records_code_and_reason(monkeypatch):
+    state = {"authenticated": False}
+    monkeypatch.setattr(stream, "_state", state)
+    stream._on_close(object(), 1008, "authentication required")
+    assert state["status"] == "DISCONNECTED"
+    assert state["last_close_code"] == 1008
+    assert state["last_close_reason"] == "authentication required"
+    assert state["last_error"] == "1008: authentication required"
