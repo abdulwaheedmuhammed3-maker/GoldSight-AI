@@ -985,9 +985,13 @@ def _siftingio_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
         if not weekly:
             raise MarketUnavailable("SiftingIO returned no completed weekly XAUUSD candles to chart.")
 
-        quote = _siftingio_stream_quote()
+        # This is a historical-chart request. Do not make weekly candles
+        # depend on a fresh live quote; the history endpoint can serve charts
+        # outside the instrument's trading session.
         return {
-            **quote,
+            "symbol": "XAUUSD",
+            "provider": "SiftingIO hourly history aggregated to weekly candles",
+            "status": "LIVE",
             "candles": weekly[-max(1, min(limit, 1000)):],
             "timeframe": "1w",
             "history_diagnostics": {
