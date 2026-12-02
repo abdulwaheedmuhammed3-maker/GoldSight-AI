@@ -739,18 +739,117 @@ def process_demo_market(
     _connection=None,
     _queue_state: dict[str, Any] | None = None,
 ) -> None:
-    """Manage existing demo positions only. New positions require an explicit user action."""
-    diagnostics = {"status": "MANUAL_APPROVAL_REQUIRED", "reason": "New setups never auto-enter the demo account; select Take This Trade to open one."}
+    """Automatically open every persisted BUY/SELL setup at its saved entry.
+
+    allow_new_entries is retained for compatibility and intentionally ignored.
+    Live completed candles remain in use for managing existing positions, but
+    no quote, broker, feed authentication, exact-bar, symbol whitelist, auto
+    toggle, margin, or risk-budget check can block a new paper entry. Only three
+    simultaneous open demo trades are allowed account-wide; the rest queue FIFO.
+    """
+    diagnostics = {"status": "NOT_EVALUATED", "reason": "No persisted BUY/SELL setup was supplied."}
     market_data["demo_entry_diagnostics"] = diagnostics
     if not database_configured():
         diagnostics.update(status="DISABLED", reason="Persistent demo database is not configured.")
         return
-    context = psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) if _connection is None else nullcontext(_connection)
-    with context as conn:
-        _account(conn, for_update=True)
+
+    # Existing positions are managed from completed candles only. The batch
+    # runner supplies one shared connection for every instrument in this poll.
+    signal = market_data.get("signal") if isinstance(market_data.get("signal"), dict) else {}
+    side = str(signal.get("status") or signal.get("side") or "").upper()
+    signal_time = signal.get("signal_time")
+    queued_this_signal = False
+    opened = 0
+    remaining = 0
+    now = datetime.now(timezone.utc)
+
+    connection_context = psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) if _connection is None else nullcontext(_connection)
+    with connection_context as conn:
+        # Hold the singleton account lock across position management and queue
+        # processing, then refresh its balance only when an exit changed it.
+        account = _account(conn, for_update=True)
+        managed_changed = False
         if market_data.get("status") == "LIVE" and market_data.get("candles"):
-            _manage_demo_market(symbol, timeframe, market_data, allow_new_entries=False, connection=conn)
+            managed_changed = _manage_demo_market(
+                symbol, timeframe, market_data, allow_new_entries=False, connection=conn
+            )
+        if managed_changed:
+            account = _account(conn)
+
+        # Setup History is the durable source for exact levels and deduplication.
+        if account.get("auto_trade") and side in {"BUY", "SELL"} and signal_time:
+            try:
+                key = _demo_signal_key(symbol, timeframe, str(side), str(signal_time))
+            except (TypeError, ValueError):
+                key = None
+            if key:
+                setup = conn.execute(
+                    """SELECT id, signal_key, symbol, timeframe, side, entry
+                       FROM goldsight_setup_history
+                       WHERE signal_key=%s AND symbol=%s AND timeframe=%s AND side=%s""",
+                    (key, symbol.upper(), timeframe.lower(), side),
+                ).fetchone()
+                if setup:
+                    result = conn.execute(
+                        """INSERT INTO goldsight_demo_pending_orders
+                           (signal_key,setup_id,symbol,timeframe,side,order_type,entry,created_at,status)
+                           VALUES (%s,%s,%s,%s,%s,'AUTO',%s,%s,'PENDING')
+                           ON CONFLICT (signal_key) DO NOTHING
+                           RETURNING id""",
+                        (
+                            setup["signal_key"], setup["id"], setup["symbol"],
+                            setup["timeframe"], setup["side"], float(setup["entry"]), now,
+                        ),
+                    ).fetchone()
+                    queued_this_signal = result is not None
+                    if not result:
+                        existing = conn.execute(
+                            "SELECT status FROM goldsight_demo_trades WHERE signal_key=%s",
+                            (key,),
+                        ).fetchone()
+                        if existing:
+                            diagnostics.update(status="ALREADY_EXECUTED", reason="This setup already has a demo trade.")
+                    else:
+                        diagnostics.update(status="QUEUED", reason="Setup accepted for automatic demo execution.")
+
+        should_drain_queue = (
+            _queue_state is None
+            or not bool(_queue_state.get("drained"))
+            or managed_changed
+            or queued_this_signal
+        )
+        if should_drain_queue and account.get("auto_trade"):
+            opened, remaining = _drain_demo_setup_queue(conn, account, now)
+            if _queue_state is not None:
+                _queue_state["drained"] = True
+                _queue_state["remaining"] = remaining
+        else:
+            opened = 0
+            remaining = int(_queue_state.get("remaining") or 0)
         conn.commit()
+
+    if opened:
+        diagnostics.update(
+            status="OPENED",
+            reason=f"{opened} demo trade(s) opened automatically at saved setup entry.",
+            opened_count=opened,
+            waiting_for_capacity=remaining,
+        )
+    elif remaining:
+        diagnostics.update(
+            status="WAITING_FOR_CAPACITY",
+            reason=f"{remaining} setup(s) queued; the demo account already has {MAX_OPEN_TRADES} open trades.",
+            waiting_for_capacity=remaining,
+        )
+    elif queued_this_signal:
+        diagnostics.update(status="QUEUED", reason="Setup queued for automatic demo execution.")
+    elif diagnostics["status"] == "NOT_EVALUATED" and not account.get("auto_trade"):
+        diagnostics.update(status="MANUAL_APPROVAL_REQUIRED", reason="Auto Trade is OFF. Select Take This Trade to open this setup.")
+    elif diagnostics["status"] == "NOT_EVALUATED":
+        diagnostics.update(status="NO_NEW_SETUP", reason="No new persisted BUY/SELL setup was supplied.")
+    market_data["demo_entry_diagnostics"] = diagnostics
+
+
 
 
 def process_demo_market_batch(items: list[tuple[str, str, dict[str, Any], bool]]) -> dict[str, Any]:
@@ -884,14 +983,14 @@ def close_demo_trade(trade_id: int) -> dict[str, Any]:
 
 
 def set_demo_automation(enabled: bool) -> dict[str, Any]:
-    """Compatibility endpoint: automatic demo execution is always enabled."""
+    """Persist the user automatic demo execution preference."""
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
     with psycopg.connect(_database_url(), connect_timeout=8) as conn:
         updated = conn.execute(
-            "UPDATE goldsight_demo_account SET auto_trade=FALSE, updated_at=%s WHERE id=1",
-            (datetime.now(timezone.utc),),
+            "UPDATE goldsight_demo_account SET auto_trade=%s, updated_at=%s WHERE id=1",
+            (bool(enabled), datetime.now(timezone.utc)),
         ).rowcount
         if not updated:
             raise RuntimeError("Demo account is not initialized.")
