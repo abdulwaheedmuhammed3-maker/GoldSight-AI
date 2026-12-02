@@ -370,7 +370,7 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
   ): Promise<readonly HistoricalCandle[]> {
     const providerSymbol = SYMBOLS[instrumentId];
     const interval = timeframe.toLowerCase();
-    if (!providerSymbol || !["5m", "15m", "1h", "4h"].includes(interval)) {
+    if (!providerSymbol || !["5m", "15m", "1h", "4h", "1w"].includes(interval)) {
       throw new Error("Binance candle history does not support this instrument/timeframe.");
     }
 
