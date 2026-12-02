@@ -136,7 +136,9 @@ export default function DemoAccountPanel() {
         <div>
           <span className="card-kicker">PAPER TRADING · NO BROKER ORDERS</span>
           <h2>Demo account</h2>
-          <p>Demo positions open only when you choose “Take This Trade” on a validated setup.</p>
+          <p>{account?.autoTrading
+            ? "Auto Trade is ON. Eligible validated setups can enter automatically after the live-quote and risk checks pass."
+            : "Auto Trade is OFF. Demo positions open only when you select Take This Trade on a validated setup."}</p>
         </div>
         <span className="demo-account-chip">SIMULATED</span>
       </div>
@@ -188,7 +190,9 @@ export default function DemoAccountPanel() {
           </div>
 
           <div className="demo-controls">
-            <div className="demo-control-row"><div><strong>Execution mode</strong><small>Manual approval required. No signal opens a demo position without your click.</small></div><span className="demo-account-chip">MANUAL</span></div>
+            <div className="demo-control-row"><div><strong>Execution mode</strong><small>{account.autoTrading
+              ? "Automatic demo entry is enabled. You can still exit any open position manually."
+              : "Manual approval required. Select Take This Trade to open a validated setup."}</small></div><span className="demo-account-chip">{account.autoTrading ? "AUTO" : "MANUAL"}</span></div>
             <div className="demo-control-row demo-risk-control">
               <div><strong>Risk per trade <b>{account.riskPercent.toFixed(2)}%</b></strong><small>Hard maximum: 5% of the balance when the trade opens.</small></div>
               <input
@@ -282,7 +286,7 @@ export default function DemoAccountPanel() {
       {message ? <p className="demo-message success" role="status">{message}</p> : null}
       {error ? <p className="demo-message error" role="alert">{error}</p> : null}
       <p className="demo-disclaimer">
-        Simulation only. No broker orders are sent. Risk is capped at 5% per position and three positions can be open at once; a single instrument cannot be stacked across multiple timeframes. Targets are simulated as one-third exits at 1R, 2R and 3R. Spread, commission, swap, slippage, contract-size and currency-conversion differences are not modeled. Demo execution is manual: each setup requires your confirmation. Manual exit uses the latest available simulated mark price.
+        Simulation only. No broker orders are sent. Risk is capped at 5% per position and three positions can be open at once; a single instrument cannot be stacked across multiple timeframes. Targets are simulated as one-third exits at 1R, 2R and 3R. Spread, commission, swap, slippage, contract-size and currency-conversion differences are not modeled. Demo execution mode is controlled in Settings. When Auto Trade is OFF, each setup requires your confirmation; when ON, only eligible validated setups are entered automatically. Manual exit uses the latest available simulated mark price.
       </p>
     </section>
   );
