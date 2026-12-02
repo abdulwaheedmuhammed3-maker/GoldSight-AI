@@ -9,7 +9,7 @@ const DEMO_ACCOUNT_ID = "primary";
 const DEMO_DATABASE = "tradesight-v2-demo-account";
 
 export type DemoPositionStatus = "OPEN" | "CLOSED";
-export type DemoCloseReason = "TP3" | "SL";
+export type DemoCloseReason = "TP3" | "SL" | "MANUAL";
 
 export interface DemoAccount {
   readonly id: typeof DEMO_ACCOUNT_ID;
@@ -263,7 +263,7 @@ export class DemoTradingEngine {
       startingBalance,
       balance: startingBalance,
       riskPercent: DEMO_DEFAULT_RISK_PERCENT,
-      autoTrading: true,
+      autoTrading: false,
       createdAtMs: now,
       updatedAtMs: now,
     });
@@ -309,35 +309,30 @@ export class DemoTradingEngine {
     });
   }
 
-  async onValidatedSignal(signal: TradingSignal, state: InstrumentQuoteState): Promise<void> {
+  /** Signals are never executed automatically; the user must explicitly take each setup. */
+  async onValidatedSignal(_signal: TradingSignal, _state: InstrumentQuoteState): Promise<void> {
+    return;
+  }
+
+  async takeTrade(signal: TradingSignal): Promise<void> {
     await this.enqueue(async () => {
       const account = this.snapshot.account;
-      const quote = state.quote;
-      if (!account || !account.autoTrading || !quote || !isFreshExecutableQuote(signal, state, quote)) return;
-      if (!isValidSignalGeometry(signal)) return;
-      if (this.snapshot.positions.some((position) => position.id === signal.id)) return;
-
-      const openPositions = this.snapshot.positions.filter((position) => position.status === "OPEN");
-      if (openPositions.length >= DEMO_MAX_OPEN_POSITIONS) return;
-      // Avoid stacking 4H/1H/15M/5M entries on the same symbol.
-      if (openPositions.some((position) => position.signal.instrumentId === signal.instrumentId)) return;
-
-      const executableEntry = signal.side === "BUY" ? quote.ask : quote.bid;
-      if (executableEntry === null || !Number.isFinite(executableEntry) || executableEntry <= 0) return;
-      const zoneTolerance = Math.max(Math.abs(signal.entry) * 0.000001, 0.0000001);
-      if (Math.abs(executableEntry - signal.entry) > zoneTolerance) return;
-
-      let riskAmount: number;
-      try {
-        riskAmount = calculateDemoRiskAmount(account.balance, account.riskPercent);
-      } catch {
-        return;
+      if (!account) throw new Error("Create a demo account first.");
+      if (!isValidSignalGeometry(signal)) throw new Error("This setup has invalid entry, stop-loss or target levels.");
+      if (this.snapshot.positions.some((position) => position.id === signal.id)) {
+        throw new Error("This setup has already been taken or closed.");
       }
+      const openPositions = this.snapshot.positions.filter((position) => position.status === "OPEN");
+      if (openPositions.length >= DEMO_MAX_OPEN_POSITIONS) throw new Error("The demo account already has three open positions.");
+      if (openPositions.some((position) => position.signal.instrumentId === signal.instrumentId)) {
+        throw new Error("A demo position is already open for this instrument.");
+      }
+      const riskAmount = calculateDemoRiskAmount(account.balance, account.riskPercent);
       const position: DemoPosition = Object.freeze({
         id: signal.id,
         signal,
         status: "OPEN",
-        entryPrice: executableEntry,
+        entryPrice: signal.entry,
         stopLoss: signal.stopLoss,
         takeProfits: signal.takeProfits,
         riskPercent: account.riskPercent,
@@ -349,13 +344,48 @@ export class DemoTradingEngine {
         closedAtMs: null,
         exitPrice: null,
         closeReason: null,
-        lastMarkPrice: executableEntry,
+        lastMarkPrice: signal.entry,
         unrealizedPnl: 0,
       });
       await this.repository.savePosition(position);
       this.snapshot = Object.freeze({
         ...this.snapshot,
         positions: Object.freeze([position, ...this.snapshot.positions]),
+      });
+      this.publish();
+    });
+  }
+
+  async closeTrade(positionId: string): Promise<void> {
+    await this.enqueue(async () => {
+      const account = this.snapshot.account;
+      if (!account) throw new Error("Create a demo account first.");
+      const position = this.snapshot.positions.find((item) => item.id === positionId);
+      if (!position || position.status !== "OPEN") throw new Error("This demo position is no longer open.");
+      const exitPrice = position.lastMarkPrice;
+      const remainingPnl = calculateDemoUnrealizedPnl(position, exitPrice);
+      const realizedPnl = position.realizedPnl + remainingPnl;
+      const closed: DemoPosition = Object.freeze({
+        ...position,
+        status: "CLOSED",
+        realizedPnl,
+        remainingFraction: 0,
+        closedAtMs: this.now(),
+        exitPrice,
+        closeReason: "MANUAL",
+        lastMarkPrice: exitPrice,
+        unrealizedPnl: 0,
+      });
+      const updatedAccount = Object.freeze({
+        ...account,
+        balance: account.balance + remainingPnl,
+        updatedAtMs: this.now(),
+      });
+      await this.repository.savePosition(closed);
+      await this.repository.saveAccount(updatedAccount);
+      this.snapshot = Object.freeze({
+        account: updatedAccount,
+        positions: Object.freeze(this.snapshot.positions.map((item) => item.id === positionId ? closed : item)),
       });
       this.publish();
     });
