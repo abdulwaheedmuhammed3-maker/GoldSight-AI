@@ -719,8 +719,26 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     timeframe: string,
     limit: number,
   ): Promise<readonly HistoricalCandle[]> {
-    if (!(instrumentId in PRODUCT_BY_SYMBOL) || !(timeframe in TIMEFRAME_SECONDS)) {
+    if (!(instrumentId in PRODUCT_BY_SYMBOL) || !(timeframe in { ...TIMEFRAME_SECONDS, "1w": 604_800 })) {
       throw new Error("SiftingIO candle history does not support this symbol/timeframe.");
+    }
+
+    if (timeframe === "1w") {
+      const url = new URL(API_BASE + "/api/v1/market/" + encodeURIComponent(instrumentId) + "/history");
+      url.searchParams.set("timeframe", "1w");
+      url.searchParams.set("limit", String(Math.min(1_000, Math.max(45, Math.trunc(limit)))));
+      const response = await fetch(url, { cache: "no-store", headers: { Accept: "application/json" } });
+      if (!response.ok) throw await siftingIoResponseError(response, "weekly historical candles");
+      const payload: unknown = await response.json();
+      if (!payload || typeof payload !== "object" || !Array.isArray((payload as { candles?: unknown }).candles)) {
+        throw new Error("TradeSight returned an invalid weekly history payload.");
+      }
+      const candles = (payload as { candles: HistoricalCandle[] }).candles
+        .filter((bar) => bar && Number.isFinite(bar.time) && Number.isFinite(bar.open) &&
+          Number.isFinite(bar.high) && Number.isFinite(bar.low) && Number.isFinite(bar.close))
+        .sort((a, b) => a.time - b.time);
+      if (!candles.length) throw new Error("No valid weekly candles were returned for " + instrumentId + ".");
+      return candles;
     }
 
     const sourceTimeframe = timeframe === "4h" ? "1h" : timeframe;
