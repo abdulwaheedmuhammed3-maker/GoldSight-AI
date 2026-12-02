@@ -413,7 +413,7 @@ export default function App() {
             </>
           ) : null}
 
-          {activePage === "signals" ? <SignalCentre /> : null}
+          {activePage === "signals" ? <SignalCentre showDemoAccount /> : null}
           {activePage === "portfolio" ? <PortfolioDashboard /> : null}
           {activePage === "news" ? <ComingSoon /> : null}
           {activePage === "settings" ? (
