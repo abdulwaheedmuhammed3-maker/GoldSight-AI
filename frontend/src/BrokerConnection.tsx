@@ -4,6 +4,7 @@ import { readDataCache, writeDataCache } from './dataCache'
 const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
 
 type Snapshot = {
+  account_type?: string
   broker?: string
   server?: string
   account_login?: string
@@ -138,6 +139,7 @@ export default function BrokerConnection() {
     </> : <>
       <div className="bridge-summary">
         <div><span>DEVICE</span><strong>{status.device_name}</strong></div>
+        <div><span>ACCOUNT TYPE</span><strong>{snapshot?.account_type || 'Awaiting demo heartbeat'}</strong></div>
         <div><span>BROKER</span><strong>{snapshot?.broker || 'Waiting for first heartbeat'}</strong></div>
         <div><span>SERVER</span><strong>{snapshot?.server || '—'}</strong></div>
         <div><span>ACCOUNT</span><strong>{snapshot?.account_login ? '••••' + snapshot.account_login.slice(-4) : '—'} {snapshot?.account_currency || ''}</strong></div>
