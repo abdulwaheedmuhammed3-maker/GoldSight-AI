@@ -420,7 +420,15 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
                     last_error=None,
                     provider_tier=str(message.get("tier") or "")[:40] or None,
                     max_connections=message.get("max_conn"),
+                    active_connections=message.get("active_conn"),
                     max_subscriptions=message.get("max_subs"),
+                )
+                LOGGER.info(
+                    "SiftingIO WebSocket authenticated tier=%s active_connections=%s max_connections=%s max_subscriptions=%s",
+                    str(message.get("tier") or "unknown")[:40],
+                    message.get("active_conn"),
+                    message.get("max_conn"),
+                    message.get("max_subs"),
                 )
                 ws.send(json.dumps({"op": "subscribe", "product": "com", "symbols": [SYMBOL]}))
                 threading.Thread(
