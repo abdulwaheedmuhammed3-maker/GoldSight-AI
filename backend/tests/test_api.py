@@ -36,7 +36,7 @@ def test_batch_timeframe_context_keeps_conflicted_buy_as_developing_candidate() 
     }
     result = _apply_batch_timeframe_context(
         signal, "15m",
-        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BEARISH", "4h": "UNKNOWN"},
+        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BEARISH", "4h": "UNKNOWN", "1w": "BULLISH"},
     )
 
     assert result["status"] == "NO SETUP"
@@ -62,7 +62,7 @@ def test_batch_timeframe_context_keeps_candidate_pending_until_entry_confirmatio
     }
     result = _apply_batch_timeframe_context(
         signal, "15m",
-        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BULLISH", "4h": "BULLISH"},
+        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BULLISH", "4h": "BULLISH", "1w": "BULLISH"},
     )
 
     assert result["status"] == "NO SETUP"
@@ -89,7 +89,27 @@ def test_batch_timeframe_context_preserves_aligned_actionable_signal() -> None:
     assert result["higher_timeframe_alignment"] == [
         {"timeframe": "1h", "trend": "BULLISH"},
         {"timeframe": "4h", "trend": "BULLISH"},
+        {"timeframe": "1w", "trend": "BULLISH"},
     ]
+
+
+def test_batch_timeframe_context_holds_buy_when_weekly_trend_conflicts() -> None:
+    from app.main import _apply_batch_timeframe_context
+
+    signal = {
+        "status": "BUY", "side": "BUY", "entry": 4050.0,
+        "stop_loss": 4040.0, "take_profits": [4060.0, 4070.0, 4080.0],
+        "reasons": ["Bullish lower-timeframe structure."],
+    }
+    result = _apply_batch_timeframe_context(
+        signal, "4h",
+        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BULLISH", "4h": "BULLISH", "1w": "BEARISH"},
+    )
+
+    assert result["status"] == "NO SETUP"
+    assert result["setup_state"] == "DEVELOPING"
+    assert result["candidate_side"] == "BUY"
+    assert any("1w context alignment" in item for item in result["pending_conditions"])
 
 
 def test_only_supported_symbols_are_exposed() -> None:
