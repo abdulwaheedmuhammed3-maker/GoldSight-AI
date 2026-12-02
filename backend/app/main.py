@@ -2227,6 +2227,20 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
             context_data = fetched_frames.get(upper_tf)
             if context_data is None:
                 upper_trend = "UNKNOWN"
+            elif upper_tf == "1w":
+                weekly_bars = completed_candles(
+                    normalize_candles(context_data.get("candles", [])), "1w"
+                )
+                latest_week_age = (
+                    datetime.now(timezone.utc).timestamp()
+                    - (int(weekly_bars[-1]["time"]) + 604800)
+                    if weekly_bars else float("inf")
+                )
+                upper_trend = (
+                    calculate_trend(weekly_bars, "1w")
+                    if len(weekly_bars) >= 40 and latest_week_age <= 14 * 24 * 60 * 60
+                    else "UNKNOWN"
+                )
             else:
                 upper_trend = calculate_trend(context_data.get("candles", []), upper_tf)
             alignment.append({"timeframe": upper_tf, "trend": upper_trend})
