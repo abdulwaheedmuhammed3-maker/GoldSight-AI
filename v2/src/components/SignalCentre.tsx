@@ -7,7 +7,7 @@ import { isSnapshotQuote } from "../domain/market-data/types";
 import { isMarketSessionOpen } from "../domain/market-data/market-session";
 import type { VisibleInstrumentSymbol } from "../domain/market-data/feed-preferences";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
-import { quoteStore, marketEngine, outcomeMonitor, signalScanner } from "../domain/market-data/runtime";
+import { quoteStore, marketEngine, outcomeMonitor, signalScanner, demoTradingEngine } from "../domain/market-data/runtime";
 import {
   getOutcomeNotificationPermission,
   requestOutcomeNotificationPermission,
@@ -462,6 +462,7 @@ export default function SignalCentre() {
                       {selected ? "HIDE MARKET CHART" : "TAP TO VIEW MARKET CHART"} <b>↗</b>
                     </span>
                   </button>
+                  <button type="button" className="primary-btn signal-take-trade" onClick={() => void demoTradingEngine.takeTrade(signal).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "Could not open this demo trade."))}>Take This Trade</button>
                   {selected && selectedActiveSetupId === signal.id ? (
                     <TradeSetupChart
                       key={signal.id}
