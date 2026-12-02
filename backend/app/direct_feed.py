@@ -41,8 +41,13 @@ async def _get_provider_json(url: str, key: str, params: dict | None = None) -> 
 
     try:
         payload = response.json()
-    except ValueError:
-        payload = {"detail": f"SiftingIO returned a non-JSON response (HTTP {response.status_code})."}
+    except ValueError as exc:
+        if response.is_success:
+            raise HTTPException(
+                status_code=502,
+                detail="SiftingIO returned an invalid JSON response.",
+            ) from exc
+        payload = {"detail": f"SiftingIO returned a non-JSON error response (HTTP {response.status_code})."}
 
     # Preserve provider status codes so callers can distinguish bad credentials
     # (401), missing market entitlement (403), and rate limits (429) from an
