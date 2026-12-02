@@ -62,6 +62,19 @@ export default function TradeSetupChart({
         <button type="button" className="demo-chart-close" onClick={onClose} aria-label="Close setup chart">✕</button>
       </div>
 
+      <div className="timeframe-list" role="group" aria-label="Chart timeframe">
+        {(["5m", "15m", "1h", "4h", "1w"] as const).map((item) => (
+          <button
+            key={item}
+            type="button"
+            className={timeframe === item ? "selected" : ""}
+            onClick={() => setTimeframe(item)}
+          >
+            {item.toUpperCase()}
+          </button>
+        ))}
+      </div>
+
       <PriceChart
         instrumentId={signal.instrumentId}
         timeframe={timeframe}
