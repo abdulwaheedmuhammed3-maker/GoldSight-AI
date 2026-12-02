@@ -2816,6 +2816,24 @@ export default function App() {
     <CollapsibleSection title="Profile & settings" visible={activeTab === 'settings'}>
     <section className="panel settings-panel profile-account-panel" style={{display: activeTab === 'settings' ? 'block' : 'none'}}>
       <div className="profile-account-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile & preferences</h2><p className="muted">Manage your details, workspace and alerts in one place.</p></div></div>
+      <div className="settings-group profile-settings-group">
+        <div className="profile-compact-heading"><div><span>Demo trade execution</span><p className="muted">{demoAccount?.auto_trade ? 'Auto Trade is ON. Eligible validated setups can open automatically.' : 'Auto Trade is OFF. You must approve each setup with Take This Trade.'}</p></div>
+          <button type="button" className={demoAccount?.auto_trade ? 'refresh selected' : 'refresh'} disabled={demoBusy || !demoAccount} onClick={async () => {
+            setDemoBusy(true)
+            try {
+              const enabled = !Boolean(demoAccount?.auto_trade)
+              const response = await fetch(API + '/api/v1/demo/automation?enabled=' + String(enabled), { method: 'POST' })
+              const json = await response.json()
+              if (!response.ok) throw new Error(json.detail || 'Could not update Auto Trade setting.')
+              setDemoAccount(json)
+              writeAppCache('goldsight-demo-account-snapshot-v1', json)
+              setDemoStatus(enabled ? 'Auto Trade enabled.' : 'Auto Trade disabled. Manual approval required.')
+            } catch (error) {
+              setDemoStatus(error instanceof Error ? error.message : 'Could not update Auto Trade setting.')
+            } finally { setDemoBusy(false) }
+          }}>{demoBusy ? 'Saving…' : demoAccount?.auto_trade ? 'Turn OFF' : 'Turn ON'}</button>
+        </div>
+      </div>
             <div className="settings-group profile-settings-group profile-settings-compact">
         <div className="profile-compact-heading">
           <div><span>Profile details</span><p className="muted">Your public TradeSight identity</p></div>
