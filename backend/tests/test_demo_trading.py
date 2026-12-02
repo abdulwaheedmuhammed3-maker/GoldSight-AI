@@ -375,7 +375,7 @@ def test_manual_demo_take_requires_saved_setup_and_risk_approval() -> None:
     assert "demo_sizing_preview(" in take
     assert 'if sizing.get("status") != "PASS"' in take
     assert "MAX_OPEN_TRADES" in take
-    assert "same" not in take.lower() or "same_symbol" in take
+    assert "WHERE symbol=%s AND status=" in take
     assert "INSERT INTO goldsight_demo_trades" in take
 
 
