@@ -77,3 +77,28 @@ def test_direct_feed_preserves_rate_limit_and_retry_after(monkeypatch):
     assert response.headers["x-ratelimit-limit"] == "60"
     assert response.headers["x-ratelimit-remaining"] == "0"
     assert json.loads(response.body)["code"] == "rate_limit_exceeded"
+
+def test_siftingio_history_proxy_forwards_provider_cursor(monkeypatch):
+    captured = {}
+
+    async def fake_get_provider_json(url, key, params=None):
+        captured.update({"url": url, "key": key, "params": params})
+        from fastapi.responses import JSONResponse
+        return JSONResponse(content={"data": []})
+
+    monkeypatch.setattr(direct_feed, "_get_provider_json", fake_get_provider_json)
+    response = asyncio.run(direct_feed.siftingio_history(
+        symbol="XAUUSD",
+        start="2025-10-01T00:00:00Z",
+        end="2026-12-01T00:00:00Z",
+        interval="1h",
+        limit=2000,
+        cursor="provider-next-page",
+        x_api_key="sft_test_secret_value",
+    ))
+
+    assert response.status_code == 200
+    assert captured["params"]["cursor"] == "provider-next-page"
+    assert captured["params"]["interval"] == "1h"
+    assert captured["params"]["limit"] == 2000
+
