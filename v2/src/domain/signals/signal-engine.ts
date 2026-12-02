@@ -218,7 +218,7 @@ function toSignalSide(trend: MarketTrend): SignalSide | null {
 
 function buildDiagnostics(
   input: SignalEngineInput,
-  targetTimeframe: SignalTimeframe,
+  targetTimeframe: SignalSetupTimeframe,
   quote: CanonicalQuote | null,
   trends: { "1w": MarketTrend | "UNKNOWN"; "4h": MarketTrend | "UNKNOWN"; "1h": MarketTrend | "UNKNOWN" },
   structures: { "1h": string; "15m": string; "5m": string },
@@ -367,10 +367,6 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
 
   // Weekly direction is the highest-timeframe gate for every actionable setup.
   if (!bias || toSignalSide(oneWeek.trend) !== bias) {
-    addReason(rejectionCodes, "HIGHER_TIMEFRAME_CONFLICT");
-  }
-
-  if (!bias) {
     addReason(rejectionCodes, "HIGHER_TIMEFRAME_CONFLICT");
   }
 
