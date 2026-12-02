@@ -47,7 +47,7 @@ LIVE_QUOTE_MAX_AGE_SECONDS = 60
 # Lower-timeframe setup scans use higher timeframes only as directional context.
 # Cache those candle snapshots until shortly after their next expected close so
 # eleven instruments do not refetch the same 15m/1h/4h history on every poll.
-_CONTEXT_FRAME_CACHE_TTL_SECONDS = {"15m": 180.0, "1h": 300.0, "4h": 600.0}
+_CONTEXT_FRAME_CACHE_TTL_SECONDS = {"15m": 180.0, "1h": 300.0, "4h": 600.0, "1w": 21600.0}
 _CONTEXT_FRAME_CACHE_LOCK = Lock()
 _CONTEXT_FRAME_MARKET_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
 
@@ -66,7 +66,7 @@ def _fetch_cached_context_market(symbol: str, timeframe: str) -> dict:
     key = (symbol.upper(), timeframe)
     now_mono = monotonic()
     now_epoch = datetime.now(timezone.utc).timestamp()
-    seconds = {"15m": 900, "1h": 3600, "4h": 14400}[timeframe]
+    seconds = {"15m": 900, "1h": 3600, "4h": 14400, "1w": 604800}[timeframe]
 
     with _CONTEXT_FRAME_CACHE_LOCK:
         cached = _CONTEXT_FRAME_MARKET_CACHE.get(key)
@@ -2128,11 +2128,11 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
         higher_map = {"5m": "15m", "15m": "1h", "30m": "1h", "1h": "4h"}
         higher_tf = higher_map.get(timeframe)
         required_context = {
-            "5m": ("15m", "1h", "4h"),
-            "15m": ("1h", "4h"),
-            "30m": ("1h", "4h"),
-            "1h": ("4h",),
-            "4h": (),
+            "5m": ("15m", "1h", "4h", "1w"),
+            "15m": ("1h", "4h", "1w"),
+            "30m": ("1h", "4h", "1w"),
+            "1h": ("4h", "1w"),
+            "4h": ("1w",),
         }.get(timeframe, ())
         timeframe_requests = tuple(dict.fromkeys((timeframe, *required_context)))
         fetched_frames: dict[str, dict] = {}
@@ -2144,7 +2144,7 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
                 return fetch_timeframe_market(symbol, requested_tf)
             return _fetch_cached_context_market(symbol, requested_tf)
 
-        with ThreadPoolExecutor(max_workers=min(4, len(timeframe_requests))) as executor:
+        with ThreadPoolExecutor(max_workers=min(5, len(timeframe_requests))) as executor:
             pending = {
                 executor.submit(fetch_one_timeframe, requested_tf): requested_tf
                 for requested_tf in timeframe_requests
@@ -2219,9 +2219,9 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
             signal["signal_fresh"] = False
             signal["signal_age_seconds"] = None
             signal["last_completed_candle_time"] = None
-        # 4H/1H are directional context; 15m is the structure timeframe;
-        # 5m is the execution-confirmation timeframe. A conflict creates a
-        # visible developing candidate, never an actionable BUY/SELL.
+        # 1W is the highest directional context; 4H/1H refine bias,
+        # 15m is the structure timeframe and 5m the execution confirmation.
+        # A conflict or unavailable weekly context can never produce BUY/SELL.
         alignment = []
         for upper_tf in required_context:
             context_data = fetched_frames.get(upper_tf)
@@ -2244,7 +2244,7 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
                 "status": "NO SETUP", "side": "NO SETUP",
                 "setup_state": "DEVELOPING", "candidate_side": candidate_side,
                 "pending_conditions": [
-                    f"Wait for 4H/1H directional context to align ({conflict_text}).",
+                    f"Wait for 1W/4H/1H directional context to align ({conflict_text}).",
                     "Wait for 15M structure confirmation and 5M entry confirmation.",
                 ],
                 "entry": None, "stop_loss": None, "take_profits": [], "rr": None,
