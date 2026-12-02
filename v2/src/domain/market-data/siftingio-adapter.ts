@@ -798,7 +798,10 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       }
       rows.push(...(payload as { data: unknown[] }).data);
       const meta = (payload as { meta?: { next_cursor?: unknown } }).meta;
-      const nextCursor = typeof meta?.next_cursor === "string" ? meta.next_cursor : null;
+      const nextCursorValue = meta?.next_cursor;
+      const nextCursor = typeof nextCursorValue === "string" || typeof nextCursorValue === "number"
+        ? String(nextCursorValue)
+        : null;
       if (!nextCursor || seenCursors.has(nextCursor)) break;
       seenCursors.add(nextCursor);
       cursor = nextCursor;
