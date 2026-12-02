@@ -40,7 +40,10 @@ _state: dict[str, Any] = {
     "provider": "SiftingIO WebSocket commodities reference stream",
     "symbol": SYMBOL,
     "connected": False,
+    "authenticated": False,
     "subscribed": False,
+    "last_close_code": None,
+    "last_close_reason": None,
     "last_tick": None,
     "last_tick_at": None,
     "last_tick_age_seconds": None,
@@ -379,12 +382,19 @@ def _send_application_pings(ws: websocket.WebSocketApp) -> None:
 
 
 def _on_open(ws: websocket.WebSocketApp) -> None:
+    """Mark the transport open, but wait for SiftingIO's auth ACK before subscribing."""
     with _lock:
         _state["connection_count"] = int(_state.get("connection_count", 0)) + 1
         _state["last_connected_at"] = datetime.now(timezone.utc).isoformat()
-    _set_state(connected=True, subscribed=False, status="CONNECTED", last_error=None)
-    ws.send(json.dumps({"op": "subscribe", "product": "com", "symbols": [SYMBOL]}))
-    threading.Thread(target=_send_application_pings, args=(ws,), name="siftingio-xau-app-ping", daemon=True).start()
+    _set_state(
+        connected=True,
+        authenticated=False,
+        subscribed=False,
+        status="AUTHENTICATING",
+        last_error=None,
+        last_close_code=None,
+        last_close_reason=None,
+    )
 
 
 def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
@@ -397,14 +407,44 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
         return
     frame = message.get("f")
     if frame == "ack":
-        if message.get("op") == "subscribe":
+        operation = message.get("op")
+        if operation == "auth":
+            # A provider auth ACK is mandatory; never send a subscribe frame
+            # until the key and account tier have been accepted.
+            with _lock:
+                already_authenticated = bool(_state.get("authenticated"))
+            if not already_authenticated:
+                _set_state(
+                    authenticated=True,
+                    status="AUTHENTICATED",
+                    last_error=None,
+                    provider_tier=str(message.get("tier") or "")[:40] or None,
+                    max_connections=message.get("max_conn"),
+                    max_subscriptions=message.get("max_subs"),
+                )
+                ws.send(json.dumps({"op": "subscribe", "product": "com", "symbols": [SYMBOL]}))
+                threading.Thread(
+                    target=_send_application_pings,
+                    args=(ws,),
+                    name="siftingio-xau-app-ping",
+                    daemon=True,
+                ).start()
+            return
+        if operation == "subscribe":
             _set_state(subscribed=True, status="SUBSCRIBED")
         return
     if frame == "pong":
         return
     if frame == "error":
-        _set_state(last_error=str(message.get("code", "provider_error")), status="ERROR")
-        LOGGER.warning("SiftingIO stream error code=%s", message.get("code"))
+        code = str(message.get("code") or "provider_error")[:80]
+        detail = str(message.get("message") or "Provider rejected the stream request.")[:240]
+        _set_state(
+            authenticated=False,
+            subscribed=False,
+            last_error=f"{code}: {detail}",
+            status="ERROR",
+        )
+        LOGGER.warning("SiftingIO stream provider error code=%s message=%s", code, detail)
         return
     if frame != "tick":
         return
@@ -441,14 +481,32 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
 
 
 def _on_error(ws: websocket.WebSocketApp, error: Any) -> None:
-    _set_state(connected=False, status="ERROR", last_error=type(error).__name__)
-    LOGGER.warning("SiftingIO WebSocket error type=%s", type(error).__name__)
+    error_type = type(error).__name__
+    _set_state(connected=False, authenticated=False, subscribed=False, status="ERROR", last_error=error_type)
+    LOGGER.warning("SiftingIO WebSocket error type=%s", error_type)
 
 
 def _on_close(ws: websocket.WebSocketApp, close_status_code: Any, close_msg: Any) -> None:
     with _lock:
         _state["last_disconnected_at"] = datetime.now(timezone.utc).isoformat()
-    _set_state(connected=False, subscribed=False, status="DISCONNECTED")
+        was_authenticated = bool(_state.get("authenticated"))
+    reason = str(close_msg or "")[:240]
+    close_code = int(close_status_code) if isinstance(close_status_code, int) else None
+    detail = reason or (
+        "Connection closed before authentication was acknowledged."
+        if not was_authenticated else
+        "Connection closed by SiftingIO."
+    )
+    _set_state(
+        connected=False,
+        authenticated=False,
+        subscribed=False,
+        status="DISCONNECTED",
+        last_close_code=close_code,
+        last_close_reason=reason or None,
+        last_error=f"{close_code}: {detail}" if close_code is not None else detail,
+    )
+    LOGGER.warning("SiftingIO WebSocket closed code=%s reason=%s", close_code, detail)
 
 
 def _run() -> None:
