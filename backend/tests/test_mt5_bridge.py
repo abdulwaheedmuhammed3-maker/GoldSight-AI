@@ -9,6 +9,7 @@ def base_payload():
     return {
         "broker": "Example Broker",
         "server": "Example-Server",
+        "account_type": "DEMO",
         "account_login": "123456",
         "account_currency": "USD",
         "leverage": 500,
@@ -109,3 +110,16 @@ def test_pair_device_rejects_non_text_device_name_before_database_access(monkeyp
     monkeypatch.setenv("MT5_BRIDGE_ADMIN_KEY", admin_key)
     with pytest.raises(ValueError, match="Device name must be text"):
         pair_device(admin_key, 123)
+
+
+
+@pytest.mark.parametrize("account_type", ["REAL", "CONTEST", "", None])
+def test_snapshot_rejects_non_demo_accounts(account_type):
+    payload = base_payload()
+    if account_type is None:
+        payload.pop("account_type")
+    else:
+        payload["account_type"] = account_type
+
+    with pytest.raises(ValueError, match="demo-only"):
+        _safe_snapshot(payload)

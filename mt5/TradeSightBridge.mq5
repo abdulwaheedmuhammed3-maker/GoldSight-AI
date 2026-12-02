@@ -3,7 +3,7 @@
 //| Read-only MT5 companion. Optional authenticated telemetry only.  |
 //+------------------------------------------------------------------+
 #property strict
-#property version   "1.10"
+#property version   "1.11"
 #property description "TradeSight read-only terminal diagnostics and optional telemetry. Does not trade."
 
 input bool EnableAccountSnapshot = false;
@@ -103,9 +103,13 @@ void ReportSnapshot()
    string terminal=TerminalInfoString(TERMINAL_NAME);
    string version=TerminalInfoString(TERMINAL_BUILD);
    bool connected=(bool)TerminalInfoInteger(TERMINAL_CONNECTED);
+   long tradeMode=AccountInfoInteger(ACCOUNT_TRADE_MODE);
+   string accountType=(tradeMode==ACCOUNT_TRADE_MODE_DEMO ? "DEMO" :
+                       (tradeMode==ACCOUNT_TRADE_MODE_CONTEST ? "CONTEST" : "REAL"));
 
-   string report="TradeSight MT5 Bridge | READ ONLY\n";
+   string report="TradeSight MT5 Bridge | READ ONLY | DEMO ONLY\n";
    report+="Broker: "+company+"\nServer: "+server+"\n";
+   report+="Account type: "+accountType+"\n";
    report+="Account: "+(string)login+" | "+currency+" | 1:"+(string)leverage+"\n";
    report+="Terminal: "+terminal+" | Build "+version+"\n";
    report+="Connected: "+(connected ? "YES" : "NO")+"\n";
@@ -123,11 +127,18 @@ void ReportSnapshot()
    // backend to record connected=false instead of leaving the last online
    // snapshot looking current until the heartbeat timeout expires.
    if(EnableRemoteTelemetry)
-      SendHeartbeat(login,server,company,currency,leverage,terminal,version,connected);
+   {
+      if(tradeMode!=ACCOUNT_TRADE_MODE_DEMO)
+      {
+         Print("TradeSight Bridge: DEMO-ONLY mode. Telemetry blocked because this MT5 account is not a demo account.");
+         return;
+      }
+      SendHeartbeat(login,server,company,currency,leverage,terminal,version,connected,accountType);
+   }
 }
 
 void SendHeartbeat(long login,string server,string company,string currency,long leverage,
-                   string terminal,string version,bool connected)
+                   string terminal,string version,bool connected,string accountType)
 {
    if(StringLen(DeviceToken)<40 || StringLen(BridgeApiUrl)<12)
    { Print("TradeSight Bridge: remote telemetry enabled but URL/token is missing."); return; }
@@ -135,6 +146,7 @@ void SendHeartbeat(long login,string server,string company,string currency,long 
    string body="{";
    body+="\"broker\":\""+JsonEscape(company)+"\",";
    body+="\"server\":\""+JsonEscape(server)+"\",";
+   body+="\"account_type\":\""+JsonEscape(accountType)+"\",";
    body+="\"account_login\":\""+(string)login+"\",";
    body+="\"account_currency\":\""+JsonEscape(currency)+"\",";
    body+="\"leverage\":"+(string)leverage+",";
