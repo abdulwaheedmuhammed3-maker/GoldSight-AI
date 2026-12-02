@@ -170,7 +170,27 @@ describe("MarketDataEngine shared price path", () => {
     adapter.emit(makeQuote(101.25, now, 2));
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-    expect(loadCandles).toHaveBeenCalledTimes(10);
+    // The four stale core frames are retried; expensive weekly history remains cached.
+    expect(loadCandles).toHaveBeenCalledTimes(9);
+  });
+
+  it("caches paginated weekly history for six hours between refreshes", async () => {
+    let now = fixedNow;
+    const quotes = new QuoteStore({ now: () => now + 10_000, maxAgeMs: () => 30_000 });
+    const engine = new MarketDataEngine(quotes, undefined, () => now);
+    const adapter = new FakeAdapter();
+    const loadCandles = vi.fn(async () => [] as HistoricalCandle[]);
+    adapter.loadCandles = loadCandles;
+    engine.registerAdapter(adapter);
+
+    await engine.loadHistory("XAUUSD", "test-stream", "1w", 160);
+    now += 60_000;
+    await engine.loadHistory("XAUUSD", "test-stream", "1w", 240);
+    expect(loadCandles).toHaveBeenCalledTimes(1);
+
+    now += 6 * 60 * 60 * 1_000 + 1;
+    await engine.loadHistory("XAUUSD", "test-stream", "1w", 240);
+    expect(loadCandles).toHaveBeenCalledTimes(2);
   });
 
   it("keeps last-known-good quote and candle after the feed disconnects", () => {
