@@ -563,14 +563,23 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     };
 
     socket.onerror = () => this.notifyStreamSymbols("ERROR", "SiftingIO WebSocket error.");
-    socket.onclose = () => {
+    socket.onclose = (event: CloseEvent) => {
+      const wasAuthenticated = this.authenticated;
+      const closeCode = Number.isFinite(event.code) ? event.code : 0;
+      const closeReason = String(event.reason || "").trim().slice(0, 120);
+      const closeDetail = !wasAuthenticated
+        ? "SiftingIO closed before authentication was acknowledged"
+        : "SiftingIO closed the stream";
+      const detail = closeDetail + " (WebSocket " + closeCode +
+        (closeReason ? ": " + closeReason : "") +
+        "). Check the API key's market-data access and the account's concurrent-connection limit.";
       this.clearPing();
       this.socket = null;
       this.authenticated = false;
       this.subscribed.clear();
       this.pendingInitialSnapshots.clear();
       if (this.stopped || this.activeStreamSymbols().length === 0) return;
-      this.notifyStreamSymbols("DISCONNECTED", "SiftingIO stream disconnected; REST snapshots continue while WebSocket reconnects.");
+      this.notifyStreamSymbols("DISCONNECTED", detail + " REST snapshots continue while WebSocket reconnects.");
       void this.pollRestSnapshots();
       const delay = this.retryDelayMs;
       this.reconnectTimer = setTimeout(() => {
