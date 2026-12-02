@@ -1765,43 +1765,28 @@ export default function App() {
     } finally { setDemoBusy(false) }
   }
 
-  const demoMarkPrices = useMemo(() => {
-    const prices: Record<string, { price: number; bid: number | null; ask: number | null; updated: number; fresh: boolean; brokerQuote: boolean }> = {}
-    const now = Date.now()
-    for (const market of Object.values(allTf) as Market[]) {
-      if (market.status !== 'LIVE' || market.price == null || !Number.isFinite(market.price)) continue
-      const updated = market.updated_at ? new Date(market.updated_at).getTime() : 0
-      const prior = prices[market.symbol]
-      if (!prior || updated > prior.updated) {
-        prices[market.symbol] = {
-          price: market.price, bid: market.bid, ask: market.ask, updated,
-          fresh: Number.isFinite(updated) && updated > 0 && now - updated >= -30000 && now - updated <= 60000,
-          // Binance BTCUSDT is an analysis reference, not an Exness BTCUSD CFD quote.
-          brokerQuote: (market.provider || '').toLowerCase().includes('exness'),
-        }
-      }
-    }
-    return prices
-  }, [allTf])
-  const demoOpenTrades = (demoAccount?.trades || []).filter((trade: any) => trade.status === 'OPEN')
-  const getDemoMark = (trade: any) => {
-    const quote = demoMarkPrices[trade.symbol]
-    if (!quote) return { price: null, reason: 'NO LIVE QUOTE FOR THIS SYMBOL', pnl: null }
-    if (!quote.brokerQuote) return { price: null, reason: 'ANALYSIS FEED ONLY · NO VERIFIED EXNESS CFD QUOTE', pnl: null }
-    if (!quote.fresh) return { price: null, reason: 'QUOTE STALE', pnl: null }
-    const closePrice = trade.side === 'BUY' ? quote.bid : quote.ask
-    if (typeof closePrice !== 'number' || !Number.isFinite(closePrice) || closePrice <= 0) {
-      return { price: null, reason: 'BID/ASK UNAVAILABLE', pnl: null }
-    }
-    const riskDistance = Math.abs(Number(trade.entry) - Number(trade.stop_loss))
-    if (!Number.isFinite(riskDistance) || riskDistance <= 0) return { price: closePrice, reason: 'INVALID RISK DISTANCE', pnl: null }
-    const signedMove = trade.side === 'BUY' ? closePrice - Number(trade.entry) : Number(trade.entry) - closePrice
-    return { price: closePrice, reason: 'LIVE', pnl: (signedMove / riskDistance) * Number(trade.risk_amount || 0) }
-  }
-  const demoMarks = demoOpenTrades.map((trade: any) => getDemoMark(trade))
-  const demoPnlAvailable = demoMarks.every((mark: any) => typeof mark.pnl === 'number' && Number.isFinite(mark.pnl))
-  const demoUnrealizedPnl = demoMarks.reduce((total: number, mark: any) => total + (mark.pnl ?? 0), 0)
-  const demoEquity = Number(demoAccount?.balance ?? 300000) + demoUnrealizedPnl
+  const demoOpenTrades = (Array.isArray(demoAccount?.open_trades) ? demoAccount.open_trades : demoAccount?.trades || [])
+    .filter((trade: any) => trade.status === 'OPEN')
+  const getDemoMark = (trade: any) => ({
+    price: typeof trade.mark_price === 'number' && Number.isFinite(trade.mark_price) ? trade.mark_price : null,
+    pnl: typeof trade.mark_pnl === 'number' && Number.isFinite(trade.mark_pnl) ? trade.mark_pnl : null,
+    status: trade.mark_status || 'UNAVAILABLE',
+    reason: trade.mark_reason || 'Waiting for the shared quote tracker.',
+  })
+  const demoPnlAvailable = typeof demoAccount?.floating_pnl === 'number' && Number.isFinite(demoAccount.floating_pnl)
+  const demoUnrealizedPnl = demoPnlAvailable ? demoAccount.floating_pnl : 0
+  const demoEquity = typeof demoAccount?.equity === 'number' && Number.isFinite(demoAccount.equity)
+    ? demoAccount.equity
+    : demoPnlAvailable ? Number(demoAccount?.balance ?? 300000) + demoUnrealizedPnl : null
+  const demoPnlHint = demoAccount?.floating_pnl_status === 'NO_OPEN_POSITIONS'
+    ? 'No open positions'
+    : demoAccount?.floating_pnl_status === 'LIVE'
+      ? 'Shared server marks · live quotes'
+      : demoAccount?.floating_pnl_status === 'STALE'
+        ? 'Last known quote · feed temporarily unavailable'
+        : demoAccount?.floating_pnl_status === 'PARTIAL'
+          ? 'Some position marks are unavailable'
+          : demoPnlAvailable ? 'Shared server account snapshot' : 'Waiting for executable quotes'
   const current = data?.symbol === symbol && data?.timeframe === timeframe ? data : allTf[timeframe] ?? data
   const isLive = current?.status === 'LIVE' && current.price != null
   const [lastLiveQuotes, setLastLiveQuotes] = useState<Record<string, any>>(() => {
@@ -2746,8 +2731,8 @@ export default function App() {
       
       <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Starting balance ₦300,000 · Realized P/L: ₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</small></div>
       <div className="metrics demo-metrics">
-        <article className="metric"><span>LIVE FLOATING P/L</span><strong className={demoUnrealizedPnl >= 0 ? 'green' : 'red'}>{demoPnlAvailable ? `₦${fmt(demoUnrealizedPnl, 2)}` : '—'}</strong><small>{demoPnlAvailable ? 'Open positions · live quotes' : 'Waiting for live quotes'}</small></article>
-        <article className="metric"><span>TOTAL DEMO EQUITY</span><strong>{demoPnlAvailable ? `₦${fmt(demoEquity, 2)}` : '—'}</strong><small>Balance + floating P/L</small></article>
+        <article className="metric"><span>LIVE FLOATING P/L</span><strong className={demoUnrealizedPnl >= 0 ? 'green' : 'red'}>{demoPnlAvailable ? `₦${fmt(demoUnrealizedPnl, 2)}` : '—'}</strong><small>{demoPnlHint}</small></article>
+        <article className="metric"><span>TOTAL DEMO EQUITY</span><strong>{demoEquity != null ? `₦${fmt(demoEquity, 2)}` : '—'}</strong><small>Balance + shared floating P/L</small></article>
         <article className="metric"><span>REALIZED P/L</span><strong className={(demoAccount?.realized_pnl ?? 0) >= 0 ? 'green' : 'red'}>₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</strong><small>Closed positions</small></article>
       </div>
       <div className="metrics demo-metrics">
@@ -2760,7 +2745,7 @@ export default function App() {
       {demoAccount?.trades?.length ? <div className="history-list">{demoAccount.trades.map((trade: any) => {
         const mark = trade.status === 'OPEN' ? getDemoMark(trade) : null
         const pnlLabel = trade.status === 'OPEN'
-          ? mark?.pnl == null ? mark?.reason || 'WAITING FOR LIVE PRICE' : `LIVE · ₦${fmt(mark.pnl, 2)}`
+          ? mark?.pnl == null ? mark?.reason || 'WAITING FOR QUOTE' : `${mark.status === 'STALE' ? 'LAST KNOWN' : 'LIVE'} · ₦${fmt(mark.pnl, 2)}`
           : `${trade.close_reason} · ₦${fmt(trade.pnl, 2)}`
         return <div className="history-row demo-row" key={trade.id}>
           <span className={trade.side.toLowerCase()}>{trade.side}</span>
