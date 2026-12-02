@@ -15,6 +15,7 @@ import {
 import type { OutcomeMonitorSnapshot } from "../domain/signals/outcome-monitor";
 import type { SignalScannerSnapshot } from "../domain/signals/signal-scanner";
 import TradeSetupChart from "./TradeSetupChart";
+import DemoAccountPanel from "./DemoAccountPanel";
 import { useCanonicalQuote, useCandles, useInstrumentMarketState } from "../hooks/use-market-data";
 import {
   getNativeMarketMonitorStatus,
@@ -129,7 +130,7 @@ function SignalResultCard({ signal }: { signal: TradingSignal }) {
   );
 }
 
-export default function SignalCentre() {
+export default function SignalCentre({ showDemoAccount = false }: { showDemoAccount?: boolean }) {
   const visibleInstrumentSymbols = useVisibleInstrumentSymbols();
   const [instrumentId, setInstrumentId] = useState<Instrument>("XAUUSD");
   const [clock, setClock] = useState(() => Date.now());
@@ -481,6 +482,8 @@ export default function SignalCentre() {
           </>
         )}
       </section>
+
+      {showDemoAccount ? <DemoAccountPanel /> : null}
 
       <section className="signal-diagnostics-panel" aria-label="Signal engine diagnostics">
         <div className="signal-diagnostics-heading">
