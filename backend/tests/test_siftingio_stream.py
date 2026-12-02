@@ -237,3 +237,46 @@ def test_missing_siftingio_api_key_logs_and_keeps_stream_offline(monkeypatch, ca
     assert state["subscribed"] is False
     assert "reason=missing_api_key" in caplog.text
     assert "SIFTING_API_KEY" in caplog.text
+
+
+def test_first_siftingio_tick_logs_frame_and_validated_tick(monkeypatch, caplog):
+    import logging
+
+    state = {"ticks_received": 0, "tick_frames_received": 0}
+    monkeypatch.setattr(stream, "_state", state)
+    monkeypatch.setattr(stream, "_last_arrival_monotonic", None)
+    monkeypatch.setattr(stream, "_last_provider_tick_ms", None)
+    monkeypatch.setattr(stream.time, "monotonic", lambda: 1.0)
+    monkeypatch.setattr(stream, "_valid_tick", lambda message: {
+        "timestamp_ms": 1_800_000_000_000,
+        "timestamp": "2027-01-15T08:00:00+00:00",
+        "age_seconds": 0.2,
+        "symbol": "XAUUSD",
+        "price": 4050.0,
+    })
+    monkeypatch.setattr(stream, "_record_tick_as_candles", lambda tick: None)
+
+    with caplog.at_level(logging.WARNING):
+        stream._on_message(object(), '{"f":"tick","s":"XAUUSD"}')
+
+    assert state["tick_frames_received"] == 1
+    assert state["ticks_received"] == 1
+    assert state["first_tick_frame_at"]
+    assert state["first_valid_tick_at"]
+    assert "SIFTING_DIAGNOSTIC first_tick_frame_received symbol=XAUUSD" in caplog.text
+    assert "SIFTING_DIAGNOSTIC first_valid_tick_received" in caplog.text
+
+
+def test_first_tick_validation_rejection_is_logged(monkeypatch, caplog):
+    import logging
+
+    state = {"rejected_ticks": 0, "validation_rejections_by_reason": {}}
+    monkeypatch.setattr(stream, "_state", state)
+
+    with caplog.at_level(logging.WARNING):
+        stream._reject_tick("stale_provider_timestamp")
+        stream._reject_tick("stale_provider_timestamp")
+
+    assert state["rejected_ticks"] == 2
+    assert "SIFTING_DIAGNOSTIC first_tick_rejected reason=stale_provider_timestamp" in caplog.text
+    assert caplog.text.count("first_tick_rejected") == 1
