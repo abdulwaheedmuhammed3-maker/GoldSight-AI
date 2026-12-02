@@ -918,6 +918,89 @@ def _siftingio_quote(symbol: str = "XAUUSD") -> dict[str, Any]:
 
 
 def _siftingio_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
+    # SiftingIO serves XAUUSD history at up to 1h. Build weekly chart bars
+    # from its real hourly candles; weekly history is chart context only and
+    # never used by the 4H/1H/15M/5M signal engine.
+    if timeframe == "1w":
+        now = datetime.now(timezone.utc)
+        source_limit = 2000
+        start = now - timedelta(hours=source_limit * 2)
+        params = {
+            "start": start.isoformat().replace("+00:00", "Z"),
+            "end": now.isoformat().replace("+00:00", "Z"),
+            "interval": "1h",
+            "limit": str(source_limit),
+            "order": "desc",
+        }
+        rows, history_meta, history_pages_fetched = _siftingio_history_pages(params)
+        hourly: list[dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                stamp, _ = _siftingio_timestamp(row.get("t"))
+                raw = (row["o"], row["h"], row["l"], row["c"])
+                if any(isinstance(value, bool) for value in raw):
+                    continue
+                opening, high, low, close = (float(value) for value in raw)
+                volume = float(row.get("v", 0) or 0)
+                if (not all(math.isfinite(value) for value in (opening, high, low, close, volume))
+                    or min(opening, high, low, close) <= 0 or volume < 0
+                    or high < max(opening, close, low) or low > min(opening, close)):
+                    continue
+                hourly.append({
+                    "time": stamp, "open": opening, "high": high,
+                    "low": low, "close": close, "volume": volume,
+                })
+            except (KeyError, TypeError, ValueError, OverflowError, MarketUnavailable):
+                continue
+
+        # ISO trading weeks begin Monday 00:00 UTC. Keep only completed weeks.
+        buckets: dict[int, list[dict[str, Any]]] = {}
+        for candle in normalize_candles(hourly):
+            stamp = int(candle["time"])
+            candle_dt = datetime.fromtimestamp(stamp, timezone.utc)
+            week_start = candle_dt.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=candle_dt.weekday())
+            bucket = int(week_start.timestamp())
+            if bucket + 604800 > now.timestamp():
+                continue
+            buckets.setdefault(bucket, []).append(candle)
+
+        weekly: list[dict[str, Any]] = []
+        for bucket, parts_unsorted in sorted(buckets.items()):
+            parts = sorted(parts_unsorted, key=lambda item: int(item["time"]))
+            if not parts:
+                continue
+            weekly.append({
+                "time": bucket,
+                "open": float(parts[0]["open"]),
+                "high": max(float(part["high"]) for part in parts),
+                "low": min(float(part["low"]) for part in parts),
+                "close": float(parts[-1]["close"]),
+                "volume": sum(float(part.get("volume", 0) or 0) for part in parts),
+                "closed": True,
+                "source": "SiftingIO real hourly candles aggregated to completed UTC weeks",
+            })
+        weekly = normalize_candles(weekly)
+        if not weekly:
+            raise MarketUnavailable("SiftingIO returned no completed weekly XAUUSD candles to chart.")
+
+        quote = _siftingio_stream_quote()
+        return {
+            **quote,
+            "candles": weekly[-max(1, min(limit, 1000)):],
+            "timeframe": "1w",
+            "history_diagnostics": {
+                "requested_interval": "1h",
+                "history_pages_fetched": history_pages_fetched,
+                "hourly_rows_fetched": len(rows),
+                "valid_hourly_candles": len(hourly),
+                "completed_weekly_candles": len(weekly),
+                "weekly_aggregation": "UTC Monday 00:00 to following Monday 00:00",
+                "provider_as_of": history_meta.get("as_of"),
+            },
+        }
+
     # SiftingIO requires start/end bounds for commodity bars and supports up to 1h.
     # Build 4h bars from complete UTC-aligned 1h bars; never request an unsupported 4h interval.
     source_timeframe = "1h" if timeframe == "4h" else timeframe
