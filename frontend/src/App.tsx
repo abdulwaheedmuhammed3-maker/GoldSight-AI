@@ -113,7 +113,7 @@ const fetchCompleteServerHistory = async (): Promise<SetupHistoryEntry[]> => {
 };
 type Symbol = 'XAUUSD' | 'BTCUSD' | 'EURUSD' | 'GBPUSD' | 'USDJPY' | 'AUDUSD' | 'USDCAD' | 'USDCHF' | 'NZDUSD' | 'USDNGN' | 'EURGBP'
 type Candle = CandlestickData<Time> & { volume?: number }
-type Signal = { status: string; side: string; setup_state?: 'FORMING' | 'DEVELOPING' | 'WATCHING' | 'INVALIDATED' | 'CONFIRMED'; candidate_currently_valid?: boolean; candidate_side?: 'BUY' | 'SELL' | null; pending_conditions?: string[]; signal_fresh?: boolean; signal_age_seconds?: number | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; confidence_label?: string; reasons: string[]; invalidation: string; signal_time: string | null; trend: string; trade_type?: string; entry_style?: string; supply_demand_context?: {side: string; status: 'IN_ZONE' | 'NEAR_ZONE' | 'DISTANT' | 'NO_CONFIRMED_ZONE'; nearest_zone: {lower: number; upper: number; midpoint: number; pivot_count: number; touch_count: number; strength_score: number; last_seen: number; last_reaction: number | null} | null; distance_atr: number | null; evidence_label: string} | null; news_context?: {title?: string; url?: string; source?: string; published_at?: string; impact?: string; minutes_before_signal?: number; causality_confirmed?: boolean} | null; news_context_status?: string; news_context_note?: string }
+type Signal = { timeframe?: TF; status: string; side: string; setup_state?: 'FORMING' | 'DEVELOPING' | 'WATCHING' | 'INVALIDATED' | 'CONFIRMED'; candidate_currently_valid?: boolean; candidate_side?: 'BUY' | 'SELL' | null; pending_conditions?: string[]; signal_fresh?: boolean; signal_age_seconds?: number | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; confidence_label?: string; reasons: string[]; invalidation: string; signal_time: string | null; trend: string; trade_type?: string; entry_style?: string; supply_demand_context?: {side: string; status: 'IN_ZONE' | 'NEAR_ZONE' | 'DISTANT' | 'NO_CONFIRMED_ZONE'; nearest_zone: {lower: number; upper: number; midpoint: number; pivot_count: number; touch_count: number; strength_score: number; last_seen: number; last_reaction: number | null} | null; distance_atr: number | null; evidence_label: string} | null; news_context?: {title?: string; url?: string; source?: string; published_at?: string; impact?: string; minutes_before_signal?: number; causality_confirmed?: boolean} | null; news_context_status?: string; news_context_note?: string }
 type MarketIntelligence = { state: string; headline: string; message: string; action: string; technical_reason?: string | null };
 type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence }
 type SpotReference = { symbol: string; provider: string; status: 'LIVE' | 'OFFLINE'; price: number | null; updated_at: string | null; age_seconds?: number; data_state?: string; tradable_quote: false; candles_available: false; note?: string; detail?: string }
@@ -404,7 +404,7 @@ function SignalCard({ signal, digits, symbol, timeframe, intelligence }: { signa
   const isTrade = signalFresh && (signal.status === 'BUY' || signal.status === 'SELL')
   const displayStatus = !signalFresh && (signal.status === 'BUY' || signal.status === 'SELL') ? 'STALE SIGNAL' : signal.status || 'NO SETUP'
   return <section className="panel signal-panel">
-    <div className="panel-head"><div><p className="eyebrow">LATEST SETUP</p><h2>Signal</h2><p className="signal-market">{symbol} · {timeframe.toUpperCase()}</p></div><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',justifyContent:'flex-end'}}>{isTrade && <><span className="signal-badge none">{signal.trade_type || 'TECHNICAL TRADE'}</span>{signal.entry_style === 'SNIPER' && <span className="signal-badge buy">SNIPER ENTRY</span>}</>}<span className={`signal-badge ${isTrade ? signal.status.toLowerCase() : 'none'}`}>{displayStatus}</span></div></div>
+    <div className="panel-head"><div><p className="eyebrow">LATEST SETUP</p><h2>Signal</h2><p className="signal-market">{symbol} · SIGNAL TIMEFRAME: {(signal.timeframe || timeframe).toUpperCase()}</p></div><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',justifyContent:'flex-end'}}>{isTrade && <><span className="signal-badge none">{signal.trade_type || 'TECHNICAL TRADE'}</span>{signal.entry_style === 'SNIPER' && <span className="signal-badge buy">SNIPER ENTRY</span>}</>}<span className={`signal-badge ${isTrade ? signal.status.toLowerCase() : 'none'}`}>{displayStatus}</span></div></div>
     {isTrade ? <div className="signal-levels">
       <div><span>ENTRY</span><b>{fmt(signal.entry, priceDigits)}</b></div><div><span>STOP LOSS</span><b className="red">{fmt(signal.stop_loss, priceDigits)}</b></div>
       {signal.take_profits.map((tp, i) => <div key={i}><span>TP{i + 1} · 1:{signal.rr?.[i] ?? i + 1}</span><b className="green">{fmt(tp, priceDigits)}</b></div>)}
@@ -1902,7 +1902,7 @@ export default function App() {
     const state = live ? (hasTrend ? 'LIVE' : 'TREND UNKNOWN')
       : market?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED'
       : hasCachedAnalysis ? 'STALE' : 'OFFLINE'
-    return { tf, trend: hasTrend ? rawTrend : '—', state, live }
+    return { tf, label: tf === '1w' ? '1W · WEEKLY BIAS' : tf.toUpperCase(), trend: hasTrend ? rawTrend : '—', state, live }
   }), [allTf])
   const [watchQuote, setWatchQuote] = useState<any>(() => {
     const quote = readCachedQuote(symbol)
@@ -2006,8 +2006,8 @@ export default function App() {
   }, [symbol]);
 
   const signalForUi = useMemo<Signal>(() => {
-    if (!current) return { ...emptySignal, reasons: [lastError || 'Live market data is unavailable.'] }
-    const candidate = current.signal || emptySignal
+    if (!current) return { ...emptySignal, timeframe, reasons: [lastError || 'Live market data is unavailable.'] }
+    const candidate = { ...(current.signal || emptySignal), timeframe: current.signal?.timeframe || current.timeframe || timeframe }
     if (candidate.signal_fresh === false) {
       const reasons = (candidate.reasons || []).filter(reason => !String(reason).startsWith('Showing the last saved analysis.'))
       return { ...candidate, signal_fresh: false, reasons: ['Showing the last saved analysis. It is retained for context only; no fresh trade signal is being issued.', ...reasons].slice(0, 12) }
@@ -2015,7 +2015,7 @@ export default function App() {
     if (!isLive) {
       const meaningfulReasons = (candidate.reasons || []).filter(reason => !['Waiting for live market data.', 'Restored last saved chart; waiting for fresh provider data.', 'Restored last saved market analysis; waiting for fresh provider data.'].includes(reason))
       const hasSavedAnalysis = Boolean(candidate.signal_time || candidate.status === 'BUY' || candidate.status === 'SELL' || (candidate.trend && candidate.trend !== 'UNKNOWN') || meaningfulReasons.length)
-      if (!hasSavedAnalysis) return { ...emptySignal, reasons: [lastError || 'Live market data is unavailable.'] }
+      if (!hasSavedAnalysis) return { ...emptySignal, timeframe: candidate.timeframe || timeframe, reasons: [lastError || 'Live market data is unavailable.'] }
       return {
         ...candidate,
         signal_fresh: false,
@@ -2027,7 +2027,7 @@ export default function App() {
     const expectedTrend = candidate.status === 'BUY' ? 'BULLISH' : 'BEARISH'
     const higher = (['5m', '15m', '1h', '4h', '1w'] as TF[]).filter(tf => rank[tf] > rank[timeframe])
     const missing = higher.filter(tf => allTf[tf]?.status !== 'LIVE' || allTf[tf]?.signal?.trend !== expectedTrend)
-    if (missing.length) return { ...emptySignal, trend: candidate.trend, signal_time: candidate.signal_time, reasons: [`Setup rejected: higher timeframe confirmation is missing or opposed on ${missing.map(x => x.toUpperCase()).join(', ')}.`, ...candidate.reasons], invalidation: 'No active setup; wait until all higher timeframes align.' }
+    if (missing.length) return { ...emptySignal, timeframe: candidate.timeframe || timeframe, trend: candidate.trend, signal_time: candidate.signal_time, reasons: [`Setup rejected: higher timeframe confirmation is missing or opposed on ${missing.map(x => x.toUpperCase()).join(', ')}.`, ...candidate.reasons], invalidation: 'No active setup; wait until all higher timeframes align.' }
     return candidate
   }, [isLive, current, allTf, timeframe, lastError])
   // Native Android uses Firebase Cloud Messaging; browser/PWA keeps Web Push.
@@ -2556,7 +2556,8 @@ export default function App() {
     {!isLive && activeTab === 'forecast' && <div className="offline-notice"><b>{current?.status === 'MARKET_CLOSED' || isStandardFxSessionClosed(symbol) ? 'MARKET CLOSED' : 'LIVE DATA UNAVAILABLE'} · SIGNALS PAUSED</b><span>{current?.status === 'MARKET_CLOSED' || isStandardFxSessionClosed(symbol) ? <>Trading is outside this instrument's standard market hours. The last saved chart remains visible when available. <MarketOpensCountdown symbol={symbol} /></> : (lastError || 'The provider is not returning a fresh quote.')} No new trade signals are generated without fresh market data.</span></div>}
     <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} timeframe={timeframe} intelligence={current?.market_intelligence} />
       <section className="panel insight"><p className="eyebrow">MULTI-TIMEFRAME CONTEXT</p><h2>Trend alignment</h2>
-        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.tf.toUpperCase()}</span><b className={row.trend === '—' ? 'muted' : row.trend.toLowerCase()}>{row.trend}</b><small className={row.state === 'LIVE' ? 'green' : row.state === 'STALE' ? 'muted' : 'red'}>{row.state}</small></div>)}
+        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.label}</span><b className={row.trend === '—' ? 'muted' : row.trend.toLowerCase()}>{row.trend}</b><small className={row.state === 'LIVE' ? 'green' : row.state === 'STALE' ? 'muted' : 'red'}>{row.state}</small></div>)}
+        <p className="score-note">1W is mandatory weekly directional context for every setup. Entries are evaluated on 4H, 1H, 15M and 5M.</p>
         <div className="context-row"><span>Candle feed</span><b className={isLive ? 'green' : 'red'}>{isLive ? 'LIVE · ' + (current?.provider || 'Provider') : current?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'}</b></div>
         <div className="context-row"><span>Live Market Watch</span><b className={watchQuote ? 'green' : 'red'}>{watchQuote ? 'LIVE · ' + fmt(watchQuote.price, digits) : watchQuoteError ? 'OFFLINE' : 'CHECKING'}</b></div>
         {watchQuote?.updated_at && <p className="score-note">Quote updated: {dateFmt(watchQuote.updated_at)} · independent tick feed</p>}
