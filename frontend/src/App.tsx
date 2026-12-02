@@ -1723,7 +1723,7 @@ export default function App() {
         if (!cancelled) {
           setDemoAccount(json)
           writeAppCache('goldsight-demo-account-snapshot-v1', json)
-          setDemoStatus('Practice account · server-side position management')
+          setDemoStatus('Trading account · server-side position management')
         }
       } catch (error) {
         if (!cancelled) setDemoStatus(error instanceof Error ? error.message : 'Trading account unavailable.')
@@ -2759,7 +2759,7 @@ export default function App() {
       <p className="eyebrow">ACCOUNT OVERVIEW</p><h1>Trading account</h1><p>Review your balance, open positions and completed trades.</p>
     </section>
     <CollapsibleSection title="Trading account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div><span className="demo-power-switch is-on" aria-label="Automatic practice entries are enabled"><span className="demo-power-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2v10M6.3 5.8a8 8 0 1 0 11.4 0"/></svg></span><span>AUTO ON</span></span></div>
+      <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div><span className="demo-power-switch is-on" aria-label="Automatic position management is enabled"><span className="demo-power-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2v10M6.3 5.8a8 8 0 1 0 11.4 0"/></svg></span><span>AUTO ON</span></span></div>
       
       <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Starting balance ₦300,000 · Realized P/L: ₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</small></div>
       <div className="metrics demo-metrics">
