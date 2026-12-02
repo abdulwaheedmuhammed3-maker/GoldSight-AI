@@ -1,11 +1,51 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  SiftingIoAdapter,
   consumeSiftingIoInitialSnapshot,
   describeSiftingIoRequestError,
   normalizeSiftingIoTick,
   normalizeSiftingIoTopOfBookQuote,
   resolveSiftingIoErrorSymbols,
 } from "./siftingio-adapter";
+
+
+describe("SiftingIO weekly candle history pagination", () => {
+  it("collects enough hourly pages to build at least 40 completed weekly candles", async () => {
+    const now = Date.now();
+    const weekMs = 7 * 24 * 60 * 60 * 1_000;
+    const currentMonday = Math.floor(now / weekMs) * weekMs -
+      (((new Date(now).getUTCDay() + 6) % 7) * 24 * 60 * 60 * 1_000);
+    const firstMonday = currentMonday - 41 * weekMs;
+    const rows = Array.from({ length: 41 * 168 }, (_, index) => {
+      const time = firstMonday + index * 60 * 60 * 1_000;
+      return { t: time, o: 100 + index / 10_000, h: 101 + index / 10_000, l: 99 + index / 10_000, c: 100.5 + index / 10_000, v: 1 };
+    });
+    const pages = Array.from({ length: Math.ceil(rows.length / 2_000) }, (_, index) =>
+      rows.slice(index * 2_000, (index + 1) * 2_000).reverse(),
+    );
+    const requestedCursors: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      requestedCursors.push(url.searchParams.get("cursor") ?? "");
+      const pageIndex = requestedCursors.length - 1;
+      return new Response(JSON.stringify({
+        data: pages[pageIndex],
+        meta: { next_cursor: pageIndex + 1 < pages.length ? "cursor-" + (pageIndex + 1) : null },
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const adapter = new SiftingIoAdapter("sft_test_provider_key");
+      const candles = await adapter.loadCandles("XAUUSD", "1w", 12);
+      expect(candles.length).toBeGreaterThanOrEqual(40);
+      expect(requestedCursors.length).toBeGreaterThan(1);
+      expect(requestedCursors[0]).toBe("");
+      expect(requestedCursors[1]).toBe("cursor-1");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe("SiftingIO initial subscription snapshot", () => {
   it("classifies exactly the first frame after a subscription as a cached snapshot", () => {
