@@ -136,9 +136,7 @@ export default function DemoAccountPanel() {
         <div>
           <span className="card-kicker">PAPER TRADING · NO BROKER ORDERS</span>
           <h2>Demo account</h2>
-          <p>{account?.autoTrading
-            ? "Auto Trade is ON. Eligible validated setups can enter automatically after the live-quote and risk checks pass."
-            : "Auto Trade is OFF. Demo positions open only when you select Take This Trade on a validated setup."}</p>
+          <p>Track simulated balance, open positions and results. Execution preferences are managed in Settings.</p>
         </div>
         <span className="demo-account-chip">SIMULATED</span>
       </div>
@@ -190,9 +188,6 @@ export default function DemoAccountPanel() {
           </div>
 
           <div className="demo-controls">
-            <div className="demo-control-row"><div><strong>Execution mode</strong><small>{account.autoTrading
-              ? "Automatic demo entry is enabled. You can still exit any open position manually."
-              : "Manual approval required. Select Take This Trade to open a validated setup."}</small></div><span className="demo-account-chip">{account.autoTrading ? "AUTO" : "MANUAL"}</span></div>
             <div className="demo-control-row demo-risk-control">
               <div><strong>Risk per trade <b>{account.riskPercent.toFixed(2)}%</b></strong><small>Hard maximum: 5% of the balance when the trade opens.</small></div>
               <input
