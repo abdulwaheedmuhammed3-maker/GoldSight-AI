@@ -218,7 +218,7 @@ def test_demo_entry_uses_persisted_setup_levels_and_signal_identity() -> None:
     assert "ON CONFLICT (signal_key) DO NOTHING" in process
 
 
-def test_demo_entry_queue_has_only_the_three_open_trade_capacity_gate() -> None:
+def test_demo_entry_queue_enforces_expiry_risk_margin_and_position_limits() -> None:
     from pathlib import Path
 
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
@@ -226,11 +226,17 @@ def test_demo_entry_queue_has_only_the_three_open_trade_capacity_gate() -> None:
     queue = code[code.index("def _drain_demo_setup_queue("):code.index("\ndef process_demo_market(")]
     assert "WHERE p.status='PENDING'" in queue
     assert "MAX_OPEN_TRADES" in queue
+    assert "same_symbol_open" in queue
+    assert "timeframe_seconds" in queue and "status='EXPIRED'" in queue
+    assert "demo_sizing_preview(" in queue
+    assert 'if sizing.get("status") != "PASS"' in queue
+    assert "estimated_margin" in queue
+    # The auto queue enters at the persisted setup price after fixed-lot risk
+    # and margin checks; it does not place a broker order.
+    assert 'float(queued["entry"])' in queue
     assert "get_tracked_quote" not in queue
-    assert "calculate_position_size" not in queue
-    assert "risk_ok" not in queue
-    assert "margin_ok" not in queue
-    assert "signal_fresh" not in queue
+
+
 
 
 def test_setup_history_persists_setup_identity_into_notification_payload() -> None:
@@ -323,20 +329,25 @@ def test_demo_uses_fallback_lot_for_any_detected_symbol() -> None:
     assert _demo_lot_size("USDNGN") == 0.01
 
 
-def test_demo_auto_execution_is_always_enabled_and_not_quote_gated() -> None:
+def test_demo_auto_execution_obeys_settings_toggle() -> None:
     from pathlib import Path
 
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
-    process = code[code.index("def process_demo_market("):code.index("\ndef set_demo_automation(")]
-    assert "get_tracked_quote" not in process
+    process = code[code.index("def process_demo_market("):code.index("\ndef process_demo_market_batch(")]
+    assert 'if account.get("auto_trade") and side in {"BUY", "SELL"} and signal_time:' in process
+    assert 'if should_drain_queue and account.get("auto_trade")' in process
+    assert "MANUAL_APPROVAL_REQUIRED" in process
+    assert "Auto Trade is OFF" in process
     assert 'account["auto_trade"]' not in process
-    assert "MAX_OPEN_TRADES" in process
-    assert "signal_fresh" not in process
-    assert "allow_new_entries and" not in process
+    assert "get_tracked_quote" not in process
+    initialization = code[code.index("def initialize_demo_store("):code.index("\ndef _account(")]
+    assert "auto_trade BOOLEAN NOT NULL DEFAULT FALSE" in initialization
 
 
-def test_demo_setup_queue_opens_at_saved_entry_without_margin_or_quote_gate() -> None:
+
+
+def test_demo_setup_queue_opens_only_after_fixed_lot_risk_and_margin_pass() -> None:
     from pathlib import Path
 
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
@@ -345,10 +356,49 @@ def test_demo_setup_queue_opens_at_saved_entry_without_margin_or_quote_gate() ->
     assert 'float(queued["entry"])' in queue
     assert "estimated_margin" in queue
     assert "ON CONFLICT (signal_key) DO NOTHING" in queue
+    assert "demo_sizing_preview(" in queue
+    assert 'if sizing.get("status") != "PASS"' in queue
+    assert "risk_amount = float(sizing[\"estimated_loss_ngn\"])" in queue
+    assert "lot_size = float(sizing.get(\"recommended_lot\")" in queue
     assert "get_tracked_quote" not in queue
-    assert "calculate_position_size" not in queue
-    assert "risk_ok" not in queue
-    assert "margin_ok" not in queue
+
+
+
+
+def test_manual_demo_take_requires_saved_setup_and_risk_approval() -> None:
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    take = code[code.index("def take_demo_setup("):code.index("\ndef close_demo_trade(")]
+    assert "SELECT * FROM goldsight_setup_history WHERE id=%s FOR SHARE" in take
+    assert "demo_sizing_preview(" in take
+    assert 'if sizing.get("status") != "PASS"' in take
+    assert "MAX_OPEN_TRADES" in take
+    assert "same" not in take.lower() or "same_symbol" in take
+    assert "INSERT INTO goldsight_demo_trades" in take
+
+
+def test_manual_demo_exit_records_latest_mark_and_manual_reason() -> None:
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    close = code[code.index("def close_demo_trade("):code.index("\ndef set_demo_automation(")]
+    assert "get_tracked_quote" in close
+    assert "last_mark_price" in close
+    assert "close_reason='MANUAL'" in close
+    assert "balance=balance+%s" in close
+
+
+def test_auto_trade_preference_persists_explicit_boolean_value() -> None:
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    setter = code[code.index("def set_demo_automation("):code.index("\ndef get_demo_account(")]
+    assert "auto_trade=%s" in setter
+    assert "(bool(enabled)" in setter
 
 
 def test_demo_batch_reuses_one_database_connection_in_recorder_order(monkeypatch) -> None:
