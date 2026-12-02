@@ -6,12 +6,12 @@ import { isSnapshotQuote } from "./types";
 import { isMarketSessionOpen } from "./market-session";
 import { QuoteStore } from "./quote-store";
 
-export type SupportedTimeframe = "5m" | "15m" | "1h" | "4h";
+export type SupportedTimeframe = "5m" | "15m" | "1h" | "4h" | "1w";
 const TIMEFRAME_SECONDS: Record<SupportedTimeframe, number> = {
   "5m": 300,
   "15m": 900,
   "1h": 3_600,
-  "4h": 14_400,
+  "4h": 14_400,\n  "1w": 604_800,
 };
 
 export interface InstrumentMarketState {
