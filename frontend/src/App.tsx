@@ -32,6 +32,22 @@ const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
 
 const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
 type TF = '5m' | '15m' | '1h' | '4h'
+type AppTheme = 'light' | 'dark'
+
+const chartThemeOptions = (theme: AppTheme) => {
+  const light = theme === 'light'
+  const text = light ? '#536174' : '#aab6c8'
+  const grid = light ? '#e8edf3' : '#202936'
+  const border = light ? '#dce3ed' : '#283241'
+  const crosshair = light ? '#95a2b5' : '#718096'
+  return {
+    layout: { background: { color: light ? '#ffffff' : '#10151d' }, textColor: text, fontFamily: 'Inter, system-ui, sans-serif' },
+    grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+    rightPriceScale: { borderColor: border },
+    timeScale: { borderColor: border, timeVisible: true, secondsVisible: false },
+    crosshair: { vertLine: { color: crosshair }, horzLine: { color: crosshair } },
+  }
+}
 type SetupHistoryEntry = {
   key: string; symbol: string; tf: TF; side: string; time: string; candleTime?: string | null;
   entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null;
@@ -343,7 +359,7 @@ function MarketSessionClock() {
   </div>
 }
 
-function PriceChart({ data, digits, spotPoints = [], spotOnly = false }: { data: Candle[]; digits: number; spotPoints?: SpotPoint[]; spotOnly?: boolean }) {
+function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme }: { data: Candle[]; digits: number; spotPoints?: SpotPoint[]; spotOnly?: boolean; theme: AppTheme }) {
   const host = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<any>(null)
@@ -351,12 +367,11 @@ function PriceChart({ data, digits, spotPoints = [], spotOnly = false }: { data:
   useEffect(() => {
     if (!host.current) return
     hasFitContent.current = false
+    const palette = chartThemeOptions(theme)
     const chart = createChart(host.current, {
       autoSize: true,
-      layout: { background: { color: '#10151d' }, textColor: '#9ba8ba', fontFamily: 'Inter, system-ui, sans-serif' },      grid: { vertLines: { color: '#202936' }, horzLines: { color: '#202936' } },
-      rightPriceScale: { borderColor: '#283241', entireTextOnly: true },
-      timeScale: { borderColor: '#283241', timeVisible: true, secondsVisible: false },
-      crosshair: { vertLine: { color: '#718096' }, horzLine: { color: '#718096' } },
+      ...palette,
+      rightPriceScale: { ...palette.rightPriceScale, entireTextOnly: true },
       localization: { priceFormatter: (price: number) => price.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }) },
     })
     const series = spotOnly
@@ -366,6 +381,9 @@ function PriceChart({ data, digits, spotPoints = [], spotOnly = false }: { data:
     seriesRef.current = series
     return () => { chart.remove(); chartRef.current = null; seriesRef.current = null }
   }, [digits, spotOnly])
+  useEffect(() => {
+    chartRef.current?.applyOptions(chartThemeOptions(theme))
+  }, [theme])
   useEffect(() => {
     if (!seriesRef.current) return
     if (spotOnly) {
@@ -555,7 +573,7 @@ function CollapsibleSection({ title, children, visible = true }: { title: string
   </section>
 }
 
-function TradeSetupChart({ setup, onClose }: { setup: any; onClose: () => void }) {
+function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () => void; theme: AppTheme }) {
  const host=useRef<HTMLDivElement>(null)
  const chartRef=useRef<any>(null)
  const seriesRef=useRef<any>(null)
@@ -621,10 +639,7 @@ function TradeSetupChart({ setup, onClose }: { setup: any; onClose: () => void }
    if(!host.current)return
    const chart=createChart(host.current,{
      autoSize:true,
-     layout:{background:{color:'#10151d'},textColor:'#aab6c8'},
-     grid:{vertLines:{color:'#202936'},horzLines:{color:'#202936'}},
-     rightPriceScale:{borderColor:'#283241'},
-     timeScale:{borderColor:'#283241',timeVisible:true,secondsVisible:false},
+     ...chartThemeOptions(theme),
      localization:{priceFormatter:(price:number)=>fmt(price,priceDigitsFor(setup.symbol))}
    })
    const series=chart.addSeries(CandlestickSeries,{
@@ -646,6 +661,10 @@ function TradeSetupChart({ setup, onClose }: { setup: any; onClose: () => void }
      hasInitialData.current=false
    }
  },[candles.length>0,setup.symbol,setup.entry,setup.stop_loss,setup.take_profits,setup.outcomePrice])
+
+ useEffect(()=>{
+   chartRef.current?.applyOptions(chartThemeOptions(theme))
+ },[theme])
 
  // Keep the newest candles visible on first load and during live refreshes, but
  // do not yank the chart back to the present if the user has scrolled into history.
@@ -815,6 +834,8 @@ export default function App() {
   }
   useEffect(() => {
     document.documentElement.dataset.theme = theme
+    const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+    if (themeMeta) themeMeta.content = theme === 'light' ? '#f5f8f6' : '#101915'
     try { window.localStorage.setItem('tradesight-theme-v2', theme) } catch {}
   }, [theme])
   const [symbol, setSymbol] = useState<Symbol>(() => {
@@ -2403,7 +2424,7 @@ export default function App() {
     : '—'
   return <main className={`shell ${activeTab === 'home' ? 'is-home-screen' : ''}`}>
     {showLaunchScreen && <div className="tradesight-launch-screen" role="status" aria-label="Launching TradeSight"><img src="/tradesight-splash.png" alt="TradeSight — Markets Beyond Borders" /><span className="tradesight-launch-spinner" /><span className="tradesight-launch-label">Loading TradeSight...</span></div>}
-    {selectedSetup && <TradeSetupChart setup={selectedSetup} onClose={() => setSelectedSetup(null)} />}
+    {selectedSetup && <TradeSetupChart setup={selectedSetup} theme={theme} onClose={() => setSelectedSetup(null)} />}
     <header className="topbar"><a className="brand" href="#"><span className="brand-mark"><img src="/tradesight-header-logo.png" alt="TradeSight — Markets Beyond Borders" /></span><span>TradeSight<small>REAL-TIME MARKET INTELLIGENCE</small></span></a><div className="topbar-actions"><div className={`status ${pageActive ? 'is-live' : 'is-offline'}`}><span className="dot" />{pageActive ? 'APP ACTIVE' : 'IN BACKGROUND'} <span className="divider">|</span> <span>{pageActive ? 'Market updates enabled' : 'Updates paused in background'}</span></div></div></header>
     <section className="home-dashboard" style={{display: activeTab === 'home' ? 'block' : 'none'}}>
       <div className="home-command-center">
@@ -2498,7 +2519,7 @@ export default function App() {
     <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}><div className="panel-head"><div><p className="eyebrow">PRICE ACTION</p><h2>{symbol === 'XAUUSD' && !isLive ? 'Gold indicative spot price trace' : `${({XAUUSD:'Gold',BTCUSD:'Bitcoin',EURGBP:'Euro / British Pound',EURUSD:'Euro / US Dollar',GBPUSD:'British Pound / US Dollar',USDJPY:'US Dollar / Japanese Yen',AUDUSD:'Australian Dollar / US Dollar',USDCAD:'US Dollar / Canadian Dollar',USDCHF:'US Dollar / Swiss Franc',NZDUSD:'New Zealand Dollar / US Dollar',USDNGN:'US Dollar / Nigerian Naira'} as Partial<Record<Symbol,string>>)[symbol] || symbol} candlestick chart`}</h2></div>{!(symbol === 'XAUUSD' && !isLive && spotReference?.price != null) && <div className="timeframes">{(['5m', '15m', '1h', '4h'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div>}</div>
       {symbol === 'XAUUSD' && <MarketSessionClock />}
       <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {symbol === 'XAUUSD' && !isLive && spotReference?.price != null ? 'INDICATIVE SPOT' : timeframe.toUpperCase()}</span><span>{isLive ? `SOURCE: ${current?.provider}` : symbol === 'XAUUSD' && spotReference?.price != null ? 'SOURCE: XAUS SPOT · ~60s UPDATES' : 'NO VERIFIED MARKET DATA'}</span></div>
-      {current?.candles?.length ? <><PriceChart data={current.candles} digits={digits} /><div className="chart-paused-note">{isLive ? 'LIVE CHART' : isStandardFxSessionClosed(symbol) ? <>MARKET CLOSED · CHART PAUSED <MarketOpensCountdown symbol={symbol} /></> : 'FEED DISCONNECTED · LAST SAVED CHART'} · Historical candles only while offline; live price and new signals are disabled.</div></> : symbol === 'XAUUSD' && spotReference?.price != null ? <PriceChart data={[]} digits={2} spotPoints={spotPoints} spotOnly /> : <div className="chart-offline"><span className="offline-icon">⌁</span><b>{isStandardFxSessionClosed(symbol) ? 'Market closed' : 'Market data unavailable'}</b>{isStandardFxSessionClosed(symbol) && <MarketOpensCountdown symbol={symbol} />}<p>{isStandardFxSessionClosed(symbol) ? 'The market is outside its standard trading session. The chart will appear when saved or historical candles are available.' : (lastError || 'The data provider is not connected.')}</p></div>}
+      {current?.candles?.length ? <><PriceChart data={current.candles} digits={digits} theme={theme} /><div className="chart-paused-note">{isLive ? 'LIVE CHART' : isStandardFxSessionClosed(symbol) ? <>MARKET CLOSED · CHART PAUSED <MarketOpensCountdown symbol={symbol} /></> : 'FEED DISCONNECTED · LAST SAVED CHART'} · Historical candles only while offline; live price and new signals are disabled.</div></> : symbol === 'XAUUSD' && spotReference?.price != null ? <PriceChart data={[]} digits={2} spotPoints={spotPoints} spotOnly theme={theme} /> : <div className="chart-offline"><span className="offline-icon">⌁</span><b>{isStandardFxSessionClosed(symbol) ? 'Market closed' : 'Market data unavailable'}</b>{isStandardFxSessionClosed(symbol) && <MarketOpensCountdown symbol={symbol} />}<p>{isStandardFxSessionClosed(symbol) ? 'The market is outside its standard trading session. The chart will appear when saved or historical candles are available.' : (lastError || 'The data provider is not connected.')}</p></div>}
       <p className="chart-foot">{isLive ? `Last update: ${dateFmt(updatedAt)} · Source: ${current?.provider}` : current?.candles?.length ? `Paused chart · Last verified candles retained on this device. Last market update: ${dateFmt(current.updated_at)}.` : symbol === 'XAUUSD' && spotReference?.price != null ? `Indicative spot trace · ${spotPoints.length} real provider samples collected in this browser session.` : 'No saved candles are available for this market yet.'}</p>
     </section>
     {!isLive && activeTab === 'forecast' && <div className="offline-notice"><b>{current?.status === 'MARKET_CLOSED' || isStandardFxSessionClosed(symbol) ? 'MARKET CLOSED' : 'LIVE DATA UNAVAILABLE'} · SIGNALS PAUSED</b><span>{current?.status === 'MARKET_CLOSED' || isStandardFxSessionClosed(symbol) ? <>Trading is outside this instrument's standard market hours. The last saved chart remains visible when available. <MarketOpensCountdown symbol={symbol} /></> : (lastError || 'The provider is not returning a fresh quote.')} No new trade signals are generated without fresh market data.</span></div>}
