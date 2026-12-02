@@ -463,3 +463,59 @@
     animation-iteration-count: 1 !important;
   }
 }
+
+
+/* Saved setup chart: keep the modal, chart surface and controls in sync with app theme. */
+:root[data-theme="light"] .setup-chart-backdrop {
+  background: rgba(21, 36, 54, .24) !important;
+}
+:root[data-theme="dark"] .setup-chart-backdrop {
+  background: rgba(0, 0, 0, .68) !important;
+}
+:root[data-theme] .setup-chart-modal {
+  background: var(--trade-surface) !important;
+  border-color: var(--trade-border) !important;
+  color: var(--trade-text) !important;
+  box-shadow: 0 24px 80px rgba(15, 30, 45, .20) !important;
+}
+:root[data-theme="light"] .setup-chart-modal { color-scheme: light; }
+:root[data-theme="dark"] .setup-chart-modal { color-scheme: dark; }
+
+:root[data-theme] .setup-chart-host-wrap,
+:root[data-theme] .setup-chart-canvas {
+  background: var(--trade-surface-raised) !important;
+  border-color: var(--trade-border) !important;
+}
+:root[data-theme] .setup-chart-overlay {
+  background: var(--trade-surface-raised) !important;
+  color: var(--trade-muted) !important;
+}
+:root[data-theme] .setup-chart-timeframes button {
+  background: var(--trade-surface-raised) !important;
+  border-color: var(--trade-border) !important;
+  color: var(--trade-muted) !important;
+}
+:root[data-theme] .setup-chart-timeframes button.selected {
+  background: var(--accent-soft) !important;
+  border-color: var(--accent) !important;
+  color: var(--accent) !important;
+}
+:root[data-theme] .setup-chart-controls button {
+  background: var(--trade-surface-raised) !important;
+  border-color: var(--trade-border) !important;
+  color: var(--trade-text) !important;
+}
+:root[data-theme] .setup-chart-controls button:last-child {
+  color: var(--accent) !important;
+  border-color: var(--accent) !important;
+}
+:root[data-theme] .setup-chart-levels article {
+  background: var(--trade-surface-raised) !important;
+  border-color: var(--trade-border) !important;
+}
+:root[data-theme] .setup-chart-levels small {
+  color: var(--trade-muted) !important;
+}
+:root[data-theme] .setup-chart-levels article:not(.sl-level):not(.tp-level) b {
+  color: var(--trade-text) !important;
+}
