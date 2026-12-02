@@ -850,7 +850,7 @@ export default function App() {
   }, [symbol, activeTab])
   const [timeframe, setTimeframe] = useState<TF>(() => {
     const saved = readAppCache<string>('goldsight-selected-timeframe-v1', '15m')
-    return (['5m','15m','1h','4h'] as string[]).includes(saved) ? saved as TF : '15m'
+    return (['5m','15m','1h','4h','1w'] as string[]).includes(saved) ? saved as TF : '15m'
   })
   const [data, setData] = useState<Market | null>(() => readCachedMarkets(symbol)[timeframe] || readCachedMarkets(symbol)['15m'] || null)
   const [homeMarkets, setHomeMarkets] = useState<Record<string, any>>(() => {
