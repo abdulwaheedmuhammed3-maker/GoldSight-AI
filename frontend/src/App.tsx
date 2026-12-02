@@ -1022,6 +1022,16 @@ export default function App() {
       if (requestId !== marketRequestId.current) return false
       const next = batch.timeframes as Record<TF, Market>
       if (!next || !tfs.every(tf => next[tf])) throw new Error('Batch market response is incomplete.')
+      if (timeframe === '1w') {
+        try {
+          const weeklyResponse = await fetch(`${API}/api/v1/market/${symbol}/history?timeframe=1w&limit=240`, { cache: 'no-store' })
+          const weekly = await weeklyResponse.json()
+          if (!weeklyResponse.ok || !Array.isArray(weekly.candles) || weekly.candles.length === 0) throw new Error(weekly.detail || 'Weekly candle history is unavailable.')
+          next['1w'] = { ...next['4h'], timeframe: '1w', candles: weekly.candles, provider: weekly.provider || next['4h'].provider, updated_at: weekly.updated_at || next['4h'].updated_at, signal: { ...emptySignal, signal_fresh: false, reasons: ['Weekly chart context only. Trade signals use the 4H, 1H, 15M and 5M execution chain.'] } } as Market
+        } catch (weeklyError) {
+          next['1w'] = cachedMarkets['1w'] || { ...next['4h'], timeframe: '1w', status: 'OFFLINE', candles: [], signal: { ...emptySignal, signal_fresh: false, reasons: [weeklyError instanceof Error ? weeklyError.message : 'Weekly candle history is unavailable.'] } } as Market
+        }
+      }
       for (const tf of tfs) {
         const market = next[tf]
         const key = chartCacheKey(symbol, tf)
@@ -2903,7 +2913,7 @@ export default function App() {
             <WorkspaceManager />
       <div className="settings-group"><span>Appearance</span><div className="settings-actions"><button className={theme === 'light' ? 'selected' : ''} onClick={() => setTheme('light')}>☀️ Light mode</button><button className={theme === 'dark' ? 'selected' : ''} onClick={() => setTheme('dark')}>🌙 Dark mode</button></div><p className="muted">Your choice is saved on this device and applied across every tab.</p></div>
       <div className="settings-group"><span>Default market</span><div className="settings-actions"><button className={symbol === 'XAUUSD' ? 'selected' : ''} onClick={() => switchMarket('XAUUSD')}>Gold · XAUUSD</button><button className={symbol === 'BTCUSD' ? 'selected' : ''} onClick={() => switchMarket('BTCUSD')}>Bitcoin · BTCUSD</button><button className={symbol === 'EURUSD' ? 'selected' : ''} onClick={() => switchMarket('EURUSD')}>EUR/USD</button><button className={symbol === 'GBPUSD' ? 'selected' : ''} onClick={() => switchMarket('GBPUSD')}>GBP/USD</button><button className={symbol === 'EURGBP' ? 'selected' : ''} onClick={() => switchMarket('EURGBP')}>EUR/GBP</button><button className={symbol === 'USDNGN' ? 'selected' : ''} onClick={() => switchMarket('USDNGN')}>USD/NGN</button></div></div>
-      <div className="settings-group"><span>Analysis timeframe</span><div className="settings-actions">{(['5m','15m','1h','4h'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div></div>
+      <div className="settings-group"><span>Analysis timeframe</span><div className="settings-actions">{(['5m','15m','1h','4h','1w'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div></div>
       
       <div className="settings-group">
         <span>Floating trading panel</span>
