@@ -443,3 +443,64 @@ def test_demo_position_management_fast_path_skips_legacy_entry_queries(monkeypat
     assert changed is False
     assert len(connection.queries) == 1
     assert "SELECT * FROM goldsight_demo_trades WHERE status='OPEN'" in connection.queries[0]
+
+def test_server_demo_mark_uses_shared_executable_quote_for_buy_and_sell() -> None:
+    from app.demo_trading import _demo_mark_for_trade
+
+    buy = {
+        "side": "BUY", "entry": 2000.0, "stop_loss": 1990.0,
+        "risk_amount": 3000.0, "staged_management": False,
+    }
+    sell = {
+        "side": "SELL", "entry": 2000.0, "stop_loss": 2010.0,
+        "risk_amount": 3000.0, "staged_management": False,
+    }
+    quote = {
+        "status": "LIVE", "bid": 2010.0, "ask": 2011.0,
+        "updated_at": "2026-12-02T01:00:00+00:00", "provider": "Test feed",
+    }
+
+    buy_mark = _demo_mark_for_trade(buy, quote)
+    sell_mark = _demo_mark_for_trade(sell, {**quote, "bid": 1989.0, "ask": 1990.0})
+
+    assert buy_mark["mark_status"] == "LIVE"
+    assert buy_mark["mark_price"] == 2010.0
+    assert buy_mark["mark_pnl"] == 3000.0
+    assert sell_mark["mark_price"] == 1990.0
+    assert sell_mark["mark_pnl"] == 3000.0
+
+
+def test_server_demo_mark_retains_stale_quote_and_corrects_breakeven_stop() -> None:
+    from app.demo_trading import _demo_mark_for_trade
+
+    trade = {
+        "side": "BUY", "entry": 100.0, "stop_loss": 100.0,
+        "risk_amount": 3000.0, "staged_management": True,
+        "tp1_done": True, "tp2_done": False,
+        "target_levels": "[105, 110, 115]",
+    }
+    quote = {
+        "status": "OFFLINE", "bid": 108.0, "ask": 108.1,
+        "updated_at": "2026-12-02T00:58:00+00:00",
+        "quote_age_seconds": 120, "provider": "Test feed",
+    }
+
+    mark = _demo_mark_for_trade(trade, quote)
+
+    assert mark["mark_status"] == "STALE"
+    assert mark["mark_price"] == 108.0
+    assert mark["mark_pnl"] == 2400.0
+    assert "Last known" in mark["mark_reason"]
+
+
+def test_server_demo_mark_rejects_missing_executable_quote() -> None:
+    from app.demo_trading import _demo_mark_for_trade
+
+    mark = _demo_mark_for_trade(
+        {"side": "BUY", "entry": 100.0, "stop_loss": 95.0, "risk_amount": 1000.0},
+        {"status": "OFFLINE", "price": 102.0, "bid": None, "ask": None},
+    )
+
+    assert mark["mark_status"] == "UNAVAILABLE"
+    assert mark["mark_pnl"] is None
+
