@@ -167,7 +167,7 @@ export default function DemoAccountPanel() {
             disabled={busy || !Number.isFinite(Number(startingBalance)) || Number(startingBalance) <= 0}
             onClick={() => void runAction(
               () => demoTradingEngine.createAccount(Number(startingBalance)),
-              "Demo account created. Trades require your approval.",
+              "Demo account created. Configure Auto Trade in Settings.",
             )}
           >
             {busy ? "Creating…" : "Create demo account"}
