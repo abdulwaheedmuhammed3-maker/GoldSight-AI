@@ -137,6 +137,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
   const [outcomeSnapshot, setOutcomeSnapshot] = useState<OutcomeMonitorSnapshot>(() => outcomeMonitor.getSnapshot());
   const [selectedActiveSetupId, setSelectedActiveSetupId] = useState<string | null>(null);
   const [scannerSnapshot, setScannerSnapshot] = useState<SignalScannerSnapshot>(() => signalScanner.getSnapshot());
+  const [demoAccountSnapshot, setDemoAccountSnapshot] = useState(() => demoTradingEngine.getSnapshot());
   const [notificationPermission, setNotificationPermission] = useState<"unknown" | "granted" | "denied" | "unsupported">("unknown");
   const [notificationBusy, setNotificationBusy] = useState(false);
   const [nativeMonitor, setNativeMonitor] = useState<MarketMonitorStatus>({
@@ -152,6 +153,8 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       setInstrumentId("XAUUSD");
     }
   }, [instrumentId, visibleInstrumentSymbols]);
+
+  useEffect(() => demoTradingEngine.subscribe(setDemoAccountSnapshot), []);
 
   const visibleSymbolSet = new Set<string>(visibleInstrumentSymbols);
   const visibleScannerRecords = scannerSnapshot.records.filter((record) =>
@@ -462,7 +465,17 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
                       {selected ? "HIDE MARKET CHART" : "TAP TO VIEW MARKET CHART"} <b>↗</b>
                     </span>
                   </button>
-                  <button type="button" className="primary-btn signal-take-trade" onClick={() => void demoTradingEngine.takeTrade(signal).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "Could not open this demo trade."))}>Take This Trade</button>
+                  {demoAccountSnapshot.account?.autoTrading ? (
+                    <span className="signal-auto-trade-note">AUTO TRADE ON · eligible setups are handled automatically</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="primary-btn signal-take-trade"
+                      disabled={!demoAccountSnapshot.account}
+                      title={!demoAccountSnapshot.account ? "Create your demo account below the setups first." : undefined}
+                      onClick={() => void demoTradingEngine.takeTrade(signal).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "Could not open this demo trade."))}
+                    >Take This Trade</button>
+                  )}
                   {selected && selectedActiveSetupId === signal.id ? (
                     <TradeSetupChart
                       key={signal.id}
