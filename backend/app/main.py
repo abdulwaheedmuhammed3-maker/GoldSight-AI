@@ -516,7 +516,7 @@ def xau_stream_status():
 
 @app.get("/api/v1/stream/XAUUSD/candles")
 def xau_stream_candles(
-    timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4h)$"),
+    timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4h|1w)$"),
     limit: int = Query(200, ge=1, le=500),
 ):
     """Read-only OHLC bars aggregated from validated live SiftingIO ticks."""
@@ -1863,7 +1863,7 @@ def market_batch(symbol: str):
             signal["pending_conditions"] = [f"Waiting for live {higher_tf} candles before confirming direction."]
         signal = _require_live_spread(signal, data)
 
-        seconds = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}[timeframe]
+        seconds = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1w": 604800}[timeframe]
         if signal_candles:
             completed_bar = signal_candles[-1]
             candle_time = int(completed_bar.get("time", 0))
