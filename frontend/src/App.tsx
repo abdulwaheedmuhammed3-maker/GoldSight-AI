@@ -49,7 +49,7 @@ const chartThemeOptions = (theme: AppTheme) => {
   }
 }
 type SetupHistoryEntry = {
-  key: string; symbol: string; tf: TF; side: string; time: string; candleTime?: string | null;
+  id?: number; key: string; symbol: string; tf: TF; side: string; time: string; candleTime?: string | null;
   entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null;
   confidence: number | null; trend?: string; reasons: string[]; invalidation?: string; provider?: string;
   trade_type?: string; entry_style?: string; status?: string; outcomeAt?: string | null;
@@ -1793,6 +1793,35 @@ export default function App() {
     } finally { setDemoBusy(false) }
   }
 
+  const takeDemoSetup = async (setupId: number) => {
+    if (!Number.isInteger(setupId) || demoBusy) return;
+    setDemoBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/demo/trades/${setupId}/take`, { method: 'POST' });
+      const json = await response.json();
+      if (!response.ok) throw new Error(json.detail || 'Could not open this demo trade.');
+      setDemoAccount(json);
+      writeAppCache('goldsight-demo-account-snapshot-v1', json);
+      setDemoStatus('Setup opened in the demo account. No broker order was sent.');
+    } catch (error) {
+      setDemoStatus(error instanceof Error ? error.message : 'Could not open this demo trade.');
+    } finally { setDemoBusy(false); }
+  };
+
+  const exitDemoTrade = async (tradeId: number) => {
+    if (!Number.isInteger(tradeId) || demoBusy) return;
+    setDemoBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/demo/trades/${tradeId}/exit`, { method: 'POST' });
+      const json = await response.json();
+      if (!response.ok) throw new Error(json.detail || 'Could not exit this demo trade.');
+      setDemoAccount(json);
+      writeAppCache('goldsight-demo-account-snapshot-v1', json);
+      setDemoStatus('Demo trade exited. No broker order was sent.');
+    } catch (error) {
+      setDemoStatus(error instanceof Error ? error.message : 'Could not exit this demo trade.');
+    } finally { setDemoBusy(false); }
+  };
   const demoMarkPrices = useMemo(() => {
     const prices: Record<string, { price: number; bid: number | null; ask: number | null; updated: number; fresh: boolean; brokerQuote: boolean }> = {}
     const now = Date.now()
@@ -1994,7 +2023,7 @@ export default function App() {
     if (candidate.status !== 'BUY' && candidate.status !== 'SELL') return candidate
     const rank: Record<TF, number> = { '5m': 0, '15m': 1, '1h': 2, '4h': 3 }
     const expectedTrend = candidate.status === 'BUY' ? 'BULLISH' : 'BEARISH'
-    const higher = (['5m', '15m', '1h', '4h'] as TF[]).filter(tf => rank[tf] > rank[timeframe])
+    const higher = (['5m', '15m', '1h', '4h', '1w'] as TF[]).filter(tf => rank[tf] > rank[timeframe])
     const missing = higher.filter(tf => allTf[tf]?.status !== 'LIVE' || allTf[tf]?.signal?.trend !== expectedTrend)
     if (missing.length) return { ...emptySignal, trend: candidate.trend, signal_time: candidate.signal_time, reasons: [`Setup rejected: higher timeframe confirmation is missing or opposed on ${missing.map(x => x.toUpperCase()).join(', ')}.`, ...candidate.reasons], invalidation: 'No active setup; wait until all higher timeframes align.' }
     return candidate
@@ -2732,6 +2761,13 @@ export default function App() {
                     <article><span>STOP LOSS</span><strong>{item.stop_loss == null ? '—' : fmt(item.stop_loss, priceDigitsFor(item.symbol))}</strong></article>
                     {item.take_profits.map((target, index) => <article key={index}><span>TP{index + 1} {(item.targetsHit || []).includes(index) ? '· HIT' : '· PENDING'}</span><strong className={(item.targetsHit || []).includes(index) ? 'green' : ''}>{fmt(target, priceDigitsFor(item.symbol))}</strong></article>)}
                   </div>
+                  {(item.side === 'BUY' || item.side === 'SELL') && Number.isInteger(item.id) && ['DETECTED','ACTIVE'].includes(item.status || 'DETECTED') && (
+                    <div className="history-meta">
+                      {demoAccount?.auto_trade
+                        ? <span>Auto Trade is ON · eligible setups are handled automatically.</span>
+                        : <button type="button" className="refresh" disabled={demoBusy} onClick={() => void takeDemoSetup(item.id!)}>{demoBusy ? 'Processing…' : 'Take This Trade'}</button>}
+                    </div>
+                  )}
                   <div className="history-meta"><span>Trend: {item.trend || '—'}</span><span>R:R: {item.rr?.length ? item.rr.map(value => value + ':1').join(' / ') : '—'}</span><span>Rule score: {item.confidence == null ? '—' : item.confidence + '%'}</span><span>Provider: {item.provider || '—'}</span></div>
                   {item.targetsHit?.length ? <p className="history-invalidation"><b>Targets reached:</b> {item.targetsHit.map(index => `TP${index + 1}`).join(' · ')}</p> : null}
                   {item.outcomeAt && <p className="history-invalidation"><b>Final outcome:</b> {item.status?.replace('_',' ')} at {item.outcomePrice == null ? '—' : fmt(item.outcomePrice, priceDigitsFor(item.symbol))} · {dateFmt(item.outcomeAt)}</p>}
@@ -2771,16 +2807,11 @@ export default function App() {
       <p className="chart-foot">{historyStatus}</p>
     </section></CollapsibleSection>
 
-    <CollapsibleSection title="MT5 connection" visible={activeTab === 'trade'}><section className="connect-dashboard" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <div className="tab-hero connect-hero"><p className="eyebrow">LIVE TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
-      <BrokerConnection />
-    </section></CollapsibleSection>
-    <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></div></CollapsibleSection>
     <section className="reference-demo-heading" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <p className="eyebrow">ACCOUNT OVERVIEW</p><h1>Trading account</h1><p>Review your balance, open positions and completed trades.</p>
     </section>
     <CollapsibleSection title="Trading account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div><span className="demo-power-switch is-on" aria-label="Automatic position management is enabled"><span className="demo-power-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2v10M6.3 5.8a8 8 0 1 0 11.4 0"/></svg></span><span>AUTO ON</span></span></div>
+      <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div></div>
       
       <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Starting balance ₦300,000 · Realized P/L: ₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</small></div>
       <div className="metrics demo-metrics">
@@ -2808,10 +2839,18 @@ export default function App() {
           <span className={trade.status === 'OPEN' ? 'history-count' : (trade.pnl >= 0 ? 'buy' : 'sell')}>{pnlLabel}</span>
           {trade.status === 'OPEN' && <small className="demo-quote-detail">Lot: {trade.lot_size ?? 'legacy R-based'} · Margin: {trade.estimated_margin == null ? '—' : `₦${fmt(trade.estimated_margin, 2)}`} · Mark: {mark?.price == null ? '—' : fmt(mark.price, priceDigitsFor(trade.symbol))} · SL {fmt(trade.stop_loss, priceDigitsFor(trade.symbol))} · TP1 {fmt(trade.take_profit, priceDigitsFor(trade.symbol))}</small>}
           <time>{dateFmt(trade.opened_at)}</time>
+          {trade.status === 'OPEN' && <button type="button" className="refresh" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit Trade'}</button>}
         </div>
       })}</div> : <div className="history-empty">No positions yet. TradeSight will wait for a fresh, fully aligned setup.</div>}
       <p className="chart-foot">{demoStatus}. Position history shown here is simulated. Place and manage live orders in MT5. If the backend sleeps, automatic monitoring pauses too.</p>
     </section></CollapsibleSection>
+
+
+    <CollapsibleSection title="MT5 connection" visible={activeTab === 'trade'}><section className="connect-dashboard" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+      <div className="tab-hero connect-hero"><p className="eyebrow">LIVE TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
+      <BrokerConnection />
+    </section></CollapsibleSection>
+    <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></div></CollapsibleSection>
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
     <CollapsibleSection title="Profile & settings" visible={activeTab === 'settings'}>
     <section className="panel settings-panel profile-account-panel" style={{display: activeTab === 'settings' ? 'block' : 'none'}}>
