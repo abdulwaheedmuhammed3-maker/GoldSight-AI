@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { marketEngine } from "../domain/market-data/runtime";
+import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
 import type { TradingSignal } from "../domain/signals/signal-engine";
 import PriceChart, { type PriceChartLevel } from "./PriceChart";
 
@@ -18,7 +19,7 @@ export default function TradeSetupChart({
   contextLabel = "TRADE VIEW",
   onClose,
 }: TradeSetupChartProps) {
-  const timeframe = signal.timeframe;
+  const [timeframe, setTimeframe] = useState<SupportedTimeframe>(signal.timeframe);
   const [historyMessage, setHistoryMessage] = useState<string | null>(null);
   const providerId = signal.source;
 
