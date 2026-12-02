@@ -21,8 +21,8 @@ from time import monotonic
 
 from .supply_demand import detect_supply_demand_zones
 
-TIMEFRAME_SECONDS = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
-BINANCE_INTERVAL = {"5m": "5m", "15m": "15m", "30m": "30m", "1h": "1h", "4h": "4h"}
+TIMEFRAME_SECONDS = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1w": 604800}
+BINANCE_INTERVAL = {"5m": "5m", "15m": "15m", "30m": "30m", "1h": "1h", "4h": "4h", "1w": "1w"}
 BINANCE_REST_HOSTS = ("https://api.binance.com", "https://data-api.binance.vision")
 BINANCE_HOST_CACHE_SECONDS = 900.0
 _BINANCE_HOST_CACHE_LOCK = Lock()
