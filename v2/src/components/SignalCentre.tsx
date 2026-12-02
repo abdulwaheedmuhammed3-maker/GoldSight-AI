@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { analyzeTradingSignal } from "../domain/signals/signal-engine";
-import type { SignalRejectionCode, TradingSignal, SignalTimeframe } from "../domain/signals/signal-engine";
+import type { SignalRejectionCode, TradingSignal, SignalTimeframe, SignalSetupTimeframe } from "../domain/signals/signal-engine";
 import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
 import { isSnapshotQuote } from "../domain/market-data/types";
 import { isMarketSessionOpen } from "../domain/market-data/market-session";
@@ -25,8 +25,10 @@ import {
 } from "../native/market-monitor";
 
 type Instrument = VisibleInstrumentSymbol;
-const TIMEFRAMES: SignalTimeframe[] = ["4h", "1h", "15m", "5m"];
+const TIMEFRAMES: SignalSetupTimeframe[] = ["4h", "1h", "15m", "5m"];
+const CONTEXT_TIMEFRAMES: SignalTimeframe[] = ["1w", ...TIMEFRAMES];
 const TIMEFRAME_SECONDS: Record<SignalTimeframe, number> = {
+  "1w": 604_800,
   "5m": 300,
   "15m": 900,
   "1h": 3_600,
@@ -40,7 +42,7 @@ const REJECTION_LABELS: Record<SignalRejectionCode, string> = {
   INVALID_QUOTE: "Quote failed timestamp or price validation",
   INSUFFICIENT_HISTORY: "Not enough completed candles across all timeframes",
   STALE_CANDLES: "One or more timeframe candle sets are stale",
-  HIGHER_TIMEFRAME_CONFLICT: "4H and 1H direction do not agree",
+  HIGHER_TIMEFRAME_CONFLICT: "1W, 4H and 1H directional context does not agree",
   NO_TIMEFRAME_TRIGGER: "No valid structure trigger on this timeframe",
   NO_15M_CONFIRMATION: "No matching 15M structure confirmation",
   NO_5M_TRIGGER: "No matching 5M execution trigger",
@@ -174,6 +176,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
   const quoteSubscription = useCanonicalQuote(instrumentId);
   const marketState = useInstrumentMarketState(instrumentId);
 
+  const candles1w = useCandles(instrumentId, "1w", providerId);
   const candles4h = useCandles(instrumentId, "4h", providerId);
   const candles1h = useCandles(instrumentId, "1h", providerId);
   const candles15m = useCandles(instrumentId, "15m", providerId);
@@ -191,12 +194,12 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
     setHistoryMessage(null);
 
     Promise.allSettled(
-      TIMEFRAMES.map((timeframe) => marketEngine.loadHistory(instrumentId, providerId, timeframe, 240)),
+      CONTEXT_TIMEFRAMES.map((timeframe) => marketEngine.loadHistory(instrumentId, providerId, timeframe, 240)),
     ).then((results) => {
       if (!active) return;
       const failures = results
         .map((result, index) => ({
-          timeframe: TIMEFRAMES[index],
+          timeframe: CONTEXT_TIMEFRAMES[index],
           result,
         }))
         .filter((item): item is { timeframe: SignalTimeframe; result: PromiseRejectedResult } =>
@@ -205,7 +208,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       const historyIssues = results
         .map((result, index) => {
           if (result.status !== "fulfilled") return null;
-          const timeframe = TIMEFRAMES[index];
+          const timeframe = CONTEXT_TIMEFRAMES[index];
           const seconds = TIMEFRAME_SECONDS[timeframe];
           const completed = result.value.filter((candle) =>
             candle.closed !== false &&
@@ -222,7 +225,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         })
         .filter((item): item is string => item !== null);
 
-      if (failures.length === TIMEFRAMES.length) {
+      if (failures.length === CONTEXT_TIMEFRAMES.length) {
         setHistoryState("ERROR");
         setHistoryMessage(failures[0].result.reason instanceof Error
           ? failures[0].result.reason.message
@@ -259,6 +262,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       instrumentId,
       quoteState: analysisQuoteState,
       candles: {
+        "1w": candles1w,
         "4h": candles4h,
         "1h": candles1h,
         "15m": candles15m,
@@ -269,7 +273,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       nowMs: clock,
       targetTimeframe: timeframe,
     }),
-  })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles4h, candles1h, candles15m, candles5m, providerId, clock]);
+  })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles1w, candles4h, candles1h, candles15m, candles5m, providerId, clock]);
 
   const result = timeframeResults.find((item) => item.timeframe === "5m")?.result ?? timeframeResults[0].result;
   const fullChainDiagnostics = result.diagnostics;
@@ -385,6 +389,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       </div>
 
       <div className="signal-trend-grid">
+        <TrendPill label="1W TREND" value={result.diagnostics.trend1w} />
         <TrendPill label="4H TREND" value={result.diagnostics.trend4h} />
         <TrendPill label="1H TREND" value={result.diagnostics.trend1h} />
         <TrendPill label="15M STRUCTURE" value={result.diagnostics.structure15m} />
@@ -436,7 +441,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         </div>
         {activeSetups.length === 0 ? (
           <p className="outcome-history-empty">
-            No active setups right now. TradeSight will add a setup here only after a fresh live tick, sufficient 4H/1H/15M/5M history and a confirmed structure trigger.
+            No active setups right now. TradeSight requires a fresh live tick, at least 40 completed candles on 1W/4H/1H/15M/5M, aligned weekly and higher-timeframe direction, and a confirmed structure trigger.
           </p>
         ) : (
           <>
@@ -529,10 +534,10 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
 
         <div className="signal-candle-health">
           <div className="signal-candle-health-heading">
-            <strong>Required candle history · 5M execution chain</strong>
+            <strong>Required candle history · 1W CONTEXT + 4H/1H/15M/5M EXECUTION</strong>
             <span>Minimum 40 completed bars per timeframe</span>
           </div>
-          {TIMEFRAMES.map((timeframe) => {
+          {CONTEXT_TIMEFRAMES.map((timeframe) => {
             const candle = fullChainDiagnostics.candles[timeframe];
             const status = !candle.sufficientHistory
               ? "INSUFFICIENT"
