@@ -134,3 +134,22 @@ def test_websocket_close_records_code_and_reason(monkeypatch):
     assert state["last_close_code"] == 1008
     assert state["last_close_reason"] == "authentication required"
     assert state["last_error"] == "1008: authentication required"
+
+
+def test_stream_url_encodes_reserved_api_key_characters():
+    assert stream._stream_url_for_key("sft_ab+c/d==") == (
+        "wss://stream.sifting.io/ws/v1?key=sft_ab%2Bc%2Fd%3D%3D"
+    )
+
+
+def test_websocket_control_ping_and_pong_are_recorded(monkeypatch):
+    state = {}
+    monkeypatch.setattr(stream, "_state", state)
+
+    stream._on_ping(object(), b"provider-ping")
+    stream._on_pong(object(), b"provider-pong")
+
+    assert state["control_ping_frames_received"] == 1
+    assert state["control_pong_frames_received"] == 1
+    assert state["last_control_ping_at"]
+    assert state["last_control_pong_at"]
