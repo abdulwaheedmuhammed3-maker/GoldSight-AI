@@ -105,6 +105,7 @@ async def siftingio_history(
     end: str = Query(min_length=20, max_length=40),
     interval: Literal["5m", "15m", "1h"] = Query(),
     limit: int = Query(ge=1, le=2000),
+    cursor: str | None = Query(default=None, min_length=1, max_length=2048),
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
 ):
     normalized = symbol.upper()
@@ -117,5 +118,12 @@ async def siftingio_history(
     return await _get_provider_json(
         f"https://api.sifting.io/v1/hist/{product}/{normalized}/bars",
         _require_key(x_api_key),
-        {"start": start, "end": end, "interval": interval, "limit": limit, "order": "desc"},
+        {
+            "start": start,
+            "end": end,
+            "interval": interval,
+            "limit": limit,
+            "order": "desc",
+            **({"cursor": cursor} if cursor else {}),
+        },
     )
