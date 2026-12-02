@@ -3,6 +3,7 @@ import MarketWatchCard from "./components/MarketWatchCard";
 import MarketChartPanel from "./components/MarketChartPanel";
 import FeedSettingsPanel from "./components/FeedSettingsPanel";
 import BackupRestorePanel from "./components/BackupRestorePanel";
+import DemoExecutionSettings from "./components/DemoExecutionSettings";
 import SignalCentre from "./components/SignalCentre";
 import PortfolioDashboard from "./components/PortfolioDashboard";
 import type { SupportedTimeframe } from "./domain/market-data/market-data-engine";
@@ -417,6 +418,7 @@ export default function App() {
           {activePage === "news" ? <ComingSoon /> : null}
           {activePage === "settings" ? (
             <>
+              <DemoExecutionSettings />
               <FeedSettingsPanel />
               <BackupRestorePanel />
             </>
