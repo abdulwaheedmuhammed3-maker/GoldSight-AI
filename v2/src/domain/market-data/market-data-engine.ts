@@ -6,12 +6,13 @@ import { isSnapshotQuote } from "./types";
 import { isMarketSessionOpen } from "./market-session";
 import { QuoteStore } from "./quote-store";
 
-export type SupportedTimeframe = "5m" | "15m" | "1h" | "4h";
+export type SupportedTimeframe = "5m" | "15m" | "1h" | "4h" | "1w";
 const TIMEFRAME_SECONDS: Record<SupportedTimeframe, number> = {
   "5m": 300,
   "15m": 900,
   "1h": 3_600,
   "4h": 14_400,
+  "1w": 604_800,
 };
 
 export interface InstrumentMarketState {
@@ -328,7 +329,11 @@ export class MarketDataEngine {
         const latestAgeMs = latest
           ? this.now() - (latest.time + timeframeSeconds) * 1_000
           : Number.POSITIVE_INFINITY;
-        const insufficient = completed.length < 40;
+        // Weekly candles are chart context only and some providers expose a
+        // shorter retained history. One completed weekly bar is enough to
+        // keep the chart usable; the strategy still requires 40 core bars.
+        const minimumBars = timeframe === "1w" ? 1 : 40;
+        const insufficient = completed.length < minimumBars;
         const stale = latestAgeMs > timeframeSeconds * 2_000;
         if (insufficient || stale) {
           incomplete = true;
@@ -337,7 +342,7 @@ export class MarketDataEngine {
             instrumentId,
             providerId,
             timeframe,
-            insufficient ? "insufficient completed candles: " + completed.length + "/40" : "latest completed candle is stale: " + Math.round(latestAgeMs / 1_000) + "s",
+            insufficient ? "insufficient completed candles: " + completed.length + "/" + minimumBars : "latest completed candle is stale: " + Math.round(latestAgeMs / 1_000) + "s",
           );
         }
       } catch (error) {

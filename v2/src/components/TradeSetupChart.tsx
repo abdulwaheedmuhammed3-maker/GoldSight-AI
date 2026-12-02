@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { marketEngine } from "../domain/market-data/runtime";
+import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
 import type { TradingSignal } from "../domain/signals/signal-engine";
 import PriceChart, { type PriceChartLevel } from "./PriceChart";
 
@@ -18,7 +19,7 @@ export default function TradeSetupChart({
   contextLabel = "TRADE VIEW",
   onClose,
 }: TradeSetupChartProps) {
-  const timeframe = signal.timeframe;
+  const [timeframe, setTimeframe] = useState<SupportedTimeframe>(signal.timeframe);
   const [historyMessage, setHistoryMessage] = useState<string | null>(null);
   const providerId = signal.source;
 
@@ -59,6 +60,19 @@ export default function TradeSetupChart({
 
         </div>
         <button type="button" className="demo-chart-close" onClick={onClose} aria-label="Close setup chart">✕</button>
+      </div>
+
+      <div className="timeframe-list" role="group" aria-label="Chart timeframe">
+        {(["5m", "15m", "1h", "4h", "1w"] as const).map((item) => (
+          <button
+            key={item}
+            type="button"
+            className={timeframe === item ? "selected" : ""}
+            onClick={() => setTimeframe(item)}
+          >
+            {item.toUpperCase()}
+          </button>
+        ))}
       </div>
 
       <PriceChart

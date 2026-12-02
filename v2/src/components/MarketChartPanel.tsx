@@ -125,7 +125,7 @@ export default function MarketChartPanel({
           </select>
         </label>
         <div className="timeframe-list">
-          {(["5m", "15m", "1h", "4h"] as const).map((item) => (
+          {(["5m", "15m", "1h", "4h", "1w"] as const).map((item) => (
             <button
               className={timeframe === item ? "selected" : ""}
               onClick={() => onTimeframeChange(item)}

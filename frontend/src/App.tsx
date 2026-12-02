@@ -31,7 +31,7 @@ type OverlayPlugin = {
 const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
 
 const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
-type TF = '5m' | '15m' | '1h' | '4h'
+type TF = '5m' | '15m' | '1h' | '4h' | '1w'
 type AppTheme = 'light' | 'dark'
 
 const chartThemeOptions = (theme: AppTheme) => {
@@ -49,7 +49,7 @@ const chartThemeOptions = (theme: AppTheme) => {
   }
 }
 type SetupHistoryEntry = {
-  key: string; symbol: string; tf: TF; side: string; time: string; candleTime?: string | null;
+  id?: number; key: string; symbol: string; tf: TF; side: string; time: string; candleTime?: string | null;
   entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null;
   confidence: number | null; trend?: string; reasons: string[]; invalidation?: string; provider?: string;
   trade_type?: string; entry_style?: string; status?: string; outcomeAt?: string | null;
@@ -62,6 +62,7 @@ const mapSetupHistoryItem = (item: any): SetupHistoryEntry => {
   const side = String(item.side || '').toUpperCase();
   const candleTime = item.signal_time || item.candleTime || item.time || '';
   return {
+    id: item.id != null && item.id !== '' && Number.isSafeInteger(Number(item.id)) ? Number(item.id) : undefined,
     key: `${symbol}:${timeframe}:${side}:${candleTime}`,
     symbol, tf: timeframe, side,
     time: item.detected_at || item.time || candleTime,
@@ -685,7 +686,7 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
 
  return <div className="setup-chart-backdrop" role="dialog" aria-modal="true" aria-label="Trade setup chart"><section className="setup-chart-modal">
    <div className="panel-head"><div><p className="eyebrow">SAVED TRADE SETUP</p><h2>{setup.symbol} · {setup.side} · {String(setup.tf).toUpperCase()}</h2><p className="muted">{dateFmt(setup.time)}</p></div><button className="refresh" onClick={onClose}>Close ✕</button></div>
-   <div className="setup-chart-timeframes" role="group" aria-label="Chart timeframe">{(['5m','15m','1h','4h'] as TF[]).map(tf=><button key={tf} className={chartTf===tf?'selected':''} onClick={()=>setChartTf(tf)} disabled={busy}>{tf.toUpperCase()}</button>)}</div>
+   <div className="setup-chart-timeframes" role="group" aria-label="Chart timeframe">{(['5m','15m','1h','4h','1w'] as TF[]).map(tf=><button key={tf} className={chartTf===tf?'selected':''} onClick={()=>setChartTf(tf)} disabled={busy}>{tf.toUpperCase()}</button>)}</div>
    <div className="setup-chart-legend"><span className="entry-key">ENTRY</span><span className="sl-key">STOP LOSS</span>{(setup.take_profits||[]).map((_:number,index:number)=><span className="tp-key" key={index}>TP{index+1}</span>)}{setup.outcomePrice!=null&&<span style={{color:'#a78bfa'}}>RECORDED EXIT</span>}</div>
    <div className="setup-chart-controls" role="group" aria-label="Chart navigation">
      <button type="button" onClick={()=>zoomChart(1)} disabled={!candles.length} aria-label="Zoom in">＋</button>
@@ -1022,6 +1023,17 @@ export default function App() {
       if (requestId !== marketRequestId.current) return false
       const next = batch.timeframes as Record<TF, Market>
       if (!next || !tfs.every(tf => next[tf])) throw new Error('Batch market response is incomplete.')
+      if (timeframe === '1w') {
+        try {
+          const weeklyResponse = await fetch(`${API}/api/v1/market/${symbol}/history?timeframe=1w&limit=240`, { cache: 'no-store' })
+          const weekly = await weeklyResponse.json()
+          if (!weeklyResponse.ok || !Array.isArray(weekly.candles) || weekly.candles.length === 0) throw new Error(weekly.detail || 'Weekly candle history is unavailable.')
+          next['1w'] = { ...next['4h'], timeframe: '1w', candles: weekly.candles, provider: weekly.provider || next['4h'].provider, updated_at: weekly.updated_at || next['4h'].updated_at, signal: { ...emptySignal, signal_fresh: false, reasons: ['Weekly chart context only. Trade signals use the 4H, 1H, 15M and 5M execution chain.'] } } as Market
+          try { window.localStorage.setItem(chartCacheKey(symbol, '1w'), JSON.stringify({ candles: weekly.candles, savedAt: new Date().toISOString(), updated_at: weekly.updated_at || null, provider: weekly.provider || null })) } catch {}
+        } catch (weeklyError) {
+          next['1w'] = cachedMarkets['1w'] || { ...next['4h'], timeframe: '1w', status: 'OFFLINE', candles: [], signal: { ...emptySignal, signal_fresh: false, reasons: [weeklyError instanceof Error ? weeklyError.message : 'Weekly candle history is unavailable.'] } } as Market
+        }
+      }
       for (const tf of tfs) {
         const market = next[tf]
         const key = chartCacheKey(symbol, tf)
@@ -1793,6 +1805,35 @@ export default function App() {
     } finally { setDemoBusy(false) }
   }
 
+  const takeDemoSetup = async (setupId: number) => {
+    if (!Number.isInteger(setupId) || demoBusy) return;
+    setDemoBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/demo/trades/${setupId}/take`, { method: 'POST' });
+      const json = await response.json();
+      if (!response.ok) throw new Error(json.detail || 'Could not open this demo trade.');
+      setDemoAccount(json);
+      writeAppCache('goldsight-demo-account-snapshot-v1', json);
+      setDemoStatus('Setup opened in the demo account. No broker order was sent.');
+    } catch (error) {
+      setDemoStatus(error instanceof Error ? error.message : 'Could not open this demo trade.');
+    } finally { setDemoBusy(false); }
+  };
+
+  const exitDemoTrade = async (tradeId: number) => {
+    if (!Number.isInteger(tradeId) || demoBusy) return;
+    setDemoBusy(true);
+    try {
+      const response = await fetch(`${API}/api/v1/demo/trades/${tradeId}/exit`, { method: 'POST' });
+      const json = await response.json();
+      if (!response.ok) throw new Error(json.detail || 'Could not exit this demo trade.');
+      setDemoAccount(json);
+      writeAppCache('goldsight-demo-account-snapshot-v1', json);
+      setDemoStatus('Demo trade exited. No broker order was sent.');
+    } catch (error) {
+      setDemoStatus(error instanceof Error ? error.message : 'Could not exit this demo trade.');
+    } finally { setDemoBusy(false); }
+  };
   const demoMarkPrices = useMemo(() => {
     const prices: Record<string, { price: number; bid: number | null; ask: number | null; updated: number; fresh: boolean; brokerQuote: boolean }> = {}
     const now = Date.now()
@@ -1992,7 +2033,7 @@ export default function App() {
       }
     }
     if (candidate.status !== 'BUY' && candidate.status !== 'SELL') return candidate
-    const rank: Record<TF, number> = { '5m': 0, '15m': 1, '1h': 2, '4h': 3 }
+    const rank: Record<TF, number> = { '5m': 0, '15m': 1, '1h': 2, '4h': 3, '1w': 4 }
     const expectedTrend = candidate.status === 'BUY' ? 'BULLISH' : 'BEARISH'
     const higher = (['5m', '15m', '1h', '4h'] as TF[]).filter(tf => rank[tf] > rank[timeframe])
     const missing = higher.filter(tf => allTf[tf]?.status !== 'LIVE' || allTf[tf]?.signal?.trend !== expectedTrend)
@@ -2491,7 +2532,7 @@ export default function App() {
         <button type="button" className="dashboard-top-setups-action" onClick={() => setActiveTab("forecast")}>Open trade analysis ↗</button>
       </section>
       <section className="panel history-panel home-signal-history">
-        <div className="panel-head"><div><p className="eyebrow">RECENT SETUPS · PRICE-TRACKED</p><h2>Signal history</h2></div><span className="history-count">{history.length} saved</span></div>
+        <div className="panel-head"><div><p className="eyebrow">RECENT SETUPS · PRICE-TRACKED</p><h2>Setup history</h2></div><span className="history-count">{history.length} saved</span></div>
         {history.length ? <div className="home-history-list">{[...history].sort((a,b)=>new Date(b.time).getTime()-new Date(a.time).getTime()).slice(0,5).map(item => <button type="button" className="home-history-row" key={item.key} onClick={() => { const isOpen = selectedHistoryKey === item.key; setSelectedHistoryKey(isOpen ? null : item.key); if (!isOpen) setSelectedSetup(item) }}>
           <span className={item.side === 'BUY' ? 'buy' : 'sell'}>{item.side}</span>
           <b className="home-history-symbol">{item.symbol}</b>
@@ -2516,7 +2557,7 @@ export default function App() {
       <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{isLive ? dateFmt(updatedAt) : '—'}</strong><small>Refresh interval: 30 seconds</small></article>
     </section>
     {symbol === 'XAUUSD' && <section className="metrics spot-reference" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><article className="metric"><span>XAUS · INDICATIVE GOLD SPOT</span><strong>{spotReference?.status === 'LIVE' && spotReference.price != null ? `${fmt(spotReference.price, 2)}` : '—'}</strong><small>{spotReference?.status === 'LIVE' ? `Source updated ${dateFmt(spotReference.updated_at)} · ${spotReference.age_seconds ?? '—'}s old` : `Spot reference unavailable${spotError ? `: ${spotError}` : ''}`}</small><small>Spot mid-price only — not a broker quote. No bid/ask, spread or signal candles.</small></article></section>}
-    <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}><div className="panel-head"><div><p className="eyebrow">PRICE ACTION</p><h2>{symbol === 'XAUUSD' && !isLive ? 'Gold indicative spot price trace' : `${({XAUUSD:'Gold',BTCUSD:'Bitcoin',EURGBP:'Euro / British Pound',EURUSD:'Euro / US Dollar',GBPUSD:'British Pound / US Dollar',USDJPY:'US Dollar / Japanese Yen',AUDUSD:'Australian Dollar / US Dollar',USDCAD:'US Dollar / Canadian Dollar',USDCHF:'US Dollar / Swiss Franc',NZDUSD:'New Zealand Dollar / US Dollar',USDNGN:'US Dollar / Nigerian Naira'} as Partial<Record<Symbol,string>>)[symbol] || symbol} candlestick chart`}</h2></div>{!(symbol === 'XAUUSD' && !isLive && spotReference?.price != null) && <div className="timeframes">{(['5m', '15m', '1h', '4h'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div>}</div>
+    <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}><div className="panel-head"><div><p className="eyebrow">PRICE ACTION</p><h2>{symbol === 'XAUUSD' && !isLive ? 'Gold indicative spot price trace' : `${({XAUUSD:'Gold',BTCUSD:'Bitcoin',EURGBP:'Euro / British Pound',EURUSD:'Euro / US Dollar',GBPUSD:'British Pound / US Dollar',USDJPY:'US Dollar / Japanese Yen',AUDUSD:'Australian Dollar / US Dollar',USDCAD:'US Dollar / Canadian Dollar',USDCHF:'US Dollar / Swiss Franc',NZDUSD:'New Zealand Dollar / US Dollar',USDNGN:'US Dollar / Nigerian Naira'} as Partial<Record<Symbol,string>>)[symbol] || symbol} candlestick chart`}</h2></div>{!(symbol === 'XAUUSD' && !isLive && spotReference?.price != null) && <div className="timeframes">{(['5m', '15m', '1h', '4h', '1w'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div>}</div>
       {symbol === 'XAUUSD' && <MarketSessionClock />}
       <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {symbol === 'XAUUSD' && !isLive && spotReference?.price != null ? 'INDICATIVE SPOT' : timeframe.toUpperCase()}</span><span>{isLive ? `SOURCE: ${current?.provider}` : symbol === 'XAUUSD' && spotReference?.price != null ? 'SOURCE: XAUS SPOT · ~60s UPDATES' : 'NO VERIFIED MARKET DATA'}</span></div>
       {current?.candles?.length ? <><PriceChart data={current.candles} digits={digits} theme={theme} /><div className="chart-paused-note">{isLive ? 'LIVE CHART' : isStandardFxSessionClosed(symbol) ? <>MARKET CLOSED · CHART PAUSED <MarketOpensCountdown symbol={symbol} /></> : 'FEED DISCONNECTED · LAST SAVED CHART'} · Historical candles only while offline; live price and new signals are disabled.</div></> : symbol === 'XAUUSD' && spotReference?.price != null ? <PriceChart data={[]} digits={2} spotPoints={spotPoints} spotOnly theme={theme} /> : <div className="chart-offline"><span className="offline-icon">⌁</span><b>{isStandardFxSessionClosed(symbol) ? 'Market closed' : 'Market data unavailable'}</b>{isStandardFxSessionClosed(symbol) && <MarketOpensCountdown symbol={symbol} />}<p>{isStandardFxSessionClosed(symbol) ? 'The market is outside its standard trading session. The chart will appear when saved or historical candles are available.' : (lastError || 'The data provider is not connected.')}</p></div>}
@@ -2700,7 +2741,7 @@ export default function App() {
         </article>)}</div> : <div className="history-empty">No items in this category right now.</div>}
       </section>
     })}
-    <CollapsibleSection title="Signal history" visible={activeTab === 'trade'}><section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+    <CollapsibleSection title="Setup history" visible={activeTab === 'trade'}><section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="panel-head"><div><p className="eyebrow">PRICE-TRACKED OUTCOMES</p><h2>Signal history</h2></div><span className="history-count">{history.length} saved</span></div>
       <div className="news-filters history-status-filters">{[{id:'ALL',label:'All'},{id:'ACTIVE',label:'Active'},{id:'VOID',label:'Void'},{id:'SL_HIT',label:'SL hit'},{id:'TP_HIT',label:'TP hit'}].map(filter => <button key={filter.id} className={historyFilter===filter.id?'selected':''} onClick={() => {setHistoryFilter(filter.id as typeof historyFilter);setShowAllHistory(false)}}>{filter.label}</button>)}</div>
       {history.length ? (() => {
@@ -2732,6 +2773,13 @@ export default function App() {
                     <article><span>STOP LOSS</span><strong>{item.stop_loss == null ? '—' : fmt(item.stop_loss, priceDigitsFor(item.symbol))}</strong></article>
                     {item.take_profits.map((target, index) => <article key={index}><span>TP{index + 1} {(item.targetsHit || []).includes(index) ? '· HIT' : '· PENDING'}</span><strong className={(item.targetsHit || []).includes(index) ? 'green' : ''}>{fmt(target, priceDigitsFor(item.symbol))}</strong></article>)}
                   </div>
+                  {(item.side === 'BUY' || item.side === 'SELL') && Number.isInteger(item.id) && ['DETECTED','ACTIVE'].includes(item.status || 'DETECTED') && (
+                    <div className="history-meta">
+                      {demoAccount?.auto_trade
+                        ? <span>Auto Trade is ON · eligible setups are handled automatically.</span>
+                        : <button type="button" className="refresh" disabled={demoBusy} onClick={() => void takeDemoSetup(item.id!)}>{demoBusy ? 'Processing…' : 'Take This Trade'}</button>}
+                    </div>
+                  )}
                   <div className="history-meta"><span>Trend: {item.trend || '—'}</span><span>R:R: {item.rr?.length ? item.rr.map(value => value + ':1').join(' / ') : '—'}</span><span>Rule score: {item.confidence == null ? '—' : item.confidence + '%'}</span><span>Provider: {item.provider || '—'}</span></div>
                   {item.targetsHit?.length ? <p className="history-invalidation"><b>Targets reached:</b> {item.targetsHit.map(index => `TP${index + 1}`).join(' · ')}</p> : null}
                   {item.outcomeAt && <p className="history-invalidation"><b>Final outcome:</b> {item.status?.replace('_',' ')} at {item.outcomePrice == null ? '—' : fmt(item.outcomePrice, priceDigitsFor(item.symbol))} · {dateFmt(item.outcomeAt)}</p>}
@@ -2771,16 +2819,11 @@ export default function App() {
       <p className="chart-foot">{historyStatus}</p>
     </section></CollapsibleSection>
 
-    <CollapsibleSection title="MT5 connection" visible={activeTab === 'trade'}><section className="connect-dashboard" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <div className="tab-hero connect-hero"><p className="eyebrow">LIVE TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
-      <BrokerConnection />
-    </section></CollapsibleSection>
-    <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></div></CollapsibleSection>
     <section className="reference-demo-heading" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <p className="eyebrow">ACCOUNT OVERVIEW</p><h1>Trading account</h1><p>Review your balance, open positions and completed trades.</p>
     </section>
     <CollapsibleSection title="Trading account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div><span className="demo-power-switch is-on" aria-label="Automatic position management is enabled"><span className="demo-power-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2v10M6.3 5.8a8 8 0 1 0 11.4 0"/></svg></span><span>AUTO ON</span></span></div>
+      <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div></div>
       
       <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Starting balance ₦300,000 · Realized P/L: ₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</small></div>
       <div className="metrics demo-metrics">
@@ -2808,14 +2851,40 @@ export default function App() {
           <span className={trade.status === 'OPEN' ? 'history-count' : (trade.pnl >= 0 ? 'buy' : 'sell')}>{pnlLabel}</span>
           {trade.status === 'OPEN' && <small className="demo-quote-detail">Lot: {trade.lot_size ?? 'legacy R-based'} · Margin: {trade.estimated_margin == null ? '—' : `₦${fmt(trade.estimated_margin, 2)}`} · Mark: {mark?.price == null ? '—' : fmt(mark.price, priceDigitsFor(trade.symbol))} · SL {fmt(trade.stop_loss, priceDigitsFor(trade.symbol))} · TP1 {fmt(trade.take_profit, priceDigitsFor(trade.symbol))}</small>}
           <time>{dateFmt(trade.opened_at)}</time>
+          {trade.status === 'OPEN' && <button type="button" className="refresh" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit Trade'}</button>}
         </div>
       })}</div> : <div className="history-empty">No positions yet. TradeSight will wait for a fresh, fully aligned setup.</div>}
       <p className="chart-foot">{demoStatus}. Position history shown here is simulated. Place and manage live orders in MT5. If the backend sleeps, automatic monitoring pauses too.</p>
     </section></CollapsibleSection>
+
+
+    <CollapsibleSection title="MT5 connection" visible={activeTab === 'trade'}><section className="connect-dashboard" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+      <div className="tab-hero connect-hero"><p className="eyebrow">LIVE TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
+      <BrokerConnection />
+    </section></CollapsibleSection>
+    <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></div></CollapsibleSection>
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
     <CollapsibleSection title="Profile & settings" visible={activeTab === 'settings'}>
     <section className="panel settings-panel profile-account-panel" style={{display: activeTab === 'settings' ? 'block' : 'none'}}>
       <div className="profile-account-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile & preferences</h2><p className="muted">Manage your details, workspace and alerts in one place.</p></div></div>
+      <div className="settings-group profile-settings-group">
+        <div className="profile-compact-heading"><div><span>Demo trade execution</span><p className="muted">{demoAccount?.auto_trade ? 'Auto Trade is ON. Eligible validated setups can open automatically.' : 'Auto Trade is OFF. You must approve each setup with Take This Trade.'}</p></div>
+          <button type="button" className={demoAccount?.auto_trade ? 'refresh selected' : 'refresh'} disabled={demoBusy || !demoAccount} onClick={async () => {
+            setDemoBusy(true)
+            try {
+              const enabled = !Boolean(demoAccount?.auto_trade)
+              const response = await fetch(API + '/api/v1/demo/automation?enabled=' + String(enabled), { method: 'POST' })
+              const json = await response.json()
+              if (!response.ok) throw new Error(json.detail || 'Could not update Auto Trade setting.')
+              setDemoAccount(json)
+              writeAppCache('goldsight-demo-account-snapshot-v1', json)
+              setDemoStatus(enabled ? 'Auto Trade enabled.' : 'Auto Trade disabled. Manual approval required.')
+            } catch (error) {
+              setDemoStatus(error instanceof Error ? error.message : 'Could not update Auto Trade setting.')
+            } finally { setDemoBusy(false) }
+          }}>{demoBusy ? 'Saving…' : demoAccount?.auto_trade ? 'Turn OFF' : 'Turn ON'}</button>
+        </div>
+      </div>
             <div className="settings-group profile-settings-group profile-settings-compact">
         <div className="profile-compact-heading">
           <div><span>Profile details</span><p className="muted">Your public TradeSight identity</p></div>

@@ -21,8 +21,8 @@ from time import monotonic
 
 from .supply_demand import detect_supply_demand_zones
 
-TIMEFRAME_SECONDS = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
-BINANCE_INTERVAL = {"5m": "5m", "15m": "15m", "30m": "30m", "1h": "1h", "4h": "4h"}
+TIMEFRAME_SECONDS = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1w": 604800}
+BINANCE_INTERVAL = {"5m": "5m", "15m": "15m", "30m": "30m", "1h": "1h", "4h": "4h", "1w": "1w"}
 BINANCE_REST_HOSTS = ("https://api.binance.com", "https://data-api.binance.vision")
 BINANCE_HOST_CACHE_SECONDS = 900.0
 _BINANCE_HOST_CACHE_LOCK = Lock()
@@ -379,7 +379,7 @@ def _mt5_market_locked(symbol: str, timeframe: str, limit: int = 240) -> dict[st
         actual = _mt5_symbol(mt5, symbol)
         tf_map = {
             "5m": mt5.TIMEFRAME_M5, "15m": mt5.TIMEFRAME_M15,
-            "30m": mt5.TIMEFRAME_M30, "1h": mt5.TIMEFRAME_H1, "4h": mt5.TIMEFRAME_H4,
+            "30m": mt5.TIMEFRAME_M30, "1h": mt5.TIMEFRAME_H1, "4h": mt5.TIMEFRAME_H4, "1w": mt5.TIMEFRAME_W1,
         }
         ticks = mt5.copy_rates_from_pos(actual, tf_map[timeframe], 0, limit)
         if ticks is None or len(ticks) < 40:
@@ -524,7 +524,7 @@ def binance_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
 
 
 
-OANDA_GRANULARITY = {"5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4"}
+OANDA_GRANULARITY = {"5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4", "1w": "W"}
 
 def _oanda_base() -> str:
     env = os.getenv("OANDA_ENVIRONMENT", "practice").strip().lower()
@@ -918,6 +918,93 @@ def _siftingio_quote(symbol: str = "XAUUSD") -> dict[str, Any]:
 
 
 def _siftingio_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
+    # SiftingIO serves XAUUSD history at up to 1h. Build weekly chart bars
+    # from its real hourly candles; weekly history is chart context only and
+    # never used by the 4H/1H/15M/5M signal engine.
+    if timeframe == "1w":
+        now = datetime.now(timezone.utc)
+        source_limit = 2000
+        start = now - timedelta(hours=source_limit * 2)
+        params = {
+            "start": start.isoformat().replace("+00:00", "Z"),
+            "end": now.isoformat().replace("+00:00", "Z"),
+            "interval": "1h",
+            "limit": str(source_limit),
+            "order": "desc",
+        }
+        rows, history_meta, history_pages_fetched = _siftingio_history_pages(params)
+        hourly: list[dict[str, Any]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                stamp, _ = _siftingio_timestamp(row.get("t"))
+                raw = (row["o"], row["h"], row["l"], row["c"])
+                if any(isinstance(value, bool) for value in raw):
+                    continue
+                opening, high, low, close = (float(value) for value in raw)
+                volume = float(row.get("v", 0) or 0)
+                if (not all(math.isfinite(value) for value in (opening, high, low, close, volume))
+                    or min(opening, high, low, close) <= 0 or volume < 0
+                    or high < max(opening, close, low) or low > min(opening, close)):
+                    continue
+                hourly.append({
+                    "time": stamp, "open": opening, "high": high,
+                    "low": low, "close": close, "volume": volume,
+                })
+            except (KeyError, TypeError, ValueError, OverflowError, MarketUnavailable):
+                continue
+
+        # ISO trading weeks begin Monday 00:00 UTC. Keep only completed weeks.
+        buckets: dict[int, list[dict[str, Any]]] = {}
+        for candle in normalize_candles(hourly):
+            stamp = int(candle["time"])
+            candle_dt = datetime.fromtimestamp(stamp, timezone.utc)
+            week_start = candle_dt.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=candle_dt.weekday())
+            bucket = int(week_start.timestamp())
+            if bucket + 604800 > now.timestamp():
+                continue
+            buckets.setdefault(bucket, []).append(candle)
+
+        weekly: list[dict[str, Any]] = []
+        for bucket, parts_unsorted in sorted(buckets.items()):
+            parts = sorted(parts_unsorted, key=lambda item: int(item["time"]))
+            if not parts:
+                continue
+            weekly.append({
+                "time": bucket,
+                "open": float(parts[0]["open"]),
+                "high": max(float(part["high"]) for part in parts),
+                "low": min(float(part["low"]) for part in parts),
+                "close": float(parts[-1]["close"]),
+                "volume": sum(float(part.get("volume", 0) or 0) for part in parts),
+                "closed": True,
+                "source": "SiftingIO real hourly candles aggregated to completed UTC weeks",
+            })
+        weekly = normalize_candles(weekly)
+        if not weekly:
+            raise MarketUnavailable("SiftingIO returned no completed weekly XAUUSD candles to chart.")
+
+        # This is a historical-chart request. Do not make weekly candles
+        # depend on a fresh live quote; the history endpoint can serve charts
+        # outside the instrument's trading session.
+        return {
+            "symbol": "XAUUSD",
+            "provider": "SiftingIO hourly history aggregated to weekly candles",
+            "status": "LIVE",
+            "candles": weekly[-max(1, min(limit, 1000)):],
+            "timeframe": "1w",
+            "history_diagnostics": {
+                "requested_interval": "1h",
+                "history_pages_fetched": history_pages_fetched,
+                "hourly_rows_fetched": len(rows),
+                "valid_hourly_candles": len(hourly),
+                "completed_weekly_candles": len(weekly),
+                "weekly_aggregation": "UTC Monday 00:00 to following Monday 00:00",
+                "provider_as_of": history_meta.get("as_of"),
+            },
+        }
+
     # SiftingIO requires start/end bounds for commodity bars and supports up to 1h.
     # Build 4h bars from complete UTC-aligned 1h bars; never request an unsupported 4h interval.
     source_timeframe = "1h" if timeframe == "4h" else timeframe
@@ -1126,11 +1213,13 @@ def biquote_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, A
     """Fetch real BiQuote OHLC bars for USDNGN without filling gaps synthetically."""
     if symbol != "USDNGN":
         raise MarketUnavailable("BiQuote adapter currently supports USDNGN only.")
-    interval = {"5m": "5m", "15m": "15m", "1h": "1h", "4h": "4h"}.get(timeframe)
+    source_timeframe = "4h" if timeframe == "1w" else timeframe
+    interval = {"5m": "5m", "15m": "15m", "1h": "1h", "4h": "4h"}.get(source_timeframe)
     if interval is None:
-        raise MarketUnavailable("BiQuote timeframe must be 5m, 15m, 1h, or 4h.")
+        raise MarketUnavailable("BiQuote timeframe must be 5m, 15m, 1h, 4h, or 1w.")
+    source_limit = min(1000, max(40, limit * (42 if timeframe == "1w" else 1)))
     payload = _http_json("https://biquote.io/api/USDNGN/ohlc?" + urllib.parse.urlencode({
-        "interval": interval, "limit": min(limit, 1000)
+        "interval": interval, "limit": source_limit
     }))
     if not isinstance(payload, dict) or payload.get("symbol") != "USDNGN" or not isinstance(payload.get("bars"), list):
         raise MarketUnavailable("BiQuote returned an invalid USDNGN OHLC payload.")
@@ -1150,7 +1239,35 @@ def biquote_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, A
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
     candles = normalize_candles(candles)
-    if len(candles) < 40:
+    if timeframe == "1w":
+        now_ts = datetime.now(timezone.utc).timestamp()
+        buckets: dict[int, list[dict[str, Any]]] = {}
+        for candle in candles:
+            stamp = int(candle["time"])
+            candle_dt = datetime.fromtimestamp(stamp, timezone.utc)
+            week_start = candle_dt.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=candle_dt.weekday())
+            bucket = int(week_start.timestamp())
+            if bucket + 604800 <= now_ts:
+                buckets.setdefault(bucket, []).append(candle)
+        weekly = []
+        for bucket, parts_unsorted in sorted(buckets.items()):
+            parts = sorted(parts_unsorted, key=lambda item: int(item["time"]))
+            if not parts:
+                continue
+            weekly.append({
+                "time": bucket, "open": float(parts[0]["open"]),
+                "high": max(float(part["high"]) for part in parts),
+                "low": min(float(part["low"]) for part in parts),
+                "close": float(parts[-1]["close"]),
+                "volume": sum(float(part.get("volume", 0) or 0) for part in parts),
+                "closed": True,
+                "source": "BiQuote real 4h candles aggregated to completed UTC weeks",
+            })
+        candles = normalize_candles(weekly)
+        if not candles:
+            raise MarketUnavailable("BiQuote returned no completed weekly USDNGN candles.")
+        candles = candles[-max(1, min(limit, 1000)):]
+    elif len(candles) < 40:
         raise MarketUnavailable(f"BiQuote returned only {len(candles)} valid completed USDNGN candles.")
     quote = _fresh_tracked_quote(symbol, "BiQuote", {"fx_reference"})
     if quote is None:
@@ -1422,7 +1539,7 @@ def _fetch_market_unchecked(symbol: str, timeframe: str, limit: int = 240) -> di
     if symbol not in supported:
         raise MarketUnavailable("Unsupported symbol.")
     if timeframe not in TIMEFRAME_SECONDS:
-        raise MarketUnavailable("Timeframe must be 5m, 15m, 30m, 1h, or 4h.")
+        raise MarketUnavailable("Timeframe must be 5m, 15m, 30m, 1h, 4h, or 1w.")
     if not isinstance(limit, int) or limit < 45 or limit > 1000:
         raise MarketUnavailable("Candle limit must be an integer between 45 and 1000.")
     primary = _primary_provider(symbol)

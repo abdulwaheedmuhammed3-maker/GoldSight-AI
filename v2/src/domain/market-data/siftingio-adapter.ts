@@ -122,6 +122,7 @@ const TIMEFRAME_SECONDS: Record<string, number> = {
   "15m": 900,
   "1h": 3_600,
   "4h": 14_400,
+  "1w": 604_800,
 };
 
 function positiveNumber(value: unknown): number | null {
@@ -303,6 +304,42 @@ function aggregateFourHourCandles(
     });
   }
   return result;
+}
+
+function aggregateWeeklyCandles(
+  hourly: readonly HistoricalCandle[],
+  nowMs: number,
+): readonly HistoricalCandle[] {
+  const grouped = new Map<number, HistoricalCandle[]>();
+  for (const candle of hourly) {
+    if (candle.closed === false) continue;
+    const date = new Date(candle.time * 1_000);
+    const mondayUtc = Date.UTC(
+      date.getUTCFullYear(),
+      date.getUTCMonth(),
+      date.getUTCDate() - ((date.getUTCDay() + 6) % 7),
+    );
+    const bucket = Math.floor(mondayUtc / 1_000);
+    if (bucket * 1_000 + 604_800_000 > nowMs) continue;
+    const group = grouped.get(bucket) ?? [];
+    group.push(candle);
+    grouped.set(bucket, group);
+  }
+
+  return [...grouped.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([time, unsorted]) => {
+      const parts = [...unsorted].sort((a, b) => a.time - b.time);
+      return {
+        time,
+        open: parts[0].open,
+        high: Math.max(...parts.map((part) => part.high)),
+        low: Math.min(...parts.map((part) => part.low)),
+        close: parts[parts.length - 1].close,
+        volume: parts.reduce((sum, part) => sum + (part.volume ?? 0), 0),
+        closed: true,
+      };
+    });
 }
 
 /**
@@ -723,9 +760,10 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       throw new Error("SiftingIO candle history does not support this symbol/timeframe.");
     }
 
-    const sourceTimeframe = timeframe === "4h" ? "1h" : timeframe;
+    const sourceTimeframe = timeframe === "4h" || timeframe === "1w" ? "1h" : timeframe;
     const sourceSeconds = TIMEFRAME_SECONDS[sourceTimeframe];
-    const sourceLimit = Math.min(2_000, Math.max(45, limit * (timeframe === "4h" ? 4 : 1) + 8));
+    const multiplier = timeframe === "4h" ? 4 : timeframe === "1w" ? 168 : 1;
+    const sourceLimit = Math.min(2_000, Math.max(45, limit * multiplier + 8));
     const now = Date.now();
     const start = new Date(now - sourceSeconds * sourceLimit * 2_000).toISOString();
     const end = new Date(now).toISOString();
@@ -753,7 +791,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       .filter((bar): bar is HistoricalCandle => bar !== null)
       .sort((a, b) => a.time - b.time);
 
-    const candles = timeframe === "4h" ? aggregateFourHourCandles(sourceBars, now) : sourceBars;
+    const candles = timeframe === "4h" ? aggregateFourHourCandles(sourceBars, now) : timeframe === "1w" ? aggregateWeeklyCandles(sourceBars, now) : sourceBars;
     if (!candles.length) throw new Error("SiftingIO returned no valid candles for " + instrumentId + ".");
     return candles;
   }

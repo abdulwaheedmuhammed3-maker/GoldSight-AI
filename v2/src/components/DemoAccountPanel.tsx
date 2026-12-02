@@ -50,7 +50,7 @@ function DemoPositionCard({
           </span>
         </div>
         <span className={position.status === "OPEN" ? "demo-state-open" : "demo-state-closed"}>
-          {position.status === "OPEN" ? "OPEN" : position.closeReason === "TP3" ? "TP3 CLOSED" : "STOP LOSS"}
+          {position.status === "OPEN" ? "OPEN" : position.closeReason === "MANUAL" ? "MANUALLY CLOSED" : position.closeReason === "TP3" ? "TP3 CLOSED" : "STOP LOSS"}
         </span>
       </div>
       <div className="demo-position-metrics">
@@ -136,7 +136,7 @@ export default function DemoAccountPanel() {
         <div>
           <span className="card-kicker">PAPER TRADING · NO BROKER ORDERS</span>
           <h2>Demo account</h2>
-          <p>Automatic practice trades from newly validated TradeSight signals and fresh live prices.</p>
+          <p>Track simulated balance, open positions and results. Execution preferences are managed in Settings.</p>
         </div>
         <span className="demo-account-chip">SIMULATED</span>
       </div>
@@ -165,7 +165,7 @@ export default function DemoAccountPanel() {
             disabled={busy || !Number.isFinite(Number(startingBalance)) || Number(startingBalance) <= 0}
             onClick={() => void runAction(
               () => demoTradingEngine.createAccount(Number(startingBalance)),
-              "Demo account created. Automatic demo trading is enabled.",
+              "Demo account created. Configure Auto Trade in Settings.",
             )}
           >
             {busy ? "Creating…" : "Create demo account"}
@@ -188,21 +188,6 @@ export default function DemoAccountPanel() {
           </div>
 
           <div className="demo-controls">
-            <div className="demo-control-row">
-              <div><strong>Automatic demo trading</strong><small>Only newly validated setups with a fresh live tick can open positions.</small></div>
-              <button
-                type="button"
-                className={account.autoTrading ? "demo-toggle enabled" : "demo-toggle"}
-                aria-pressed={account.autoTrading}
-                disabled={busy}
-                onClick={() => void runAction(
-                  () => demoTradingEngine.setAutoTrading(!account.autoTrading),
-                  account.autoTrading ? "Automatic demo trading paused." : "Automatic demo trading enabled.",
-                )}
-              >
-                {account.autoTrading ? "ON" : "OFF"}
-              </button>
-            </div>
             <div className="demo-control-row demo-risk-control">
               <div><strong>Risk per trade <b>{account.riskPercent.toFixed(2)}%</b></strong><small>Hard maximum: 5% of the balance when the trade opens.</small></div>
               <input
@@ -261,11 +246,13 @@ export default function DemoAccountPanel() {
             {openPositions.length ? (
               <div className="demo-position-list">
                 {openPositions.map((position) => (
-                  <DemoPositionCard
-                    key={position.id}
-                    position={position}
-                    onOpen={() => setSelectedPositionId((current) => current === position.id ? null : position.id)}
-                  />
+                  <div className="demo-position-action-group" key={position.id}>
+                    <DemoPositionCard
+                      position={position}
+                      onOpen={() => setSelectedPositionId((current) => current === position.id ? null : position.id)}
+                    />
+                    <button type="button" className="secondary-btn" disabled={busy} onClick={() => void runAction(() => demoTradingEngine.closeTrade(position.id), "Demo trade exited at the latest simulated price.")}>Exit Trade</button>
+                  </div>
                 ))}
                 {selectedPosition ? (
                   <TradeSetupChart
@@ -278,7 +265,7 @@ export default function DemoAccountPanel() {
                 ) : null}
               </div>
             ) : (
-              <p className="journal-empty">No open demo positions. When auto trading is ON, TradeSight waits for a fresh, validated setup on a subscribed instrument.</p>
+              <p className="journal-empty">No open demo positions. Open a validated setup from Signals by selecting “Take This Trade”.</p>
             )}
           </div>
 
@@ -286,7 +273,7 @@ export default function DemoAccountPanel() {
             <div className="journal-history-heading"><div><span className="card-kicker">RECENT RESULTS</span><h3>Closed trades</h3></div><span>{snapshot.positions.filter((position) => position.status === "CLOSED").length} closed</span></div>
             {closedPositions.length ? (
               <div className="demo-position-list">{closedPositions.map((position) => <DemoPositionCard key={position.id} position={position} />)}</div>
-            ) : <p className="journal-empty">Closed demo positions will appear here after TP3 or Stop Loss.</p>}
+            ) : <p className="journal-empty">Closed demo positions appear here after TP/SL or when you manually exit.</p>}
           </div>
         </>
       )}
@@ -294,7 +281,7 @@ export default function DemoAccountPanel() {
       {message ? <p className="demo-message success" role="status">{message}</p> : null}
       {error ? <p className="demo-message error" role="alert">{error}</p> : null}
       <p className="demo-disclaimer">
-        Simulation only. No broker orders are sent. Risk is capped at 5% per position and three positions can be open at once; a single instrument cannot be stacked across multiple timeframes. Targets are simulated as one-third exits at 1R, 2R and 3R. Spread, commission, swap, slippage, contract-size and currency-conversion differences are not modeled. Auto trading requires TradeSight to be running and receiving fresh live WebSocket ticks.
+        Simulation only. No broker orders are sent. Risk is capped at 5% per position and three positions can be open at once; a single instrument cannot be stacked across multiple timeframes. Targets are simulated as one-third exits at 1R, 2R and 3R. Spread, commission, swap, slippage, contract-size and currency-conversion differences are not modeled. Demo execution mode is controlled in Settings. When Auto Trade is OFF, each setup requires your confirmation; when ON, only eligible validated setups are entered automatically. Manual exit uses the latest available simulated mark price.
       </p>
     </section>
   );

@@ -235,7 +235,7 @@ def initialize_demo_store() -> None:
             id INTEGER PRIMARY KEY CHECK (id=1),
             balance DOUBLE PRECISION NOT NULL,
             starting_balance DOUBLE PRECISION NOT NULL,
-            auto_trade BOOLEAN NOT NULL DEFAULT TRUE,
+            auto_trade BOOLEAN NOT NULL DEFAULT FALSE,
             created_at TIMESTAMPTZ NOT NULL,
             updated_at TIMESTAMPTZ NOT NULL
           )
@@ -275,12 +275,13 @@ def initialize_demo_store() -> None:
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS estimated_margin DOUBLE PRECISION")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS quote_to_account_rate DOUBLE PRECISION")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS contract_size DOUBLE PRECISION")
+        conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS last_mark_price DOUBLE PRECISION")
         conn.execute("""CREATE TABLE IF NOT EXISTS goldsight_demo_pending_orders (id BIGSERIAL PRIMARY KEY, signal_key TEXT NOT NULL UNIQUE, setup_id BIGINT NOT NULL, symbol TEXT NOT NULL, timeframe TEXT NOT NULL, side TEXT NOT NULL, order_type TEXT NOT NULL, entry DOUBLE PRECISION NOT NULL, created_at TIMESTAMPTZ NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING', triggered_at TIMESTAMPTZ, reason TEXT)""")
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_pending_status_idx ON goldsight_demo_pending_orders (status,symbol,timeframe)")
         now = datetime.now(timezone.utc)
         conn.execute("""INSERT INTO goldsight_demo_account
           (id,balance,starting_balance,auto_trade,created_at,updated_at)
-          VALUES (1,%s,%s,TRUE,%s,%s) ON CONFLICT (id) DO NOTHING
+          VALUES (1,%s,%s,FALSE,%s,%s) ON CONFLICT (id) DO NOTHING
         """, (STARTING_BALANCE, STARTING_BALANCE, now, now))
         # Upgrade a legacy ₦100,000 account when it has no active or
         # settled trades. RESET rows are retained as audit history and must
@@ -293,7 +294,6 @@ def initialize_demo_store() -> None:
               WHERE status IN ('OPEN','CLOSED')
             )
         """, (STARTING_BALANCE, STARTING_BALANCE, now))
-        conn.execute("UPDATE goldsight_demo_account SET auto_trade=TRUE,updated_at=%s WHERE id=1 AND auto_trade IS DISTINCT FROM TRUE", (now,))
         conn.commit()
 
 def _account(conn, for_update: bool = False):
@@ -357,6 +357,10 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 if reached:
                     hit_targets.append((index, target))
             if not hit_sl and not hit_targets:
+                conn.execute(
+                    "UPDATE goldsight_demo_trades SET last_mark_price=%s WHERE id=%s",
+                    (float(bar["close"]), trade["id"]),
+                )
                 continue
 
             # OHLC cannot prove intrabar ordering; SL wins ties.
@@ -412,9 +416,9 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             elif newly_realized:
                 partial_pnl += newly_realized
                 conn.execute("""UPDATE goldsight_demo_trades SET lot_size=%s,stop_loss=%s,
-                  tp1_done=%s,tp2_done=%s,partial_pnl=%s,pnl=%s,close_reason=%s WHERE id=%s""",
+                  tp1_done=%s,tp2_done=%s,partial_pnl=%s,pnl=%s,close_reason=%s,last_mark_price=%s WHERE id=%s""",
                   (remaining_lot, float(trade["entry"]) if tp1_done else float(trade["stop_loss"]),
-                   tp1_done, tp2_done, partial_pnl, partial_pnl, reason, trade["id"]))
+                   tp1_done, tp2_done, partial_pnl, partial_pnl, reason, float(bar["close"]), trade["id"]))
             if newly_realized:
                 conn.execute("UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1", (newly_realized, now))
                 trade_state_changed = True
@@ -626,12 +630,12 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                         signal_dt = datetime.fromisoformat(str(signal_time).replace("Z", "+00:00"))
                         signal_candle_time = int(signal_dt.timestamp())
                         conn.execute("""INSERT INTO goldsight_demo_trades
-                          (setup_id,signal_key,symbol,timeframe,side,entry,stop_loss,take_profit,risk_amount,status,opened_at,signal_candle_time,lot_size,estimated_margin,quote_to_account_rate,contract_size,target_levels,confidence,staged_management)
-                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (signal_key) DO NOTHING""",
+                          (setup_id,signal_key,symbol,timeframe,side,entry,stop_loss,take_profit,risk_amount,status,opened_at,signal_candle_time,lot_size,estimated_margin,quote_to_account_rate,contract_size,target_levels,confidence,staged_management,last_mark_price)
+                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (signal_key) DO NOTHING""",
                           (saved_setup["id"], key, symbol, timeframe, side, float(entry), float(stop), float(targets[0]),
                            float(sizing["estimated_loss"]), now, signal_candle_time,
                            float(sizing["recommended_lot"]), float(sizing["estimated_margin"]), fx_rate, contract_size,
-                           json.dumps([float(value) for value in targets[:3]]), float(saved_setup.get("confidence") or 0), bool(len(targets) >= 3)))
+                           json.dumps([float(value) for value in targets[:3]]), float(saved_setup.get("confidence") or 0), bool(len(targets) >= 3), float(entry)))
                 except (TypeError, ValueError, KeyError) as sizing_exc:
                     diagnostics.update(status="REJECTED", reason=f"Demo position sizing error: {sizing_exc}")
                     logger.warning("Demo sizing rejected %s %s: %s", symbol, timeframe, sizing_exc)
@@ -645,15 +649,12 @@ def _demo_lot_size(symbol: str) -> float:
 
 
 def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
-    """Open queued setups at their saved entry until the shared three-trade cap is full.
-
-    No live quote, broker/provider identity, order trigger, margin calculation, or
-    risk-budget approval is involved in opening a paper position.
-    """
+    """Open fresh queued demo setups only after fixed-lot risk and margin checks."""
     open_count = int(conn.execute(
         "SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'"
     ).fetchone()["n"])
     opened = 0
+    timeframe_seconds = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1w": 604800}
     while open_count < MAX_OPEN_TRADES:
         queued = conn.execute(
             """SELECT p.id AS pending_id, p.signal_key, h.id AS setup_id,
@@ -675,49 +676,86 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
                 targets = json.loads(targets)
             except json.JSONDecodeError:
                 targets = []
-        if queued["side"] not in {"BUY", "SELL"} or not targets:
+        symbol = str(queued.get("symbol") or "").upper()
+        side = str(queued.get("side") or "").upper()
+        timeframe = str(queued.get("timeframe") or "").lower()
+        if symbol not in DEMO_FIXED_LOTS or side not in {"BUY", "SELL"} or not targets:
             conn.execute(
-                """UPDATE goldsight_demo_pending_orders
-                   SET status='REJECTED', reason='Saved setup is missing its side or take-profit levels.'
-                   WHERE id=%s""",
-                (queued["pending_id"],),
+                "UPDATE goldsight_demo_pending_orders SET status='REJECTED', reason=%s WHERE id=%s",
+                ("Saved setup has an unsupported symbol, side or target levels.", queued["pending_id"]),
             )
             continue
 
         signal_time = queued["signal_time"]
         if signal_time.tzinfo is None:
             signal_time = signal_time.replace(tzinfo=timezone.utc)
-        signal_candle_time = int(signal_time.timestamp())
-        symbol = str(queued["symbol"]).upper()
-        lot_size = _demo_lot_size(symbol)
-        # This R-based amount is only for simulated P/L; it never blocks entry.
-        risk_amount = max(float(account["balance"]) * RISK_FRACTION, 0.01)
+        age_seconds = (now - signal_time).total_seconds()
+        max_age = timeframe_seconds.get(timeframe)
+        if max_age is None or age_seconds > max_age * 2 or age_seconds < 0:
+            conn.execute(
+                "UPDATE goldsight_demo_pending_orders SET status='EXPIRED', reason='Setup expired before automatic demo entry.' WHERE id=%s",
+                (queued["pending_id"],),
+            )
+            continue
 
+        entry, stop = float(queued["entry"]), float(queued["stop_loss"])
+        if not _valid_trade_levels(side, entry, stop, targets[0]):
+            conn.execute(
+                "UPDATE goldsight_demo_pending_orders SET status='REJECTED', reason='Saved setup has invalid entry, stop-loss or target levels.' WHERE id=%s",
+                (queued["pending_id"],),
+            )
+            continue
+
+        same_symbol_open = conn.execute(
+            "SELECT 1 FROM goldsight_demo_trades WHERE symbol=%s AND status='OPEN' LIMIT 1",
+            (symbol,),
+        ).fetchone()
+        if same_symbol_open:
+            # Keep FIFO ordering; retry this setup after the existing position closes.
+            break
+
+        used_margin = float(conn.execute(
+            "SELECT COALESCE(SUM(estimated_margin),0) AS total FROM goldsight_demo_trades WHERE status='OPEN'"
+        ).fetchone()["total"] or 0)
+        sizing = demo_sizing_preview(
+            symbol=symbol, side=side, entry=entry, stop_loss=stop,
+            balance=float(account["balance"]), used_margin=used_margin,
+        )
+        if sizing.get("status") != "PASS":
+            conn.execute(
+                "UPDATE goldsight_demo_pending_orders SET status='REJECTED', reason=%s WHERE id=%s",
+                (str(sizing.get("reason") or "Demo risk or margin check failed.")[:500], queued["pending_id"]),
+            )
+            continue
+
+        risk_amount = float(sizing["estimated_loss_ngn"])
+        lot_size = float(sizing.get("recommended_lot") or DEMO_FIXED_LOTS[symbol])
+        contract_size = 100.0 if symbol == "XAUUSD" else 1.0 if symbol == "BTCUSD" else 100_000.0
+        quote_rate = float(sizing["quote_to_ngn_rate"])
         inserted = conn.execute(
             """INSERT INTO goldsight_demo_trades
                (setup_id,signal_key,symbol,timeframe,side,entry,stop_loss,take_profit,
                 risk_amount,status,opened_at,signal_candle_time,lot_size,
                 estimated_margin,quote_to_account_rate,contract_size,target_levels,
-                confidence,staged_management)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,0,NULL,NULL,%s,%s,%s)
+                confidence,staged_management,last_mark_price)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                ON CONFLICT (signal_key) DO NOTHING
                RETURNING id""",
             (
-                queued["setup_id"], queued["signal_key"], symbol, queued["timeframe"],
-                queued["side"], float(queued["entry"]), float(queued["stop_loss"]),
-                float(targets[0]), risk_amount, now, signal_candle_time, lot_size,
-                json.dumps([float(value) for value in targets[:3]]),
-                float(queued.get("confidence") or 0), bool(len(targets) >= 3),
+                queued["setup_id"], queued["signal_key"], symbol, timeframe, side,
+                entry, stop, float(targets[0]), risk_amount, now,
+                int(signal_time.timestamp()), lot_size, float(sizing["estimated_margin_ngn"]),
+                quote_rate, contract_size, json.dumps([float(value) for value in targets[:3]]),
+                float(queued.get("confidence") or 0), bool(len(targets) >= 3), entry,
             ),
         ).fetchone()
-
         conn.execute(
             """UPDATE goldsight_demo_pending_orders
                SET status='TRIGGERED', triggered_at=%s, reason=%s
                WHERE id=%s""",
             (
                 now,
-                "Automatically opened at the saved setup entry; a free demo slot was the only queue condition."
+                "Automatically opened in the demo account after risk and margin checks passed."
                 if inserted else "This setup already has a demo trade; duplicate execution prevented.",
                 queued["pending_id"],
             ),
@@ -740,13 +778,14 @@ def process_demo_market(
     _connection=None,
     _queue_state: dict[str, Any] | None = None,
 ) -> None:
-    """Automatically open every persisted BUY/SELL setup at its saved entry.
+    """Manage existing simulated positions and queue eligible automatic entries.
 
-    allow_new_entries is retained for compatibility and intentionally ignored.
-    Live completed candles remain in use for managing existing positions, but
-    no quote, broker, feed authentication, exact-bar, symbol whitelist, auto
-    toggle, margin, or risk-budget check can block a new paper entry. Only three
-    simultaneous open demo trades are allowed account-wide; the rest queue FIFO.
+    Existing positions are managed only from completed market candles. New
+    entries are considered only when the account's Auto Trade setting is ON.
+    Pending setups are revalidated for expiry, supported symbol, trade levels,
+    fixed-volume risk and margin before opening. Auto Trade OFF leaves new
+    setups for explicit manual approval through the Take This Trade endpoint.
+    This function never submits broker orders.
     """
     diagnostics = {"status": "NOT_EVALUATED", "reason": "No persisted BUY/SELL setup was supplied."}
     market_data["demo_entry_diagnostics"] = diagnostics
@@ -778,7 +817,7 @@ def process_demo_market(
             account = _account(conn)
 
         # Setup History is the durable source for exact levels and deduplication.
-        if side in {"BUY", "SELL"} and signal_time:
+        if account.get("auto_trade") and side in {"BUY", "SELL"} and signal_time:
             try:
                 key = _demo_signal_key(symbol, timeframe, str(side), str(signal_time))
             except (TypeError, ValueError):
@@ -819,7 +858,7 @@ def process_demo_market(
             or managed_changed
             or queued_this_signal
         )
-        if should_drain_queue:
+        if should_drain_queue and account.get("auto_trade"):
             opened, remaining = _drain_demo_setup_queue(conn, account, now)
             if _queue_state is not None:
                 _queue_state["drained"] = True
@@ -844,6 +883,8 @@ def process_demo_market(
         )
     elif queued_this_signal:
         diagnostics.update(status="QUEUED", reason="Setup queued for automatic demo execution.")
+    elif diagnostics["status"] == "NOT_EVALUATED" and not account.get("auto_trade"):
+        diagnostics.update(status="MANUAL_APPROVAL_REQUIRED", reason="Auto Trade is OFF. Select Take This Trade to open this setup.")
     elif diagnostics["status"] == "NOT_EVALUATED":
         diagnostics.update(status="NO_NEW_SETUP", reason="No new persisted BUY/SELL setup was supplied.")
     market_data["demo_entry_diagnostics"] = diagnostics
@@ -902,15 +943,141 @@ def process_demo_market_batch(items: list[tuple[str, str, dict[str, Any], bool]]
     }
 
 
+def take_demo_setup(setup_id: int) -> dict[str, Any]:
+    """Open one persisted setup after explicit approval and the normal risk checks."""
+    if not database_configured():
+        raise RuntimeError("Demo trading requires DATABASE_URL.")
+    initialize_demo_store()
+    now = datetime.now(timezone.utc)
+    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+        account = _account(conn, for_update=True)
+        setup = conn.execute(
+            "SELECT * FROM goldsight_setup_history WHERE id=%s FOR SHARE", (setup_id,)
+        ).fetchone()
+        if not setup:
+            raise ValueError("This setup is no longer available in Setup History.")
+        side = str(setup.get("side") or "").upper()
+        symbol = str(setup.get("symbol") or "").upper()
+        timeframe = str(setup.get("timeframe") or "15m").lower()
+        entry, stop = float(setup.get("entry") or 0), float(setup.get("stop_loss") or 0)
+        targets = setup.get("take_profits") or []
+        if isinstance(targets, str):
+            targets = json.loads(targets)
+        if symbol not in DEMO_FIXED_LOTS or side not in {"BUY", "SELL"} or not targets or not _valid_trade_levels(side, entry, stop, targets[0]):
+            raise ValueError("This setup has unsupported symbols or invalid entry, stop-loss or target levels.")
+        key = str(setup.get("signal_key") or "")
+        if not key:
+            raise ValueError("This setup has no valid unique identifier.")
+        if conn.execute("SELECT 1 FROM goldsight_demo_trades WHERE signal_key=%s", (key,)).fetchone():
+            raise ValueError("This setup has already been taken.")
+        opened = int(conn.execute("SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'").fetchone()["n"])
+        if opened >= MAX_OPEN_TRADES:
+            raise ValueError("The demo account already has three open trades.")
+        if conn.execute("SELECT 1 FROM goldsight_demo_trades WHERE symbol=%s AND status='OPEN'", (symbol,)).fetchone():
+            raise ValueError("A demo trade is already open for this instrument.")
+        used_margin = float(conn.execute(
+            "SELECT COALESCE(SUM(estimated_margin),0) AS total FROM goldsight_demo_trades WHERE status='OPEN'"
+        ).fetchone()["total"] or 0)
+        sizing = demo_sizing_preview(
+            symbol=symbol, side=side, entry=entry, stop_loss=stop,
+            balance=float(account["balance"]), used_margin=used_margin,
+        )
+        if sizing.get("status") != "PASS":
+            raise ValueError(str(sizing.get("reason") or "Demo risk or margin checks failed."))
+        signal_time = setup.get("signal_time")
+        if not isinstance(signal_time, datetime):
+            raise ValueError("This setup has no valid signal timestamp and cannot be taken.")
+        if signal_time.tzinfo is None:
+            signal_time = signal_time.replace(tzinfo=timezone.utc)
+        max_age_seconds = {
+            "5m": 300, "15m": 900, "30m": 1800,
+            "1h": 3600, "4h": 14400, "1w": 604800,
+        }.get(timeframe)
+        age_seconds = (now - signal_time).total_seconds()
+        if max_age_seconds is None or age_seconds < 0 or age_seconds > max_age_seconds * 2:
+            raise ValueError("This setup has expired. Take a current validated setup instead.")
+        setup_status = str(setup.get("status") or "ACTIVE").upper()
+        if setup_status not in {"ACTIVE", "DETECTED"}:
+            raise ValueError("This setup is no longer active and cannot be taken.")
+        candle_time = int(signal_time.timestamp())
+        lot_size = float(sizing.get("recommended_lot") or DEMO_FIXED_LOTS[symbol])
+        contract_size = 100.0 if symbol == "XAUUSD" else 1.0 if symbol == "BTCUSD" else 100_000.0
+        conn.execute(
+            """INSERT INTO goldsight_demo_trades
+               (setup_id,signal_key,symbol,timeframe,side,entry,stop_loss,take_profit,risk_amount,
+                status,opened_at,signal_candle_time,lot_size,estimated_margin,quote_to_account_rate,
+                contract_size,target_levels,confidence,staged_management,last_mark_price)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (
+                setup["id"], key, symbol, timeframe, side, entry, stop, float(targets[0]),
+                float(sizing["estimated_loss_ngn"]), now, candle_time, lot_size,
+                float(sizing["estimated_margin_ngn"]), float(sizing["quote_to_ngn_rate"]),
+                contract_size, json.dumps([float(value) for value in targets[:3]]),
+                float(setup.get("confidence") or 0), len(targets) >= 3, entry,
+            ),
+        )
+        conn.commit()
+    return get_demo_account()
+
+
+def close_demo_trade(trade_id: int) -> dict[str, Any]:
+    """Manually close an open paper position at the latest available demo mark."""
+    if not database_configured():
+        raise RuntimeError("Demo trading requires DATABASE_URL.")
+    initialize_demo_store()
+    now = datetime.now(timezone.utc)
+    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+        account = _account(conn, for_update=True)
+        trade = conn.execute("SELECT * FROM goldsight_demo_trades WHERE id=%s FOR UPDATE", (trade_id,)).fetchone()
+        if not trade or trade.get("status") != "OPEN":
+            raise ValueError("This demo trade is no longer open.")
+
+        # Prefer a fresh tracked executable side; fall back to the latest completed-candle mark.
+        exit_price = None
+        try:
+            from app.market_data_manager import get_tracked_quote
+            quote = get_tracked_quote(str(trade["symbol"]).upper())
+            if quote.get("status") == "LIVE":
+                exit_price = quote.get("bid") if trade["side"] == "BUY" else quote.get("ask")
+        except Exception:
+            exit_price = None
+        if exit_price is None or not math.isfinite(float(exit_price)) or float(exit_price) <= 0:
+            exit_price = trade.get("last_mark_price") or trade["entry"]
+        exit_price = float(exit_price)
+
+        distance = abs(float(trade["entry"]) - float(trade["stop_loss"]))
+        direction = 1 if trade["side"] == "BUY" else -1
+        tp1_done = bool(trade.get("tp1_done"))
+        tp2_done = bool(trade.get("tp2_done"))
+        remaining_fraction = 0.25 if tp2_done else 0.50 if tp1_done else 1.0
+        partial_pnl = float(trade.get("partial_pnl") or 0)
+        remaining_pnl = float(trade["risk_amount"]) * remaining_fraction * (
+            ((exit_price - float(trade["entry"])) * direction / distance) if distance else 0
+        )
+        pnl = partial_pnl + remaining_pnl
+        conn.execute(
+            """UPDATE goldsight_demo_trades
+               SET status='CLOSED',closed_at=%s,exit_price=%s,pnl=%s,close_reason='MANUAL',last_mark_price=%s
+               WHERE id=%s""",
+            (now, exit_price, pnl, exit_price, trade_id),
+        )
+        conn.execute(
+            "UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1",
+            (remaining_pnl, now),
+        )
+        conn.commit()
+    return get_demo_account()
+
+
 def set_demo_automation(enabled: bool) -> dict[str, Any]:
-    """Compatibility endpoint: automatic demo execution is always enabled."""
+    """Persist the user automatic demo execution preference."""
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
     with psycopg.connect(_database_url(), connect_timeout=8) as conn:
         updated = conn.execute(
-            "UPDATE goldsight_demo_account SET auto_trade=TRUE, updated_at=%s WHERE id=1",
-            (datetime.now(timezone.utc),),
+            "UPDATE goldsight_demo_account SET auto_trade=%s, updated_at=%s WHERE id=1",
+            (bool(enabled), datetime.now(timezone.utc)),
         ).rowcount
         if not updated:
             raise RuntimeError("Demo account is not initialized.")
@@ -940,9 +1107,9 @@ def get_demo_account() -> dict[str, Any]:
           "realized_pnl":round(realized,2),"open_count":int(totals["open_count"] or 0),
           "max_open_trades":MAX_OPEN_TRADES,"risk_per_trade_pct":RISK_FRACTION*100,
           "max_margin_utilization_pct":MAX_MARGIN_UTILIZATION*100,
-          "auto_trade":True,
+          "auto_trade":bool(account.get("auto_trade", False)),
           "management":"Trades with three saved targets scale out 50% at TP1, 25% at TP2 and the remaining 25% at TP3, regardless of confidence; stop moves to breakeven after TP1. Trades with fewer than three saved targets close at their available take-profit. SL closes the remaining volume. If SL and TP are touched in the same candle, SL is prioritized.",
-          "sizing_note":"Demo starts at ₦300,000. Every persisted BUY/SELL setup is automatically opened at its saved entry price, including instruments outside the legacy fixed-lot list (default simulated lot 0.01). The only entry limit is three simultaneous open demo trades across the account; additional setups wait in a FIFO capacity queue. No broker quote, Exness authentication, order-type trigger, margin calculation or risk-budget rejection is used for paper entry. Simulated P/L is normalized by the account 1% risk unit and setup stop distance; it is not a broker statement. Live completed candles are still used to manage TP/SL outcomes.",
+          "sizing_note":"Demo starts at ₦300,000. When Auto Trade is ON, eligible persisted BUY/SELL setups may open automatically subject to the account position cap. When OFF, new setups require explicit manual approval. Simulated P/L is not a broker statement. Live completed candles manage TP/SL outcomes.",
           "risk_engine":"SIGNAL_DRIVEN_PAPER_EXECUTION",
           "fx_rate_configured":_quote_to_ngn_demo_rate("XAUUSD")[0] is not None,
           "fx_rate_source":_quote_to_ngn_demo_rate("XAUUSD")[1],
@@ -968,6 +1135,6 @@ def reset_demo_account() -> dict[str, Any]:
         conn.execute("DELETE FROM goldsight_demo_pending_orders")
         conn.execute("DELETE FROM goldsight_demo_trades")
         conn.execute("DELETE FROM goldsight_setup_history")
-        conn.execute("UPDATE goldsight_demo_account SET balance=%s,starting_balance=%s,auto_trade=TRUE,updated_at=%s WHERE id=1",(STARTING_BALANCE,STARTING_BALANCE,now))
+        conn.execute("UPDATE goldsight_demo_account SET balance=%s,starting_balance=%s,auto_trade=FALSE,updated_at=%s WHERE id=1",(STARTING_BALANCE,STARTING_BALANCE,now))
         conn.commit()
     return get_demo_account()

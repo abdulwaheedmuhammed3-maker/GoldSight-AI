@@ -2,6 +2,7 @@ name: TradeSight V2 Foundation
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "v2/**"
       - ".github/workflows/tradesight-v2-ci.yml"

@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { analyzeTradingSignal } from "../domain/signals/signal-engine";
-import type { SignalRejectionCode, TradingSignal } from "../domain/signals/signal-engine";
-import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
+import type { SignalRejectionCode, TradingSignal, SignalTimeframe } from "../domain/signals/signal-engine";
 import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
 import { isSnapshotQuote } from "../domain/market-data/types";
 import { isMarketSessionOpen } from "../domain/market-data/market-session";
 import type { VisibleInstrumentSymbol } from "../domain/market-data/feed-preferences";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
-import { quoteStore, marketEngine, outcomeMonitor, signalScanner } from "../domain/market-data/runtime";
+import { quoteStore, marketEngine, outcomeMonitor, signalScanner, demoTradingEngine } from "../domain/market-data/runtime";
 import {
   getOutcomeNotificationPermission,
   requestOutcomeNotificationPermission,
@@ -15,6 +14,7 @@ import {
 import type { OutcomeMonitorSnapshot } from "../domain/signals/outcome-monitor";
 import type { SignalScannerSnapshot } from "../domain/signals/signal-scanner";
 import TradeSetupChart from "./TradeSetupChart";
+import DemoAccountPanel from "./DemoAccountPanel";
 import { useCanonicalQuote, useCandles, useInstrumentMarketState } from "../hooks/use-market-data";
 import {
   getNativeMarketMonitorStatus,
@@ -25,8 +25,8 @@ import {
 } from "../native/market-monitor";
 
 type Instrument = VisibleInstrumentSymbol;
-const TIMEFRAMES: SupportedTimeframe[] = ["4h", "1h", "15m", "5m"];
-const TIMEFRAME_SECONDS: Record<SupportedTimeframe, number> = {
+const TIMEFRAMES: SignalTimeframe[] = ["4h", "1h", "15m", "5m"];
+const TIMEFRAME_SECONDS: Record<SignalTimeframe, number> = {
   "5m": 300,
   "15m": 900,
   "1h": 3_600,
@@ -128,7 +128,7 @@ function SignalResultCard({ signal }: { signal: TradingSignal }) {
   );
 }
 
-export default function SignalCentre() {
+export default function SignalCentre({ showDemoAccount = false }: { showDemoAccount?: boolean }) {
   const visibleInstrumentSymbols = useVisibleInstrumentSymbols();
   const [instrumentId, setInstrumentId] = useState<Instrument>("XAUUSD");
   const [clock, setClock] = useState(() => Date.now());
@@ -137,6 +137,7 @@ export default function SignalCentre() {
   const [outcomeSnapshot, setOutcomeSnapshot] = useState<OutcomeMonitorSnapshot>(() => outcomeMonitor.getSnapshot());
   const [selectedActiveSetupId, setSelectedActiveSetupId] = useState<string | null>(null);
   const [scannerSnapshot, setScannerSnapshot] = useState<SignalScannerSnapshot>(() => signalScanner.getSnapshot());
+  const [demoAccountSnapshot, setDemoAccountSnapshot] = useState(() => demoTradingEngine.getSnapshot());
   const [notificationPermission, setNotificationPermission] = useState<"unknown" | "granted" | "denied" | "unsupported">("unknown");
   const [notificationBusy, setNotificationBusy] = useState(false);
   const [nativeMonitor, setNativeMonitor] = useState<MarketMonitorStatus>({
@@ -152,6 +153,8 @@ export default function SignalCentre() {
       setInstrumentId("XAUUSD");
     }
   }, [instrumentId, visibleInstrumentSymbols]);
+
+  useEffect(() => demoTradingEngine.subscribe(setDemoAccountSnapshot), []);
 
   const visibleSymbolSet = new Set<string>(visibleInstrumentSymbols);
   const visibleScannerRecords = scannerSnapshot.records.filter((record) =>
@@ -196,7 +199,7 @@ export default function SignalCentre() {
           timeframe: TIMEFRAMES[index],
           result,
         }))
-        .filter((item): item is { timeframe: SupportedTimeframe; result: PromiseRejectedResult } =>
+        .filter((item): item is { timeframe: SignalTimeframe; result: PromiseRejectedResult } =>
           item.result.status === "rejected",
         );
       const historyIssues = results
@@ -462,6 +465,17 @@ export default function SignalCentre() {
                       {selected ? "HIDE MARKET CHART" : "TAP TO VIEW MARKET CHART"} <b>↗</b>
                     </span>
                   </button>
+                  {demoAccountSnapshot.account?.autoTrading ? (
+                    <span className="signal-auto-trade-note">AUTO TRADE ON · eligible setups are handled automatically</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="primary-btn signal-take-trade"
+                      disabled={!demoAccountSnapshot.account}
+                      title={!demoAccountSnapshot.account ? "Create your demo account below the setups first." : undefined}
+                      onClick={() => void demoTradingEngine.takeTrade(signal).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "Could not open this demo trade."))}
+                    >Take This Trade</button>
+                  )}
                   {selected && selectedActiveSetupId === signal.id ? (
                     <TradeSetupChart
                       key={signal.id}
@@ -477,6 +491,8 @@ export default function SignalCentre() {
           </>
         )}
       </section>
+
+      {showDemoAccount ? <DemoAccountPanel /> : null}
 
       <section className="signal-diagnostics-panel" aria-label="Signal engine diagnostics">
         <div className="signal-diagnostics-heading">
