@@ -81,7 +81,7 @@ def test_batch_timeframe_context_preserves_aligned_actionable_signal() -> None:
     }
     result = _apply_batch_timeframe_context(
         signal, "15m",
-        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BULLISH", "4h": "BULLISH"},
+        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BULLISH", "4h": "BULLISH", "1w": "BULLISH"},
     )
 
     assert result["status"] == "BUY"
