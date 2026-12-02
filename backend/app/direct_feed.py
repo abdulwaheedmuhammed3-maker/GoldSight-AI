@@ -2,6 +2,7 @@
 
 The client supplies its own provider key per request. TradeSight does not persist it.
 """
+import logging
 from typing import Literal
 
 import httpx
@@ -9,6 +10,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import JSONResponse
 
 router = APIRouter()
+LOGGER = logging.getLogger("goldsight.direct_feed")
 _FOREX_SYMBOLS = {"EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP"}
 _COMMODITY_SYMBOLS = {
     "XAUUSD", "XAGUSD", "XPTUSD", "XPDUSD", "XALUSD", "XCUUSD",
@@ -37,16 +39,29 @@ async def _get_provider_json(url: str, key: str, params: dict | None = None) -> 
     except httpx.RequestError as exc:
         raise HTTPException(status_code=502, detail="TradeSight could not reach SiftingIO.") from exc
 
-    if not response.is_success:
-        raise HTTPException(
-            status_code=502,
-            detail=f"SiftingIO returned HTTP {response.status_code}.",
-        )
     try:
         payload = response.json()
-    except ValueError as exc:
-        raise HTTPException(status_code=502, detail="SiftingIO returned an invalid JSON response.") from exc
-    return JSONResponse(content=payload)
+    except ValueError:
+        payload = {"detail": f"SiftingIO returned a non-JSON response (HTTP {response.status_code})."}
+
+    # Preserve provider status codes so callers can distinguish bad credentials
+    # (401), missing market entitlement (403), and rate limits (429) from an
+    # actual TradeSight-to-provider network failure. Never log or return the key.
+    forwarded_headers = {
+        name: response.headers[name]
+        for name in ("Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining")
+        if name in response.headers
+    }
+    status_code = response.status_code if 200 <= response.status_code < 600 else 502
+    if not response.is_success:
+        error_code = ""
+        if isinstance(payload, dict):
+            error_code = str(payload.get("code") or payload.get("error") or "")[:80]
+        LOGGER.warning(
+            "SiftingIO REST proxy provider_error status=%s code=%s path=%s",
+            response.status_code, error_code, url.split("?", 1)[0],
+        )
+    return JSONResponse(content=payload, status_code=status_code, headers=forwarded_headers)
 
 
 @router.get("/api/v1/direct-feed/siftingio/snapshot/forex")
