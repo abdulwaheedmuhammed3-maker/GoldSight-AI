@@ -342,7 +342,7 @@ export class MarketDataEngine {
             instrumentId,
             providerId,
             timeframe,
-            insufficient ? "insufficient completed candles: " + completed.length + "/40" : "latest completed candle is stale: " + Math.round(latestAgeMs / 1_000) + "s",
+            insufficient ? "insufficient completed candles: " + completed.length + "/" + minimumBars : "latest completed candle is stale: " + Math.round(latestAgeMs / 1_000) + "s",
           );
         }
       } catch (error) {
