@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { SignalScanner } from "./signal-scanner";
 import type { CanonicalQuote, InstrumentQuoteState } from "../market-data/types";
-import type { SignalEngineInput, TradingSignal } from "./signal-engine";
+import type { SignalEngineInput, SignalSetupTimeframe, TradingSignal } from "./signal-engine";
 import type { SignalEngineResult } from "./signal-engine";
 
 const now = 1_800_000_000_000;
@@ -23,7 +23,7 @@ function createQuote(): CanonicalQuote {
   };
 }
 
-function resultFor(timeframe: "4h" | "1h" | "15m" | "5m", signal: TradingSignal | null): SignalEngineResult {
+function resultFor(timeframe: SignalSetupTimeframe, signal: TradingSignal | null): SignalEngineResult {
   return {
     status: signal ? "SIGNAL" : "NO_SETUP",
     signal,
@@ -32,8 +32,9 @@ function resultFor(timeframe: "4h" | "1h" | "15m" | "5m", signal: TradingSignal 
       quoteFreshness: "LIVE",
       quoteConnected: true,
       quoteTransport: "WEBSOCKET",
-      requiredTimeframes: ["4h", "1h", "15m", "5m"],
+      requiredTimeframes: ["1w", "4h", "1h", "15m", "5m"],
       candles: {
+        "1w": { timeframe: "1w", required: true, receivedCount: 40, completedCount: 40, minimumRequired: 40, latestCloseTimeMs: now, latestAgeMs: 0, sufficientHistory: true, fresh: true },
         "4h": { timeframe: "4h", required: true, receivedCount: 40, completedCount: 40, minimumRequired: 40, latestCloseTimeMs: now, latestAgeMs: 0, sufficientHistory: true, fresh: true },
         "1h": { timeframe: "1h", required: true, receivedCount: 40, completedCount: 40, minimumRequired: 40, latestCloseTimeMs: now, latestAgeMs: 0, sufficientHistory: true, fresh: true },
         "15m": { timeframe: "15m", required: true, receivedCount: 40, completedCount: 40, minimumRequired: 40, latestCloseTimeMs: now, latestAgeMs: 0, sufficientHistory: true, fresh: true },
@@ -44,6 +45,7 @@ function resultFor(timeframe: "4h" | "1h" | "15m" | "5m", signal: TradingSignal 
       quoteAgeMs: 0,
       provider: "feed-a",
       priceBasis: "last",
+      trend1w: "BULLISH",
       trend4h: "BULLISH",
       trend1h: "BULLISH",
       structure1h: "BUY_BOS",
@@ -56,7 +58,7 @@ function resultFor(timeframe: "4h" | "1h" | "15m" | "5m", signal: TradingSignal 
 }
 
 describe("SignalScanner", () => {
-  it("scans all four timeframes and registers a repeated setup only once", () => {
+  it("scans all four execution timeframes with weekly context and registers a repeated setup only once", () => {
     const quote = createQuote();
     const signal = {
       id: "XAUUSD:BUY:5m:feed-a:1",
@@ -75,7 +77,7 @@ describe("SignalScanner", () => {
       invalidationPrice: 98,
       confidence: 70,
       structure: "BOS",
-      trends: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH", "5m": "BULLISH" },
+      trends: { "1w": "BULLISH", "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH", "5m": "BULLISH" },
       reasoning: [],
     } as unknown as TradingSignal;
 
@@ -154,7 +156,7 @@ describe("SignalScanner", () => {
       invalidationPrice: 102,
       confidence: 70,
       structure: "BOS",
-      trends: { "4h": "BEARISH", "1h": "BEARISH", "15m": "BEARISH", "5m": "BEARISH" },
+      trends: { "1w": "BEARISH", "4h": "BEARISH", "1h": "BEARISH", "15m": "BEARISH", "5m": "BEARISH" },
       reasoning: [],
     } as unknown as TradingSignal);
     const signals = [makeSignal("4h"), makeSignal("1h"), makeSignal("15m")];
