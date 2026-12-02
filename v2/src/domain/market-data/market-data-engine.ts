@@ -11,7 +11,8 @@ const TIMEFRAME_SECONDS: Record<SupportedTimeframe, number> = {
   "5m": 300,
   "15m": 900,
   "1h": 3_600,
-  "4h": 14_400,\n  "1w": 604_800,
+  "4h": 14_400,
+  "1w": 604_800,
 };
 
 export interface InstrumentMarketState {
