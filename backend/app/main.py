@@ -165,6 +165,7 @@ def _apply_batch_timeframe_context(
 ) -> dict:
     """Keep developing candidates visible while reserving trade levels for aligned setups."""
     result = dict(signal)
+    result["timeframe"] = timeframe
     index = timeframes.index(timeframe)
     alignment = [
         {"timeframe": upper_tf, "trend": trends.get(upper_tf, "UNKNOWN")}
@@ -1870,7 +1871,7 @@ def market_batch(symbol: str):
                 "spread": None, "updated_at": None, "candles": [],
                 "candle_status": "MARKET_CLOSED" if market_closed else "OFFLINE",
                 "signal": {
-                    "status": "NO SETUP", "side": "NO SETUP", "entry": None,
+                    "status": "NO SETUP", "side": "NO SETUP", "timeframe": timeframe, "entry": None,
                     "stop_loss": None, "take_profits": [], "rr": None,
                     "confidence": None,
                     "reasons": ["Exness XAUUSD market is closed; fresh signals are paused."] if market_closed else [reason],
@@ -1978,6 +1979,7 @@ def market_batch(symbol: str):
         data["signal"] = {
             "status": "NO SETUP",
             "side": "NO SETUP",
+            "timeframe": "1w",
             "entry": None,
             "stop_loss": None,
             "take_profits": [],
@@ -2017,6 +2019,7 @@ def market_batch(symbol: str):
             "signal": {
                 "status": "NO SETUP",
                 "side": "NO SETUP",
+                "timeframe": "1w",
                 "entry": None,
                 "stop_loss": None,
                 "take_profits": [],
@@ -2356,6 +2359,7 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
                     lifecycle_signal["pending_conditions"] = pending
                 signal = lifecycle_signal
 
+        signal["timeframe"] = timeframe
         data["signal"] = signal
         # Feed every live, completed-candle market evaluation into the paper
         # engine. Failures are logged but must never take down market data.
@@ -2373,7 +2377,7 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
             "provider": "none", "price": None, "bid": None, "ask": None,
             "spread": None, "updated_at": None, "candles": [],
             "signal": {
-                "status": "NO SETUP", "side": "NO SETUP", "entry": None,
+                "status": "NO SETUP", "side": "NO SETUP", "timeframe": timeframe, "entry": None,
                 "stop_loss": None, "take_profits": [], "rr": None,
                 "confidence": None,
                 "reasons": ["Exness XAUUSD market is closed; fresh signals are paused."] if market_closed else [str(exc)],
