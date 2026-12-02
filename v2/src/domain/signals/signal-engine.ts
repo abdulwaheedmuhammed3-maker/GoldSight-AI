@@ -4,12 +4,16 @@ import { analyzeStructure } from "./structure-analysis";
 import { isMarketSessionOpen } from "../market-data/market-session";
 
 export type SignalSide = "BUY" | "SELL";
-export type SignalTimeframe = "5m" | "15m" | "1h" | "4h";
+export type SignalTimeframe = "1w" | "5m" | "15m" | "1h" | "4h";
+export type SignalSetupTimeframe = Exclude<SignalTimeframe, "1w">;
 export type MarketTrend = "BULLISH" | "BEARISH" | "RANGE";
 
-export const SIGNAL_TIMEFRAMES: readonly SignalTimeframe[] = ["4h", "1h", "15m", "5m"];
+/** Execution/setup candidates. Weekly candles are context only, never a 1W entry setup. */
+export const SIGNAL_TIMEFRAMES: readonly SignalSetupTimeframe[] = ["4h", "1h", "15m", "5m"];
+export const SIGNAL_CONTEXT_TIMEFRAMES: readonly SignalTimeframe[] = ["1w", ...SIGNAL_TIMEFRAMES];
 
 export interface SignalCandles {
+  readonly "1w": readonly HistoricalCandle[];
   readonly "5m": readonly HistoricalCandle[];
   readonly "15m": readonly HistoricalCandle[];
   readonly "1h": readonly HistoricalCandle[];
@@ -24,7 +28,7 @@ export interface SignalEngineInput {
   readonly candlePriceBasis: PriceBasis;
   readonly nowMs: number;
   /** A scan target. Defaults to 5m for backwards-compatible callers. */
-  readonly targetTimeframe?: SignalTimeframe;
+  readonly targetTimeframe?: SignalSetupTimeframe;
 }
 
 export type SignalRejectionCode =
@@ -61,11 +65,12 @@ export interface SignalDiagnostics {
   readonly quoteTransport: CanonicalQuote["transport"] | null;
   readonly requiredTimeframes: readonly SignalTimeframe[];
   readonly candles: Readonly<Record<SignalTimeframe, SignalCandleDiagnostics>>;
-  readonly targetTimeframe: SignalTimeframe;
+  readonly targetTimeframe: SignalSetupTimeframe;
   readonly scannedAt: number;
   readonly quoteAgeMs: number | null;
   readonly provider: string | null;
   readonly priceBasis: PriceBasis | null;
+  readonly trend1w: MarketTrend | "UNKNOWN";
   readonly trend4h: MarketTrend | "UNKNOWN";
   readonly trend1h: MarketTrend | "UNKNOWN";
   readonly structure1h: string;
@@ -79,7 +84,7 @@ export interface TradingSignal {
   readonly id: string;
   readonly instrumentId: string;
   readonly side: SignalSide;
-  readonly timeframe: SignalTimeframe;
+  readonly timeframe: SignalSetupTimeframe;
   readonly generatedAt: number;
   readonly source: string;
   readonly priceBasis: PriceBasis;
@@ -97,6 +102,7 @@ export interface TradingSignal {
   readonly confidence: number;
   readonly structure: "BOS" | "CHoCH" | "LIQUIDITY_SWEEP";
   readonly trends: {
+    readonly "1w": MarketTrend;
     readonly "4h": MarketTrend;
     readonly "1h": MarketTrend;
     readonly "15m": MarketTrend;
@@ -112,6 +118,7 @@ export interface SignalEngineResult {
 }
 
 const TF_SECONDS: Record<SignalTimeframe, number> = {
+  "1w": 604_800,
   "5m": 300,
   "15m": 900,
   "1h": 3_600,
@@ -200,9 +207,9 @@ function structureEventSide(evidence: StructureEvidence | null): SignalSide | nu
   return evidence?.choch ?? evidence?.bos ?? evidence?.sweep ?? null;
 }
 
-function requiredTimeframes(target: SignalTimeframe): readonly SignalTimeframe[] {
+function requiredTimeframes(target: SignalSetupTimeframe): readonly SignalTimeframe[] {
   const index = SIGNAL_TIMEFRAMES.indexOf(target);
-  return SIGNAL_TIMEFRAMES.slice(0, index + 1);
+  return ["1w", ...SIGNAL_TIMEFRAMES.slice(0, index + 1)];
 }
 
 function toSignalSide(trend: MarketTrend): SignalSide | null {
@@ -213,14 +220,14 @@ function buildDiagnostics(
   input: SignalEngineInput,
   targetTimeframe: SignalTimeframe,
   quote: CanonicalQuote | null,
-  trends: { "4h": MarketTrend | "UNKNOWN"; "1h": MarketTrend | "UNKNOWN" },
+  trends: { "1w": MarketTrend | "UNKNOWN"; "4h": MarketTrend | "UNKNOWN"; "1h": MarketTrend | "UNKNOWN" },
   structures: { "1h": string; "15m": string; "5m": string },
   rejectionCodes: readonly SignalRejectionCode[],
   bars: Readonly<Record<SignalTimeframe, readonly HistoricalCandle[]>>,
   needed: readonly SignalTimeframe[],
 ): SignalDiagnostics {
   const candleDiagnostics = Object.fromEntries(
-    SIGNAL_TIMEFRAMES.map((timeframe) => {
+    SIGNAL_CONTEXT_TIMEFRAMES.map((timeframe) => {
       const completed = bars[timeframe];
       const latest = completed[completed.length - 1] ?? null;
       const latestCloseTimeMs = latest
@@ -255,6 +262,7 @@ function buildDiagnostics(
     quoteAgeMs: quote ? Math.max(0, input.nowMs - quote.sourceTimeMs) : null,
     provider: quote?.provider ?? null,
     priceBasis: quote?.priceBasis ?? null,
+    trend1w: trends["1w"],
     trend4h: trends["4h"],
     trend1h: trends["1h"],
     structure1h: structures["1h"],
@@ -268,9 +276,10 @@ function buildDiagnostics(
 /**
  * One independent candidate scan for the requested execution timeframe.
  *
- * 4H candidates need 4H context/structure; 1H candidates need 4H context and
- * a 1H trigger; 15M candidates need 4H/1H context plus a 15M trigger; 5M
- * candidates need 4H/1H bias, 15M confirmation and a 5M trigger.
+ * 1W is mandatory directional context for every setup. 4H candidates need 4H
+ * structure; 1H candidates need 4H context and a 1H trigger; 15M candidates
+ * need 4H/1H context plus a 15M trigger; 5M candidates need 4H/1H bias,
+ * 15M confirmation and a 5M trigger.
  *
  * Each candidate retains the same provider/source checks and structural ATR
  * risk controls. This does not force every valid opportunity to be a 5M setup.
@@ -285,6 +294,7 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
   }
 
   const bars: Record<SignalTimeframe, HistoricalCandle[]> = {
+    "1w": completedCandles(input.candles["1w"], "1w", input.nowMs),
     "4h": completedCandles(input.candles["4h"], "4h", input.nowMs),
     "1h": completedCandles(input.candles["1h"], "1h", input.nowMs),
     "15m": completedCandles(input.candles["15m"], "15m", input.nowMs),
@@ -325,11 +335,13 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     }
   }
 
+  const oneWeek = bars["1w"].length >= MIN_HISTORY ? structureOf(bars["1w"]) : null;
   const fourHour = bars["4h"].length >= MIN_HISTORY ? structureOf(bars["4h"]) : null;
   const oneHour = needed.includes("1h") && bars["1h"].length >= MIN_HISTORY ? structureOf(bars["1h"]) : null;
   const fifteenMinute = needed.includes("15m") && bars["15m"].length >= MIN_HISTORY ? structureOf(bars["15m"]) : null;
   const fiveMinute = needed.includes("5m") && bars["5m"].length >= MIN_HISTORY ? structureOf(bars["5m"]) : null;
 
+  const trend1w: MarketTrend | "UNKNOWN" = oneWeek?.trend ?? "UNKNOWN";
   const trend4h: MarketTrend | "UNKNOWN" = fourHour?.trend ?? "UNKNOWN";
   const trend1h: MarketTrend | "UNKNOWN" = oneHour?.trend ?? "UNKNOWN";
   const structures = {
@@ -338,17 +350,25 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     "5m": describeStructure(fiveMinute),
   };
 
-  if (rejectionCodes.length > 0 || !fourHour) {
+  if (rejectionCodes.length > 0 || !oneWeek || !fourHour) {
     return {
       status: "NO_SETUP",
       signal: null,
-      diagnostics: buildDiagnostics(input, targetTimeframe, quote, { "4h": trend4h, "1h": trend1h }, structures, rejectionCodes, bars, needed),
+      diagnostics: buildDiagnostics(input, targetTimeframe, quote, { "1w": trend1w, "4h": trend4h, "1h": trend1h }, structures, rejectionCodes, bars, needed),
     };
   }
 
   const bias = toSignalSide(fourHour.trend);
   let structure: TradingSignal["structure"] = "BOS";
-  const contextReasons: string[] = ["4H structural bias: " + fourHour.trend];
+  const contextReasons: string[] = [
+    "1W weekly trend: " + oneWeek.trend,
+    "4H structural bias: " + fourHour.trend,
+  ];
+
+  // Weekly direction is the highest-timeframe gate for every actionable setup.
+  if (!bias || toSignalSide(oneWeek.trend) !== bias) {
+    addReason(rejectionCodes, "HIGHER_TIMEFRAME_CONFLICT");
+  }
 
   if (!bias) {
     addReason(rejectionCodes, "HIGHER_TIMEFRAME_CONFLICT");
@@ -399,7 +419,7 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     return {
       status: "NO_SETUP",
       signal: null,
-      diagnostics: buildDiagnostics(input, targetTimeframe, quote, { "4h": trend4h, "1h": trend1h }, structures, rejectionCodes, bars, needed),
+      diagnostics: buildDiagnostics(input, targetTimeframe, quote, { "1w": trend1w, "4h": trend4h, "1h": trend1h }, structures, rejectionCodes, bars, needed),
     };
   }
 
@@ -423,7 +443,7 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     return {
       status: "NO_SETUP",
       signal: null,
-      diagnostics: buildDiagnostics(input, targetTimeframe, quote, { "4h": trend4h, "1h": trend1h }, structures, rejectionCodes, bars, needed),
+      diagnostics: buildDiagnostics(input, targetTimeframe, quote, { "1w": trend1w, "4h": trend4h, "1h": trend1h }, structures, rejectionCodes, bars, needed),
     };
   }
 
@@ -441,7 +461,7 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     return {
       status: "NO_SETUP",
       signal: null,
-      diagnostics: buildDiagnostics(input, targetTimeframe, quote, { "4h": trend4h, "1h": trend1h }, structures, rejectionCodes, bars, needed),
+      diagnostics: buildDiagnostics(input, targetTimeframe, quote, { "1w": trend1w, "4h": trend4h, "1h": trend1h }, structures, rejectionCodes, bars, needed),
     };
   }
 
@@ -484,6 +504,7 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     confidence,
     structure,
     trends: {
+      "1w": oneWeek.trend,
       "4h": fourHour.trend,
       "1h": oneHour?.trend ?? fourHour.trend,
       "15m": fifteenMinute?.trend ?? "RANGE",
@@ -503,7 +524,7 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
   return {
     status: "SIGNAL",
     signal,
-    diagnostics: buildDiagnostics(input, targetTimeframe, quote, { "4h": trend4h, "1h": trend1h }, structures, [], bars, needed),
+    diagnostics: buildDiagnostics(input, targetTimeframe, quote, { "1w": trend1w, "4h": trend4h, "1h": trend1h }, structures, [], bars, needed),
   };
 }
 
