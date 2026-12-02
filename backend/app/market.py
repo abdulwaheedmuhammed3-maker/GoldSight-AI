@@ -377,11 +377,23 @@ def _mt5_market_locked(symbol: str, timeframe: str, limit: int = 240) -> dict[st
     mt5 = _mt5()
     try:
         actual = _mt5_symbol(mt5, symbol)
-        tf_map = {
-            "5m": mt5.TIMEFRAME_M5, "15m": mt5.TIMEFRAME_M15,
-            "30m": mt5.TIMEFRAME_M30, "1h": mt5.TIMEFRAME_H1, "4h": mt5.TIMEFRAME_H4, "1w": mt5.TIMEFRAME_W1,
+        timeframe_attributes = {
+            "5m": "TIMEFRAME_M5",
+            "15m": "TIMEFRAME_M15",
+            "30m": "TIMEFRAME_M30",
+            "1h": "TIMEFRAME_H1",
+            "4h": "TIMEFRAME_H4",
+            "1w": "TIMEFRAME_W1",
         }
-        ticks = mt5.copy_rates_from_pos(actual, tf_map[timeframe], 0, limit)
+        attribute = timeframe_attributes.get(timeframe)
+        if attribute is None:
+            raise MarketUnavailable(f"Unsupported MT5 timeframe: {timeframe}.")
+        # Resolve only the requested constant. Test doubles and older terminals
+        # may not expose W1 when the caller is requesting a lower timeframe.
+        mt5_timeframe = getattr(mt5, attribute, None)
+        if mt5_timeframe is None:
+            raise MarketUnavailable(f"MT5 does not support {timeframe} candles.")
+        ticks = mt5.copy_rates_from_pos(actual, mt5_timeframe, 0, limit)
         if ticks is None or len(ticks) < 40:
             raise MarketUnavailable(f"MT5 returned insufficient {timeframe} candles for {actual}.")
         candles_by_time: dict[int, dict[str, Any]] = {}
