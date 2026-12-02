@@ -34,7 +34,7 @@ describe("SiftingIO weekly candle history pagination", () => {
       const pageIndex = requestedCursors.length - 1;
       return new Response(JSON.stringify({
         data: pages[pageIndex],
-        meta: { next_cursor: pageIndex + 1 < pages.length ? "cursor-" + (pageIndex + 1) : null },
+        meta: { next_cursor: pageIndex + 1 < pages.length ? pageIndex + 1 : null },
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -44,7 +44,7 @@ describe("SiftingIO weekly candle history pagination", () => {
       expect(candles.length).toBeGreaterThanOrEqual(40);
       expect(requestedCursors.length).toBeGreaterThan(1);
       expect(requestedCursors[0]).toBe("");
-      expect(requestedCursors[1]).toBe("cursor-1");
+      expect(requestedCursors[1]).toBe("1");
     } finally {
       vi.unstubAllGlobals();
     }
