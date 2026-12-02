@@ -85,6 +85,7 @@ def test_batch_timeframe_context_preserves_aligned_actionable_signal() -> None:
     )
 
     assert result["status"] == "BUY"
+    assert result["timeframe"] == "15m"
     assert result["entry"] == 4050.0
     assert result["higher_timeframe_alignment"] == [
         {"timeframe": "1h", "trend": "BULLISH"},
@@ -138,6 +139,7 @@ def test_offline_gold_never_returns_fabricated_price(monkeypatch) -> None:
     assert payload["price"] is None
     assert payload["candles"] == []
     assert payload["signal"]["status"] == "NO SETUP"
+    assert payload["signal"]["timeframe"] == "15m"
 
 
 def test_risk_profile_matches_demo_account_and_all_supported_symbols() -> None:
