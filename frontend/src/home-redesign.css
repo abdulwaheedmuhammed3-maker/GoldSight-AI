@@ -137,7 +137,7 @@
   box-shadow: 0 0 0 4px color-mix(in srgb, #19986b 13%, transparent);
 }
 
-/* The demo balance is a summary panel, not a neon-green promotional banner. */
+/* The broker balance is a summary panel, not a promotional banner. */
 :root[data-theme] .shell.is-home-screen .dashboard-account-card {
   position: relative;
   display: flex;
@@ -182,7 +182,7 @@
   font-size: 10px;
 }
 
-:root[data-theme] .shell.is-home-screen .dashboard-simulated-tag {
+:root[data-theme] .shell.is-home-screen .dashboard-account-status {
   padding: 6px 9px;
   border: 1px solid var(--home-border) !important;
   border-radius: 999px;
@@ -565,4 +565,24 @@
   .shell.is-home-screen .dashboard-quick-actions button {
     transition: none !important;
   }
+}
+
+:root[data-theme] .shell.is-home-screen .dashboard-account-note {
+  margin: 11px 0 0;
+  color: var(--home-muted) !important;
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+:root[data-theme] .shell.is-home-screen .dashboard-account-connect {
+  align-self: flex-start;
+  margin-top: 10px;
+  padding: 8px 11px;
+  border: 1px solid var(--home-border);
+  border-radius: 10px;
+  background: var(--home-accent-soft);
+  color: var(--home-accent);
+  font-size: 10px;
+  font-weight: 750;
+  cursor: pointer;
 }
