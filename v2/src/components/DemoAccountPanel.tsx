@@ -26,9 +26,11 @@ function formatPrice(value: number, digits = 5): string {
 function DemoPositionCard({
   position,
   onOpen,
+  onExit,
 }: {
   position: DemoPosition;
   onOpen?: () => void;
+  onExit?: () => void;
 }) {
   const signal = position.signal;
   const pnl = position.status === "OPEN"
@@ -50,7 +52,7 @@ function DemoPositionCard({
           </span>
         </div>
         <span className={position.status === "OPEN" ? "demo-state-open" : "demo-state-closed"}>
-          {position.status === "OPEN" ? "OPEN" : position.closeReason === "TP3" ? "TP3 CLOSED" : "STOP LOSS"}
+          {position.status === "OPEN" ? "OPEN" : position.closeReason === "MANUAL" ? "MANUALLY CLOSED" : position.closeReason === "TP3" ? "TP3 CLOSED" : "STOP LOSS"}
         </span>
       </div>
       <div className="demo-position-metrics">
@@ -70,6 +72,7 @@ function DemoPositionCard({
         <strong className={pnlClass}>{pnl > 0 ? "+" : ""}{formatNgn(pnl)}</strong>
       </div>
       {onOpen ? <div className="demo-position-view-hint">TAP TO VIEW LIVE CHART <span>↗</span></div> : null}
+      {position.status === "OPEN" && onExit ? <button type="button" className="secondary-btn" onClick={(event) => { event.stopPropagation(); onExit(); }}>Exit Trade</button> : null}
     </article>
   );
 
@@ -136,7 +139,7 @@ export default function DemoAccountPanel() {
         <div>
           <span className="card-kicker">PAPER TRADING · NO BROKER ORDERS</span>
           <h2>Demo account</h2>
-          <p>Automatic practice trades from newly validated TradeSight signals and fresh live prices.</p>
+          <p>Demo positions open only when you choose “Take This Trade” on a validated setup.</p>
         </div>
         <span className="demo-account-chip">SIMULATED</span>
       </div>
@@ -165,7 +168,7 @@ export default function DemoAccountPanel() {
             disabled={busy || !Number.isFinite(Number(startingBalance)) || Number(startingBalance) <= 0}
             onClick={() => void runAction(
               () => demoTradingEngine.createAccount(Number(startingBalance)),
-              "Demo account created. Automatic demo trading is enabled.",
+              "Demo account created. Trades require your approval.",
             )}
           >
             {busy ? "Creating…" : "Create demo account"}
@@ -265,6 +268,7 @@ export default function DemoAccountPanel() {
                     key={position.id}
                     position={position}
                     onOpen={() => setSelectedPositionId((current) => current === position.id ? null : position.id)}
+                    onExit={() => void runAction(() => demoTradingEngine.closeTrade(position.id), "Demo trade exited at the latest simulated price.")}
                   />
                 ))}
                 {selectedPosition ? (
@@ -278,7 +282,7 @@ export default function DemoAccountPanel() {
                 ) : null}
               </div>
             ) : (
-              <p className="journal-empty">No open demo positions. When auto trading is ON, TradeSight waits for a fresh, validated setup on a subscribed instrument.</p>
+              <p className="journal-empty">No open demo positions. Open a validated setup from Signals by selecting “Take This Trade”.</p>
             )}
           </div>
 
@@ -286,7 +290,7 @@ export default function DemoAccountPanel() {
             <div className="journal-history-heading"><div><span className="card-kicker">RECENT RESULTS</span><h3>Closed trades</h3></div><span>{snapshot.positions.filter((position) => position.status === "CLOSED").length} closed</span></div>
             {closedPositions.length ? (
               <div className="demo-position-list">{closedPositions.map((position) => <DemoPositionCard key={position.id} position={position} />)}</div>
-            ) : <p className="journal-empty">Closed demo positions will appear here after TP3 or Stop Loss.</p>}
+            ) : <p className="journal-empty">Closed demo positions appear here after TP/SL or when you manually exit.</p>}
           </div>
         </>
       )}
@@ -294,7 +298,7 @@ export default function DemoAccountPanel() {
       {message ? <p className="demo-message success" role="status">{message}</p> : null}
       {error ? <p className="demo-message error" role="alert">{error}</p> : null}
       <p className="demo-disclaimer">
-        Simulation only. No broker orders are sent. Risk is capped at 5% per position and three positions can be open at once; a single instrument cannot be stacked across multiple timeframes. Targets are simulated as one-third exits at 1R, 2R and 3R. Spread, commission, swap, slippage, contract-size and currency-conversion differences are not modeled. Auto trading requires TradeSight to be running and receiving fresh live WebSocket ticks.
+        Simulation only. No broker orders are sent. Risk is capped at 5% per position and three positions can be open at once; a single instrument cannot be stacked across multiple timeframes. Targets are simulated as one-third exits at 1R, 2R and 3R. Spread, commission, swap, slippage, contract-size and currency-conversion differences are not modeled. Demo execution is manual: each setup requires your confirmation. Manual exit uses the latest available simulated mark price.
       </p>
     </section>
   );
