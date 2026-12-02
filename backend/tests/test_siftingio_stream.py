@@ -195,3 +195,14 @@ def test_websocket_error_preserves_auth_state_for_close_logging(monkeypatch):
     assert state["subscribed"] is True
     assert state["status"] == "ERROR"
     assert state["last_error"] == "TimeoutError"
+
+
+def test_websocket_application_pong_is_recorded(monkeypatch):
+    state = {"application_pongs_received": 0}
+    monkeypatch.setattr(stream, "_state", state)
+
+    stream._on_message(object(), '{"f":"pong"}')
+
+    assert state["application_pongs_received"] == 1
+    assert state["last_application_pong_at"]
+    assert state["last_provider_frame_type"] == "pong"
