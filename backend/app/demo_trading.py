@@ -708,7 +708,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
             (
                 queued["setup_id"], queued["signal_key"], symbol, queued["timeframe"],
                 queued["side"], float(queued["entry"]), float(queued["stop_loss"]),
-                float(targets[0]), risk_amount, now, signal_candle_time, lot_size,
+                float(queued["stop_loss"]), float(targets[0]), risk_amount, now, signal_candle_time, lot_size,
                 json.dumps([float(value) for value in targets[:3]]),
                 float(queued.get("confidence") or 0), bool(len(targets) >= 3),
             ),
