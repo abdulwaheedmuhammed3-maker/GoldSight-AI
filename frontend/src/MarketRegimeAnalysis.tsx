@@ -142,12 +142,10 @@ export default function MarketRegimeAnalysis() {
             <article className="metric"><span>SELECTED REGIMES</span><strong className={chosen.netR>=0?'green':'red'}>{fmt(chosen.netR)} R</strong><small>{chosen.trades} trades · expectancy {fmt(chosen.expectancy)} R/trade</small></article>
             <article className="metric"><span>CHANGE VS BASELINE</span><strong className={chosen.netR-all.netR>=0?'green':'red'}>{fmt(chosen.netR-all.netR)} R</strong><small>{chosen.trades-all.trades} trades · excluded {excluded.length ? excluded.join(', ') : 'none'}</small></article>
           </div>
-          <p className="score-note">Descriptive aggregation of regime slices, not a rerun with a live filter. Slice boundaries restart strategy warm-up; overlapping trades and transition effects are not modeled as one continuous portfolio.</p>
+
         </div>
       })()}
-      <p className="score-note">Classified {result.classified_candles} candles. Skipped {result.skipped_short_segments} short segments (minimum {result.minimum_segment_candles} candles).</p>
-      <details style={{marginTop:12}}><summary>Method and limitations</summary><p>{result.method}</p><ul>{result.limitations.map((item,i)=><li key={i}>{item}</li>)}</ul></details>
-      <p className="chart-foot">Historical diagnostic only—not a live signal, prediction, or proof of a future trading edge. Results depend on available data and estimated costs.</p>
+      <details style={{marginTop:12}}><summary>Research details</summary><p>Classified {result.classified_candles} candles. Skipped {result.skipped_short_segments} short segments (minimum {result.minimum_segment_candles} candles).</p><p>Regime slices are descriptive historical groups, not a continuous portfolio simulation. Slice boundaries restart strategy warm-up; overlapping trades and transition effects are not modeled together.</p><p>Historical diagnostics are not live signals or predictions. Results depend on available data and estimated costs.</p><p>{result.method}</p><ul>{result.limitations.map((item,i)=><li key={i}>{item}</li>)}</ul></details>
     </>}
   </section>
 }
