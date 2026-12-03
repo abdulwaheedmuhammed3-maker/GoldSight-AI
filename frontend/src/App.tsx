@@ -199,61 +199,6 @@ const isStandardFxSessionClosed = (symbol: Symbol, date = new Date()) => {
   if (symbol === 'XAUUSD') return !exnessGoldSession(date).open
   return standardFxSymbols.includes(symbol) && !isForexSessionOpen(date)
 }
-const nextMarketOpenCache = new Map<string, Date | null>()
-const nextMarketOpenAt = (symbol: Symbol, now: Date) => {
-  if (symbol === 'BTCUSD' || !isStandardFxSessionClosed(symbol, now)) return null
-  // The opening target only changes at minute boundaries; countdown components render every second.
-  const minuteKey = Math.floor(now.getTime() / 60000)
-  const cacheKey = symbol + ':' + minuteKey
-  if (nextMarketOpenCache.has(cacheKey)) {
-    const cached = nextMarketOpenCache.get(cacheKey)
-    return cached ? new Date(cached) : null
-  }
-  const candidate = new Date(now)
-  candidate.setUTCSeconds(0, 0)
-  candidate.setUTCMinutes(candidate.getUTCMinutes() + 1)
-  let nextOpen: Date | null = null
-  for (let i = 0; i < 8 * 24 * 60; i++, candidate.setUTCMinutes(candidate.getUTCMinutes() + 1)) {
-    if (!isStandardFxSessionClosed(symbol, candidate)) { nextOpen = new Date(candidate); break }
-  }
-  if (nextMarketOpenCache.size > 20) nextMarketOpenCache.clear()
-  nextMarketOpenCache.set(cacheKey, nextOpen)
-  return nextOpen ? new Date(nextOpen) : null
-}
-
-function MarketOpensCountdown({ symbol }: { symbol: Symbol }) {
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    let timer: number | undefined
-    const start = () => {
-      if (document.visibilityState !== 'visible' || timer !== undefined) return
-      setNow(new Date())
-      timer = window.setInterval(() => setNow(new Date()), 1000)
-    }
-    const stop = () => {
-      if (timer !== undefined) { window.clearInterval(timer); timer = undefined }
-    }
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') start()
-      else stop()
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    start()
-    return () => { stop(); document.removeEventListener('visibilitychange', onVisibilityChange) }
-  }, [])
-  const target = nextMarketOpenAt(symbol, now)
-  if (!target) return null
-  const seconds = Math.max(0, Math.floor((target.getTime() - now.getTime()) / 1000))
-  const days = Math.floor(seconds / 86400)
-  const hours = Math.floor((seconds % 86400) / 3600)
-  const minutes = Math.floor((seconds % 3600) / 60)
-  const secs = seconds % 60
-  const timerText = days > 0
-    ? `${days}d ${String(hours).padStart(2, '0')}h ${String(minutes).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`
-    : `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
-  return <small className="market-opens-countdown">Market opens in <strong>{timerText}</strong></small>
-}
-
 const chartCacheKey = (symbol: string, timeframe: TF) => `tradesight-chart:${symbol}:${timeframe}`
 const quoteCacheKey = (symbol: Symbol) => `tradesight-last-quote:${symbol}`
 type CachedQuote = { price: number; updated_at: string | null; provider?: string | null; bid?: number | null; ask?: number | null; spread?: number | null; digits?: number }
