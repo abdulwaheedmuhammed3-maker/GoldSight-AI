@@ -918,13 +918,13 @@ def _siftingio_quote(symbol: str = "XAUUSD") -> dict[str, Any]:
 
 
 def _siftingio_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
-    # SiftingIO serves XAUUSD history at up to 1h. Build weekly chart bars
-    # from its real hourly candles; weekly history is chart context only and
-    # never used by the 4H/1H/15M/5M signal engine.
+    # SiftingIO serves XAUUSD history at up to 1h. Build weekly context bars
+    # from real hourly candles. Keep more than 40 completed weeks so the 9/21
+    # EMA context has enough history to warm up without synthetic backfill.
     if timeframe == "1w":
         now = datetime.now(timezone.utc)
         source_limit = 2000
-        start = now - timedelta(hours=source_limit * 2)
+        start = now - timedelta(days=420)
         params = {
             "start": start.isoformat().replace("+00:00", "Z"),
             "end": now.isoformat().replace("+00:00", "Z"),
