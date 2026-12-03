@@ -36,8 +36,6 @@ export default function MarketWatchCard({
         {quote ? formatPrice(quote.price, quote.digits) : "Waiting for first valid quote"}
       </div>
 
-      <div className="market-card-foot">
-      </div>
     </article>
   );
 }
