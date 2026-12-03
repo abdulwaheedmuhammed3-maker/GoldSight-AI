@@ -6,7 +6,6 @@ import { COMMODITY_SYMBOLS } from "./instrument-catalog";
 
 import { clearSiftingIoCredential,readSiftingIoCredential,saveSiftingIoCredential } from "./secure-credentials";
 import { useCanonicalQuote } from "./use-market-quote";
-import { isSnapshotQuote } from "./types";
 const OPTIONS=[...SUPPORTED_FOREX_SYMBOLS,...COMMODITY_SYMBOLS.filter(symbol=>symbol!=="XAUUSD")];
 function QuoteStatus({symbol}:{symbol:string}){
  const state=useCanonicalQuote(symbol),quote=state.quote;
