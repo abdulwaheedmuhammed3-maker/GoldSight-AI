@@ -167,6 +167,25 @@ def classify_order_type(side: Any, entry: Any, market_price: Any) -> str:
     return "UNKNOWN"
 
 
+def _format_setup_notification_content(
+    symbol: str, order_type: str, timeframe: str,
+    entry: Any, stop_loss: Any, targets: list[Any],
+) -> tuple[str, str]:
+    """Build compact setup notifications without displaying internal score values."""
+    upper_symbol = str(symbol or "").upper().replace("/", "").replace("_", "")
+    if upper_symbol.startswith("XAU"):
+        instrument_label = "XAU"
+    elif upper_symbol.startswith("BTC"):
+        instrument_label = "BTC"
+    else:
+        instrument_label = str(symbol or "MARKET").upper()
+    title = f"{instrument_label} · {order_type} · {timeframe}"
+    body = f"Entry {_format_notification_price(symbol, entry)} · SL {_format_notification_price(symbol, stop_loss)} · " + " / ".join(
+        f"TP{i+1} {_format_notification_price(symbol, value)}" for i, value in enumerate(targets)
+    )
+    return title, body
+
+
 def queue_setup_notification(
     conn, symbol: str, timeframe: str, signal: dict[str, Any],
     order_type: str | None = None,
@@ -182,21 +201,8 @@ def queue_setup_notification(
     event_key = f"{symbol}:{timeframe}:{side}:{resolved_order_type}:{signal_time}"
     entry, sl = signal.get("entry"), signal.get("stop_loss")
     targets = signal.get("take_profits") or []
-    upper_symbol = str(symbol or "").upper().replace("/", "").replace("_", "")
-    if upper_symbol.startswith("XAU"):
-        instrument_label = "XAU"
-    elif upper_symbol.startswith("BTC"):
-        instrument_label = "BTC"
-    else:
-        instrument_label = str(symbol or "MARKET").upper()
-    confidence = signal.get("confidence")
-    try:
-        confidence_label = f"{float(confidence):g}%" if confidence is not None else "N/A"
-    except (TypeError, ValueError, OverflowError):
-        confidence_label = "N/A"
-    title = f"{instrument_label} · {resolved_order_type} · {timeframe} · {confidence_label}"
-    body = f"{confidence_label} · Entry {_format_notification_price(symbol, entry)} · SL {_format_notification_price(symbol, sl)} · " + " / ".join(
-        f"TP{i+1} {_format_notification_price(symbol, value)}" for i, value in enumerate(targets)
+    title, body = _format_setup_notification_content(
+        symbol, resolved_order_type, timeframe, entry, sl, targets,
     )
     payload = {
         "event_key": event_key, "symbol": symbol, "timeframe": timeframe,
@@ -228,21 +234,9 @@ def _send_setup_notification_once(symbol: str, timeframe: str, signal: dict[str,
     entry = signal.get("entry")
     sl = signal.get("stop_loss")
     tps = signal.get("take_profits") or []
-    # Use a short instrument label so Android notification previews are easy to scan.
-    upper_symbol = str(symbol or "").upper().replace("/", "").replace("_", "")
-    if upper_symbol.startswith("XAU"):
-        instrument_label = "XAU"
-    elif upper_symbol.startswith("BTC"):
-        instrument_label = "BTC"
-    else:
-        instrument_label = str(symbol or "MARKET").upper()
-    confidence = signal.get("confidence")
-    try:
-        confidence_label = f"{float(confidence):g}%" if confidence is not None else "N/A"
-    except (TypeError, ValueError, OverflowError):
-        confidence_label = "N/A"
-    title = f"{instrument_label} · {order_type} · {timeframe} · {confidence_label}"
-    body = f"{confidence_label} · Entry {_format_notification_price(symbol, entry)} · SL {_format_notification_price(symbol, sl)} · " + " / ".join(f"TP{i+1} {_format_notification_price(symbol, v)}" for i, v in enumerate(tps))
+    title, body = _format_setup_notification_content(
+        symbol, order_type, timeframe, entry, sl, tps,
+    )
     payload = {
         "event_key": event_key, "symbol": symbol, "timeframe": timeframe, "side": side, "order_type": order_type,
         "entry": entry, "stop_loss": sl, "take_profits": tps,
