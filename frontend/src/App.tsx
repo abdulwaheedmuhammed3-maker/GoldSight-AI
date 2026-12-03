@@ -2443,13 +2443,13 @@ export default function App() {
       </div>
       <div className="liquidity-delivery-confirmation">
         <small>5M EXECUTION CONFIRMATION</small>
-        <b>{current?.liquidity_delivery?.confirmation?.confirmed ? (current.liquidity_delivery.confirmation.trigger || 'CONFIRMED').replace(/_/g,' ') : 'WAITING'}</b>
+        <b>{current?.liquidity_delivery?.confirmation?.confirmed ? (current?.liquidity_delivery?.confirmation?.trigger || 'CONFIRMED').replace(/_/g,' ') : 'WAITING'}</b>
         <span>{current?.liquidity_delivery?.confirmation?.reason || 'Waiting for a POI revisit and completed-candle confirmation.'}</span>
       </div>
       {current?.liquidity_delivery?.status === 'RESEARCH_CANDIDATE' && <div className="liquidity-delivery-levels">
-        <div><small>RESEARCH ENTRY</small><b>{fmt(current.liquidity_delivery.entry,digits)}</b></div>
-        <div><small>INVALIDATION / SL</small><b>{fmt(current.liquidity_delivery.stop_loss,digits)}</b></div>
-        {current.liquidity_delivery.take_profits.map((target,index) => <div key={index}><small>TP{index+1} · {current.liquidity_delivery.rr[index] ?? '—'}R</small><b>{fmt(target,digits)}</b></div>)}
+        <div><small>RESEARCH ENTRY</small><b>{fmt(current?.liquidity_delivery?.entry,digits)}</b></div>
+        <div><small>INVALIDATION / SL</small><b>{fmt(current?.liquidity_delivery?.stop_loss,digits)}</b></div>
+        {current?.liquidity_delivery?.take_profits.map((target,index) => <div key={index}><small>TP{index+1} · {current?.liquidity_delivery?.rr?.[index] ?? '—'}R</small><b>{fmt(target,digits)}</b></div>)}
       </div>}
       <details className="liquidity-delivery-details">
         <summary>Analysis reasoning and waiting conditions</summary>
