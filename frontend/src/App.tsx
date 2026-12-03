@@ -1741,6 +1741,7 @@ export default function App() {
   const displayedQuote = isLive ? current : lastLiveQuotes[symbol]
   const quoteAgeNow = useQuoteAgeClock()
   const mt5Account = mt5BridgeStatus?.snapshot && typeof mt5BridgeStatus.snapshot === 'object' ? mt5BridgeStatus.snapshot : null
+  const mt5DevicePaired = Boolean(mt5BridgeStatus?.device_id && (mt5BridgeStatus?.status === 'paired' || mt5BridgeStatus?.cached === true))
   const mt5Heartbeat = mt5BridgeStatus?.last_seen_at || mt5Account?.received_at || null
   const mt5HeartbeatAge = mt5Heartbeat ? quoteAgeNow - new Date(mt5Heartbeat).getTime() : Number.POSITIVE_INFINITY
   const mt5AccountFresh = Boolean(mt5Account?.connected === true && mt5HeartbeatAge >= 0 && mt5HeartbeatAge <= 90000)
@@ -2260,7 +2261,7 @@ export default function App() {
       </section>
       <section className="dashboard-account-card" aria-label="MT5 account summary">
         <div className="dashboard-account-top">
-          <div><span>MT5 ACCOUNT</span><small>{mt5Account ? `${mt5Account.broker || 'MetaTrader 5'} · ${mt5Account.account_currency || 'account'}${mt5Account.account_login ? ` · ••••${String(mt5Account.account_login).slice(-4)}` : ''}` : 'Read-only account connection'}</small></div>
+          <div><span>MT5 ACCOUNT</span><small>{mt5Account ? `${mt5Account.broker || 'MetaTrader 5'} · ${mt5Account.account_currency || 'account'}${mt5Account.account_login ? ` · ••••${String(mt5Account.account_login).slice(-4)}` : ''}` : mt5DevicePaired ? `${mt5BridgeStatus?.device_name || 'MT5 device'} · Paired` : 'Read-only account connection'}</small></div>
         </div>
         <strong className="dashboard-balance">{mt5Account?.balance != null ? accountMoneyFmt(mt5Account.balance) : '—'}</strong>
         <div className="dashboard-account-bottom">
@@ -2268,8 +2269,8 @@ export default function App() {
           <span>Free margin <b>{accountMoneyFmt(mt5Account?.free_margin)}</b></span>
           <span>Open positions <b>{mt5Account?.open_positions ?? '—'}</b></span>
         </div>
-        <p className="dashboard-account-note">{mt5Account ? `Read-only MT5 figures · Last update ${dateFmt(mt5Account.received_at || mt5Heartbeat)}` : 'Connect an MT5 terminal to show your broker balance, equity and open positions here.'}</p>
-        {!mt5AccountFresh && <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>{mt5Account ? 'Review MT5 connection' : 'Connect MT5'}</button>}
+        <p className="dashboard-account-note">{mt5Account ? `Read-only MT5 figures · Last update ${dateFmt(mt5Account.received_at || mt5Heartbeat)}` : mt5DevicePaired ? 'Your MT5 device is paired. Waiting for the first EA heartbeat before account figures appear.' : 'Connect an MT5 terminal to show your broker balance, equity and open positions here.'}</p>
+        {!mt5AccountFresh && <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>{mt5DevicePaired ? mt5Account ? 'Review MT5 connection' : 'View MT5 connection' : 'Connect MT5'}</button>}
       </section>
       </div>
       <section className="dashboard-quick-actions" aria-label="Quick access">
