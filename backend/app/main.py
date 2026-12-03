@@ -2282,23 +2282,41 @@ def market_history(
 
 @app.get("/api/v1/market/{symbol}")
 def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4h)$"), scan_setups: bool = True):
-    """Return the single highest confirmed, three-timeframe-correlated setup for the symbol."""
+    """Return one highest confirmed setup from the symbol-wide timeframe scan."""
     symbol = symbol.upper()
     batch = market_batch(symbol)
     selected_timeframe = batch.get("selected_trade_timeframe")
     chosen_timeframe = selected_timeframe or timeframe
     frames = batch.get("timeframes") or {}
-    data = frames.get(chosen_timeframe) or frames.get(timeframe)
-    if not isinstance(data, dict):
-        data = {
-            "symbol": symbol, "timeframe": chosen_timeframe,
-            "status": "OFFLINE", "candle_status": "OFFLINE",
-            "provider": "none", "price": None, "bid": None, "ask": None,
-            "spread": None, "updated_at": None, "candles": [],
-            "signal": no_setup("No market analysis was returned for this timeframe."),
-        }
+
+    if selected_timeframe is None and timeframe == "30m":
+        # Retain 30M chart compatibility, but keep it outside the approved
+        # 1W/4H/1H/15M/5M setup-classification ladder.
+        try:
+            data = dict(fetch_timeframe_market(symbol, "30m"))
+        except MarketUnavailable as exc:
+            return JSONResponse(status_code=503, content={
+                "symbol": symbol, "timeframe": "30m", "status": "OFFLINE",
+                "provider": "none", "price": None, "bid": None, "ask": None,
+                "spread": None, "updated_at": None, "candles": [],
+                "detail": str(exc),
+                "signal": no_setup("30M chart data is unavailable."),
+            })
+        data["signal"] = no_setup(
+            "30M is chart-only. Setup classification uses the 1W, 4H, 1H, 15M and 5M timeframe ladder."
+        )
     else:
-        data = dict(data)
+        data = frames.get(chosen_timeframe) or frames.get(timeframe)
+        if not isinstance(data, dict):
+            data = {
+                "symbol": symbol, "timeframe": chosen_timeframe,
+                "status": "OFFLINE", "candle_status": "OFFLINE",
+                "provider": "none", "price": None, "bid": None, "ask": None,
+                "spread": None, "updated_at": None, "candles": [],
+                "signal": no_setup("No market analysis was returned for this timeframe."),
+            }
+        else:
+            data = dict(data)
 
     data["timeframe"] = chosen_timeframe
     data["requested_timeframe"] = timeframe
@@ -2306,6 +2324,78 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
     if not scan_setups:
         data["signal"] = no_setup("Setup scan disabled for this request.")
         data["signal"]["signal_fresh"] = False
+
+    # Preserve the v1 display-only FORMING -> CONFIRMED/INVALIDATED lifecycle.
+    # It never enters setup history, notifications or demo execution by itself.
+    if scan_setups and chosen_timeframe in {"5m", "15m", "1h", "4h"} and data.get("status") == "LIVE":
+        higher_tf = {"5m": "15m", "15m": "1h", "1h": "4h"}.get(chosen_timeframe)
+        higher_data = frames.get(higher_tf) if higher_tf else None
+        higher_candles = higher_data.get("candles", []) if isinstance(higher_data, dict) else None
+        signal_higher_candles = (
+            completed_candles(higher_candles, higher_tf)
+            if higher_tf and higher_candles is not None else higher_candles
+        )
+        forming_observation = evaluate_forming_candidate(
+            data.get("candles") or [], symbol, chosen_timeframe,
+            data.get("spread"), signal_higher_candles,
+        )
+        forming_signal = forming_observation.get("signal")
+        if forming_signal:
+            forming_signal = _require_live_spread(forming_signal, data)
+            if forming_signal.get("candidate_side") not in {"BUY", "SELL"}:
+                forming_signal = None
+
+        signal_candles = completed_candles(data.get("candles") or [], chosen_timeframe)
+        latest_completed_time = int(signal_candles[-1]["time"]) if signal_candles else None
+        confirmed_signal = (
+            data.get("signal")
+            if isinstance(data.get("signal"), dict)
+            and data["signal"].get("status") in {"BUY", "SELL"}
+            else None
+        )
+        lifecycle = update_forming_lifecycle(
+            symbol,
+            chosen_timeframe,
+            forming_observation.get("candle_time"),
+            latest_completed_time,
+            forming_signal,
+            confirmed_signal,
+        )
+        if confirmed_signal:
+            data["signal"]["setup_state"] = "CONFIRMED"
+        elif lifecycle and lifecycle.get("status") in {"FORMING", "INVALIDATED"}:
+            lifecycle_signal = dict(lifecycle.get("signal") or forming_signal or {})
+            lifecycle_signal.update({
+                "status": "NO SETUP",
+                "side": "NO SETUP",
+                "setup_state": lifecycle["status"],
+                "candidate_side": lifecycle.get("side"),
+                "entry": None,
+                "stop_loss": None,
+                "take_profits": [],
+                "rr": None,
+                "confidence": None,
+                "trade_type": "NO TRADE",
+                "signal_fresh": True,
+                "signal_age_seconds": 0,
+                "candidate_currently_valid": bool(lifecycle.get("candidate_currently_valid")),
+            })
+            if lifecycle["status"] == "INVALIDATED":
+                lifecycle_signal["reasons"] = [
+                    lifecycle.get("reason") or "The forming candidate expired without confirmation."
+                ]
+                lifecycle_signal["pending_conditions"] = []
+                lifecycle_signal["invalidation"] = (
+                    lifecycle.get("reason") or "The candle closed without a confirmed setup."
+                )
+            elif not lifecycle.get("candidate_currently_valid"):
+                lifecycle_signal["reasons"] = [
+                    lifecycle.get("reason") or "The preliminary pattern is no longer present."
+                ]
+                lifecycle_signal["pending_conditions"] = [
+                    "The live candle is still open. Wait for the existing confirmation rules or candle close."
+                ]
+            data["signal"] = lifecycle_signal
 
     if data.get("status") in {"OFFLINE", "MARKET_CLOSED"} and not data.get("candles"):
         detail = (
@@ -2318,7 +2408,6 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
             "signal": data.get("signal") or no_setup(str(detail)),
         })
     return data
-
 
 @app.get("/api/v1/research/{symbol}/history")
 def research_historical_market(
