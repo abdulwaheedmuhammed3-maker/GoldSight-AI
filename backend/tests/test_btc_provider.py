@@ -71,21 +71,15 @@ def test_live_quote_uses_exness_for_btc_cfd_primary(monkeypatch):
     assert quote["status"] == "LIVE"
 
 
-def test_xau_quote_uses_siftingio_when_explicit_override_is_set(monkeypatch):
+def test_legacy_siftingio_xau_override_uses_configured_global_provider(monkeypatch):
     monkeypatch.setenv("MARKET_DATA_PROVIDER_XAUUSD", "siftingio")
     monkeypatch.setenv("MARKET_DATA_PROVIDER", "oanda")
-    monkeypatch.setattr(market, "_siftingio_stream_quote", lambda: {
-        "symbol": "XAUUSD", "provider": "SiftingIO WebSocket com ticks",
-        "status": "LIVE", "price": 4321.3, "bid": 4321.2, "ask": 4321.4,
-        "spread": 0.2, "updated_at": market.datetime.now(market.timezone.utc).isoformat(),
-    })
+    assert market._primary_provider("XAUUSD") == "oanda"
 
-    quote = market.fetch_live_quote("XAUUSD")
 
-    assert quote["provider"] == "SiftingIO WebSocket com ticks"
-    assert quote["status"] == "LIVE"
-    assert quote["bid"] == 4321.2
-    assert quote["ask"] == 4321.4
+def test_siftingio_is_not_accepted_as_a_fallback_provider(monkeypatch):
+    monkeypatch.setenv("MARKET_DATA_FALLBACK_PROVIDER_GBPUSD", "siftingio")
+    assert market._fallback_provider("GBPUSD") == ""
 
 
 def test_siftingio_quote_cache_deduplicates_and_expires(monkeypatch):
