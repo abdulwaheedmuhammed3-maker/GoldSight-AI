@@ -324,10 +324,11 @@ function MarketSessionClock() {
   </div>
 }
 
-function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme }: { data: Candle[]; digits: number; spotPoints?: SpotPoint[]; spotOnly?: boolean; theme: AppTheme }) {
+function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme, livePrice = null, livePriceState = 'LIVE', livePriceProvider, candleProvider }: { data: Candle[]; digits: number; spotPoints?: SpotPoint[]; spotOnly?: boolean; theme: AppTheme; livePrice?: number | null; livePriceState?: 'LIVE' | 'STALE'; livePriceProvider?: string | null; candleProvider?: string | null }) {
   const host = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<any>(null)
+  const livePriceLineRef = useRef<any>(null)
   const hasFitContent = useRef(false)
   useEffect(() => {
     if (!host.current) return
@@ -344,7 +345,7 @@ function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme }: 
       : chart.addSeries(CandlestickSeries, { upColor: '#27d6a0', downColor: '#ff647c', borderVisible: false, wickUpColor: '#27d6a0', wickDownColor: '#ff647c', priceFormat: { type: 'price', precision: digits, minMove: 1 / (10 ** digits) } })
     chartRef.current = chart
     seriesRef.current = series
-    return () => { chart.remove(); chartRef.current = null; seriesRef.current = null }
+    return () => { chart.remove(); chartRef.current = null; seriesRef.current = null; livePriceLineRef.current = null }
   }, [digits, spotOnly])
   useEffect(() => {
     chartRef.current?.applyOptions(chartThemeOptions(theme))
@@ -359,6 +360,32 @@ function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme }: 
     const valid = data.filter(d => Number.isFinite(Number(d.time)) && [d.open, d.high, d.low, d.close].every(Number.isFinite))
     if (valid.length) { seriesRef.current.setData(valid); if (!hasFitContent.current) { chartRef.current?.timeScale().fitContent(); hasFitContent.current = true } }
   }, [data, spotPoints, spotOnly])
+  useEffect(() => {
+    const series = seriesRef.current
+    if (!series) return
+    if (livePriceLineRef.current) {
+      series.removePriceLine(livePriceLineRef.current)
+      livePriceLineRef.current = null
+    }
+    // Keep the chart's latest-price marker on the same provider as its candles.
+    if (spotOnly || livePrice == null || !Number.isFinite(livePrice) || livePrice <= 0) return
+    if (!livePriceProvider || !candleProvider || livePriceProvider !== candleProvider) return
+    livePriceLineRef.current = series.createPriceLine({
+      price: livePrice,
+      color: livePriceState === 'LIVE' ? '#655ee0' : '#a3a9bc',
+      lineWidth: 1,
+      lineStyle: 2,
+      axisLabelVisible: true,
+      title: livePriceState === 'LIVE' ? 'LIVE PRICE' : 'LAST PRICE',
+    })
+    return () => {
+      if (livePriceLineRef.current) {
+        series.removePriceLine(livePriceLineRef.current)
+        livePriceLineRef.current = null
+      }
+    }
+  }, [livePrice, livePriceState, livePriceProvider, candleProvider, spotOnly, data])
+
   return <div className="chart" ref={host} aria-label={spotOnly ? 'Indicative live gold spot price chart' : 'Live candlestick chart'} />
 }
 
@@ -1902,8 +1929,8 @@ export default function App() {
     const live = market?.status === 'LIVE'
     const hasCachedAnalysis = Boolean(market && (hasTrend || (Array.isArray(market.candles) && market.candles.length > 0)))
     const state = live ? (hasTrend ? 'LIVE' : 'TREND UNKNOWN')
-      : market?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED'
-      : hasCachedAnalysis ? 'STALE' : 'OFFLINE'
+      : hasCachedAnalysis ? 'STALE'
+      : market?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'
     return { tf, trend: hasTrend ? rawTrend : '—', state, live }
   }), [allTf])
   const [watchQuote, setWatchQuote] = useState<any>(() => {
@@ -2544,7 +2571,7 @@ export default function App() {
     <section className="intro" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}><div><p className="eyebrow">MARKET OVERVIEW / {symbol}</p><h1>Trade the evidence.<br/><em>Not the impulse.</em></h1><p className="muted">Confirmed-candle analysis with transparent entry, risk and invalidation levels.</p></div><div className={`session ${isLive ? 'live-session' : ''}`}><span className="pulse" /> {isLive ? 'LIVE MARKET FEED' : current?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'}<small>{current?.provider || 'Waiting for provider'}</small></div></section>
     <section className="metrics" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}>
       <article className="metric"><span>{isLive ? `LIVE PRICE · ${symbol}` : `LAST PRICE · ${symbol}`}</span><strong>{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
-      <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${current?.signal?.trend?.toLowerCase() || ''}`}>{isLive ? current?.signal?.trend || 'UNKNOWN' : 'UNKNOWN'}</strong></article>
+      <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${(trendRows.find(row => row.tf === timeframe)?.trend || 'UNKNOWN').toLowerCase()}`}>{trendRows.find(row => row.tf === timeframe)?.trend || 'UNKNOWN'}</strong><small>{trendRows.find(row => row.tf === timeframe)?.state || 'OFFLINE'}</small></article>
       <article className="metric"><span>SPREAD</span><strong>{isLive && current?.spread != null ? fmt(current.spread, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{isLive ? dateFmt(updatedAt) : '—'}</strong></article>
     </section>
@@ -2552,7 +2579,7 @@ export default function App() {
     <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}><div className="panel-head"><div><p className="eyebrow">PRICE ACTION</p><h2>{symbol === 'XAUUSD' && !isLive ? 'Gold indicative spot price trace' : `${({XAUUSD:'Gold',BTCUSD:'Bitcoin',EURGBP:'Euro / British Pound',EURUSD:'Euro / US Dollar',GBPUSD:'British Pound / US Dollar',USDJPY:'US Dollar / Japanese Yen',AUDUSD:'Australian Dollar / US Dollar',USDCAD:'US Dollar / Canadian Dollar',USDCHF:'US Dollar / Swiss Franc',NZDUSD:'New Zealand Dollar / US Dollar',USDNGN:'US Dollar / Nigerian Naira'} as Partial<Record<Symbol,string>>)[symbol] || symbol} candlestick chart`}</h2></div>{!(symbol === 'XAUUSD' && !isLive && spotReference?.price != null) && <div className="timeframes">{(['5m', '15m', '1h', '4h', '1w'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div>}</div>
       {symbol === 'XAUUSD' && <MarketSessionClock />}
       <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {symbol === 'XAUUSD' && !isLive && spotReference?.price != null ? 'INDICATIVE SPOT' : timeframe.toUpperCase()}</span><span>{isLive ? `SOURCE: ${current?.provider}` : symbol === 'XAUUSD' && spotReference?.price != null ? 'SOURCE: XAUS SPOT · ~60s UPDATES' : 'OFFLINE'}</span></div>
-      {current?.candles?.length ? <PriceChart data={current.candles} digits={digits} theme={theme} /> : symbol === 'XAUUSD' && spotReference?.price != null ? <PriceChart data={[]} digits={2} spotPoints={spotPoints} spotOnly theme={theme} /> : <div className="chart" aria-label="Chart unavailable" />}
+      {current?.candles?.length ? <PriceChart data={current.candles} digits={digits} theme={theme} livePrice={displayedQuote?.price ?? null} livePriceState={isLive ? 'LIVE' : 'STALE'} livePriceProvider={displayedQuote?.provider} candleProvider={current?.provider} /> : symbol === 'XAUUSD' && spotReference?.price != null ? <PriceChart data={[]} digits={2} spotPoints={spotPoints} spotOnly theme={theme} /> : <div className="chart" aria-label="Chart unavailable" />}
       {isLive && <p className="chart-foot">{`Last update: ${dateFmt(updatedAt)} · Source: ${current?.provider}`}</p>}
     </section>
     
