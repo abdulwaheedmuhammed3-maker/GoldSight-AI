@@ -52,7 +52,6 @@ function TrendPill({ label, value, freshness }: { label: string; value: string; 
     <div className="signal-trend-cell">
       <span>{label}</span>
       <b className={"trend-" + tone}>{value}</b>
-      <small>{freshness}</small>
     </div>
   );
 }
@@ -325,9 +324,6 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
           <h2>Signal centre</h2>
           <p>Independent 4H · 1H · 15M · 5M opportunity scans</p>
         </div>
-        <span className={"chart-state state-" + (!marketOpen ? "stale" : quoteStatus === "LIVE" ? "live" : quoteStatus === "SNAPSHOT" ? "snapshot" : "stale")}>
-          {marketOpen ? quoteStatus === "LIVE" ? "CONNECTED" : quoteStatus === "STALE" ? "LAST KNOWN" : quoteStatus : "MARKET CLOSED"}
-        </span>
       </div>
 
       <div className="signal-instrument-row">
