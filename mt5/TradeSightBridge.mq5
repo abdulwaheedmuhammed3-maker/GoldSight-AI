@@ -101,7 +101,7 @@ void ReportSnapshot()
    string currency=AccountInfoString(ACCOUNT_CURRENCY);
    long leverage=AccountInfoInteger(ACCOUNT_LEVERAGE);
    string terminal=TerminalInfoString(TERMINAL_NAME);
-   string version=TerminalInfoString(TERMINAL_BUILD);
+   string version=IntegerToString((int)TerminalInfoInteger(TERMINAL_BUILD));
    bool connected=(bool)TerminalInfoInteger(TERMINAL_CONNECTED);
    long tradeMode=AccountInfoInteger(ACCOUNT_TRADE_MODE);
    string accountType=(tradeMode==ACCOUNT_TRADE_MODE_DEMO ? "DEMO" :
