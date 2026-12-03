@@ -474,7 +474,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
         count = conn.execute("SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'").fetchone()["n"]
         # Select the candidate directly from Setup History. It must belong to
         # this exact completed candle and must not already have a demo execution.
-        eligible_symbol = symbol in DEMO_FIXED_LOTS
+        eligible_symbol = symbol in DEMO_SUPPORTED_SYMBOLS
         saved_setup = None
         if eligible_symbol and allow_new_entries:
             saved_setup = conn.execute(
@@ -642,8 +642,8 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                         entry=float(entry), stop_loss=float(stop), leverage=leverage,
                         contract_size=contract_size, quote_to_account_rate=fx_rate,
                         volume_step=0.01,
-                        min_volume=DEMO_FIXED_LOTS[symbol],
-                        max_volume=DEMO_FIXED_LOTS[symbol],
+                        min_volume=(DEMO_FIXED_LOTS[symbol] if symbol in DEMO_FIXED_LOTS else DEMO_MIN_DYNAMIC_LOT),
+                        max_volume=(DEMO_FIXED_LOTS[symbol] if symbol in DEMO_FIXED_LOTS else DEMO_MAX_DYNAMIC_LOT),
                         margin_per_lot_quote=margin_per_lot_quote,
                     )
                     used_margin = conn.execute(
@@ -1091,7 +1091,7 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
         if setup_status not in {"ACTIVE", "DETECTED"}:
             raise ValueError("This setup is no longer active and cannot be taken.")
         candle_time = int(signal_time.timestamp())
-        lot_size = float(sizing.get("recommended_lot") or DEMO_FIXED_LOTS[symbol])
+        lot_size = float(sizing.get("recommended_lot") or DEMO_FIXED_LOTS.get(symbol) or 0.0)
         contract_size = 100.0 if symbol == "XAUUSD" else 1.0 if symbol == "BTCUSD" else 100_000.0
         conn.execute(
             """INSERT INTO goldsight_demo_trades
