@@ -664,3 +664,13 @@
 /* Directional trend language: use green for bullish and red for bearish everywhere. */
 :is(.bullish,.trend-bullish) { color: var(--trade-buy, #36d6a3) !important; }
 :is(.bearish,.trend-bearish) { color: var(--trade-sell, #ff7188) !important; }
+
+/* Keep directional text above the theme's generic metric/panel text rules. */
+:root[data-theme] .shell .bullish,
+:root[data-theme] .shell .trend-bullish {
+  color: var(--trade-buy, #36d6a3) !important;
+}
+:root[data-theme] .shell .bearish,
+:root[data-theme] .shell .trend-bearish {
+  color: var(--trade-sell, #ff7188) !important;
+}
