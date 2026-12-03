@@ -265,7 +265,7 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
     }
   }, [livePrice, livePriceState, livePriceProvider, candleProvider, data])
 
-  return <div className="chart" ref={host} aria-label="Live candlestick chart" />
+  return <div className="chart" ref={host} aria-label="Candlestick chart" />
 }
 
 function trendToneClass(value: unknown): 'bullish' | 'bearish' | 'neutral' {
