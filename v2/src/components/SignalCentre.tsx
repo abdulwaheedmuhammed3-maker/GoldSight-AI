@@ -15,7 +15,7 @@ import type { OutcomeMonitorSnapshot } from "../domain/signals/outcome-monitor";
 import type { SignalScannerSnapshot } from "../domain/signals/signal-scanner";
 import TradeSetupChart from "./TradeSetupChart";
 import DemoAccountPanel from "./DemoAccountPanel";
-import { useCanonicalQuote, useCandles, useInstrumentMarketState } from "../hooks/use-market-data";
+import { useCanonicalQuote, useCandles } from "../hooks/use-market-data";
 import {
   getNativeMarketMonitorStatus,
   isNativeMarketMonitorAvailable,
@@ -142,7 +142,6 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
     .join(" · ");
   const providerId = instrumentId === "BTCUSD" ? "Binance Spot" : "SiftingIO Market Data";
   const quoteSubscription = useCanonicalQuote(instrumentId);
-  const marketState = useInstrumentMarketState(instrumentId);
 
   const candles4h = useCandles(instrumentId, "4h", providerId);
   const candles1h = useCandles(instrumentId, "1h", providerId);
