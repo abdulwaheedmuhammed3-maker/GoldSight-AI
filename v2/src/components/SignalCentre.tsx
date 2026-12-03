@@ -46,7 +46,7 @@ function formatAge(ageMs: number | null): string {
   return (ageMs / 1_000).toFixed(1) + " s";
 }
 
-function TrendPill({ label, value, freshness }: { label: string; value: string; freshness: "UPDATED" | "LAST KNOWN" | "INSUFFICIENT" }) {
+function TrendPill({ label, value }: { label: string; value: string }) {
   const tone = value === "BULLISH" ? "bullish" : value === "BEARISH" ? "bearish" : "neutral";
   return (
     <div className="signal-trend-cell">
@@ -217,7 +217,6 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
   }, [instrumentId, providerId]);
 
   const quoteState = quoteStore.getSnapshot(instrumentId);
-  const quoteStatus = getQuoteDisplayFreshness(quoteState);
   const marketOpen = isMarketSessionOpen(instrumentId, clock);
   const analysisQuoteState = !marketOpen || isSnapshotQuote(quoteState.quote)
     ? { ...quoteState, freshness: "STALE" as const }
@@ -350,10 +349,10 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       </div>
 
       <div className="signal-trend-grid">
-        <TrendPill label="4H TREND" value={result.diagnostics.trend4h} freshness={result.diagnostics.candles["4h"].completedCount === 0 ? "INSUFFICIENT" : result.diagnostics.candles["4h"].fresh ? "UPDATED" : "LAST KNOWN"} />
-        <TrendPill label="1H TREND" value={result.diagnostics.trend1h} freshness={result.diagnostics.candles["1h"].completedCount === 0 ? "INSUFFICIENT" : result.diagnostics.candles["1h"].fresh ? "UPDATED" : "LAST KNOWN"} />
-        <TrendPill label="15M STRUCTURE" value={result.diagnostics.structure15m} freshness={result.diagnostics.candles["15m"].completedCount === 0 ? "INSUFFICIENT" : result.diagnostics.candles["15m"].fresh ? "UPDATED" : "LAST KNOWN"} />
-        <TrendPill label="5M TRIGGER" value={result.diagnostics.structure5m} freshness={result.diagnostics.candles["5m"].completedCount === 0 ? "INSUFFICIENT" : result.diagnostics.candles["5m"].fresh ? "UPDATED" : "LAST KNOWN"} />
+        <TrendPill label="4H TREND" value={result.diagnostics.trend4h} />
+        <TrendPill label="1H TREND" value={result.diagnostics.trend1h} />
+        <TrendPill label="15M STRUCTURE" value={result.diagnostics.structure15m} />
+        <TrendPill label="5M TRIGGER" value={result.diagnostics.structure5m} />
       </div>
 
       <div className="signal-timeframe-grid">
