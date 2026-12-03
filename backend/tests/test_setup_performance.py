@@ -7,13 +7,14 @@ def test_aggregates_terminal_tp_and_sl_outcomes_and_excludes_void_open():
     records = [
         {"symbol": "XAUUSD", "timeframe": "15m", "status": "TP1_HIT"},
         {"symbol": "XAUUSD", "timeframe": "15m", "status": "TP3_HIT"},
+        {"symbol": "XAUUSD", "timeframe": "15m", "status": "TP4_HIT"},
         {"symbol": "XAUUSD", "timeframe": "15m", "status": "SL_HIT"},
         {"symbol": "XAUUSD", "timeframe": "15m", "status": "VOID"},
         {"symbol": "XAUUSD", "timeframe": "15m", "status": "ACTIVE"},
     ]
     result = summarize_setup_performance(records)
-    assert result["overall"] == {"wins": 2, "losses": 1, "void": 1, "resolved": 3, "win_rate_pct": 66.67}
-    assert result["by_market"] == [{"symbol": "XAUUSD", "timeframe": "15M", "wins": 2, "losses": 1, "void": 1, "resolved": 3, "win_rate_pct": 66.67}]
+    assert result["overall"] == {"wins": 3, "losses": 1, "void": 1, "resolved": 4, "win_rate_pct": 75.0}
+    assert result["by_market"] == [{"symbol": "XAUUSD", "timeframe": "15M", "wins": 3, "losses": 1, "void": 1, "resolved": 4, "win_rate_pct": 75.0}]
 
 
 def test_groups_symbol_and_timeframe_separately():
