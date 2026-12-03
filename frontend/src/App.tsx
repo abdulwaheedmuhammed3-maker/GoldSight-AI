@@ -116,7 +116,7 @@ type Candle = CandlestickData<Time> & { volume?: number }
 type Signal = { status: string; side: string; setup_state?: 'FORMING' | 'DEVELOPING' | 'WATCHING' | 'INVALIDATED' | 'CONFIRMED'; candidate_currently_valid?: boolean; candidate_side?: 'BUY' | 'SELL' | null; pending_conditions?: string[]; signal_fresh?: boolean; signal_age_seconds?: number | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; confidence_label?: string; reasons: string[]; invalidation: string; signal_time: string | null; trend: string; trade_type?: string; entry_style?: string; supply_demand_context?: {side: string; status: 'IN_ZONE' | 'NEAR_ZONE' | 'DISTANT' | 'NO_CONFIRMED_ZONE'; nearest_zone: {lower: number; upper: number; midpoint: number; pivot_count: number; touch_count: number; strength_score: number; last_seen: number; last_reaction: number | null} | null; distance_atr: number | null; evidence_label: string} | null; news_context?: {title?: string; url?: string; source?: string; published_at?: string; impact?: string; minutes_before_signal?: number; causality_confirmed?: boolean} | null; news_context_status?: string; news_context_note?: string }
 type MarketIntelligence = { state: string; headline: string; message: string; action: string; technical_reason?: string | null };
 type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence }
-const emptySignal: Signal = { status: 'NO SETUP', side: 'NO SETUP', entry: null, stop_loss: null, take_profits: [], rr: null, confidence: null, reasons: ['Waiting for live market data.'], invalidation: 'No active setup.', signal_time: null, trend: 'UNKNOWN' }
+const emptySignal: Signal = { status: 'NO SETUP', side: 'NO SETUP', entry: null, stop_loss: null, take_profits: [], rr: null, confidence: null, reasons: ['Waiting for market data.'], invalidation: 'No active setup.', signal_time: null, trend: 'UNKNOWN' }
 const decodeHtmlEntities = (value: string) => { const node = document.createElement('textarea'); let decoded = value; for (let i = 0; i < 2; i++) { node.innerHTML = decoded; if (node.value === decoded) break; decoded = node.value } return decoded }
 const fmt = (n: number | null | undefined, digits = 2) => n == null || !Number.isFinite(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 const targetProgressLabel = (item: { status?: string; reachedTarget?: number | null; targetsHit?: number[] }) => {
@@ -189,14 +189,14 @@ const readCachedMarkets = (marketSymbol: Symbol): Partial<Record<TF, Market>> =>
           digits: quote?.digits ?? snapshot.digits,
           updated_at: quote?.updated_at || snapshot.updated_at || chart?.updated_at || null,
           candles: chart?.candles?.length ? chart.candles : snapshot.candles || [],
-          signal: { ...(snapshot.signal || emptySignal), signal_fresh: false, reasons: ['Restored last saved market analysis; waiting for fresh provider data.', ...(snapshot.signal?.reasons || [])] },
+          signal: { ...(snapshot.signal || emptySignal), signal_fresh: false, reasons: ['Restored last saved market analysis; waiting for provider data.', ...(snapshot.signal?.reasons || [])] },
         }
       } else if (chart?.candles?.length) {
         result[tf] = {
           symbol: marketSymbol, status: 'OFFLINE', price: quote?.price ?? null,
           bid: null, ask: null, spread: null, updated_at: quote?.updated_at || chart.updated_at || null,
           timeframe: tf, candles: chart.candles,
-          signal: { ...emptySignal, reasons: ['Restored last saved chart; waiting for fresh provider data.'] },
+          signal: { ...emptySignal, reasons: ['Restored last saved chart; waiting for provider data.'] },
           provider: chart.provider || undefined,
         }
       }
@@ -255,7 +255,7 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
       lineWidth: 1,
       lineStyle: 2,
       axisLabelVisible: true,
-      title: livePriceState === 'LIVE' ? 'LIVE PRICE' : 'LAST PRICE',
+      title: livePriceState === 'LIVE' ? 'PRICE' : 'LAST PRICE',
     })
     return () => {
       if (livePriceLineRef.current) {
@@ -265,7 +265,7 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
     }
   }, [livePrice, livePriceState, livePriceProvider, candleProvider, data])
 
-  return <div className="chart" ref={host} aria-label="Live candlestick chart" />
+  return <div className="chart" ref={host} aria-label="Candlestick chart" />
 }
 
 function trendToneClass(value: unknown): 'bullish' | 'bearish' | 'neutral' {
@@ -491,7 +491,7 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
        if(cancelled)return
        if(payload.status==='LIVE'&&Array.isArray(payload.candles)&&payload.candles.length){
          setCandles(payload.candles)
-         setNote('LIVE · '+payload.candles.length+' recent candles · refreshes every 15 seconds. Saved trade levels and recorded exit remain fixed.')
+         setNote('UPDATED · '+payload.candles.length+' recent candles · refreshes every 15 seconds. Saved trade levels and recorded exit remain fixed.')
        }else{
          throw Error('The configured provider returned no recent candles.')
        }
@@ -566,7 +566,7 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
    <div className="setup-chart-controls" role="group" aria-label="Chart navigation">
      <button type="button" onClick={()=>zoomChart(1)} disabled={!candles.length} aria-label="Zoom in">＋</button>
      <button type="button" onClick={()=>zoomChart(-1)} disabled={!candles.length} aria-label="Zoom out">－</button>
-     <button type="button" onClick={resetChartToLive} disabled={!candles.length}>Reset to live</button>
+     <button type="button" onClick={resetChartToLive} disabled={!candles.length}>Reset to latest</button>
    </div>
    <div className="setup-chart-canvas setup-chart-host-wrap"><div ref={host} className="setup-chart-host"/> {!candles.length&&<div className="setup-chart-empty setup-chart-overlay">{busy?'Loading full market chart…':note}</div>}</div>
    <p className="score-note">{note} Original saved levels are shown, not new recommendations.</p>
@@ -774,7 +774,7 @@ export default function App() {
   const [newsTranslationErrors, setNewsTranslationErrors] = useState<Record<string, string>>({})
   const [africaFeedHealth, setAfricaFeedHealth] = useState<Record<string, AfricaFeedHealth>>(() => readAppCache<Record<string, AfricaFeedHealth>>('goldsight-africa-feed-health-v1', {}))
   const [africaFeedCoverage, setAfricaFeedCoverage] = useState<{ country_count: number; covered_country_count: number; coverage_gap_country_codes: string[] } | null>(() => readAppCache<{ country_count: number; covered_country_count: number; coverage_gap_country_codes: string[] } | null>('goldsight-africa-feed-coverage-v1', null))
-  const [fundamentalStatus, setFundamentalStatus] = useState(() => fundamentalItems.length ? `Showing ${fundamentalItems.length} saved headlines while live feeds refresh.` : 'Loading verified source feeds…')
+  const [fundamentalStatus, setFundamentalStatus] = useState(() => fundamentalItems.length ? `Showing ${fundamentalItems.length} saved headlines while source feeds refresh.` : 'Loading verified source feeds…')
   const [fundamentalRefreshing, setFundamentalRefreshing] = useState(false)
   const opportunityRequestInFlight = useRef(false)
   const fundamentalRequestInFlight = useRef(false)
@@ -879,7 +879,7 @@ export default function App() {
           if (requestId !== marketRequestId.current) return
           const saved = { price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread: quote.spread ?? null, digits: quote.digits, updated_at: quote.updated_at || new Date().toISOString(), provider: quote.provider || null }
           try { window.localStorage.setItem(quoteCacheKey(symbol), JSON.stringify(saved)) } catch {}
-          setData(current => current?.symbol === symbol ? { ...current, price: quote.price, bid: quote.bid ?? current.bid, ask: quote.ask ?? current.ask, spread: quote.spread ?? current.spread, updated_at: saved.updated_at, quote_status: 'LIVE', provider: quote.provider || current.provider } : { symbol, status: 'OFFLINE', quote_status: 'LIVE', price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread: quote.spread ?? null, updated_at: saved.updated_at, timeframe, candles: [], signal: { ...emptySignal, reasons: ['Live quote received; waiting for fresh candle analysis.'] }, provider: quote.provider || undefined })
+          setData(current => current?.symbol === symbol ? { ...current, price: quote.price, bid: quote.bid ?? current.bid, ask: quote.ask ?? current.ask, spread: quote.spread ?? current.spread, updated_at: saved.updated_at, quote_status: 'LIVE', provider: quote.provider || current.provider } : { symbol, status: 'OFFLINE', quote_status: 'LIVE', price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread: quote.spread ?? null, updated_at: saved.updated_at, timeframe, candles: [], signal: { ...emptySignal, reasons: ['Quote received; waiting for fresh candle analysis.'] }, provider: quote.provider || undefined })
           setUpdatedAt(saved.updated_at)
         })
         .catch(() => {})
@@ -993,7 +993,7 @@ export default function App() {
       setAllTf(next)
       setData(next[timeframe])
       setUpdatedAt(next[timeframe].updated_at)
-      setLastError(next[timeframe].status === 'LIVE' ? '' : (next[timeframe].signal?.reasons?.[0] || 'Live feed unavailable.'))
+      setLastError(next[timeframe].status === 'LIVE' ? '' : (next[timeframe].signal?.reasons?.[0] || 'Market feed unavailable.'))
       return next[timeframe].status === 'LIVE'
     } catch (e) {
       if (requestId !== marketRequestId.current) return false
@@ -1386,7 +1386,7 @@ export default function App() {
       if (Array.isArray(cached?.items) && cached.items.length) {
         setFundamentalItems(current => current.length ? current : cached.items!)
         const cachedAt = cached.saved_at ? new Date(cached.saved_at).toLocaleString() : 'previously'
-        setFundamentalStatus(`Showing ${cached.items.length} saved headlines from ${cachedAt} while live news refreshes.`)
+        setFundamentalStatus(`Showing ${cached.items.length} saved headlines from ${cachedAt} while news sources refresh.`)
       }
     } catch { /* ignore invalid or unavailable cache */ }
     const loadFundamentals = async (forceRefresh = false) => {
@@ -1420,7 +1420,7 @@ export default function App() {
           const updatedLabel = json.updated_at ? new Date(json.updated_at).toLocaleTimeString() : 'not yet updated'
           const refreshLabel = json.refresh_in_progress ? ' · refresh running' : ''
           const errorLabel = json.refresh_last_error ? ` · refresh error: ${json.refresh_last_error}` : ''
-          setFundamentalStatus(items.length ? `${items.length} headlines · ${liveFeeds}/${json.feeds?.length || 0} sources live · updated ${updatedLabel}${refreshLabel}${errorLabel}` : fundamentalItems.length ? `Live refresh returned no headlines; keeping previously saved headlines · ${liveFeeds} sources live, ${offlineFeeds} offline · updated ${updatedLabel}${refreshLabel}${errorLabel}` : `No headlines returned · ${liveFeeds} sources live, ${offlineFeeds} offline · updated ${updatedLabel}${refreshLabel}${errorLabel}`)
+          setFundamentalStatus(items.length ? `${items.length} headlines · ${liveFeeds}/${json.feeds?.length || 0} sources updated · updated ${updatedLabel}${refreshLabel}${errorLabel}` : fundamentalItems.length ? `Latest refresh returned no headlines; keeping previously saved headlines · ${liveFeeds} sources updated, ${offlineFeeds} offline · updated ${updatedLabel}${refreshLabel}${errorLabel}` : `No headlines returned · ${liveFeeds} sources updated, ${offlineFeeds} offline · updated ${updatedLabel}${refreshLabel}${errorLabel}`)
         }
       } catch (error) {
         if (!cancelled) {
@@ -1429,7 +1429,7 @@ export default function App() {
           if (cached?.items?.length) {
             setFundamentalItems(cached.items)
             const cachedAt = cached.saved_at ? new Date(cached.saved_at).toLocaleString() : 'previously'
-            setFundamentalStatus(`Live news connection failed; showing ${cached.items.length} saved headlines from ${cachedAt}.`)
+            setFundamentalStatus(`News source connection failed; showing ${cached.items.length} saved headlines from ${cachedAt}.`)
           } else {
             setFundamentalStatus(error instanceof Error ? error.message : 'Fundamental news is unavailable.')
           }
@@ -1696,9 +1696,9 @@ export default function App() {
   const demoOpenTrades = (demoAccount?.trades || []).filter((trade: any) => trade.status === 'OPEN')
   const getDemoMark = (trade: any) => {
     const quote = demoMarkPrices[trade.symbol]
-    if (!quote) return { price: null, reason: 'NO LIVE QUOTE FOR THIS SYMBOL', pnl: null }
+    if (!quote) return { price: null, reason: 'NO CURRENT QUOTE FOR THIS SYMBOL', pnl: null }
     if (!quote.brokerQuote) return { price: null, reason: 'ANALYSIS FEED ONLY · NO VERIFIED EXNESS CFD QUOTE', pnl: null }
-    if (!quote.fresh) return { price: null, reason: 'QUOTE STALE', pnl: null }
+    if (!quote.fresh) return { price: null, reason: 'QUOTE NOT CURRENT', pnl: null }
     const closePrice = trade.side === 'BUY' ? quote.bid : quote.ask
     if (typeof closePrice !== 'number' || !Number.isFinite(closePrice) || closePrice <= 0) {
       return { price: null, reason: 'BID/ASK UNAVAILABLE', pnl: null }
@@ -1706,7 +1706,7 @@ export default function App() {
     const riskDistance = Math.abs(Number(trade.entry) - Number(trade.stop_loss))
     if (!Number.isFinite(riskDistance) || riskDistance <= 0) return { price: closePrice, reason: 'INVALID RISK DISTANCE', pnl: null }
     const signedMove = trade.side === 'BUY' ? closePrice - Number(trade.entry) : Number(trade.entry) - closePrice
-    return { price: closePrice, reason: 'LIVE', pnl: (signedMove / riskDistance) * Number(trade.risk_amount || 0) }
+    return { price: closePrice, reason: 'UPDATED', pnl: (signedMove / riskDistance) * Number(trade.risk_amount || 0) }
   }
   const demoMarks = demoOpenTrades.map((trade: any) => getDemoMark(trade))
   const demoPnlAvailable = demoMarks.every((mark: any) => typeof mark.pnl === 'number' && Number.isFinite(mark.pnl))
@@ -1750,8 +1750,8 @@ export default function App() {
     const hasTrend = rawTrend !== 'UNKNOWN' && rawTrend !== '—' && rawTrend !== 'NONE'
     const live = market?.status === 'LIVE'
     const hasCachedAnalysis = Boolean(market && (hasTrend || (Array.isArray(market.candles) && market.candles.length > 0)))
-    const state = live ? (hasTrend ? 'LIVE' : 'TREND UNKNOWN')
-      : hasCachedAnalysis ? 'STALE'
+    const state = live ? (hasTrend ? 'UPDATED' : 'TREND UNKNOWN')
+      : hasCachedAnalysis ? 'LAST KNOWN'
       : market?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'
     return { tf, trend: hasTrend ? rawTrend : '—', state, live }
   }), [allTf])
@@ -1857,16 +1857,16 @@ export default function App() {
   }, [symbol]);
 
   const signalForUi = useMemo<Signal>(() => {
-    if (!current) return { ...emptySignal, reasons: [lastError || 'Live market data is unavailable.'] }
+    if (!current) return { ...emptySignal, reasons: [lastError || 'Market data is unavailable.'] }
     const candidate = current.signal || emptySignal
     if (candidate.signal_fresh === false) {
       const reasons = (candidate.reasons || []).filter(reason => !String(reason).startsWith('Showing the last saved analysis.'))
       return { ...candidate, signal_fresh: false, reasons: ['Showing the last saved analysis. It is retained for context only; no fresh trade signal is being issued.', ...reasons].slice(0, 12) }
     }
     if (!isLive) {
-      const meaningfulReasons = (candidate.reasons || []).filter(reason => !['Waiting for live market data.', 'Restored last saved chart; waiting for fresh provider data.', 'Restored last saved market analysis; waiting for fresh provider data.'].includes(reason))
+      const meaningfulReasons = (candidate.reasons || []).filter(reason => !['Waiting for market data.', 'Restored last saved chart; waiting for provider data.', 'Restored last saved market analysis; waiting for provider data.'].includes(reason))
       const hasSavedAnalysis = Boolean(candidate.signal_time || candidate.status === 'BUY' || candidate.status === 'SELL' || (candidate.trend && candidate.trend !== 'UNKNOWN') || meaningfulReasons.length)
-      if (!hasSavedAnalysis) return { ...emptySignal, reasons: [lastError || 'Live market data is unavailable.'] }
+      if (!hasSavedAnalysis) return { ...emptySignal, reasons: [lastError || 'Market data is unavailable.'] }
       return {
         ...candidate,
         signal_fresh: false,
@@ -2319,7 +2319,7 @@ export default function App() {
           </div>
         </div>
         <span className={isLive ? "dashboard-live-pill is-live" : "dashboard-live-pill"}>
-          <i />{isLive ? "LIVE MARKET DATA" : "MARKET DATA STATUS"}
+          <i />{isLive ? "MARKET DATA READY" : "MARKET DATA STATUS"}
         </span>
       </section>
       <section className="dashboard-account-card" aria-label="MT5 account summary">
@@ -2339,7 +2339,7 @@ export default function App() {
       </div>
       <section className="dashboard-quick-actions" aria-label="Quick access">
         <button type="button" onClick={() => markTabViewed('market')}>
-          <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h17M7 15l4-4 3 2 6-7" /></svg></span><b>Live markets</b><small>Prices & market watch</small>
+          <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 19V5M4 19h17M7 15l4-4 3 2 6-7" /></svg></span><b>Market watch</b><small>Prices & market watch</small>
         </button>
         <button type="button" onClick={() => setActiveTab("forecast")}>
           <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18h16M6 15l4-5 3 3 5-7M17 6h1v1" /></svg></span><b>Trade setups</b><small>Analysis & entry levels</small>
@@ -2387,12 +2387,12 @@ export default function App() {
 </section>
     <nav className="market-tabs" aria-label="Markets" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}>{marketOrder.map(market => <button key={market} data-market-symbol={market} className={symbol === market ? 'active' : ''} onClick={() => switchMarket(market)}>{marketLabels[market]} <small>{market}</small></button>)}<button className="refresh" onClick={() => void load(true)}>↻ Refresh</button></nav>
     <section className="reference-trade-heading" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}>
-      <div><p className="eyebrow">MARKET OVERVIEW</p><h1>{symbol}</h1><p>{marketLabels[symbol]} · {isLive ? 'Live market feed' : 'Quote unavailable'}</p></div>
+      <div><p className="eyebrow">MARKET OVERVIEW</p><h1>{symbol}</h1><p>{marketLabels[symbol]} · {isLive ? 'Market feed available' : 'Quote unavailable'}</p></div>
       <button type="button" className="reference-icon-button" onClick={() => setActiveTab('trade')} aria-label="Open trading account">⇄</button>
     </section>
-    <section className="intro" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}><div><p className="eyebrow">MARKET OVERVIEW / {symbol}</p><h1>Trade the evidence.<br/><em>Not the impulse.</em></h1><p className="muted">Confirmed-candle analysis with transparent entry, risk and invalidation levels.</p></div><div className={`session ${isLive ? 'live-session' : ''}`}><span className="pulse" /> {isLive ? 'LIVE MARKET FEED' : current?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'}<small>{current?.provider || 'Waiting for provider'}</small></div></section>
+    <section className="intro" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}><div><p className="eyebrow">MARKET OVERVIEW / {symbol}</p><h1>Trade the evidence.<br/><em>Not the impulse.</em></h1><p className="muted">Confirmed-candle analysis with transparent entry, risk and invalidation levels.</p></div><div className={`session ${isLive ? 'live-session' : ''}`}><span className="pulse" /> {isLive ? 'FEED AVAILABLE' : current?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'}<small>{current?.provider || 'Waiting for provider'}</small></div></section>
     <section className="metrics" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}>
-      <article className="metric"><span>{isLive ? `LIVE PRICE · ${symbol}` : `LAST PRICE · ${symbol}`}</span><strong>{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
+      <article className="metric"><span>{isLive ? `PRICE · ${symbol}` : `LAST PRICE · ${symbol}`}</span><strong>{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(trendRows.find(row => row.tf === timeframe)?.trend)}`}>{trendRows.find(row => row.tf === timeframe)?.trend || 'UNKNOWN'}</strong><small>{trendRows.find(row => row.tf === timeframe)?.state || 'OFFLINE'}</small></article>
       <article className="metric"><span>SPREAD</span><strong>{isLive && current?.spread != null ? fmt(current.spread, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{isLive ? dateFmt(updatedAt) : '—'}</strong></article>
@@ -2409,9 +2409,9 @@ export default function App() {
     
     <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} timeframe={timeframe} intelligence={current?.market_intelligence} />
       <section className="panel insight"><p className="eyebrow">MULTI-TIMEFRAME CONTEXT</p><h2>Trend alignment</h2>
-        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.tf.toUpperCase()}</span><b className={row.trend === '—' ? 'muted' : row.trend.toLowerCase()}>{row.trend}</b><small className={row.state === 'LIVE' ? 'green' : row.state === 'STALE' ? 'muted' : 'red'}>{row.state}</small></div>)}
-        <div className="context-row"><span>Candle feed</span><b className={isLive ? 'green' : 'red'}>{isLive ? 'LIVE · ' + (current?.provider || 'Provider') : current?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'}</b></div>
-        <div className="context-row"><span>Live Market Watch</span><b className={watchQuote ? 'green' : 'red'}>{watchQuote ? 'LIVE · ' + fmt(watchQuote.price, digits) : watchQuoteError ? 'OFFLINE' : 'CHECKING'}</b></div>
+        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.tf.toUpperCase()}</span><b className={row.trend === '—' ? 'muted' : row.trend.toLowerCase()}>{row.trend}</b><small className={row.state === 'UPDATED' ? 'green' : row.state === 'LAST KNOWN' ? 'muted' : 'red'}>{row.state}</small></div>)}
+        <div className="context-row"><span>Candle feed</span><b className={isLive ? 'green' : 'red'}>{isLive ? 'AVAILABLE · ' + (current?.provider || 'Provider') : current?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'}</b></div>
+        <div className="context-row"><span>Market Watch</span><b className={watchQuote ? 'green' : 'red'}>{watchQuote ? 'AVAILABLE · ' + fmt(watchQuote.price, digits) : watchQuoteError ? 'OFFLINE' : 'CHECKING'}</b></div>
         {watchQuote?.updated_at && <p className="score-note">Quote updated: {dateFmt(watchQuote.updated_at)} · independent tick feed</p>}
         
         <div className="context-row"><span>Signal method</span><b>Rule-based SMC baseline</b></div><div className="context-row"><span>Order execution</span><b>Disabled</b></div>
@@ -2438,7 +2438,7 @@ export default function App() {
             return <button type="button" className="reference-market-row" key={marketSymbol} onClick={() => { switchMarket(marketSymbol); setActiveTab('forecast') }}>
               <span className={`reference-market-coin ${marketSymbol === 'BTCUSD' ? 'bitcoin' : marketSymbol === 'XAUUSD' ? 'gold' : 'fx'}`}>{marketSymbol === 'XAUUSD' ? 'Au' : marketSymbol === 'BTCUSD' ? '₿' : marketSymbol.slice(0,2)}</span>
               <span className="reference-market-name"><b>{marketSymbol}</b><small>{title}</small></span>
-              <span className="reference-market-value"><b>{typeof price === 'number' ? fmt(price, priceDigitsFor(marketSymbol)) : '—'}</b><small className={live ? 'is-live' : 'is-offline'}>{live ? 'LIVE' : q?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'}</small></span>
+              <span className="reference-market-value"><b>{typeof price === 'number' ? fmt(price, priceDigitsFor(marketSymbol)) : '—'}</b><small className={live ? 'is-live' : 'is-offline'}>{live ? 'AVAILABLE' : q?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'}</small></span>
               <span className="reference-market-spark" aria-hidden="true">⌁⌁⌁</span>
             </button>
           })}
@@ -2449,7 +2449,7 @@ export default function App() {
     </section>
     <CollapsibleSection title="Nigeria economy" visible={activeTab === 'market'}><div className="stocks-portfolio-first" style={{display: activeTab === 'market' ? 'block' : 'none'}}><StockPortfolio /></div></CollapsibleSection>
     <StockSectionErrorBoundary country={stockCountry}><CollapsibleSection title="Stock market intelligence" visible={activeTab === 'market'}><section className="panel history-panel ngx-panel" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
-      <div className="panel-head"><div><p className="eyebrow">GLOBAL EQUITIES · SIGNALS ONLY</p><h2>{ngxData?.flag || "🌐"} Stock Intelligence</h2></div><span className={ngxData?.status === 'LIVE' ? 'stock-live' : 'history-count'}>{ngxData?.status || 'CONNECTING'}</span></div>
+      <div className="panel-head"><div><p className="eyebrow">GLOBAL EQUITIES · SIGNALS ONLY</p><h2>{ngxData?.flag || "🌐"} Stock Intelligence</h2></div><span className={ngxData?.status === 'LIVE' ? 'stock-live' : 'history-count'}>{ngxData?.status === 'LIVE' ? 'UPDATED' : ngxData?.status === 'STALE' ? 'CACHED' : ngxData?.status || 'CONNECTING'}</span></div>
       <p className="muted">Signals only · Starting research capital ₦100,000–₦500,000 · Short-term and long-term research. No orders are placed.</p>
       <div className="news-filters stock-market-filters">{[{id:"NG",label:"🇳🇬 Nigeria"},{id:"US",label:"🇺🇸 USA"},{id:"GB",label:"🇬🇧 UK"},{id:"CA",label:"🇨🇦 Canada"},{id:"ZA",label:"🇿🇦 South Africa"},{id:"IN",label:"🇮🇳 India"},{id:"DE",label:"🇩🇪 Germany"},{id:"AU",label:"🇦🇺 Australia"}].map(x=><button key={x.id} className={stockCountry===x.id?"selected":""} type="button" onClick={()=>setStockCountry(x.id)}>{x.label}</button>)}</div>
       <div className="metrics ngx-metrics">
@@ -2464,7 +2464,7 @@ export default function App() {
         {(() => { const ticker = String(stock.ticker || '').toUpperCase(); const brand = ticker.startsWith('GTCO') ? ['Financial services','Banking · payments · financial services'] : ticker.startsWith('ZENITH') ? ['Banking','Commercial banking · corporate and retail finance'] : ticker.startsWith('UBA') ? ['Banking','Retail · corporate · pan-African banking'] : ticker.startsWith('DANGCEM') ? ['Building materials','Cement manufacturing and distribution'] : ticker.startsWith('MTNN') || ticker.startsWith('MTN') ? ['Telecommunications','Mobile network · data · digital services'] : ticker.startsWith('SEPLAT') || ticker.startsWith('SHEL') || ticker.startsWith('BP') ? ['Energy','Oil · gas · energy production'] : ticker.startsWith('PRESCO') ? ['Agriculture','Palm oil production and agro-industrial processing'] : ticker.startsWith('AAPL') ? ['Consumer technology','Devices · software · digital services'] : ticker.startsWith('MSFT') ? ['Software & cloud','Software · cloud computing · enterprise services'] : ticker.startsWith('NVDA') ? ['Semiconductors','AI computing · GPUs · data-centre chips'] : ticker.startsWith('AMZN') ? ['E-commerce & cloud','Online retail · logistics · cloud computing'] : ticker.startsWith('GOOGL') ? ['Internet & technology','Search · advertising · cloud · AI'] : ticker.startsWith('JPM') || ticker.startsWith('HSB') || ticker.startsWith('RY') || ticker.startsWith('TD') || ticker.startsWith('HDFCBANK') || ticker.startsWith('SBK') || ticker.startsWith('CBA') || ticker.startsWith('WBC') ? ['Banking','Consumer · business · investment banking'] : ticker.startsWith('SHOP') ? ['E-commerce software','Merchant tools · online commerce platform'] : ticker.startsWith('ENB') ? ['Energy infrastructure','Pipelines · gas utilities · energy transport'] : ticker.startsWith('BHP') || ticker.startsWith('AGL') ? ['Mining & resources','Minerals · metals · natural resources'] : ticker.startsWith('AZN') || ticker.startsWith('CSL') ? ['Healthcare','Biopharmaceuticals · healthcare products'] : ticker.startsWith('ULVR') ? ['Consumer goods','Food · personal care · household brands'] : ticker.startsWith('SAP') || ticker.startsWith('TCS') || ticker.startsWith('INFY') ? ['Enterprise technology','Business software · IT consulting'] : ticker.startsWith('SIE') ? ['Industrial technology','Automation · electrification · engineering'] : ticker.startsWith('ALV') ? ['Insurance','Insurance · asset management'] : ticker.startsWith('DTE') ? ['Telecommunications','Telecom networks · connectivity'] : ticker.startsWith('RELIANCE') ? ['Energy & retail','Energy · retail · digital services'] : ticker.startsWith('NPN') ? ['Technology investment','Digital platforms · internet businesses'] : ['Public company','Listed equity · company profile']; return <div className="stock-brand-panel" style={{display:'flex',alignItems:'center',gap:14,minHeight:104,padding:'18px 20px',borderRadius:16,background:'linear-gradient(120deg, rgba(39,214,160,.16), rgba(31,54,82,.72))',border:'1px solid rgba(125,170,190,.22)'}}><div aria-hidden="true" style={{width:58,height:58,flex:'0 0 58px',borderRadius:14,display:'grid',placeItems:'center',background:'rgba(7,17,29,.78)',border:'1px solid rgba(39,214,160,.35)',fontSize:22,fontWeight:800,color:'#65e0b8'}}>{String(stock.name || stock.ticker || 'S').trim().charAt(0).toUpperCase()}</div><div style={{minWidth:0,flex:1}}><small style={{display:'block',fontSize:10,letterSpacing:1.4,color:'#70dabb',fontWeight:700,marginBottom:5}}>{brand[0].toUpperCase()}</small><b style={{display:'block',fontSize:17,color:'var(--text-primary, #f4f7fb)'}}>{stock.name}</b><span style={{display:'block',fontSize:12,color:'var(--text-secondary, #aab7c8)',marginTop:4,lineHeight:1.45}}>{brand[1]}</span></div><span style={{fontSize:12,color:'#aab7c8',fontWeight:700}}>{stockCountry}</span></div>; })()}<div className="stock-head"><div><b>{stock.ticker}</b><small>{stock.name} · {stockCountry === 'NG' ? 'NGX' : ngxData.market}</small></div><span className={Number(stock.change20_pct) >= 0 ? 'green' : 'red'}>{stock.change20_pct == null ? '—' : `${Number(stock.change20_pct)>0?'+':''}${Number(stock.change20_pct).toFixed(2)}% / 20D`}</span></div>
         <div className="stock-numbers"><div><small>PRICE · {ngxData.currency}</small><b>{stock.price == null ? '—' : Number(stock.price).toLocaleString('en-US',{maximumFractionDigits:3})}</b></div><div><small>RSI · 14</small><b>{stock.rsi14 ?? '—'}</b></div><div><small>TECH SCORE</small><b>{stock.technical_score ?? '—'}/100</b></div></div>
         <div className="stock-verdict">{stock.signal || 'WAIT — INSUFFICIENT DATA'} · <span className={trendToneClass(stock.trend)}>{stock.trend || 'UNKNOWN'}</span></div>        <p className="score-note">{stock.reason}</p>
-        <small className="score-note">{stock.fresh ? "Recent daily data" : "Stale daily data"} · {stock.history_bars} daily bars</small>
+        <small className="score-note">{stock.fresh ? "Recent daily data" : "Saved daily data"} · {stock.history_bars} daily bars</small>
         <details><summary>Screening details</summary><p>Holding horizon: {stock.holding_horizon || 'Not assigned'} · Entry, stop-loss and take-profit levels are not generated in this research view.</p></details>
       </article>)}</div> : <div className="ngx-empty" aria-hidden="true" />}
       <details><summary>Stock research details</summary><p>Research screening only. Market data may be delayed; this section is not a buy recommendation.</p></details>
@@ -2670,7 +2670,7 @@ export default function App() {
       
       <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Starting balance ₦300,000 · Realized P/L: ₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</small></div>
       <div className="metrics demo-metrics">
-        <article className="metric"><span>LIVE FLOATING P/L</span><strong className={demoUnrealizedPnl >= 0 ? 'green' : 'red'}>{demoPnlAvailable ? `₦${fmt(demoUnrealizedPnl, 2)}` : '—'}</strong><small>{demoPnlAvailable ? 'Open positions · live quotes' : 'Waiting for live quotes'}</small></article>
+        <article className="metric"><span>FLOATING P/L</span><strong className={demoUnrealizedPnl >= 0 ? 'green' : 'red'}>{demoPnlAvailable ? `₦${fmt(demoUnrealizedPnl, 2)}` : '—'}</strong><small>{demoPnlAvailable ? 'Open positions · current prices' : 'Waiting for prices'}</small></article>
         <article className="metric"><span>ACCOUNT EQUITY</span><strong>{demoPnlAvailable ? `₦${fmt(demoEquity, 2)}` : '—'}</strong><small>Balance + floating P/L</small></article>
         <article className="metric"><span>REALIZED P/L</span><strong className={(demoAccount?.realized_pnl ?? 0) >= 0 ? 'green' : 'red'}>₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</strong><small>Closed positions</small></article>
       </div>
@@ -2684,7 +2684,7 @@ export default function App() {
       {demoAccount?.trades?.length ? <div className="history-list">{demoAccount.trades.map((trade: any) => {
         const mark = trade.status === 'OPEN' ? getDemoMark(trade) : null
         const pnlLabel = trade.status === 'OPEN'
-          ? mark?.pnl == null ? mark?.reason || 'WAITING FOR LIVE PRICE' : `LIVE · ₦${fmt(mark.pnl, 2)}`
+          ? mark?.pnl == null ? mark?.reason || 'WAITING FOR PRICE' : `₦${fmt(mark.pnl, 2)}`
           : `${trade.close_reason} · ₦${fmt(trade.pnl, 2)}`
         return <div className="history-row demo-row" key={trade.id}>
           <span className={trade.side.toLowerCase()}>{trade.side}</span>
@@ -2697,12 +2697,12 @@ export default function App() {
           {trade.status === 'OPEN' && <button type="button" className="refresh" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit Trade'}</button>}
         </div>
       })}</div> : <div className="history-empty">No positions yet. TradeSight will wait for a fresh, fully aligned setup.</div>}
-      <p className="chart-foot">{demoStatus}. Position history shown here is simulated. Place and manage live orders in MT5. If the backend sleeps, automatic monitoring pauses too.</p>
+      <p className="chart-foot">{demoStatus}. Position history shown here is simulated. Place and manage broker orders in MT5. If the backend sleeps, automatic monitoring pauses too.</p>
     </section></CollapsibleSection>
 
 
     <CollapsibleSection title="MT5 connection" visible={activeTab === 'trade'}><section className="connect-dashboard" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <div className="tab-hero connect-hero"><p className="eyebrow">LIVE TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
+      <div className="tab-hero connect-hero"><p className="eyebrow">MT5 TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
       <BrokerConnection />
     </section></CollapsibleSection>
     <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></div></CollapsibleSection>
@@ -2767,7 +2767,7 @@ export default function App() {
         <p className="muted">{overlayStatus}</p>
       </div>
       <DirectFeedSettings />
-      <div className="settings-group"><span>Data refresh</span><p className="muted">BTCUSD and selected Forex/commodity prices use direct provider streams where supported; non-selected instruments retain backend refresh. News, technology and remote-job feeds share one 10-second refresh scheduler while the app is visible. Refreshing checks for new items; it does not guarantee a new headline every 10 seconds. Live feed status is shown in the header.</p><button className="refresh" type="button" disabled={settingsMarketRefreshing} aria-busy={settingsMarketRefreshing} onClick={() => void refreshMarketDataFromSettings()}>{settingsMarketRefreshing ? 'Refreshing market data…' : '↻ Refresh market data now'}</button><p className="muted" role="status" aria-live="polite">{settingsMarketRefreshStatus || 'Tap refresh to request fresh quotes and candle analysis. The result will appear here.'}</p></div>
+      <div className="settings-group"><span>Data refresh</span><p className="muted">BTCUSD and selected Forex/commodity prices use direct provider streams where supported; non-selected instruments retain backend refresh. News, technology and remote-job feeds share one 10-second refresh scheduler while the app is visible. Refreshing checks for new items; it does not guarantee a new headline every 10 seconds. Feed connection status is shown in the header.</p><button className="refresh" type="button" disabled={settingsMarketRefreshing} aria-busy={settingsMarketRefreshing} onClick={() => void refreshMarketDataFromSettings()}>{settingsMarketRefreshing ? 'Refreshing market data…' : '↻ Refresh market data now'}</button><p className="muted" role="status" aria-live="polite">{settingsMarketRefreshStatus || 'Tap refresh to request fresh quotes and candle analysis. The result will appear here.'}</p></div>
       
     
       <div className="profile-settings-divider"></div>
@@ -2817,5 +2817,5 @@ export default function App() {
         {id:'settings',label:'Profile',icon:<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.8-3.2 3.3-5 7.5-5s6.7 1.8 7.5 5"/></svg>},
       ] as const).map(tab => <button key={tab.id} className={activeTab === tab.id ? 'active' : ''} onClick={() => markTabViewed(tab.id as NavTab)} aria-label={tab.label}><span className="nav-icon">{tab.icon}</span>{unreadTabs.includes(tab.id as NavTab) && <i className="nav-notification-dot" aria-label="Unread notification" />}<small>{tab.label}</small></button>)}
     </nav>
-    <footer><span>TradeSight</span><span>Analysis only · No live orders</span></footer>  </main>
+    <footer><span>TradeSight</span><span>Analysis only · No broker orders</span></footer>  </main>
 }

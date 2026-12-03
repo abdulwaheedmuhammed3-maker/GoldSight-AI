@@ -39,7 +39,7 @@ export default function BrokerBridge({ symbol, timeframe, signal, livePrice }: P
     `Entry: ${price(signal.entry, digits)}`,
     `Stop loss: ${price(signal.stop_loss, digits)}`,
     ...(signal.take_profits || []).map((tp, index) => `Take profit ${index + 1}: ${price(tp, digits)}`),
-    `Live reference price: ${price(livePrice, digits)}`,
+    `Reference price: ${price(livePrice, digits)}`,
     '',
     'Review symbol, volume, quote, margin and all order levels in MT5 before placing the trade.'
   ].join('\n'), [broker, platform, symbol, timeframe, volume, signal.side, signal.status, signal.entry, signal.stop_loss, signal.take_profits, livePrice, digits])
@@ -90,7 +90,7 @@ export default function BrokerBridge({ symbol, timeframe, signal, livePrice }: P
         <div><span>ENTRY</span><b>{price(signal.entry, digits)}</b></div>
         <div><span>STOP LOSS</span><b className="red">{price(signal.stop_loss, digits)}</b></div>
         {(signal.take_profits || []).map((tp, index) => <div key={index}><span>TP{index + 1}</span><b className="green">{price(tp, digits)}</b></div>)}
-        <div><span>LIVE REFERENCE</span><b>{price(livePrice, digits)}</b></div>
+        <div><span>REFERENCE PRICE</span><b>{price(livePrice, digits)}</b></div>
       </div>
       <p className="score-note">Signal levels are a snapshot. The market may move before you reach MT5. Check the current quote and order type before submitting.</p>
     </div> : <div className="no-setup"><b>No confirmed setup to transfer</b><p>Open a valid BUY or SELL signal in Forecast to prepare its order ticket.</p></div>}

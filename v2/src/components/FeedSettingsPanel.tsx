@@ -79,6 +79,8 @@ function FeedInstrumentStatus({
           ? displayedStatus
           : state.feedStatus;
 
+  const statusLabel = status === "LIVE" ? "CONNECTED" : status === "STALE" ? "LAST KNOWN" : status;
+
   return (
     <div className="feed-status-row">
       <div>
@@ -87,7 +89,7 @@ function FeedInstrumentStatus({
         {quote ? <small>{quote.provider} · {new Date(quote.sourceTimeMs).toLocaleTimeString()}</small> : null}
       </div>
       <span className={"feed-state feed-" + status.toLowerCase().replace(/\s+/g, "-")}>
-        {status}
+        {statusLabel}
       </span>
     </div>
   );
@@ -141,7 +143,7 @@ export default function FeedSettingsPanel() {
     }
     if (selectedSymbols.length >= MAX_FREE_LIVE_SUBSCRIPTIONS) {
       setMessage(
-        "SiftingIO's free plan provides five shared live WebSocket subscriptions across Forex and commodities. Remove one selected priority before adding another.",
+        "SiftingIO's free plan provides five shared WebSocket subscriptions across Forex and commodities. Remove one selected priority before adding another.",
       );
       return;
     }
@@ -166,7 +168,7 @@ export default function FeedSettingsPanel() {
       return;
     }
     if (selectedSymbols.length > MAX_FREE_LIVE_SUBSCRIPTIONS) {
-      setMessage("Choose no more than five live priorities in total on the SiftingIO free plan.");
+      setMessage("Choose no more than five priorities in total on the SiftingIO free plan.");
       return;
     }
     if (selectedSymbols.length === 0) {
@@ -244,7 +246,7 @@ export default function FeedSettingsPanel() {
       <div className="feed-instrument-picker">
         <div className="feed-picker-heading">
           <strong>Preferred streaming symbols</strong>
-          <span>{selectedSymbols.length}/{MAX_FREE_LIVE_SUBSCRIPTIONS} shared live slots</span>
+          <span>{selectedSymbols.length}/{MAX_FREE_LIVE_SUBSCRIPTIONS} shared slots</span>
         </div>
 
         <div className="feed-symbol-grid">
@@ -266,7 +268,7 @@ export default function FeedSettingsPanel() {
             </label>
           ))}
         </div>
-        <details className="feed-plan-details"><summary>Feed plan details</summary><p>The SiftingIO free plan provides five shared live WebSocket symbol subscriptions across Forex and commodities. Selection order determines priority. Live-stream acknowledgement is required for signal scans and TP/SL monitoring. The free tier is for individual internal, non-commercial use; each permitted user must use their own key.</p></details>
+        <details className="feed-plan-details"><summary>Feed plan details</summary><p>The SiftingIO free plan provides five shared WebSocket symbol subscriptions across Forex and commodities. Selection order determines priority. Stream acknowledgement is required for signal scans and TP/SL monitoring. The free tier is for individual internal, non-commercial use; each permitted user must use their own key.</p></details>
       </div>
 
       <label className="feed-key-label" htmlFor="sifting-api-key">SiftingIO API key</label>

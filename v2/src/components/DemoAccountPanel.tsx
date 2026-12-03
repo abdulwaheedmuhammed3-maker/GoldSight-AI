@@ -69,7 +69,7 @@ function DemoPositionCard({
         <span>{position.status === "OPEN" ? "Open R: " + (openR > 0 ? "+" : "") + openR.toFixed(2) + "R" : position.closeReason === "TP3" ? "All targets reached" : "Remaining risk stopped"}</span>
         <strong className={pnlClass}>{pnl > 0 ? "+" : ""}{formatNgn(pnl)}</strong>
       </div>
-      {onOpen ? <div className="demo-position-view-hint">TAP TO VIEW LIVE CHART <span>↗</span></div> : null}
+      {onOpen ? <div className="demo-position-view-hint">VIEW CURRENT CHART <span>↗</span></div> : null}
     </article>
   );
 
@@ -242,7 +242,7 @@ export default function DemoAccountPanel() {
           </div>
 
           <div className="demo-ledger-section">
-            <div className="journal-history-heading"><div><span className="card-kicker">LIVE PAPER POSITIONS</span><h3>Open trades</h3></div><span>{openPositions.length} open</span></div>
+            <div className="journal-history-heading"><div><span className="card-kicker">PAPER POSITIONS</span><h3>Open trades</h3></div><span>{openPositions.length} open</span></div>
             {openPositions.length ? (
               <div className="demo-position-list">
                 {openPositions.map((position) => (
@@ -259,7 +259,7 @@ export default function DemoAccountPanel() {
                     key={selectedPosition.id}
                     signal={selectedPosition.signal}
                     entryPrice={selectedPosition.entryPrice}
-                    contextLabel="LIVE TRADE VIEW"
+                    contextLabel="TRADE VIEW"
                     onClose={() => setSelectedPositionId(null)}
                   />
                 ) : null}

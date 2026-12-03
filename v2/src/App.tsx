@@ -98,7 +98,7 @@ function AppIcon({ name, className }: { name: AppIconName; className?: string })
 }
 
 const pageDescriptions: Record<string, string> = {
-  overview: "Live market prices, clear setups and one focused trading workspace.",
+  overview: "Market prices, clear setups and one focused trading workspace.",
   markets: "Track your selected instruments, plus Gold and Bitcoin, without losing the last accepted quote.",
   signals: "Multi-timeframe analysis, setup reasoning and TP/SL outcome monitoring.",
   portfolio: "Review performance from your completed trades, measured in risk multiples.",
@@ -247,21 +247,21 @@ function MarketConnectionStatus({
         onClick={onOpenSettings}
         title={btc.detail ?? "BTCUSD reference uses Binance Spot BTCUSDT (USDT-denominated)."} 
       >
-        <i /> BTC {btcStatus}
+        <i /> BTC {btcStatus === "LIVE" ? "CONNECTED" : btcStatus === "STALE" ? "LAST KNOWN" : btcStatus}
       </button>
       <button
         className={"data-connection-pill data-" + commodityFxStatus.toLowerCase().replace(/\s+/g, "-")}
         type="button"
         onClick={onOpenSettings}
         title={
-          "COMMODITY/FX validated live quotes: " + commodityFxLiveCount + "/" + commodityFxStates.length +
+          "COMMODITY/FX validated quotes: " + commodityFxLiveCount + "/" + commodityFxStates.length +
           "; fresh REST snapshots: " + commodityFxSnapshotCount + ". " +
           "Trading sessions open: " + commodityFxSessionsOpen + "/" + commodityFxSessionCount + ". " +
-          "Commodity feeds: " + [gold, ...otherCommodityStates].map((state) => state.quote.freshness).join(", ") + ". " +
-          "Forex feeds: " + fxStates.map((state) => state.quote.freshness).join(", ")
+          "Commodity feeds: " + [gold, ...otherCommodityStates].map((state) => state.quote.freshness === "LIVE" ? "CONNECTED" : state.quote.freshness === "STALE" ? "LAST KNOWN" : state.quote.freshness).join(", ") + ". " +
+          "Forex feeds: " + fxStates.map((state) => state.quote.freshness === "LIVE" ? "CONNECTED" : state.quote.freshness === "STALE" ? "LAST KNOWN" : state.quote.freshness).join(", ")
         }
       >
-        <i /> {commodityFxStatus === "CLOSED" ? "FX/COM SESSIONS CLOSED" : "MARKETS " + commodityFxStatus}{commodityFxStatus === "PARTIAL" ? " " + commodityFxValidCount + "/" + commodityFxStates.length : ""}
+        <i /> {commodityFxStatus === "CLOSED" ? "FX/COM SESSIONS CLOSED" : "MARKETS " + (commodityFxStatus === "LIVE" ? "CONNECTED" : commodityFxStatus === "STALE" ? "LAST KNOWN" : commodityFxStatus)}{commodityFxStatus === "PARTIAL" ? " " + commodityFxValidCount + "/" + commodityFxStates.length : ""}
       </button>
     </div>
   );
@@ -366,7 +366,7 @@ export default function App() {
                   <div className="hero-content">
                     <span className="hero-kicker">TRADESIGHT 2.0 · MARKET INTELLIGENCE</span>
                     <h2>Trade with clarity.<br /><em>Read the market better.</em></h2>
-                    <p>Live market data, structured setups and transparent risk analysis — built around one trusted price stream.</p>
+                    <p>Market data, structured setups and transparent risk analysis — built around one trusted price stream.</p>
                     <span className="hero-pill"><i /> PRICE INTEGRITY FIRST</span>
                   </div>
                   <div className="hero-art" aria-hidden="true">
@@ -391,7 +391,7 @@ export default function App() {
               </section>
               <section className="bottom-grid">
                 <article className="surface feature-card feature-blue">
-                  <span className="feature-icon">◷</span><div><span className="card-kicker">MARKET DATA</span><h3>Last-known-good prices</h3><p>Refreshes never clear a valid quote. Stale data remains visible with its original timestamp.</p></div>
+                  <span className="feature-icon">◷</span><div><span className="card-kicker">MARKET DATA</span><h3>Last-known-good prices</h3><p>Refreshes never clear a valid quote. Previously saved data remains visible with its original timestamp.</p></div>
                 </article>
                 <article className="surface feature-card feature-mint">
                   <span className="feature-icon">♧</span><div><span className="card-kicker">NOTIFICATIONS</span><h3>TP1, TP2, TP3 and stop-loss alerts</h3><p>Get a separate notification whenever a tracked signal reaches TP1, TP2, TP3 or Stop Loss.</p></div>
