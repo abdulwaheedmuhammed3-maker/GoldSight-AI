@@ -1,4 +1,5 @@
 from datetime import datetime, timezone, timedelta
+from contextlib import asynccontextmanager
 import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -472,7 +473,22 @@ def _require_live_spread(signal: dict, market_data: dict) -> dict:
         signal["quote_age_seconds"] = quote_age
     return signal
 
-app = FastAPI(title="GoldSight AI API", version="0.3.0", description="Live market data and explainable rule-based signals. No order execution.")
+@asynccontextmanager
+ async def app_lifespan(_app: FastAPI):
+     """Manage background market, recorder and news services using FastAPI lifespan."""
+     await start_setup_history_recorder()
+     try:
+         yield
+     finally:
+         await stop_setup_history_recorder()
+
+
+ app = FastAPI(
+     title="GoldSight AI API",
+     version="0.3.0",
+     description="Live market data and explainable rule-based signals. No order execution.",
+     lifespan=app_lifespan,
+ )
 
 @app.get("/api/v1/providers/exness/diagnostics")
 def exness_auth_diagnostics():
@@ -675,7 +691,6 @@ def _start_xau_stream_if_selected() -> None:
     start_xau_stream()
 
 
-@app.on_event("startup")
 async def start_setup_history_recorder():
     """Start optional services independently and log each startup stage.
 
@@ -718,7 +733,6 @@ async def start_setup_history_recorder():
     logger.info("STARTUP_COMPLETE service=GoldSight AI API")
 
 
-@app.on_event("shutdown")
 async def stop_setup_history_recorder():
     await asyncio.to_thread(stop_xau_stream)
     await stop_recorder()
