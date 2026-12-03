@@ -187,7 +187,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
           const latest = completed[completed.length - 1];
           const latestAgeMs = Date.now() - (latest.time + seconds) * 1_000;
           return latestAgeMs > seconds * 2_000
-            ? timeframe.toUpperCase() + " candles stale (" + formatAge(latestAgeMs) + ")"
+            ? timeframe.toUpperCase() + " candles delayed (" + formatAge(latestAgeMs) + ")"
             : null;
         })
         .filter((item): item is string => item !== null);
