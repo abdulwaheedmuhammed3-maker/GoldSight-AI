@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { analyzeTradingSignal } from "../domain/signals/signal-engine";
 import type { TradingSignal, SignalTimeframe } from "../domain/signals/signal-engine";
-import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
 import { isSnapshotQuote } from "../domain/market-data/types";
 import { isMarketSessionOpen } from "../domain/market-data/market-session";
 import type { VisibleInstrumentSymbol } from "../domain/market-data/feed-preferences";
