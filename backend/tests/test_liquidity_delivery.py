@@ -16,7 +16,9 @@ def _down_bars(count: int, start: float, step: float, seconds: int, now: datetim
     result = []
     for index in range(count):
         base = start - step * index
-        wave = math.sin(index * math.pi / 6) * 0.55
+        # Strong enough cyclical swings to produce confirmed weekly pivots
+        # while the overall swing highs and swing lows continue descending.
+        wave = math.sin(index * math.pi / 6) * 2.0
         opening = base + 0.05
         close = base - 0.05
         high = max(opening, close) + 0.25 + max(wave, 0.0)
