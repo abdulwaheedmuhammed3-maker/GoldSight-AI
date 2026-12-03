@@ -1,0 +1,166 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import math
+
+import pytest
+
+from app.liquidity_delivery import (
+    _confirmed_pivots,
+    _liquidity_pools,
+    analyze_liquidity_delivery,
+)
+
+
+def _down_bars(count: int, start: float, step: float, seconds: int, now: datetime) -> list[dict]:
+    result = []
+    for index in range(count):
+        base = start - step * index
+        wave = math.sin(index * math.pi / 6) * 0.55
+        opening = base + 0.05
+        close = base - 0.05
+        high = max(opening, close) + 0.25 + max(wave, 0.0)
+        low = min(opening, close) - 0.25 - max(-wave, 0.0)
+        stamp = int((now - timedelta(seconds=seconds * (count - index + 1))).timestamp())
+        result.append({
+            "time": stamp, "open": opening, "high": high,
+            "low": low, "close": close, "closed": True,
+        })
+    return result
+
+
+def _candidate_inputs(now: datetime):
+    frames = {
+        "1w": _down_bars(80, 145.0, 0.55, 604800, now),
+        "4h": _down_bars(100, 113.0, 0.11, 14400, now),
+        "1h": _down_bars(100, 111.0, 0.085, 3600, now),
+        "15m": _down_bars(100, 108.0, 0.06, 900, now),
+        "5m": _down_bars(100, 106.0, 0.035, 300, now),
+    }
+    last = frames["5m"][-1]
+    last.update({
+        "open": 103.45, "high": 103.75, "low": 102.25, "close": 102.55,
+    })
+    quote = {
+        "status": "LIVE", "price": 103.0, "bid": 102.99,
+        "ask": 103.01, "spread": 0.02,
+        "updated_at": now.isoformat(), "provider": "TestProvider",
+    }
+    return frames, quote
+
+
+def test_confirmed_pivots_never_use_unconfirmed_right_edge():
+    bars = [
+        {"time": i, "open": value, "high": value, "low": value - 2, "close": value - 1}
+        for i, value in enumerate([1, 3, 6, 4, 2, 5, 4])
+    ]
+    pivots = _confirmed_pivots(bars, left=1, right=2)
+    assert pivots["highs"][0]["price"] == 6
+    assert all(pivot["time"] <= bars[-3]["time"] for pivot in pivots["highs"])
+
+
+def test_liquidity_pools_group_equal_lows_and_keep_single_swing_labels():
+    bars = []
+    lows = [105, 103, 101, 101.04, 99, 97, 97.03, 95]
+    for index, low in enumerate(lows):
+        bars.append({
+            "time": index, "open": low + 1, "high": low + 2,
+            "low": low, "close": low + 0.5,
+        })
+    pools = _liquidity_pools(bars, direction="SELL", current_price=110, atr=1)
+    assert any(pool["pool_type"] == "EQUAL_LOWS" and pool["pivot_count"] >= 2 for pool in pools)
+    assert all(pool["side"] == "SELL_SIDE_LIQUIDITY" for pool in pools)
+
+
+def test_liquidity_delivery_requires_fresh_complete_five_timeframe_context():
+    now = datetime.now(timezone.utc)
+    frames, quote = _candidate_inputs(now)
+    statuses = {tf: "LIVE" for tf in frames}
+    statuses["1w"] = "STALE"
+
+    result = analyze_liquidity_delivery(
+        symbol="BTCUSD", candles_by_timeframe=frames,
+        timeframe_statuses=statuses, quote=quote, now=now,
+    )
+
+    assert result["status"] == "WAITING_FOR_DATA"
+    assert result["research_only"] is True
+    assert result["execution_enabled"] is False
+    assert any("1W" in reason for reason in result["pending_conditions"])
+
+
+def test_liquidity_delivery_never_uses_an_old_or_missing_quote():
+    now = datetime.now(timezone.utc)
+    frames, quote = _candidate_inputs(now)
+    quote["updated_at"] = (now - timedelta(minutes=2)).isoformat()
+
+    result = analyze_liquidity_delivery(
+        symbol="BTCUSD", candles_by_timeframe=frames,
+        timeframe_statuses={tf: "LIVE" for tf in frames},
+        quote=quote, now=now,
+    )
+
+    assert result["status"] == "WAITING_FOR_DATA"
+    assert "stale" in result["pending_conditions"][0].lower()
+
+
+def test_liquidity_delivery_candidate_is_research_only_and_maps_dols(monkeypatch):
+    now = datetime.now(timezone.utc)
+    frames, quote = _candidate_inputs(now)
+    monkeypatch.setattr(
+        "app.liquidity_delivery.detect_supply_demand_zones",
+        lambda *args, **kwargs: {
+            "supply": [{
+                "lower": 102.8, "upper": 103.3, "midpoint": 103.05,
+                "strength_score": 80, "pivot_count": 3, "touch_count": 2,
+                "freshness": "FRESH", "zone_status": "ACTIVE", "invalidated": False,
+            }],
+            "demand": [],
+        },
+    )
+
+    result = analyze_liquidity_delivery(
+        symbol="BTCUSD", candles_by_timeframe=frames,
+        timeframe_statuses={tf: "LIVE" for tf in frames},
+        quote=quote, now=now,
+    )
+
+    assert result["side"] == "SELL"
+    assert result["timeframe_alignment"]["1w"]["trend"] == "BEARISH"
+    assert result["primary_dol"] is not None
+    assert result["secondary_dol"] is not None
+    assert result["poi"]["source_timeframe"] == "1h"
+    assert result["confirmation"]["poi_revisited"] is True
+    assert result["status"] in {"RESEARCH_CANDIDATE", "WATCHING"}
+    assert result["research_only"] is True
+    assert result["execution_enabled"] is False
+    assert result["persisted_to_setup_history"] is False
+    assert result["sends_notifications"] is False
+    assert result["demo_eligible"] is False
+    if result["status"] == "RESEARCH_CANDIDATE":
+        assert result["entry"] is not None
+        assert result["stop_loss"] > result["entry"]
+        assert len(result["take_profits"]) >= 2
+        assert all(price < result["entry"] for price in result["take_profits"])
+        assert result["rr"][0] >= 1.0
+
+
+def test_liquidity_delivery_stays_watching_without_a_matching_poi(monkeypatch):
+    now = datetime.now(timezone.utc)
+    frames, quote = _candidate_inputs(now)
+    monkeypatch.setattr(
+        "app.liquidity_delivery.detect_supply_demand_zones",
+        lambda *args, **kwargs: {"supply": [], "demand": []},
+    )
+
+    result = analyze_liquidity_delivery(
+        symbol="BTCUSD", candles_by_timeframe=frames,
+        timeframe_statuses={tf: "LIVE" for tf in frames},
+        quote=quote, now=now,
+    )
+
+    assert result["status"] == "WATCHING"
+    assert result["entry"] is None
+    assert result["stop_loss"] is None
+    assert result["take_profits"] == []
+    assert any("POI" in item for item in result["pending_conditions"])
