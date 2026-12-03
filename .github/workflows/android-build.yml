@@ -38,6 +38,10 @@ jobs:
         working-directory: frontend
         run: npm install
 
+      - name: Enforce dependency security audit
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
       - name: Build the web app
         working-directory: frontend
         env:
