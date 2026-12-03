@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
 import {
   COMMODITY_SYMBOLS,
   SIFTING_IO_FOREX_SYMBOLS,
