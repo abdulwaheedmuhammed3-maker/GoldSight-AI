@@ -16,10 +16,10 @@ jobs:
     runs-on: macos-15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
 
@@ -31,6 +31,10 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm install
+
+      - name: Report dependency security audit
+        working-directory: frontend
+        run: npm audit || true
 
       - name: Build TradeSight web app
         working-directory: frontend
@@ -57,7 +61,7 @@ jobs:
             build
 
       - name: Upload simulator build
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: TradeSight-iOS-Simulator
           path: frontend/ios/App/build
