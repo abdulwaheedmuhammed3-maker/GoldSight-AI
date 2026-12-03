@@ -114,7 +114,18 @@ type Symbol = 'XAUUSD' | 'BTCUSD' | 'EURUSD' | 'GBPUSD' | 'USDJPY' | 'AUDUSD' | 
 type Candle = CandlestickData<Time> & { volume?: number }
 type Signal = { status: string; side: string; setup_state?: 'FORMING' | 'DEVELOPING' | 'WATCHING' | 'INVALIDATED' | 'CONFIRMED'; candidate_currently_valid?: boolean; candidate_side?: 'BUY' | 'SELL' | null; pending_conditions?: string[]; signal_fresh?: boolean; signal_age_seconds?: number | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; confidence_label?: string; reasons: string[]; invalidation: string; signal_time: string | null; trend: string; trade_type?: string; entry_style?: string; supply_demand_context?: {side: string; status: 'IN_ZONE' | 'NEAR_ZONE' | 'DISTANT' | 'NO_CONFIRMED_ZONE'; nearest_zone: {lower: number; upper: number; midpoint: number; pivot_count: number; touch_count: number; strength_score: number; last_seen: number; last_reaction: number | null} | null; distance_atr: number | null; evidence_label: string} | null; news_context?: {title?: string; url?: string; source?: string; published_at?: string; impact?: string; minutes_before_signal?: number; causality_confirmed?: boolean} | null; news_context_status?: string; news_context_note?: string }
 type MarketIntelligence = { state: string; headline: string; message: string; action: string; technical_reason?: string | null };
-type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence }
+type LiquidityPool = { side: string; lower: number; upper: number; level: number; pivot_count: number; pool_type: string; distance: number }
+type LiquidityDeliveryResearch = {
+  model: string; label: string; status: string; side: 'BUY' | 'SELL' | null;
+  research_only: boolean; execution_enabled: boolean;
+  timeframe_alignment?: Record<string, {trend: string; status: string}>;
+  primary_dol?: LiquidityPool | null; secondary_dol?: LiquidityPool | null;
+  poi?: {type: string; source_timeframe: string; lower: number; upper: number; strength_score: number; distance_atr: number; method_note?: string} | null;
+  confirmation?: {confirmed: boolean; poi_revisited?: boolean; trigger?: string | null; reason: string} | null;
+  entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[];
+  reasons: string[]; pending_conditions: string[]; method_note?: string;
+}
+type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence; liquidity_delivery?: LiquidityDeliveryResearch }
 const emptySignal: Signal = { status: 'NO SETUP', side: 'NO SETUP', entry: null, stop_loss: null, take_profits: [], rr: null, confidence: null, reasons: ['Waiting for market data.'], invalidation: 'No active setup.', signal_time: null, trend: 'UNKNOWN' }
 const decodeHtmlEntities = (value: string) => { const node = document.createElement('textarea'); let decoded = value; for (let i = 0; i < 2; i++) { node.innerHTML = decoded; if (node.value === decoded) break; decoded = node.value } return decoded }
 const fmt = (n: number | null | undefined, digits = 2) => n == null || !Number.isFinite(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
@@ -2403,9 +2414,49 @@ export default function App() {
       <section className="panel insight"><p className="eyebrow">MULTI-TIMEFRAME CONTEXT</p><h2>Trend alignment</h2>
         {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.tf.toUpperCase()}</span><b className={row.trend === 'RANGE' ? 'neutral' : row.trend.toLowerCase()}>{row.trend}</b></div>)}
         
-        <div className="context-row"><span>Signal method</span><b>Rule-based SMC baseline</b></div><div className="context-row"><span>Order execution</span><b>Disabled</b></div>
+        <div className="context-row"><span>Active signal method</span><b>Rule-based SMC baseline</b></div><div className="context-row"><span>Parallel research</span><b>Liquidity Delivery · non-executing</b></div><div className="context-row"><span>Order execution</span><b>Disabled</b></div>
         <details><summary>Analysis details</summary><p>Rule-based signal alignment is a scoring method, not a calibrated probability of profit.</p></details>
       </section>
+    </section>
+    <section className="panel liquidity-delivery-panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
+      <div className="panel-head">
+        <div><p className="eyebrow">PARALLEL STRATEGY RESEARCH</p><h2>Liquidity Delivery</h2><p className="muted">Top-down map → primary/secondary liquidity → POI revisit → 5M confirmation.</p></div>
+        <span className={`liquidity-delivery-state ${current?.liquidity_delivery?.status === 'RESEARCH_CANDIDATE' ? 'candidate' : ''}`}>{(current?.liquidity_delivery?.status || 'WAITING_FOR_DATA').replace(/_/g,' ')}</span>
+      </div>
+      <p className="liquidity-delivery-note">Research-only reconstruction from the supplied charts. It does not replace the active SMC signal, enter Setup History, send alerts or trade the demo account.</p>
+      <div className="liquidity-delivery-alignment">
+        {(['1w','4h','1h','15m','5m'] as const).map(tf => {
+          const item = current?.liquidity_delivery?.timeframe_alignment?.[tf]
+          const trend = item?.trend || 'UNKNOWN'
+          return <div className="liquidity-delivery-frame" key={tf}><small>{tf.toUpperCase()}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b></div>
+        })}
+      </div>
+      <div className="liquidity-delivery-objectives">
+        {[{title:'PRIMARY DOL',pool:current?.liquidity_delivery?.primary_dol},{title:'SECONDARY DOL',pool:current?.liquidity_delivery?.secondary_dol}].map(item => <div className="liquidity-delivery-objective" key={item.title}>
+          <small>{item.title}</small>
+          {item.pool ? <><b>{item.pool.pool_type.replace(/_/g,' ')}</b><strong>{fmt(item.pool.lower,digits)} – {fmt(item.pool.upper,digits)}</strong><span>Reference {fmt(item.pool.level,digits)} · {item.pool.pivot_count} pivot(s)</span></> : <span>Not mapped yet</span>}
+        </div>)}
+      </div>
+      <div className="liquidity-delivery-poi">
+        <small>POINT OF INTEREST</small>
+        {current?.liquidity_delivery?.poi ? <><b>{current.liquidity_delivery.poi.type.replace(/_/g,' ')} · {current.liquidity_delivery.poi.source_timeframe.toUpperCase()}</b><span>{fmt(current.liquidity_delivery.poi.lower,digits)} – {fmt(current.liquidity_delivery.poi.upper,digits)} · Strength {current.liquidity_delivery.poi.strength_score}/100 · {current.liquidity_delivery.poi.distance_atr} ATR away</span></> : <span>Waiting for a nearby confirmed supply/demand zone.</span>}
+      </div>
+      <div className="liquidity-delivery-confirmation">
+        <small>5M EXECUTION CONFIRMATION</small>
+        <b>{current?.liquidity_delivery?.confirmation?.confirmed ? (current.liquidity_delivery.confirmation.trigger || 'CONFIRMED').replace(/_/g,' ') : 'WAITING'}</b>
+        <span>{current?.liquidity_delivery?.confirmation?.reason || 'Waiting for a POI revisit and completed-candle confirmation.'}</span>
+      </div>
+      {current?.liquidity_delivery?.status === 'RESEARCH_CANDIDATE' && <div className="liquidity-delivery-levels">
+        <div><small>RESEARCH ENTRY</small><b>{fmt(current.liquidity_delivery.entry,digits)}</b></div>
+        <div><small>INVALIDATION / SL</small><b>{fmt(current.liquidity_delivery.stop_loss,digits)}</b></div>
+        {current.liquidity_delivery.take_profits.map((target,index) => <div key={index}><small>TP{index+1} · {current.liquidity_delivery.rr[index] ?? '—'}R</small><b>{fmt(target,digits)}</b></div>)}
+      </div>}
+      <details className="liquidity-delivery-details">
+        <summary>Analysis reasoning and waiting conditions</summary>
+        {(current?.liquidity_delivery?.reasons || []).map((reason,index) => <p key={index}>• {reason}</p>)}
+        {(current?.liquidity_delivery?.pending_conditions || []).map((reason,index) => <p key={index}>• {reason}</p>)}
+        <p className="muted">{current?.liquidity_delivery?.method_note}</p>
+      </details>
     </section>
     <section className="reference-markets-screen" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
       <div className="reference-screen-heading"><div><p className="eyebrow">MARKET WATCH</p><h1>Markets</h1><p>Track your favourite instruments in real time.</p></div><button type="button" className="reference-icon-button" aria-label="Refresh market prices" onClick={() => { void load(true); void homeMarketsRefreshRef.current?.() }}>↻</button></div>
