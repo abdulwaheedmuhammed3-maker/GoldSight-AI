@@ -496,3 +496,41 @@ def test_demo_position_management_fast_path_skips_legacy_entry_queries(monkeypat
     assert changed is False
     assert len(connection.queries) == 1
     assert "SELECT * FROM goldsight_demo_trades WHERE status='OPEN'" in connection.queries[0]
+
+
+def test_demo_pending_result_reports_rejection_and_expiry_reasons() -> None:
+    from app.demo_trading import _demo_pending_result
+
+    assert _demo_pending_result(
+        None, {"status": "REJECTED", "reason": "Fixed-lot risk exceeds the demo limit."}, 0, False,
+    ) == ("REJECTED", "Fixed-lot risk exceeds the demo limit.")
+    assert _demo_pending_result(
+        None, {"status": "EXPIRED", "reason": "Setup expired before automatic demo entry."}, 0, False,
+    ) == ("EXPIRED", "Setup expired before automatic demo entry.")
+
+
+def test_demo_pending_result_distinguishes_capacity_from_same_symbol_block() -> None:
+    from app.demo_trading import _demo_pending_result
+
+    pending = {"status": "PENDING", "reason": ""}
+    assert _demo_pending_result(None, pending, 3, False) == (
+        "WAITING_FOR_CAPACITY", "All 3 demo trade slots are occupied.",
+    )
+    assert _demo_pending_result(None, pending, 1, True) == (
+        "WAITING_FOR_SYMBOL", "A demo position for this instrument is already open.",
+    )
+
+
+def test_demo_pending_result_reports_open_and_already_executed_states() -> None:
+    from app.demo_trading import _demo_pending_result
+
+    assert _demo_pending_result(
+        {"id": 1, "status": "OPEN"},
+        {"status": "TRIGGERED", "reason": "Automatically opened in the demo account after risk and margin checks passed."},
+        1, False,
+    ) == ("OPENED", "Demo trade opened automatically after risk and margin checks passed.")
+    assert _demo_pending_result(
+        {"id": 1, "status": "CLOSED"},
+        {"status": "TRIGGERED", "reason": "This setup already has a demo trade; duplicate execution prevented."},
+        0, False,
+    ) == ("ALREADY_EXECUTED", "This setup already has a demo trade; duplicate execution was prevented.")
