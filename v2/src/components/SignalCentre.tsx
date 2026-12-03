@@ -106,7 +106,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
   const visibleInstrumentSymbols = useVisibleInstrumentSymbols();
   const [instrumentId, setInstrumentId] = useState<Instrument>("XAUUSD");
   const [clock, setClock] = useState(() => Date.now());
-  const [historyState, setHistoryState] = useState<"IDLE" | "LOADING" | "READY" | "CACHED" | "ERROR">("IDLE");
+  const [, setHistoryState] = useState<"IDLE" | "LOADING" | "READY" | "CACHED" | "ERROR">("IDLE");
   const [, setHistoryMessage] = useState<string | null>(null);
   const [outcomeSnapshot, setOutcomeSnapshot] = useState<OutcomeMonitorSnapshot>(() => outcomeMonitor.getSnapshot());
   const [selectedActiveSetupId, setSelectedActiveSetupId] = useState<string | null>(null);
