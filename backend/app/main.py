@@ -474,21 +474,21 @@ def _require_live_spread(signal: dict, market_data: dict) -> dict:
     return signal
 
 @asynccontextmanager
- async def app_lifespan(_app: FastAPI):
-     """Manage background market, recorder and news services using FastAPI lifespan."""
-     await start_setup_history_recorder()
-     try:
-         yield
-     finally:
-         await stop_setup_history_recorder()
+async def app_lifespan(_app: FastAPI):
+    """Manage background market, recorder and news services using FastAPI lifespan."""
+    await start_setup_history_recorder()
+    try:
+        yield
+    finally:
+        await stop_setup_history_recorder()
 
 
- app = FastAPI(
-     title="GoldSight AI API",
-     version="0.3.0",
-     description="Live market data and explainable rule-based signals. No order execution.",
-     lifespan=app_lifespan,
- )
+app = FastAPI(
+    title="GoldSight AI API",
+    version="0.3.0",
+    description="Live market data and explainable rule-based signals. No order execution.",
+    lifespan=app_lifespan,
+)
 
 @app.get("/api/v1/providers/exness/diagnostics")
 def exness_auth_diagnostics():
