@@ -83,7 +83,7 @@ def test_liquidity_delivery_requires_fresh_complete_five_timeframe_context():
     statuses["1w"] = "STALE"
 
     result = analyze_liquidity_delivery(
-        symbol=symbol, candles_by_timeframe=frames,
+        symbol="BTCUSD", candles_by_timeframe=frames,
         timeframe_statuses=statuses, quote=quote, now=now,
     )
 
@@ -128,7 +128,7 @@ def test_liquidity_delivery_candidate_is_research_only_and_maps_dols(monkeypatch
     )
 
     result = analyze_liquidity_delivery(
-        symbol="BTCUSD", candles_by_timeframe=frames,
+        symbol=symbol, candles_by_timeframe=frames,
         timeframe_statuses={tf: "LIVE" for tf in frames},
         quote=quote, now=now,
     )
