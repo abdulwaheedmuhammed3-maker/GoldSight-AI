@@ -2587,3 +2587,27 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
 :root[data-theme="dark"] .insight .context-row > b.neutral{
   color:#f0c45a!important;
 }
+
+
+/* Liquidity Delivery research-only panel */
+.liquidity-delivery-panel{display:flex;flex-direction:column;gap:14px}
+.liquidity-delivery-state{display:inline-flex;align-items:center;align-self:flex-start;padding:7px 10px;border:1px solid var(--line,rgba(130,150,140,.25));border-radius:999px;font-size:.68rem;font-weight:800;letter-spacing:.05em;color:var(--muted)}
+.liquidity-delivery-state.candidate{color:#d3a83f;border-color:rgba(211,168,63,.55)}
+.liquidity-delivery-note{font-size:.82rem;line-height:1.5;color:var(--muted)}
+.liquidity-delivery-alignment{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+.liquidity-delivery-frame,.liquidity-delivery-objective,.liquidity-delivery-poi,.liquidity-delivery-confirmation,.liquidity-delivery-levels>div{min-width:0;padding:11px;border:1px solid var(--line,rgba(130,150,140,.2));border-radius:13px;background:var(--surface-soft,rgba(120,140,130,.06))}
+.liquidity-delivery-frame{display:flex;flex-direction:column;gap:6px}
+.liquidity-delivery-frame small,.liquidity-delivery-objective small,.liquidity-delivery-poi small,.liquidity-delivery-confirmation small,.liquidity-delivery-levels small{font-size:.63rem;letter-spacing:.07em;color:var(--muted)}
+.liquidity-delivery-frame b{font-size:.76rem;overflow-wrap:anywhere}
+.liquidity-delivery-objectives{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.liquidity-delivery-objective,.liquidity-delivery-poi,.liquidity-delivery-confirmation{display:flex;flex-direction:column;gap:6px}
+.liquidity-delivery-objective>b,.liquidity-delivery-poi>b,.liquidity-delivery-confirmation>b{font-size:.82rem}
+.liquidity-delivery-objective>strong,.liquidity-delivery-poi>span,.liquidity-delivery-confirmation>span{font-size:.8rem;overflow-wrap:anywhere}
+.liquidity-delivery-objective>span{font-size:.7rem;color:var(--muted)}
+.liquidity-delivery-levels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.liquidity-delivery-levels>div{display:flex;flex-direction:column;gap:5px}
+.liquidity-delivery-levels b{font-size:.9rem;overflow-wrap:anywhere}
+.liquidity-delivery-details{font-size:.8rem;color:var(--muted);line-height:1.5}
+.liquidity-delivery-details summary{cursor:pointer;color:var(--text)}
+.liquidity-delivery-details p{margin:8px 0}
+@media(max-width:420px){.liquidity-delivery-alignment{gap:4px}.liquidity-delivery-frame{padding:8px 5px}.liquidity-delivery-frame b{font-size:.64rem}.liquidity-delivery-objectives,.liquidity-delivery-levels{grid-template-columns:1fr}}
