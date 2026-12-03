@@ -18,7 +18,6 @@ import {
   readSiftingIoCredential,
   saveSiftingIoCredential,
 } from "../domain/market-data/secure-credentials";
-import { isSnapshotQuote } from "../domain/market-data/types";
 import { useInstrumentMarketState } from "../hooks/use-market-data";
 import {
   announceFeedSelectionChanged,
