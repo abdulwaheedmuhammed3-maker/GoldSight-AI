@@ -377,3 +377,19 @@ def test_tp_touch_before_or_with_sl_keeps_tp_history_and_records_sl_event():
         assert final_price == expected_price
         assert final_stamp == stamp
         assert events == [("TP", 1), ("TP", 2), ("SL", None)]
+
+
+def test_database_pool_capacity_is_configurable_but_bounded(monkeypatch):
+    from app.setup_history import _database_pool_settings
+
+    monkeypatch.delenv("TRADESIGHT_DB_POOL_MAX_SIZE", raising=False)
+    monkeypatch.delenv("TRADESIGHT_DB_POOL_TIMEOUT_SECONDS", raising=False)
+    assert _database_pool_settings() == (6, 20.0)
+
+    monkeypatch.setenv("TRADESIGHT_DB_POOL_MAX_SIZE", "99")
+    monkeypatch.setenv("TRADESIGHT_DB_POOL_TIMEOUT_SECONDS", "90")
+    assert _database_pool_settings() == (10, 30.0)
+
+    monkeypatch.setenv("TRADESIGHT_DB_POOL_MAX_SIZE", "1")
+    monkeypatch.setenv("TRADESIGHT_DB_POOL_TIMEOUT_SECONDS", "1")
+    assert _database_pool_settings() == (4, 10.0)
