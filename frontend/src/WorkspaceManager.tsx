@@ -106,7 +106,7 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
     try {
       await onSaveDemoRisk(riskDraft)
       setRiskDirty(false)
-      setNotice(`Demo account risk updated to ${riskDraft.toFixed(2).replace(/0+$/,'').replace(/\\.$/,'')}% per trade.`)
+      setNotice(`Demo account risk updated to ${riskDraft.toFixed(2).replace(/0+$/,'').replace(/\.$/,'')}% per trade.`)
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Could not update demo account risk.')
     } finally {
