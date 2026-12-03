@@ -1032,7 +1032,7 @@ export default function App() {
             updated_at: weeklyContext.updated_at || null,
             provider: weeklyContext.provider || null,
           }))
-          window.localStorage.setItem(`XAUUSD:1w:forecastSnapshot`, JSON.stringify(weeklyContext))
+          window.localStorage.setItem(`${symbol}:1w:forecastSnapshot`, JSON.stringify(weeklyContext))
         } catch {}
       }
       for (const tf of tfs) {
