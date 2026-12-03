@@ -385,7 +385,7 @@ def _select_highest_correlated_trade_timeframe(results: dict[str, dict]) -> str 
     selected_signal["timeframe"] = selected_timeframe
     selected_signal["trade_timeframe"] = selected_timeframe
     selected_signal["trade_name"] = selected_timeframe.upper() + " " + source_side
-    selected_signal["reasoning"] = list(selected_signal.get("reasoning") or []) + [
+    selected_signal["reasons"] = list(selected_signal.get("reasons") or []) + [
         "Trade timeframe is the highest live execution timeframe aligned with the validated setup.",
         "Confirmed entry trigger originated on " + source_timeframe.upper() + ".",
     ]
