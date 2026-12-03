@@ -82,8 +82,8 @@ def run_backtest(
     """Simulate entries at the next candle open after a completed-candle signal."""
     if timeframe not in SECONDS:
         raise ValueError("Unsupported timeframe.")
-    if target_r not in (1, 2, 3):
-        raise ValueError("target_r must be 1, 2, or 3.")
+    if target_r not in (1, 2, 3, 4):
+        raise ValueError("target_r must be 1, 2, 3, or 4.")
     if not math.isfinite(float(commission_r)) or commission_r < 0:
         raise ValueError("commission_r must be finite and nonnegative.")
     if not math.isfinite(float(slippage_price)) or slippage_price < 0:
