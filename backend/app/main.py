@@ -999,6 +999,7 @@ def demo_sizing_preview_endpoint(
         preview = demo_sizing_preview(
             symbol=symbol, side=side, entry=entry, stop_loss=stop_loss,
             balance=float(account["balance"]), used_margin=used_margin,
+            risk_pct=float(account.get("risk_per_trade_pct") or 1.0),
         )
         return {
             "status": "ok",
@@ -1046,6 +1047,18 @@ def exit_demo_trade(trade_id: int):
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not close the selected demo trade.") from exc
+
+
+@app.post("/api/v1/demo/risk")
+def demo_risk(risk_pct: float = Query(..., ge=0.25, le=5.0)):
+    """Update the account-wide demo risk cap; this never sends broker orders."""
+    from app.demo_trading import set_demo_risk
+    try:
+        return set_demo_risk(risk_pct)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Could not update demo risk: {exc}") from exc
 
 
 @app.post("/api/v1/demo/automation")
