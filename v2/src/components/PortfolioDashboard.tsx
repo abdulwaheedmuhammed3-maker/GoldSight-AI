@@ -77,7 +77,7 @@ export default function PortfolioDashboard() {
               <div className="portfolio-metric-row"><span>Profit factor</span><strong>{stats.profitFactor === null ? "∞" : stats.count ? stats.profitFactor.toFixed(2) : "—"}</strong></div>
               <div className="portfolio-metric-row"><span>Best trade</span><strong className="is-positive">{stats.best === null ? "—" : "+" + stats.best.toFixed(2) + "R"}</strong></div>
               <div className="portfolio-metric-row"><span>Worst trade</span><strong className="is-negative">{stats.worst === null ? "—" : stats.worst.toFixed(2) + "R"}</strong></div>
-              <p className="portfolio-disclaimer">R-multiple statistics are not account equity or cash P&L. Commission, spread, swap, position size and broker contract specifications are not included.</p>
+              <details className="portfolio-disclaimer-details"><summary>Performance calculation details</summary><p className="portfolio-disclaimer">R-multiple statistics are not account equity or cash P&amp;L. Commission, spread, swap, position size and broker contract specifications are not included.</p></details>
             </article>
             <article className="surface portfolio-detail-card">
               <div className="journal-history-heading"><div><span className="card-kicker">INSTRUMENTS</span><h2>By market</h2></div></div>
