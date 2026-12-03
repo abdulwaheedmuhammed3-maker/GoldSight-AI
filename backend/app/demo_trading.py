@@ -638,7 +638,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                     from app.risk_calculator import calculate_position_size
                     sizing = calculate_position_size(
                         symbol=symbol, side=signal["status"],
-                        balance=float(account["balance"]), risk_pct=RISK_FRACTION * 100,
+                        balance=float(account["balance"]), risk_pct=float(account.get("risk_per_trade_pct") or DEFAULT_RISK_PCT),
                         entry=float(entry), stop_loss=float(stop), leverage=leverage,
                         contract_size=contract_size, quote_to_account_rate=fx_rate,
                         volume_step=0.01,
@@ -651,15 +651,15 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                     ).fetchone()["total"]
                     # Preserve a 50% free-margin buffer; do not consume the
                     # entire demo balance with estimated margin requirements.
-                    # Fixed volumes are used only when the configured size stays within
-                    # the existing 1% risk budget; never force a risk-over-budget entry.
+                    # Fixed XAU/BTC volumes are used only when they stay within the selected
+                    # account risk budget; Forex uses risk-sized volume.
                     risk_ok = sizing["status"] == "OK" and float(sizing["estimated_loss"]) <= float(sizing["risk_budget"])
                     margin_ok = _has_margin_capacity(
                         float(account["balance"]), float(used_margin or 0),
-                        float(sizing["estimated_margin"]),
+                        float(sizing.get("estimated_margin", math.inf)),
                     )
                     if not risk_ok:
-                        diagnostics.update(status="REJECTED", reason=f"Position sizing/risk budget failed (estimated loss {sizing.get('estimated_loss')} versus risk budget {sizing.get('risk_budget')}).")
+                        diagnostics.update(status="REJECTED", reason=f"Position sizing/risk budget failed at {float(account.get('risk_per_trade_pct') or DEFAULT_RISK_PCT):g}% risk (estimated loss {sizing.get('estimated_loss')} versus risk budget {sizing.get('risk_budget')}).")
                         logger.info("Demo entry rejected for %s %s: position sizing/risk budget failed (status=%s estimated_loss=%s risk_budget=%s).", symbol, timeframe, sizing.get("status"), sizing.get("estimated_loss"), sizing.get("risk_budget"))
                     elif not margin_ok:
                         diagnostics.update(status="REJECTED", reason="Estimated margin exceeds the 50% utilization cap.")
