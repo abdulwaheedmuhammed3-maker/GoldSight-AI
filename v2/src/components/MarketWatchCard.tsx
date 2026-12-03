@@ -37,20 +37,6 @@ export default function MarketWatchCard({
       </div>
 
       <div className="market-card-foot">
-        <span className="quote-note">
-          {quote
-            ? (
-              (quote.transport === "REST_SNAPSHOT"
-                ? "REST SNAPSHOT"
-                : quote.transport === "WEBSOCKET_SNAPSHOT"
-                  ? "WEBSOCKET SNAPSHOT"
-                  : quote.transport === "WEBSOCKET"
-                    ? "WEBSOCKET"
-                    : quote.provider) +
-              " · " + Math.max(0, Math.floor((state.quote.quoteAgeMs ?? 0) / 1000)) + "s old"
-            )
-            : state.detail ?? (state.feedStatus === "ERROR" ? "Provider error" : "No price fabricated")}
-        </span>
       </div>
     </article>
   );
