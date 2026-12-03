@@ -40,7 +40,6 @@ export default function StockPortfolio() {
   return <section className="panel stock-portfolio-panel nigeria-economy-dashboard">
     <div className="panel-head">
       <div><p className="eyebrow">NIGERIA · NAIRA & ECONOMY</p><h2>Nigerian Naira & Economy</h2><p className="muted">A focused view of the naira, inflation and Nigeria’s economic growth.</p></div>
-      <span className={nigeriaData?.status==='LIVE'?'stock-live':'history-count'}>{nigeriaData?.status==='LIVE'?'DATA LOADED':'DATA STATUS'}</span>
     </div>
     <div className="ng-fx-card">
       <div><small>US DOLLAR / NIGERIAN NAIRA · USD/NGN</small><strong>{nigeriaData?.reference_fx?.ngn_per_usd ? '₦'+Number(nigeriaData.reference_fx.ngn_per_usd).toLocaleString('en-NG',{maximumFractionDigits:2}) : '—'}</strong><span>{nigeriaData?.reference_fx?.updated_at || 'Latest provider update unavailable'}</span></div>

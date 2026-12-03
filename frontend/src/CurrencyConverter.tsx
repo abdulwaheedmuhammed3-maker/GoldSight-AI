@@ -133,7 +133,7 @@ export default function CurrencyConverter() {
   const targetSuggestions = getSuggestions(targetSearch)
   const flagImage = (region?: string) => region ? 'https://flagcdn.com/w80/' + region.toLowerCase() + '.png' : ''
   return <section className="panel pip-panel currency-panel">
-    <div className="panel-head"><div><p className="eyebrow">GLOBAL MONEY TOOLS</p><h2>Currency Converter</h2></div><span className="history-count">{data?.status === 'LIVE' ? 'UPDATED' : data?.status === 'STALE' ? 'CACHED' : busy ? 'UPDATING' : 'OFFLINE'}</span></div>
+    <div className="panel-head"><div><p className="eyebrow">GLOBAL MONEY TOOLS</p><h2>Currency Converter</h2></div></div>
     <div className="pip-fields">
       <label>Amount<input inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} placeholder="Enter amount" /></label>
       <label className="currency-search-field">Search from country, capital or currency<input type="search" value={baseSearch} onChange={event => setBaseSearch(event.target.value)} placeholder="Type a country, e.g. Nigeria" autoComplete="off" /></label>
