@@ -340,13 +340,13 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
             hit_indices = set(int(v) for v in (row.get("targets_hit") or []))
             reached_target = row.get("reached_target")
             final_status = final_price = final_stamp = None
-            # A TP1/TP2 status already persisted its target timestamp and
-            # price. Seed these values when re-evaluating later candles so a
-            # subsequent SL does not overwrite the outcome time with the stop
-            # candle (the TP remains the recorded highest target outcome).
+            # An earlier TP milestone already persisted its target timestamp
+            # and price. Seed these values when re-evaluating later candles so
+            # a subsequent SL does not overwrite the outcome time with the
+            # stop candle (the TP remains the recorded highest target outcome).
             highest_tp_stamp = (
                 row.get("outcome_at")
-                if row["status"] in {"TP1_HIT", "TP2_HIT"}
+                if row["status"] in {"TP1_HIT", "TP2_HIT", "TP3_HIT"}
                 else None
             )
             for bar in bars:
