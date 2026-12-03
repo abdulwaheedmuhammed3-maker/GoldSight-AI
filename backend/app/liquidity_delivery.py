@@ -118,7 +118,8 @@ def _liquidity_pools(
     """Cluster confirmed external swing points on the target side of price."""
     if direction not in {"BUY", "SELL"} or atr <= 0:
         return []
-    pivots = _confirmed_pivots(bars)
+    # Use a recent but meaningful higher-timeframe window for external pools.
+    pivots = _confirmed_pivots(bars[-120:])
     chosen = pivots["highs"] if direction == "BUY" else pivots["lows"]
     candidates = [
         item for item in chosen
@@ -337,7 +338,9 @@ def analyze_liquidity_delivery(
         ),
     }
     if not market_open:
-        return _watching("Market session is closed; wait for the next open session.", base={**result, "status": "MARKET_CLOSED"})
+        result["status"] = "MARKET_CLOSED"
+        result["pending_conditions"] = ["Market session is closed; wait for the next open session."]
+        return result
     quote_ok, quote_reason = _quote_is_fresh(quote or {}, now)
     if not quote_ok:
         result["pending_conditions"] = [quote_reason]
