@@ -100,7 +100,7 @@ jobs:
           from pathlib import Path
           import re
 
-          pattern = re.compile(r"flatDir\\s*\\{([^{}]*)\\}", re.MULTILINE | re.DOTALL)
+          pattern = re.compile(r"flatDir\s*\{([^{}]*)\}", re.MULTILINE | re.DOTALL)
           removed = 0
           preserved = 0
           for gradle_file in Path(".").rglob("build.gradle"):
@@ -108,7 +108,7 @@ jobs:
 
               def replace_empty_repository(match):
                   global removed, preserved
-                  dirs = re.findall(r"['\\"]([^'\\"]+)['\\"]", match.group(1))
+                  dirs = re.findall(r"""['"]([^'"]+)['"]""", match.group(1))
                   for directory in dirs:
                       local_dir = (gradle_file.parent / directory).resolve()
                       if local_dir.exists() and any(
