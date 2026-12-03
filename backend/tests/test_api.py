@@ -458,3 +458,43 @@ def test_context_frame_diagnostics_rejects_stale_weekly_history():
 
     assert result["status"] == "STALE"
     assert result["trend"] == "UNKNOWN"
+
+def test_xauusd_provider_status_reports_global_oanda_selection(monkeypatch):
+    monkeypatch.setenv("MARKET_DATA_PROVIDER", "oanda")
+    monkeypatch.delenv("MARKET_DATA_PROVIDER_XAUUSD", raising=False)
+    monkeypatch.setenv("OANDA_API_TOKEN", "test-token")
+    monkeypatch.setenv("OANDA_ACCOUNT_ID", "test-account")
+
+    response = client.get("/api/v1/provider/status")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["symbols"]["XAUUSD"]["provider"] == "OANDA v20 API"
+    assert payload["symbols"]["XAUUSD"]["data_type"] == "METALS_CFD"
+    assert payload["symbols"]["XAUUSD"]["configured"] is True
+
+
+def test_xau_siftingio_worker_is_skipped_when_oanda_is_primary(monkeypatch):
+    from app import main
+
+    called = []
+    monkeypatch.setenv("MARKET_DATA_PROVIDER", "oanda")
+    monkeypatch.delenv("MARKET_DATA_PROVIDER_XAUUSD", raising=False)
+    monkeypatch.setattr(main, "start_xau_stream", lambda: called.append(True))
+
+    main._start_xau_stream_if_selected()
+
+    assert called == []
+
+
+def test_xau_siftingio_worker_starts_when_siftingio_is_explicitly_selected(monkeypatch):
+    from app import main
+
+    called = []
+    monkeypatch.setenv("MARKET_DATA_PROVIDER", "oanda")
+    monkeypatch.setenv("MARKET_DATA_PROVIDER_XAUUSD", "siftingio")
+    monkeypatch.setattr(main, "start_xau_stream", lambda: called.append(True))
+
+    main._start_xau_stream_if_selected()
+
+    assert called == [True]

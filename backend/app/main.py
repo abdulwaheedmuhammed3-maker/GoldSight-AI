@@ -530,6 +530,34 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+def _xau_siftingio_is_primary() -> bool:
+    """Return whether SiftingIO is explicitly selected for the XAUUSD signal feed."""
+    from app.market import _primary_provider
+    return _primary_provider("XAUUSD") == "siftingio"
+
+
+def _restore_xau_stream_candles_if_selected() -> None:
+    """Restore provider-specific XAU stream candles only when SiftingIO owns Gold."""
+    import logging
+    if not _xau_siftingio_is_primary():
+        logging.getLogger("goldsight.startup").info(
+            "STARTUP_STAGE_SKIPPED stage=xau_candle_restore reason=provider_not_selected"
+        )
+        return
+    restore_xau_stream_candles()
+
+
+def _start_xau_stream_if_selected() -> None:
+    """Avoid a second SiftingIO socket when Gold is routed through OANDA/Exness/MT5."""
+    import logging
+    if not _xau_siftingio_is_primary():
+        logging.getLogger("goldsight.startup").info(
+            "STARTUP_STAGE_SKIPPED stage=siftingio_xau_websocket reason=provider_not_selected"
+        )
+        return
+    start_xau_stream()
+
+
 @app.on_event("startup")
 async def start_setup_history_recorder():
     """Start optional services independently and log each startup stage.
@@ -561,9 +589,9 @@ async def start_setup_history_recorder():
     await run_stage("mt5_bridge_store", initialize_bridge_store, threaded=True)
     await run_stage("stock_portfolio_store", initialize_portfolio_store, threaded=True)
     await run_stage("xau_candle_store", initialize_xau_candle_store, threaded=True)
-    await run_stage("xau_candle_restore", restore_xau_stream_candles, threaded=True)
+    await run_stage("xau_candle_restore", _restore_xau_stream_candles_if_selected, threaded=True)
     await run_stage("market_data_manager", start_market_data_manager)
-    await run_stage("siftingio_xau_websocket", start_xau_stream, threaded=True)
+    await run_stage("siftingio_xau_websocket", _start_xau_stream_if_selected, threaded=True)
     recorder_enabled = os.getenv("TRADESIGHT_RECORDER_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
     if recorder_enabled:
         await run_stage("setup_recorder", start_recorder)
@@ -1336,7 +1364,19 @@ def provider_status():
         elif selected == "exness":
             symbols[symbol] = {"provider": "Exness Trader API", "data_type": "CFD", "role": "BROKER_FEED", "configured": bool(os.getenv("EXN_API_KEY", "").strip() and os.getenv("EXN_PRIVATE_KEY", "").strip() and os.getenv("EXN_ACCOUNT_ID", "").strip())}
         elif selected == "oanda":
-            symbols[symbol] = {"provider": "OANDA v20 API", "data_type": "FX_PRICING", "role": "MARKET_DATA", "configured": bool(os.getenv("OANDA_API_TOKEN", "").strip() and os.getenv("OANDA_ACCOUNT_ID", "").strip())}
+            symbols[symbol] = {
+                "provider": "OANDA v20 API",
+                "data_type": "METALS_CFD" if symbol == "XAUUSD" else "FX_PRICING",
+                "role": "MARKET_DATA",
+                "configured": bool(os.getenv("OANDA_API_TOKEN", "").strip() and os.getenv("OANDA_ACCOUNT_ID", "").strip()),
+            }
+        elif selected == "siftingio":
+            symbols[symbol] = {
+                "provider": "SiftingIO WebSocket",
+                "data_type": "METALS_TICK",
+                "role": "MARKET_DATA",
+                "configured": bool(os.getenv("SIFTING_API_KEY", "").strip()),
+            }
         elif selected == "mt5":
             symbols[symbol] = {"provider": "MetaTrader 5 terminal", "data_type": "BROKER_FEED", "role": "BROKER_FEED", "configured": False, "note": "A separately hosted MT5 bridge is required for Render access."}
         else:
