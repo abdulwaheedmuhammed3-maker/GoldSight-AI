@@ -45,7 +45,9 @@ jobs:
           echo "$SDK_ROOT/build-tools/36.0.0" >> "$GITHUB_PATH"
           echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
           android --version
+          set +o pipefail
           yes | android --sdk="$SDK_ROOT" sdk install platforms/android-36 build-tools/36.0.0 cmdline-tools/latest platform-tools
+          set -o pipefail
           test -x "$SDK_ROOT/build-tools/36.0.0/apksigner"
           test -x "$SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
 
