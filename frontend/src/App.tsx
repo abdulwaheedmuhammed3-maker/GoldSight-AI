@@ -138,8 +138,6 @@ const lagosDayKey = (value: string | Date) => {
   return `${part('year')}-${part('month')}-${part('day')}`
 }
 
-const quoteAgeFmt = (s: string | null | undefined, now = Date.now()) => { if (!s || Number.isNaN(new Date(s).getTime())) return 'age unknown'; const seconds = Math.max(0, Math.floor((now - new Date(s).getTime()) / 1000)); return seconds < 60 ? `${seconds}s old` : seconds < 3600 ? `${Math.floor(seconds / 60)}m old` : `${Math.floor(seconds / 3600)}h old` }
-
 function useQuoteAgeClock() {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
