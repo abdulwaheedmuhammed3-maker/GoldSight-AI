@@ -279,6 +279,7 @@ async def _poll_once(
     outcome_tasks: list[tuple[dict[str, Any], asyncio.Task, tuple[str, str], int]] = []
     demo_batch_items: list[tuple[str, str, dict[str, Any], bool]] = []
     demo_diagnostic_pairs: list[tuple[dict[str, Any], dict[str, Any], str, str]] = []
+    processed_selected_setups: set[tuple[str, str, str, str]] = set()
     _poll_progress.update({"phase": "SCANNING_AND_PROCESSING", "symbol": None, "timeframe": None})
     for symbol in symbols:
         for timeframe in timeframes:
@@ -299,7 +300,19 @@ async def _poll_once(
                     # Persist the exact scanner signal before demo evaluation.
                     signal_data = result.get("signal") if isinstance(result.get("signal"), dict) else {}
                     signal_status = signal_data.get("status") or signal_data.get("side") or result.get("side")
-                    if scan_setups and str(signal_status or "").upper() not in ("BUY", "SELL"):
+                    normalized_signal_status = str(signal_status or "").upper()
+                    if normalized_signal_status in {"BUY", "SELL"}:
+                        signal_candle = str(
+                            signal_data.get("signal_time")
+                            or signal_data.get("last_completed_candle_time")
+                            or result.get("last_completed_candle_time")
+                            or ""
+                        )
+                        selected_key = (symbol, effective_timeframe, normalized_signal_status, signal_candle)
+                        if selected_key in processed_selected_setups:
+                            continue
+                        processed_selected_setups.add(selected_key)
+                    if scan_setups and normalized_signal_status not in ("BUY", "SELL"):
                         no_setup += 1
                         reasons = signal_data.get("reasons") or result.get("reasons") or []
                         if not reasons:
