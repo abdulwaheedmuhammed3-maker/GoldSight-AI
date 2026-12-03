@@ -83,7 +83,9 @@ Backend: `cd backend; pytest`. Frontend: `cd frontend; npm run build`.
 
 - Confirmed execution signals use 5m, 15m, 1h and 4h. The completed 1W candle is a required directional context filter, not a separate weekly entry signal.
 - Uses completed candles only for EMA trend, recent structure break (BOS), sweep checks and candle confirmation; the live broker quote and spread are checked independently.
-- BUY/SELL only appears when execution conditions align and every required higher timeframe, including 1W, has sufficient recent completed candles and agrees with the setup direction. Missing, stale, insufficient or opposed context suppresses actionable levels to NO SETUP while preserving a developing candidate where applicable.
+- A setup requires at least **three of five** live timeframe directions (1W, 4H, 1H, 15M and 5M) to agree. 1W remains a mandatory directional filter; it is context, not a weekly entry trigger.
+- When more than one execution timeframe (4H, 1H, 15M, 5M) validates in the same direction, TradeSight publishes the **highest execution timeframe with its own confirmed entry trigger** and suppresses the lower duplicate candidates. For example, 1W/4H/1H selects 4H; 1H/15M/5M selects 1H.
+- Missing, stale or opposing readings do not count toward the three-frame minimum. Actionable levels are suppressed while a candidate remains visible as developing.
 - Higher-timeframe candle freshness is checked separately from quote freshness. Weekly context requires at least 40 completed weekly candles and a completed weekly bar no older than the configured 10-day context window.
 - SL uses recent structure plus an average-range buffer; TP1/TP2/TP3 target 1R/2R/3R.
 - Setup outcome policy: once a TP level has been reached, a later SL does not overwrite that achieved TP result. When a completed candle touches both a TP and SL, the TP milestones are recorded and the SL event is retained independently; the final history status follows the highest TP reached. OHLC candles do not prove the intrabar order, so this convention is explicit rather than inferred from tick sequencing.
