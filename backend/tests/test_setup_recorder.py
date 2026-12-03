@@ -122,6 +122,7 @@ def test_outcome_history_refresh_skips_unchanged_completed_candle(monkeypatch):
         "symbol": "EURUSD",
         "provider": "test provider",
         "status": "LIVE",
+        "timeframe": "1h",
         "signal": {"status": "NO SETUP", "signal_fresh": False},
         "candles": [{"time": candle_time, "closed": True}],
     }
@@ -146,4 +147,35 @@ def test_outcome_history_refresh_skips_unchanged_completed_candle(monkeypatch):
     # matches the last candle already checked earlier in this process.
     asyncio.run(setup_recorder._poll_once())
 
-    assert refresh_calls == ["5m", "5m"]
+    assert refresh_calls == ["1h", "1h"]
+
+
+def test_persist_scan_result_uses_selected_trade_timeframe(monkeypatch):
+    from app import setup_recorder
+
+    recorded = []
+    monkeypatch.setattr(
+        setup_recorder,
+        "record_setup",
+        lambda symbol, timeframe, result: recorded.append((symbol, timeframe, result)) or True,
+    )
+
+    async def completed():
+        return {
+            "symbol": "XAUUSD",
+            "timeframe": "4h",
+            "signal": {"status": "BUY", "trade_timeframe": "4h"},
+        }, 0.01, None
+
+    async def run():
+        task = asyncio.create_task(completed())
+        return await setup_recorder._persist_scan_result(
+            "XAUUSD", "5m", task, asyncio.Semaphore(1),
+        )
+
+    result = asyncio.run(run())
+
+    assert result[3] is True
+    assert recorded[0][0] == "XAUUSD"
+    assert recorded[0][1] == "4h"
+    assert recorded[0][2]["signal"]["trade_timeframe"] == "4h"
