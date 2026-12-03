@@ -84,7 +84,7 @@ Backend: `cd backend; pytest`. Frontend: `cd frontend; npm run build`.
 - Confirmed execution signals use 5m, 15m, 1h and 4h. The completed 1W candle is a required directional context filter, not a separate weekly entry signal.
 - Uses completed candles only for EMA trend, recent structure break (BOS), sweep checks and candle confirmation; the live broker quote and spread are checked independently.
 - A setup requires at least **three of five** live timeframe directions (1W, 4H, 1H, 15M and 5M) to agree. 1W remains a mandatory directional filter; it is context, not a weekly entry trigger.
-- When more than one execution timeframe (4H, 1H, 15M, 5M) validates in the same direction, TradeSight publishes the **highest execution timeframe with its own confirmed entry trigger** and suppresses the lower duplicate candidates. For example, 1W/4H/1H selects 4H; 1H/15M/5M selects 1H.
+- Trade naming follows the **highest aligned execution timeframe** (4H, 1H, 15M, 5M), not necessarily the candle that supplied the entry trigger. The confirmed trigger timeframe is retained separately for audit. For example, 1W/4H/15M selects a 4H trade when 15M supplies the confirmed trigger; 1H/15M/5M selects a 1H trade when 5M supplies the confirmed trigger.
 - Missing, stale or opposing readings do not count toward the three-frame minimum. Actionable levels are suppressed while a candidate remains visible as developing.
 - Higher-timeframe candle freshness is checked separately from quote freshness. Weekly context requires at least 40 completed weekly candles and a completed weekly bar no older than the configured 10-day context window.
 - SL uses recent structure plus an average-range buffer; TP1/TP2/TP3 target 1R/2R/3R.
