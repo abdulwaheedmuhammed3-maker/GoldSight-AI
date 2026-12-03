@@ -347,30 +347,58 @@ def _apply_batch_timeframe_context(
 
 
 def _select_highest_correlated_trade_timeframe(results: dict[str, dict]) -> str | None:
-    """Keep one actionable setup per symbol: the highest timeframe with a confirmed entry."""
-    execution_order = ("4h", "1h", "15m", "5m")
-    selected: str | None = None
-    selected_side: str | None = None
+    """Name the setup after the highest aligned execution timeframe.
 
+    The confirmed lower-timeframe signal supplies the actual entry/SL/TP
+    levels, while the highest aligned execution timeframe determines the
+    trade timeframe/name. Keep both fields so the origin of the trigger
+    remains transparent.
+    """
+    execution_order = ("4h", "1h", "15m", "5m")
+    source_timeframe: str | None = None
+    source_signal: dict | None = None
+
+    # Prefer the highest timeframe that independently produced a confirmed
+    # directional setup. If only a lower timeframe triggered, its confluence
+    # still determines the higher timeframe under which the trade is named.
     for frame in execution_order:
         market_data = results.get(frame) or {}
         signal = market_data.get("signal") if isinstance(market_data.get("signal"), dict) else {}
         status = str(signal.get("status") or signal.get("side") or "NO SETUP").upper()
         if status in {"BUY", "SELL"}:
-            selected = frame
-            selected_side = status
+            source_timeframe = frame
+            source_signal = signal
             break
 
-    if selected is None or selected_side is None:
+    if source_timeframe is None or source_signal is None:
         return None
 
-    selected_signal = results[selected]["signal"]
-    selected_signal["timeframe"] = selected
-    selected_signal["trade_timeframe"] = selected
-    selected_signal["trade_name"] = selected.upper() + " " + selected_side
+    source_side = str(source_signal.get("status") or source_signal.get("side")).upper()
+    confluence = source_signal.get("timeframe_confluence")
+    aligned = set(confluence.get("aligned_timeframes", [])) if isinstance(confluence, dict) else set()
+    selected_timeframe = next((frame for frame in execution_order if frame in aligned), None)
+    if selected_timeframe is None:
+        return None
+
+    selected_signal = dict(source_signal)
+    selected_signal["trigger_timeframe"] = source_timeframe
+    selected_signal["timeframe"] = selected_timeframe
+    selected_signal["trade_timeframe"] = selected_timeframe
+    selected_signal["trade_name"] = selected_timeframe.upper() + " " + source_side
+    selected_signal["reasoning"] = list(selected_signal.get("reasoning") or []) + [
+        "Trade timeframe is the highest live execution timeframe aligned with the validated setup.",
+        "Confirmed entry trigger originated on " + source_timeframe.upper() + ".",
+    ]
+
+    selected_market = results.get(selected_timeframe)
+    if not isinstance(selected_market, dict):
+        return None
+    selected_market["signal"] = selected_signal
+    selected_market["timeframe"] = selected_timeframe
+    selected_market["trade_timeframe"] = selected_timeframe
 
     for frame in execution_order:
-        if frame == selected:
+        if frame == selected_timeframe:
             continue
         market_data = results.get(frame) or {}
         signal = market_data.get("signal") if isinstance(market_data.get("signal"), dict) else {}
@@ -389,20 +417,20 @@ def _select_highest_correlated_trade_timeframe(results: dict[str, dict]) -> str 
             "rr": None,
             "confidence": None,
             "trade_type": "NO TRADE",
-            "trade_timeframe": selected,
-            "trade_name": selected.upper() + " " + selected_side,
+            "trade_timeframe": selected_timeframe,
+            "trade_name": selected_timeframe.upper() + " " + source_side,
             "pending_conditions": [
-                f"This opportunity is consolidated under the higher confirmed {selected.upper()} setup."
+                f"This {frame.upper()} trigger is consolidated under the higher aligned {selected_timeframe.upper()} trade."
             ],
             "reasons": [
-                f"{frame.upper()} entry is suppressed because the highest confirmed aligned setup is {selected.upper()}."
+                f"{frame.upper()} is not published as a separate trade because the highest aligned execution timeframe is {selected_timeframe.upper()}."
             ],
             "news_context": None,
             "news_context_status": "NO_ACTIVE_SETUP",
         })
         market_data["signal"] = candidate
 
-    return selected
+    return selected_timeframe
 
 
 def _live_quote_age_seconds(market_data: dict, now: datetime | None = None) -> float | None:
