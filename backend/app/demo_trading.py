@@ -448,7 +448,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 newly_realized += _slice_pnl(qty, targets[1], True)
                 remaining_lot -= qty
                 tp2_done = True
-            tp4_closed = False
+            position_closed_by_target = False
             if tp1_done and tp2_done and len(targets) >= 4:
                 # Four-target positions keep the original 50%/25% allocations
                 # and split the remaining 25% equally between TP3 and TP4.
@@ -464,7 +464,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                       exit_price=%s,pnl=%s,partial_pnl=%s,close_reason='TP4',lot_size=0,
                       tp1_done=TRUE,tp2_done=TRUE,tp3_done=TRUE WHERE id=%s""",
                       (now, targets[3], total_pnl, total_pnl, trade["id"]))
-                    tp4_closed = True
+                    position_closed_by_target = True
             elif tp1_done and tp2_done and len(targets) == 3 and any(index >= 3 for index, _ in hit_targets):
                 # Backwards-compatible close of legacy three-target positions.
                 newly_realized += _slice_pnl(remaining_lot, targets[2], True)
@@ -473,7 +473,8 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                   exit_price=%s,pnl=%s,partial_pnl=%s,close_reason='TP3',lot_size=0,
                   tp1_done=TRUE,tp2_done=TRUE WHERE id=%s""",
                   (now, targets[2], total_pnl, total_pnl, trade["id"]))
-            elif newly_realized and not tp4_closed:
+                position_closed_by_target = True
+            if newly_realized and not position_closed_by_target:
                 partial_pnl += newly_realized
                 conn.execute("""UPDATE goldsight_demo_trades SET lot_size=%s,stop_loss=%s,
                   tp1_done=%s,tp2_done=%s,tp3_done=%s,partial_pnl=%s,pnl=%s,close_reason=%s,last_mark_price=%s WHERE id=%s""",
