@@ -1926,9 +1926,9 @@ def _validate_risk_levels(
     side: str, entry: float, stop_loss: float, risk: float,
     take_profits: list[float],
 ) -> bool:
-    """Check finite, correctly sided stop and minimum 1R/2R/3R target distances."""
+    """Check finite, correctly sided stop and minimum 1R/2R/3R/4R target distances."""
     values = [entry, stop_loss, risk, *take_profits]
-    if len(take_profits) != 3 or not all(math.isfinite(value) for value in values):
+    if len(take_profits) != 4 or not all(math.isfinite(value) for value in values):
         return False
     if risk <= 0 or (side == "BUY" and stop_loss >= entry) or (
         side == "SELL" and stop_loss <= entry
@@ -1943,7 +1943,7 @@ def _validate_risk_levels(
     actual_rr = [distance / risk for distance in distances]
     return all(distance > 0 for distance in distances) and all(
         math.isfinite(actual) and actual + 1e-9 >= required
-        for actual, required in zip(actual_rr, (1.0, 2.0, 3.0))
+        for actual, required in zip(actual_rr, (1.0, 2.0, 3.0, 4.0))
     )
 
 
@@ -2166,7 +2166,7 @@ def analyze(
         reasons.append("9-period EMA is above 21-period EMA on completed candles.")
         sl = min(last["low"], recent_low) - 0.15 * atr
         risk = price - sl
-        tp1, tp2, tp3 = price + risk, price + 2*risk, price + 3*risk
+        tp1, tp2, tp3, tp4 = price + risk, price + 2*risk, price + 3*risk, price + 4*risk
     elif trend == "BEARISH" and (bearish_bos or bearish_sweep or bearish_choch) and bearish_confirmation:
         side = "SELL"
         if bearish_bos: reasons.append("Confirmed-candle bearish break of a confirmed swing low (BOS).")
@@ -2179,7 +2179,7 @@ def analyze(
         reasons.append("9-period EMA is below 21-period EMA on completed candles.")
         sl = max(last["high"], recent_high) + 0.15 * atr
         risk = sl - price
-        tp1, tp2, tp3 = price - risk, price - 2*risk, price - 3*risk
+        tp1, tp2, tp3, tp4 = price - risk, price - 2*risk, price - 3*risk, price - 4*risk
     else:
         candidate_side = "BUY" if trend == "BULLISH" else "SELL" if trend == "BEARISH" else None
         pending = []
@@ -2253,7 +2253,7 @@ def analyze(
         f"Supply/demand alignment filter passed: matching {zone_context['side'].lower()} "
         f"zone strength {zone['strength_score']}/100 at {zone_context['distance_atr']:.2f} ATR."
     )
-    if not _validate_risk_levels(side, price, sl, risk, [tp1, tp2, tp3]):
+    if not _validate_risk_levels(side, price, sl, risk, [tp1, tp2, tp3, tp4]):
         return no_setup("Stop-loss or take-profit levels failed risk/reward validation.")
     if not _validate_spread_risk(risk, spread):
         return no_setup("Spread is invalid or too large relative to the proposed stop distance; no trade.")
@@ -2297,7 +2297,7 @@ def analyze(
         "liquidity_sweep_evidence": sweep_evidence,
         "structure_retest_evidence": selected_retest,
         "entry": price, "stop_loss": sl,
-        "take_profits": [tp1, tp2, tp3], "rr": [1.0, 2.0, 3.0],
+        "take_profits": [tp1, tp2, tp3, tp4], "rr": [1.0, 2.0, 3.0, 4.0],
         "confidence": confidence, "confidence_label": "Rule-alignment score; not win probability",
         "confidence_components": _rule_alignment_components(
             side, timeframe, trend, higher_trend, structure, sweep_evidence,

@@ -11,8 +11,8 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.11'
       - run: pip install -r backend/requirements.txt
@@ -22,11 +22,17 @@ jobs:
   frontend:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
       - run: npm install
         working-directory: frontend
+      - name: Enforce dependency security audit
+        working-directory: frontend
+        run: npm audit --audit-level=high
+      - name: Verify patched tar dependency
+        working-directory: frontend
+        run: npm ls tar --all
       - run: npm run build
         working-directory: frontend

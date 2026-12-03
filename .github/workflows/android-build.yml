@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
     paths:
       - 'frontend/**'
       - '.github/workflows/android-build.yml'
@@ -16,25 +18,47 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+      - name: Install Android CLI and SDK packages
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | sudo tee /etc/apt/keyrings/google.asc >/dev/null
+          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google.asc] http://dl.google.com/android/cli/latest/debian/ stable main" | sudo tee /etc/apt/sources.list.d/android-cli.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y android-cli
+          SDK_ROOT="$HOME/.android/sdk"
+          mkdir -p "$SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/build-tools/36.0.0" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          android --version
+          set +o pipefail
+          yes | android --sdk="$SDK_ROOT" sdk install platforms/android-36 build-tools/36.0.0 cmdline-tools/latest platform-tools
+          set -o pipefail
+          test -x "$SDK_ROOT/build-tools/36.0.0/apksigner"
+          test -x "$SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
 
       - name: Install frontend and Capacitor dependencies
         working-directory: frontend
         run: npm install
+
+      - name: Enforce dependency security audit
+        working-directory: frontend
+        run: npm audit --audit-level=high
 
       - name: Build the web app
         working-directory: frontend
@@ -70,6 +94,41 @@ jobs:
         working-directory: frontend
         run: npx cap sync android
 
+      - name: Remove unused empty flatDir repositories
+        working-directory: frontend/android
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          pattern = re.compile(r"flatDir\s*\{([^{}]*)\}", re.MULTILINE | re.DOTALL)
+          removed = 0
+          preserved = 0
+          for gradle_file in Path(".").rglob("build.gradle"):
+              source = gradle_file.read_text(encoding="utf-8")
+
+              def replace_empty_repository(match):
+                  global removed, preserved
+                  dirs = re.findall(r"""['"]([^'"]+)['"]""", match.group(1))
+                  for directory in dirs:
+                      local_dir = (gradle_file.parent / directory).resolve()
+                      if local_dir.exists() and any(
+                          item.suffix.lower() in {".aar", ".jar"}
+                          for item in local_dir.rglob("*")
+                          if item.is_file()
+                      ):
+                          preserved += 1
+                          return match.group(0)
+                  removed += 1
+                  return ""
+
+              updated = pattern.sub(replace_empty_repository, source)
+              if updated != source:
+                  gradle_file.write_text(updated, encoding="utf-8")
+
+          print(f"Removed {removed} empty flatDir repository block(s); preserved {preserved} containing local libraries.")
+          PY
+
       - name: Configure permanent Android signing
         working-directory: frontend
         env:
@@ -92,8 +151,7 @@ jobs:
           echo "ANDROID_KEYSTORE_PATH=$PWD/android/release-key.jks" >> "$GITHUB_ENV"
           python scripts/configure-android-signing.py
 
-      - name: Install Android SDK platform
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
 
       - name: Configure Gradle distribution mirror
         working-directory: frontend/android
@@ -128,7 +186,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --init-script "$RUNNER_TEMP/android-maven-mirror.init.gradle" assembleRelease
+          ./gradlew --warning-mode all --init-script "$RUNNER_TEMP/android-maven-mirror.init.gradle" assembleRelease
 
       - name: Verify APK signature and upgrade compatibility
         working-directory: frontend/android
@@ -156,7 +214,7 @@ jobs:
           test "$VERSION_CODE" -gt 0
 
       - name: Upload TradeSight signed APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: TradeSight-Android-release
           path: frontend/android/app/build/outputs/apk/release/app-release.apk

@@ -2051,7 +2051,7 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
   color:#73e3b7;
 }
 :root[data-theme="dark"] .app-bottom-nav button.active:after{display:none}
-:root[data-theme="dark"] :is(.dashboard-live-pill,.signal-badge.buy,.history-outcome.outcome-active,.history-outcome.outcome-tp1_hit,.history-outcome.outcome-tp2_hit,.history-outcome.outcome-tp3_hit,.bridge-state.online){
+:root[data-theme="dark"] :is(.dashboard-live-pill,.signal-badge.buy,.history-outcome.outcome-active,.history-outcome.outcome-tp1_hit,.history-outcome.outcome-tp2_hit,.history-outcome.outcome-tp3_hit,.history-outcome.outcome-tp4_hit,.bridge-state.online){
   background:#123b2e;
   border-color:#286b51;
   color:#72e2b5;

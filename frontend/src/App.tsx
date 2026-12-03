@@ -117,7 +117,7 @@ type Signal = { status: string; side: string; setup_state?: 'FORMING' | 'DEVELOP
 type MarketIntelligence = { state: string; headline: string; message: string; action: string; technical_reason?: string | null };
 type LiquidityPool = { side: string; lower: number; upper: number; level: number; pivot_count: number; pool_type: string; distance: number }
 type LiquidityDeliveryResearch = {
-  model: string; label: string; status: string; side: 'BUY' | 'SELL' | null;
+  model: string; label: string; symbol: string; status: string; side: 'BUY' | 'SELL' | null;
   analysis_time?: string; signal_time?: string;
   research_only: boolean; execution_enabled: boolean;
   timeframe_alignment?: Record<string, {trend: string; status: string}>;
@@ -2460,7 +2460,7 @@ export default function App() {
     <section className="panel liquidity-delivery-panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
         <div><p className="eyebrow">PARALLEL STRATEGY RESEARCH</p><h2>Liquidity Delivery</h2><p className="muted">Top-down map → primary/secondary liquidity → POI revisit → 5M confirmation.</p></div>
-        <span className={`liquidity-delivery-state ${Boolean(displayedLiquidityDelivery) ? 'candidate' : ''}`}>{(current?.liquidity_delivery?.status || 'WAITING_FOR_DATA').replace(/_/g,' ')}</span>
+        <span className={`liquidity-delivery-state ${Boolean(displayedLiquidityDelivery) ? 'candidate' : ''}`}>{displayedLiquidityDelivery ? `${liquidityDeliveryIsRetained ? 'RETAINED · ' : ''}${displayedLiquidityDelivery.status.replace(/_/g,' ')}` : (current?.liquidity_delivery?.status || 'WAITING_FOR_DATA').replace(/_/g,' ')}</span>
       </div>
       <p className="liquidity-delivery-note">Research-only reconstruction from the supplied charts. It does not replace the active SMC signal, enter Setup History, send alerts or trade the demo account.</p>
       {displayedLiquidityDelivery ? <p className={`liquidity-delivery-retained ${liquidityDeliveryIsRetained ? 'is-retained' : 'is-fresh'}`}>
