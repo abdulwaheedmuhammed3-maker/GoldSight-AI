@@ -36,7 +36,7 @@ def test_batch_timeframe_context_keeps_conflicted_buy_as_developing_candidate() 
     }
     result = _apply_batch_timeframe_context(
         signal, "15m",
-        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BEARISH", "4h": "UNKNOWN"},
+        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BEARISH", "4h": "UNKNOWN", "1w": "BULLISH"},
     )
 
     assert result["status"] == "NO SETUP"
@@ -81,7 +81,7 @@ def test_batch_timeframe_context_preserves_aligned_actionable_signal() -> None:
     }
     result = _apply_batch_timeframe_context(
         signal, "15m",
-        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BULLISH", "4h": "BULLISH"},
+        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BULLISH", "4h": "BULLISH", "1w": "BULLISH"},
     )
 
     assert result["status"] == "BUY"
@@ -89,6 +89,7 @@ def test_batch_timeframe_context_preserves_aligned_actionable_signal() -> None:
     assert result["higher_timeframe_alignment"] == [
         {"timeframe": "1h", "trend": "BULLISH"},
         {"timeframe": "4h", "trend": "BULLISH"},
+        {"timeframe": "1w", "trend": "BULLISH"},
     ]
 
 
@@ -380,3 +381,76 @@ def test_health_reports_btc_analysis_and_demo_provider_separately(monkeypatch):
     assert btc["provider"] == "exness"
     assert btc["data_type"] == "CFD"
     assert "Exness CFD only" in btc["demo_execution"]
+
+
+def test_batch_timeframe_context_rejects_actionable_signal_when_weekly_context_missing():
+    from app.main import _apply_batch_timeframe_context
+
+    signal = {
+        "status": "BUY", "side": "BUY", "entry": 4050.0,
+        "stop_loss": 4040.0, "take_profits": [4060.0, 4070.0, 4080.0],
+    }
+    result = _apply_batch_timeframe_context(
+        signal, "15m",
+        {"1h": "BULLISH", "4h": "BULLISH", "1w": "UNKNOWN"},
+    )
+
+    assert result["status"] == "NO SETUP"
+    assert result["candidate_side"] == "BUY"
+    assert result["entry"] is None
+    assert any("1w context alignment" in item for item in result["pending_conditions"])
+
+
+def test_context_frame_diagnostics_accepts_fresh_completed_weekly_history():
+    from app.main import _context_frame_diagnostics
+
+    now = 1_800_000_000.0
+    seconds = 604_800
+    latest_completed_start = int(now // seconds) * seconds - seconds
+    candles = []
+    for index in range(40):
+        close = 2000.0 + index
+        candles.append({
+            "time": latest_completed_start - (39 - index) * seconds,
+            "open": close - 0.5,
+            "high": close + 1.0,
+            "low": close - 1.0,
+            "close": close,
+            "volume": 1,
+            "closed": True,
+        })
+
+    result = _context_frame_diagnostics(
+        {"status": "LIVE", "candles": candles}, "1w", now_ts=now,
+    )
+
+    assert result["status"] == "LIVE"
+    assert result["trend"] == "BULLISH"
+    assert result["age_seconds"] >= 0
+
+
+def test_context_frame_diagnostics_rejects_stale_weekly_history():
+    from app.main import _context_frame_diagnostics
+
+    now = 1_800_000_000.0
+    seconds = 604_800
+    latest_start = int((now - 25 * 86400) // seconds) * seconds - seconds
+    candles = []
+    for index in range(40):
+        close = 2000.0 + index
+        candles.append({
+            "time": latest_start - (39 - index) * seconds,
+            "open": close - 0.5,
+            "high": close + 1.0,
+            "low": close - 1.0,
+            "close": close,
+            "volume": 1,
+            "closed": True,
+        })
+
+    result = _context_frame_diagnostics(
+        {"status": "LIVE", "candles": candles}, "1w", now_ts=now,
+    )
+
+    assert result["status"] == "STALE"
+    assert result["trend"] == "UNKNOWN"
