@@ -89,11 +89,11 @@ export default function MarketChartPanel({
       <div className="chart-price-strip">
         <div>
           <span className="chart-price-label">{marketClosed ? "LAST ACCEPTED PRICE" : "CURRENT PRICE"} · {price?.priceBasis.toUpperCase() ?? "WAITING"}</span>
-          <strong>{price ? formatPrice(price.price, price.digits) : "Waiting for first valid quote"}</strong>
+          <strong>{price ? formatPrice(price.price, price.digits) : "—"}</strong>
         </div>
         <div className="chart-price-meta">
-          <span>{price ? "Source time " + new Date(price.sourceTimeMs).toLocaleTimeString() : "No market tick received yet"}</span>
-          <span>{price ? price.provider : "Feed not connected"}</span>
+          <span>{price ? "Source time " + new Date(price.sourceTimeMs).toLocaleTimeString() : "—"}</span>
+          <span>{price ? price.provider : "—"}</span>
         </div>
       </div>
 
