@@ -36,6 +36,26 @@ The screenshots do not specify:
 
 Therefore this implementation uses deterministic TradeSight approximations documented above. It should not be called an exact GIS clone, and the POI proxy must be revisited when more source examples or rules become available.
 
+## Supported TradeSight instrument universe
+
+The model is instrument-agnostic and is exposed through the existing market-batch route for the full currently supported TradeSight list:
+
+- XAUUSD
+- BTCUSD
+- EURUSD
+- GBPUSD
+- USDJPY
+- AUDUSD
+- USDCAD
+- USDCHF
+- NZDUSD
+- USDNGN
+- EURGBP
+
+BTCUSD and XAUUSD are not privileged or exclusive. They were mentioned first only as initial examples from the screenshots and existing TradeSight focus. All eleven instruments are in scope for comparative validation.
+
+The same analytical rules are applied to each instrument, but the model must not force a candidate when one market lacks a fresh quote, fresh completed 1W/4H/1H/15M/5M candles, a qualified POI or executable spread. Such cases return a waiting/no-candidate state. Validation results must be reported separately per instrument and timeframe because market structure, session behaviour, precision, spread and data quality differ.
+
 ## Research-only safeguards
 
 The model returns a separate `liquidity_delivery` object:
@@ -50,7 +70,7 @@ It is not copied into the active `signal` payload. It is excluded from setup rec
 ## Validation before any activation
 
 1. Add deterministic tests for candle freshness, pivot no-lookahead, equal-high/low pool clustering, POI eligibility, POI revisit, rejection/sweep/BOS confirmation and correct directional target ordering.
-2. Compare against the existing SMC baseline on identical completed-candle datasets and realistic costs.
+2. Compare against the existing SMC baseline across all eleven supported instruments (XAUUSD, BTCUSD, EURUSD, GBPUSD, USDJPY, AUDUSD, USDCAD, USDCHF, NZDUSD, USDNGN and EURGBP), using identical completed-candle datasets and instrument-specific realistic costs.
 3. Report sample size, expectancy in R, profit factor, maximum drawdown, consecutive losses, setup frequency and rejection reasons by instrument/timeframe.
 4. Split chronological history into development, validation and untouched test periods. Do not tune against the test period.
 5. Forward-paper test both models side by side. Keep the model research-only until the results and false-positive cases have been reviewed.
