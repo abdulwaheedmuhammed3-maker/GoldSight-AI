@@ -136,7 +136,7 @@ export default function MarketChartPanel({
       <div className="chart-footer">
         <span>TIMEFRAME <b>{timeframe.toUpperCase()}</b></span>
         <span>PRICE BASIS <b>{price?.priceBasis.toUpperCase() ?? "PROVIDER-DEFINED"}</b></span>
-        <span>SOURCE <b>{price?.provider ?? "NOT CONNECTED"}</b></span>
+        <span>SOURCE <b>{price?.provider ?? "—"}</b></span>
       </div>
     </article>
   );
