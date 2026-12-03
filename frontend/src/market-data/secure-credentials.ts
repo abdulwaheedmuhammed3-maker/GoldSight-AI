@@ -1,35 +1,14 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 
 interface SecureCredentialsPlugin {
-  saveSiftingIoKey(options: { apiKey: string }): Promise<{ saved: boolean }>;
-  getSiftingIoKey(): Promise<{ apiKey: string | null }>;
-  clearSiftingIoKey(): Promise<{ cleared: boolean }>;
+  clearSiftingIoKey(options?: Record<string, never>): Promise<{ cleared: boolean }>;
 }
 
 const SecureCredentials = registerPlugin<SecureCredentialsPlugin>("SecureCredentials");
 
-/** Secure credential persistence is available only in the native Android app. */
-export function canPersistMarketCredentials(): boolean {
-  return Capacitor.isNativePlatform() && Capacitor.getPlatform() === "android";
-}
-
-export async function saveSiftingIoCredential(apiKey: string): Promise<void> {
-  if (!canPersistMarketCredentials()) {
-    throw new Error("Secure key storage is available in the installed Android app only.");
-  }
-  const result = await SecureCredentials.saveSiftingIoKey({ apiKey });
-  if (!result.saved) throw new Error("Android did not confirm that the SiftingIO key was saved.");
-}
-
-export async function readSiftingIoCredential(): Promise<string | null> {
-  if (!canPersistMarketCredentials()) return null;
-  const result = await SecureCredentials.getSiftingIoKey();
-  return typeof result.apiKey === "string" && result.apiKey.trim()
-    ? result.apiKey
-    : null;
-}
-
+/** One-time migration cleanup for keys saved by older V1 builds. */
 export async function clearSiftingIoCredential(): Promise<void> {
-  if (!canPersistMarketCredentials()) return;
-  await SecureCredentials.clearSiftingIoKey();
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
+  const result = await SecureCredentials.clearSiftingIoKey({});
+  if (!result.cleared) throw new Error("Android did not confirm removal of the retired SiftingIO key.");
 }
