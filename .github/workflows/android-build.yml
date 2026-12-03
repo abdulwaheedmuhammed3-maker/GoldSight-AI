@@ -31,8 +31,23 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v4
+      - name: Install Android CLI and SDK packages
+        run: |
+          set -euo pipefail
+          curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | sudo tee /etc/apt/keyrings/google.asc >/dev/null
+          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google.asc] http://dl.google.com/android/cli/latest/debian/ stable main" | sudo tee /etc/apt/sources.list.d/android-cli.list >/dev/null
+          sudo apt-get update
+          sudo apt-get install -y android-cli
+          SDK_ROOT="$HOME/.android/sdk"
+          mkdir -p "$SDK_ROOT"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/build-tools/36.0.0" >> "$GITHUB_PATH"
+          echo "$SDK_ROOT/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          android --version
+          yes | android --sdk="$SDK_ROOT" sdk install platforms/android-36 build-tools/36.0.0 cmdline-tools/latest platform-tools
+          test -x "$SDK_ROOT/build-tools/36.0.0/apksigner"
+          test -x "$SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
 
       - name: Install frontend and Capacitor dependencies
         working-directory: frontend
@@ -98,15 +113,7 @@ jobs:
           echo "ANDROID_KEYSTORE_PATH=$PWD/android/release-key.jks" >> "$GITHUB_ENV"
           python scripts/configure-android-signing.py
 
-      - name: Install Android CLI and SDK packages
-        run: |
-          set -euo pipefail
-          curl -fsSL https://dl.google.com/linux/linux_signing_key.pub | sudo tee /etc/apt/keyrings/google.asc >/dev/null
-          echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/google.asc] http://dl.google.com/android/cli/latest/debian/ stable main" | sudo tee /etc/apt/sources.list.d/android-cli.list >/dev/null
-          sudo apt-get update
-          sudo apt-get install -y android-cli
-          android --version
-          android sdk install platforms/android-36 build-tools/36.0.0
+
 
       - name: Configure Gradle distribution mirror
         working-directory: frontend/android
