@@ -112,10 +112,10 @@ const fetchCompleteServerHistory = async (): Promise<SetupHistoryEntry[]> => {
   }
 };
 type Symbol = 'XAUUSD' | 'BTCUSD' | 'EURUSD' | 'GBPUSD' | 'USDJPY' | 'AUDUSD' | 'USDCAD' | 'USDCHF' | 'NZDUSD' | 'USDNGN' | 'EURGBP'
-type Candle = CandlestickData<Time> & { volume?: number }
+type Candle = CandlestickData<Time> & { volume?: number; closed?: boolean }
 type Signal = { status: string; side: string; setup_state?: 'FORMING' | 'DEVELOPING' | 'WATCHING' | 'INVALIDATED' | 'CONFIRMED'; candidate_currently_valid?: boolean; candidate_side?: 'BUY' | 'SELL' | null; pending_conditions?: string[]; signal_fresh?: boolean; signal_age_seconds?: number | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; confidence_label?: string; reasons: string[]; invalidation: string; signal_time: string | null; trend: string; trade_type?: string; entry_style?: string; supply_demand_context?: {side: string; status: 'IN_ZONE' | 'NEAR_ZONE' | 'DISTANT' | 'NO_CONFIRMED_ZONE'; nearest_zone: {lower: number; upper: number; midpoint: number; pivot_count: number; touch_count: number; strength_score: number; last_seen: number; last_reaction: number | null} | null; distance_atr: number | null; evidence_label: string} | null; news_context?: {title?: string; url?: string; source?: string; published_at?: string; impact?: string; minutes_before_signal?: number; causality_confirmed?: boolean} | null; news_context_status?: string; news_context_note?: string }
 type MarketIntelligence = { state: string; headline: string; message: string; action: string; technical_reason?: string | null };
-type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence }
+type Market = { symbol: string; provider_symbol?: string; provider?: string; candles_provider?: string; quote_provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence }
 type SpotReference = { symbol: string; provider: string; status: 'LIVE' | 'OFFLINE'; price: number | null; updated_at: string | null; age_seconds?: number; data_state?: string; tradable_quote: false; candles_available: false; note?: string; detail?: string }
 const emptySignal: Signal = { status: 'NO SETUP', side: 'NO SETUP', entry: null, stop_loss: null, take_profits: [], rr: null, confidence: null, reasons: ['Waiting for live market data.'], invalidation: 'No active setup.', signal_time: null, trend: 'UNKNOWN' }
 const decodeHtmlEntities = (value: string) => { const node = document.createElement('textarea'); let decoded = value; for (let i = 0; i < 2; i++) { node.innerHTML = decoded; if (node.value === decoded) break; decoded = node.value } return decoded }
@@ -129,6 +129,28 @@ const targetProgressLabel = (item: { status?: string; reachedTarget?: number | n
   return item.status === 'DETECTED' ? 'WAITING ENTRY' : (item.status || 'UNKNOWN').replace('_',' ')
 }
 const priceDigitsFor = (symbol: string) => symbol === 'XAUUSD' || symbol === 'BTCUSD' ? 2 : symbol === 'USDJPY' ? 3 : symbol === 'USDNGN' ? 2 : 5
+const providerFamily = (provider?: string | null) => {
+  const value = String(provider || '').trim().toLowerCase()
+  if (!value) return ''
+  if (value.includes('oanda')) return 'oanda'
+  if (value.includes('siftingio') || value.includes('sifting io')) return 'siftingio'
+  if (value.includes('binance')) return 'binance'
+  if (value.includes('exness')) return value.includes('mt5') ? 'exness-mt5' : 'exness-trader-api'
+  return value.replace(/[^a-z0-9]/g, '')
+}
+const samePriceProvider = (quoteProvider?: string | null, candleProvider?: string | null) => {
+  const quoteFamily = providerFamily(quoteProvider)
+  return Boolean(quoteFamily && quoteFamily === providerFamily(candleProvider))
+}
+const trendSummary = (market?: Market | null) => {
+  const trend = String(market?.signal?.trend || 'UNKNOWN').toUpperCase()
+  const hasTrend = trend !== 'UNKNOWN' && trend !== '—' && trend !== 'NONE'
+  const state = market?.status === 'LIVE' ? (hasTrend ? 'LIVE' : 'TREND UNKNOWN')
+    : market?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED'
+    : hasTrend ? 'STALE' : 'OFFLINE'
+  return { trend: hasTrend ? trend : 'UNKNOWN', state }
+}
+const timeframeSeconds: Record<TF, number> = { '5m': 300, '15m': 900, '1h': 3600, '4h': 14400, '1w': 604800 }
 const dateFmt = (s: string | null) => s && !Number.isNaN(new Date(s).getTime()) ? new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date(s)) + ' WAT' : '—'
 const lagosDayKey = (value: string | Date) => {
   const date = value instanceof Date ? value : new Date(value)
