@@ -5,14 +5,13 @@ type Workspace = {
   name: string
   broker: string
   accountType: 'Demo' | 'Live'
-  riskPct: number
   symbols: string[]
   createdAt: string
 }
 
 const STORAGE_KEY = 'tradesight-workspaces-v1'
 const defaults: Workspace[] = [
-  { id: 'personal', name: 'Personal Trading', broker: 'Exness', accountType: 'Demo', riskPct: 2, symbols: ['XAUUSD', 'BTCUSD'], createdAt: new Date().toISOString() },
+  { id: 'personal', name: 'Personal Trading', broker: 'Exness', accountType: 'Demo', symbols: ['XAUUSD', 'BTCUSD'], createdAt: new Date().toISOString() },
 ]
 
 function safeGet(key: string): string | null {
@@ -30,7 +29,6 @@ function isWorkspace(value: unknown): value is Workspace {
     && typeof item.name === 'string'
     && typeof item.broker === 'string'
     && (item.accountType === 'Demo' || item.accountType === 'Live')
-    && typeof item.riskPct === 'number' && Number.isFinite(item.riskPct)
     && Array.isArray(item.symbols) && item.symbols.every(symbol => typeof symbol === 'string')
     && typeof item.createdAt === 'string'
 }
@@ -47,12 +45,24 @@ function readWorkspaces(): Workspace[] {
   return defaults
 }
 
-export default function WorkspaceManager() {
+type WorkspaceManagerProps = {
+  demoRiskPct: number
+  onSaveDemoRisk: (riskPct: number) => Promise<void>
+}
+
+export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: WorkspaceManagerProps) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>(readWorkspaces)
   const [activeId, setActiveId] = useState(() => safeGet('tradesight-active-workspace-v1') || 'personal')
   const [newName, setNewName] = useState('')
   const [notice, setNotice] = useState('')
+  const [riskDraft, setRiskDraft] = useState(demoRiskPct)
+  const [riskDirty, setRiskDirty] = useState(false)
+  const [riskSaving, setRiskSaving] = useState(false)
   const active = workspaces.find(item => item.id === activeId) || workspaces[0]
+
+  useEffect(() => {
+    if (!riskDirty) setRiskDraft(demoRiskPct)
+  }, [demoRiskPct, riskDirty])
 
   useEffect(() => {
     safeSet(STORAGE_KEY, JSON.stringify(workspaces))
@@ -67,7 +77,7 @@ export default function WorkspaceManager() {
     if (!name) { setNotice('Enter a workspace name first.'); return }
     const workspace: Workspace = {
       id: crypto.randomUUID(), name, broker: 'Not connected', accountType: 'Demo',
-      riskPct: 1, symbols: ['XAUUSD'], createdAt: new Date().toISOString(),
+      symbols: ['XAUUSD'], createdAt: new Date().toISOString(),
     }
     setWorkspaces(items => [...items, workspace])
     setActiveId(workspace.id)
@@ -85,6 +95,23 @@ export default function WorkspaceManager() {
   const toggleSymbol = (symbol: string) => {
     const selected = active.symbols.includes(symbol)
     updateActive({ symbols: selected ? active.symbols.filter(item => item !== symbol) : [...active.symbols, symbol] })
+  }
+  const saveDemoRisk = async () => {
+    if (!Number.isFinite(riskDraft) || riskDraft < 0.25 || riskDraft > 5) {
+      setNotice('Choose a demo risk between 0.25% and 5%.')
+      return
+    }
+    setRiskSaving(true)
+    setNotice('')
+    try {
+      await onSaveDemoRisk(riskDraft)
+      setRiskDirty(false)
+      setNotice(`Demo account risk updated to ${riskDraft.toFixed(2).replace(/0+$/,'').replace(/\.$/,'')}% per trade.`)
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not update demo account risk.')
+    } finally {
+      setRiskSaving(false)
+    }
   }
 
   return <section className="panel workspace-panel" aria-labelledby="workspace-title">
@@ -117,11 +144,12 @@ export default function WorkspaceManager() {
       </div>
     </section>
 
-    <section className="workspace-section" aria-label="Risk preference">
-      <div className="workspace-risk-head"><div><b>Preferred risk per trade</b><small>Risk preference for this workspace</small></div><strong>{active.riskPct.toFixed(2).replace(/0+$/,'').replace(/\.$/,'')}%</strong></div>
-      <input className="workspace-risk-slider" id="workspace-risk" aria-label="Preferred risk per trade" type="range" min="0.25" max="2" step="0.25" value={active.riskPct} onChange={event => updateActive({riskPct:Number(event.target.value)})} />
-      <div className="workspace-range-labels"><span>0.25% · Conservative</span><span>2% · Higher risk</span></div>
-      <p className="workspace-helper">Display preference only. Real account figures require a connected MT5 account; this setting does not place orders.</p>
+    <section className="workspace-section" aria-label="Demo account risk settings">
+      <div className="workspace-risk-head"><div><b>Demo risk per trade</b><small>Account-wide setting · applied to automatic and manual demo entries</small></div><strong>{riskDraft.toFixed(2).replace(/0+$/,'').replace(/\.$/,'')}%</strong></div>
+      <input className="workspace-risk-slider" id="workspace-risk" aria-label="Demo risk per trade" type="range" min="0.25" max="5" step="0.25" value={riskDraft} onChange={event => { setRiskDraft(Number(event.target.value)); setRiskDirty(true) }} />
+      <div className="workspace-range-labels"><span>0.25% · Conservative</span><span>5% · Maximum</span></div>
+      <p className="workspace-helper">Forex lot sizes are calculated to stay within this risk budget. XAUUSD remains 0.01 lot and BTCUSD 0.03 lot; either fixed volume is rejected if it exceeds the selected risk.</p>
+      <button type="button" className="workspace-create-button" disabled={riskSaving || !riskDirty} onClick={() => void saveDemoRisk()}>{riskSaving ? 'Applying…' : 'Apply demo risk setting'}</button>
     </section>
 
     <section className="workspace-section" aria-label="Markets">

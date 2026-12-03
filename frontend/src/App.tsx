@@ -1664,6 +1664,15 @@ export default function App() {
     }
   }, [])
 
+  const saveDemoRisk = async (riskPct: number) => {
+    const response = await fetch(`${API}/api/v1/demo/risk?risk_pct=${encodeURIComponent(riskPct)}`, { method: 'POST' })
+    const json = await response.json()
+    if (!response.ok) throw new Error(json.detail || 'Could not update demo risk setting.')
+    setDemoAccount(json)
+    writeAppCache('goldsight-demo-account-snapshot-v1', json)
+    setDemoStatus(`Demo risk per trade set to ${Number(json.risk_per_trade_pct).toFixed(2)}%.`)
+  }
+
   const resetDemo = async () => {
     if (!window.confirm('Reset the trading account to ₦300,000? This permanently deletes its simulated positions and history.')) return
     const resetToken = window.prompt('Enter the account reset token configured by the administrator:')
@@ -2757,7 +2766,7 @@ export default function App() {
 
       <div className="profile-settings-divider"></div>
       <div className="profile-account-subsection"><p className="eyebrow">WORKSPACE</p></div>
-            <WorkspaceManager />
+            <WorkspaceManager demoRiskPct={Number(demoAccount?.risk_per_trade_pct ?? 1)} onSaveDemoRisk={saveDemoRisk} />
       <div className="settings-group"><span>Appearance</span><div className="settings-actions"><button type="button" className={themePreference === 'system' ? 'selected' : ''} aria-pressed={themePreference === 'system'} onClick={() => setThemePreference('system')}>🖥️ System</button><button type="button" className={themePreference === 'light' ? 'selected' : ''} aria-pressed={themePreference === 'light'} onClick={() => setThemePreference('light')}>☀️ Light mode</button><button type="button" className={themePreference === 'dark' ? 'selected' : ''} aria-pressed={themePreference === 'dark'} onClick={() => setThemePreference('dark')}>🌙 Dark mode</button></div><p className="muted">{themePreference === 'system' ? 'Follows your phone’s system appearance and updates automatically.' : 'Your theme choice is saved on this device and applied across every tab.'}</p></div>
       <div className="settings-group"><span>Default market</span><div className="settings-actions"><button className={symbol === 'XAUUSD' ? 'selected' : ''} onClick={() => switchMarket('XAUUSD')}>Gold · XAUUSD</button><button className={symbol === 'BTCUSD' ? 'selected' : ''} onClick={() => switchMarket('BTCUSD')}>Bitcoin · BTCUSD</button><button className={symbol === 'EURUSD' ? 'selected' : ''} onClick={() => switchMarket('EURUSD')}>EUR/USD</button><button className={symbol === 'GBPUSD' ? 'selected' : ''} onClick={() => switchMarket('GBPUSD')}>GBP/USD</button><button className={symbol === 'EURGBP' ? 'selected' : ''} onClick={() => switchMarket('EURGBP')}>EUR/GBP</button><button className={symbol === 'USDNGN' ? 'selected' : ''} onClick={() => switchMarket('USDNGN')}>USD/NGN</button></div></div>
       <div className="settings-group"><span>Analysis timeframe</span><div className="settings-actions">{(['5m','15m','1h','4h'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div></div>
