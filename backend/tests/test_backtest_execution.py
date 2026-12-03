@@ -90,6 +90,19 @@ def test_backtest_deducts_configured_spread_slippage_and_commission(monkeypatch)
     assert point["drawdown_r"] == point["drawdown_pct"] == 0
 
 
+def test_backtest_accepts_tp4_as_four_r_target():
+    from app.backtest import run_backtest
+
+    candles = [
+        {"time": i * 300, "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0}
+        for i in range(20)
+    ]
+    result = run_backtest(candles, "EURUSD", "5m", 0.01, target_r=4)
+
+    assert result["trade_count"] == 0
+    assert "At least 45 valid" in result["reason"]
+
+
 def test_backtest_rejects_negative_or_nonfinite_execution_costs():
     candles = _candles()
     import pytest
