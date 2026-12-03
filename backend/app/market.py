@@ -1469,10 +1469,12 @@ def _fallback_provider(symbol: str) -> str:
 
 
 def _primary_provider(symbol: str) -> str:
-    """Keep gold Exness-only by default; allow only an explicit MT5 override."""
+    """Choose the instrument-specific provider, inheriting the global mode for gold."""
     if symbol == "XAUUSD":
         requested = os.getenv("MARKET_DATA_PROVIDER_XAUUSD", "").strip().lower()
-        return requested if requested in {"mt5", "siftingio"} else "exness"
+        if not requested:
+            requested = os.getenv("MARKET_DATA_PROVIDER", "exness").strip().lower()
+        return requested if requested in {"exness", "oanda", "mt5", "siftingio"} else "exness"
     defaults = {
         "XAUUSD": "exness",
         "BTCUSD": "exness",

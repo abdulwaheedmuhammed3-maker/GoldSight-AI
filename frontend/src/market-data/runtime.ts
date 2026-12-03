@@ -48,7 +48,7 @@ export function connectSiftingIoFeeds(apiKey: string, symbols: readonly string[]
   const key = apiKey.trim();
   if (!key) throw new Error("A SiftingIO market-data API key is required.");
   const supported = new Set<string>(SIFTING_IO_INSTRUMENTS);
-  const selection = [...new Set(symbols.filter(symbol => supported.has(symbol)))].slice(0, MAX_FREE_LIVE_SUBSCRIPTIONS);
+  const selection = [...new Set(symbols.filter(symbol => symbol !== "XAUUSD" && supported.has(symbol)))].slice(0, MAX_FREE_LIVE_SUBSCRIPTIONS);
   if (!selection.length) throw new Error("Select at least one supported instrument.");
   disconnectSiftingIoFeeds();
   const adapter = new SiftingIoAdapter(key, selection);

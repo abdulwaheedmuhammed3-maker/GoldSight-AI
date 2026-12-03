@@ -1784,3 +1784,20 @@ def test_siftingio_stale_stream_fails_before_rest_history_fetch(monkeypatch):
 
     with pytest.raises(market.MarketUnavailable, match="stale websocket candle"):
         market._siftingio_market("5m", limit=240)
+
+def test_xauusd_provider_inherits_global_oanda_setting(monkeypatch):
+    from app.market import _primary_provider
+
+    monkeypatch.setenv("MARKET_DATA_PROVIDER", "oanda")
+    monkeypatch.delenv("MARKET_DATA_PROVIDER_XAUUSD", raising=False)
+
+    assert _primary_provider("XAUUSD") == "oanda"
+
+
+def test_xauusd_provider_specific_override_takes_precedence(monkeypatch):
+    from app.market import _primary_provider
+
+    monkeypatch.setenv("MARKET_DATA_PROVIDER", "oanda")
+    monkeypatch.setenv("MARKET_DATA_PROVIDER_XAUUSD", "siftingio")
+
+    assert _primary_provider("XAUUSD") == "siftingio"
