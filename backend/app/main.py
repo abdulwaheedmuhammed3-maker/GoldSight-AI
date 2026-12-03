@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from app.market import MarketUnavailable, analyze, fetch_market, no_setup, normalize_candles, completed_candles, calculate_trend, mt5_connection_status, siftingio_history_diagnostics
+from app.liquidity_delivery import analyze_liquidity_delivery
 from app.market_data_manager import start_market_data_manager, stop_market_data_manager, get_tracked_quote, SYMBOLS
 from app.forming_setups import evaluate_forming_candidate, update_forming_lifecycle
 from app.siftingio_stream import start_xau_stream, stop_xau_stream, get_xau_stream_status, get_xau_stream_candles, restore_xau_stream_candles
@@ -2232,6 +2233,27 @@ def market_batch(symbol: str):
     }
     candle_states = [results[tf].get("candle_status", "OFFLINE") for tf in timeframes]
     candle_status = _batch_candle_feed_status(candle_states, session_closed=session_closed)
+
+    # Experimental parallel model: this payload is research-only and is never
+    # copied into signal, Setup History, push notifications, or demo execution.
+    liquidity_frames = {
+        tf: completed_candles(
+            normalize_candles((fetched.get(tf) or {}).get("candles", [])), tf,
+        ) if fetched.get(tf) else []
+        for tf in ("1w", "4h", "1h", "15m", "5m")
+    }
+    liquidity_statuses = {
+        "1w": weekly_state,
+        **{tf: str(results[tf].get("candle_status") or "OFFLINE") for tf in timeframes},
+    }
+    liquidity_delivery = analyze_liquidity_delivery(
+        symbol=symbol,
+        candles_by_timeframe=liquidity_frames,
+        timeframe_statuses=liquidity_statuses,
+        quote=quote_snapshot,
+        now=datetime.now(timezone.utc),
+        market_open=not session_closed,
+    )
     return {
         "symbol": symbol,
         "status": candle_status,
@@ -2248,6 +2270,7 @@ def market_batch(symbol: str):
             tf: context_diagnostics[tf] for tf in ("5m", "15m", "1h", "4h", "1w")
         },
         "selected_trade_timeframe": selected_trade_timeframe,
+        "liquidity_delivery": liquidity_delivery,
         "selected_trade": (
             {
                 "timeframe": selected_trade_timeframe,
@@ -2363,6 +2386,7 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
     data["timeframe"] = chosen_timeframe
     data["requested_timeframe"] = timeframe
     data["selected_trade_timeframe"] = selected_timeframe
+    data["liquidity_delivery"] = batch.get("liquidity_delivery")
     if not scan_setups:
         data["signal"] = no_setup("Setup scan disabled for this request.")
         data["signal"]["signal_fresh"] = False
