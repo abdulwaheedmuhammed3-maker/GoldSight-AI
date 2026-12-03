@@ -52,6 +52,6 @@ export default function StockPortfolio() {
       <MacroLine title="Consumer price inflation" unit="%" points={nigeriaData?.indicators?.inflation?.series || []}/>
     </div>
     <p className="score-note">{macroStatus} {nigeriaData?.note || ''}</p>
-    <p className="score-note">Sources: World Bank World Development Indicators and open.er-api.com reference FX. Annual macro series are not live market prices; the USD/NGN quote is indicative, not the CBN NFEM fixing or parallel-market rate.</p>
+    <p className="score-note">Sources: World Bank World Development Indicators and open.er-api.com reference FX. Annual macro series are not current market prices; the USD/NGN quote is indicative, not the CBN NFEM fixing or parallel-market rate.</p>
   </section>
 }
