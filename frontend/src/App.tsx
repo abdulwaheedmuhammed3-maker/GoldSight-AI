@@ -151,51 +151,6 @@ function useQuoteAgeClock() {
   return now
 }
 
-const exnessGoldSession = (date = new Date()) => {
-  const utcWeekday = date.getUTCDay()
-  const seconds = date.getUTCHours() * 3600 + date.getUTCMinutes() * 60 + date.getUTCSeconds()
-  const zoneName = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', timeZoneName: 'short' }).formatToParts(date).find(part => part.type === 'timeZoneName')?.value || 'EST'
-  const summer = zoneName === 'EDT'
-  const sundayOpen = (summer ? 21 : 22) * 3600 + 5 * 60
-  const dailyClose = (summer ? 20 : 21) * 3600 + 58 * 60
-  const dailyReopen = (summer ? 22 : 23) * 3600 + 2 * 60
-  if (utcWeekday === 6) return { open: false, phase: 'WEEKEND' }
-  if (utcWeekday === 0) {
-    if (seconds < sundayOpen - 210) return { open: false, phase: 'WEEKEND' }
-    if (seconds < sundayOpen) return { open: false, phase: 'CLOSE_ONLY' }
-    return { open: true, phase: 'TRADING' }
-  }
-  if (utcWeekday === 5) return seconds < dailyClose ? { open: true, phase: 'TRADING' } : { open: false, phase: 'WEEKEND' }
-  if (seconds < dailyClose || seconds >= dailyReopen) return { open: true, phase: 'TRADING' }
-  return { open: false, phase: seconds >= dailyReopen - 90 ? 'CLOSE_ONLY' : 'DAILY_BREAK' }
-}
-const standardFxSymbols: Symbol[] = ['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD', 'EURGBP']
-
-const isForexSessionOpen = (date = new Date()) => {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/New_York',
-    weekday: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date).reduce<Record<string, string>>((acc, part) => {
-    if (part.type !== 'literal') acc[part.type] = part.value
-    return acc
-  }, {})
-  const weekday = parts.weekday
-  const minuteOfDay = Number(parts.hour) * 60 + Number(parts.minute)
-  // Standard FX week: Sunday 17:00 through Friday 17:00 New York time.
-  // Unlike XAUUSD, do not apply the gold-specific daily maintenance break.
-  if (weekday === 'Sat' || (weekday === 'Sun' && minuteOfDay < 17 * 60)) return false
-  if (weekday === 'Fri' && minuteOfDay >= 17 * 60) return false
-  return true
-}
-
-const isStandardFxSessionClosed = (symbol: Symbol, date = new Date()) => {
-  if (symbol === 'BTCUSD' || symbol === 'USDNGN') return false
-  if (symbol === 'XAUUSD') return !exnessGoldSession(date).open
-  return standardFxSymbols.includes(symbol) && !isForexSessionOpen(date)
-}
 const chartCacheKey = (symbol: string, timeframe: TF) => `tradesight-chart:${symbol}:${timeframe}`
 const quoteCacheKey = (symbol: Symbol) => `tradesight-last-quote:${symbol}`
 type CachedQuote = { price: number; updated_at: string | null; provider?: string | null; bid?: number | null; ask?: number | null; spread?: number | null; digits?: number }
