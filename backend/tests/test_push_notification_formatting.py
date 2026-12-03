@@ -1,4 +1,9 @@
-from app.push_notifications import _format_notification_price, classify_order_type, is_high_quality_setup
+from app.push_notifications import (
+    _format_notification_price,
+    _format_setup_notification_content,
+    classify_order_type,
+    is_high_quality_setup,
+)
 
 
 def test_notification_price_precision_matches_instrument():
@@ -13,6 +18,19 @@ def test_notification_price_precision_matches_instrument():
 def test_missing_or_invalid_notification_price_is_safe():
     assert _format_notification_price("XAUUSD", None) == "—"
     assert _format_notification_price("XAUUSD", "not-a-price") == "—"
+
+
+def test_setup_notification_hides_internal_confidence_percentage():
+    title, body = _format_setup_notification_content(
+        "XAUUSD", "SELL LIMIT", "4H", 4200.0, 4210.0, [4190.0, 4180.0, 4170.0],
+    )
+
+    assert title == "XAU · SELL LIMIT · 4H"
+    assert "Entry 4,200.00" in body
+    assert "SL 4,210.00" in body
+    assert "TP1 4,190.00" in body
+    assert "%" not in title + body
+    assert "CONFIDENCE" not in (title + body).upper()
 
 
 def test_order_type_classifies_limit_and_stop_from_quote():
