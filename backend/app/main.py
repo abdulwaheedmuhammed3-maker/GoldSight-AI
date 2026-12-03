@@ -261,7 +261,7 @@ def _apply_required_timeframe_context(
         if item.get("status") == "LIVE" and item.get("trend") == expected:
             continue
         note = (
-            f'Wait for {frame.upper()} context alignment; current trend is '
+            f'Wait for {frame} context alignment; current trend is '
             f'{item.get("trend")} ({item.get("status")}).'
         )
         if note not in pending:
@@ -2015,7 +2015,10 @@ def market_batch(symbol: str):
         fetch_started = {}
         for tf in context_timeframes:
             fetch_started[tf] = perf_counter()
-            fetcher = _fetch_cached_context_market if tf == "1w" else fetch_market
+            # Route execution-frame reads through the shared timeframe wrapper.
+            # This preserves 45M aggregation compatibility and provider monkeypatching
+            # in diagnostics/tests; weekly remains a cached context-only request.
+            fetcher = _fetch_cached_context_market if tf == "1w" else fetch_timeframe_market
             pending[executor.submit(fetcher, symbol, tf)] = tf
         for future in as_completed(pending):
             tf = pending[future]
