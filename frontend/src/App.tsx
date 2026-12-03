@@ -4,7 +4,7 @@ import { PushNotifications, type Token } from '@capacitor/push-notifications'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import { registerPlugin } from '@capacitor/core'
 import { Component, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
-import { createChart, CandlestickSeries, LineSeries, type IChartApi, type CandlestickData, type Time } from 'lightweight-charts'
+import { createChart, CandlestickSeries, type IChartApi, type CandlestickData, type Time } from 'lightweight-charts'
 import CurrencyConverter from './CurrencyConverter'
 import Education from './Education'
 import StockPortfolio from './StockPortfolio'
@@ -116,7 +116,6 @@ type Candle = CandlestickData<Time> & { volume?: number }
 type Signal = { status: string; side: string; setup_state?: 'FORMING' | 'DEVELOPING' | 'WATCHING' | 'INVALIDATED' | 'CONFIRMED'; candidate_currently_valid?: boolean; candidate_side?: 'BUY' | 'SELL' | null; pending_conditions?: string[]; signal_fresh?: boolean; signal_age_seconds?: number | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; confidence_label?: string; reasons: string[]; invalidation: string; signal_time: string | null; trend: string; trade_type?: string; entry_style?: string; supply_demand_context?: {side: string; status: 'IN_ZONE' | 'NEAR_ZONE' | 'DISTANT' | 'NO_CONFIRMED_ZONE'; nearest_zone: {lower: number; upper: number; midpoint: number; pivot_count: number; touch_count: number; strength_score: number; last_seen: number; last_reaction: number | null} | null; distance_atr: number | null; evidence_label: string} | null; news_context?: {title?: string; url?: string; source?: string; published_at?: string; impact?: string; minutes_before_signal?: number; causality_confirmed?: boolean} | null; news_context_status?: string; news_context_note?: string }
 type MarketIntelligence = { state: string; headline: string; message: string; action: string; technical_reason?: string | null };
 type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence }
-type SpotReference = { symbol: string; provider: string; status: 'LIVE' | 'OFFLINE'; price: number | null; updated_at: string | null; age_seconds?: number; data_state?: string; tradable_quote: false; candles_available: false; note?: string; detail?: string }
 const emptySignal: Signal = { status: 'NO SETUP', side: 'NO SETUP', entry: null, stop_loss: null, take_profits: [], rr: null, confidence: null, reasons: ['Waiting for live market data.'], invalidation: 'No active setup.', signal_time: null, trend: 'UNKNOWN' }
 const decodeHtmlEntities = (value: string) => { const node = document.createElement('textarea'); let decoded = value; for (let i = 0; i < 2; i++) { node.innerHTML = decoded; if (node.value === decoded) break; decoded = node.value } return decoded }
 const fmt = (n: number | null | undefined, digits = 2) => n == null || !Number.isFinite(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
@@ -197,27 +196,6 @@ const isStandardFxSessionClosed = (symbol: Symbol, date = new Date()) => {
   if (symbol === 'XAUUSD') return !exnessGoldSession(date).open
   return standardFxSymbols.includes(symbol) && !isForexSessionOpen(date)
 }
-const nextMarketOpenCache = new Map<string, Date | null>()
-const nextMarketOpenAt = (symbol: Symbol, now: Date) => {
-  if (symbol === 'BTCUSD' || !isStandardFxSessionClosed(symbol, now)) return null
-  const minuteKey = Math.floor(now.getTime() / 60000)
-  const cacheKey = symbol + ':' + minuteKey
-  if (nextMarketOpenCache.has(cacheKey)) {
-    const cached = nextMarketOpenCache.get(cacheKey)
-    return cached ? new Date(cached) : null
-  }
-  const candidate = new Date(now)
-  candidate.setUTCSeconds(0, 0)
-  candidate.setUTCMinutes(candidate.getUTCMinutes() + 1)
-  let nextOpen: Date | null = null
-  for (let i = 0; i < 8 * 24 * 60; i++, candidate.setUTCMinutes(candidate.getUTCMinutes() + 1)) {
-    if (!isStandardFxSessionClosed(symbol, candidate)) { nextOpen = new Date(candidate); break }
-  }
-  if (nextMarketOpenCache.size > 20) nextMarketOpenCache.clear()
-  nextMarketOpenCache.set(cacheKey, nextOpen)
-  return nextOpen ? new Date(nextOpen) : null
-}
-
 const chartCacheKey = (symbol: string, timeframe: TF) => `tradesight-chart:${symbol}:${timeframe}`
 const quoteCacheKey = (symbol: Symbol) => `tradesight-last-quote:${symbol}`
 type CachedQuote = { price: number; updated_at: string | null; provider?: string | null; bid?: number | null; ask?: number | null; spread?: number | null; digits?: number }
@@ -272,59 +250,12 @@ const readCachedMarkets = (marketSymbol: Symbol): Partial<Record<TF, Market>> =>
   return result
 }
 
-type SpotPoint = { time: Time; value: number }
 type FundamentalItem = { id: string; title: string; summary: string; url: string; source: string; language?: string; image_url?: string | null; source_image_url?: string | null; published_at: string | null; assets: string[]; impact: string; interpretation: string; country?: string; income_relevance?: string }
 type NewsTranslation = { title: string; summary: string; source_language: string }
 type AfricaFeedHealth = { country: string; configured_feed_count: number; live_feed_count: number; empty_feed_count: number; offline_feed_count: number; recent_headline_count: number }
 type OpportunityItem = { id: string; title: string; summary: string; url: string; source: string; image_url?: string | null; source_image_url?: string | null; published_at: string | null; category: 'TECH' | 'WEB' | 'AI' | 'JOBS'; eligibility?: string | null; interpretation: string }
 
-function MarketSessionClock() {
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    let timer: number | undefined
-    const start = () => {
-      if (document.visibilityState !== 'visible' || timer !== undefined) return
-      setNow(new Date())
-      timer = window.setInterval(() => setNow(new Date()), 1000)
-    }
-    const stop = () => {
-      if (timer !== undefined) { window.clearInterval(timer); timer = undefined }
-    }
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') start()
-      else stop()
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    start()
-    return () => { stop(); document.removeEventListener('visibilitychange', onVisibilityChange) }
-  }, [])
-  const session = exnessGoldSession(now)
-  const nextOpen = session.open ? null : nextMarketOpenAt('XAUUSD', now)
-  const remaining = nextOpen ? Math.max(0, Math.floor((nextOpen.getTime() - now.getTime()) / 1000)) : 0
-  const countdown = [Math.floor(remaining / 3600), Math.floor((remaining % 3600) / 60), remaining % 60]
-    .map(value => String(value).padStart(2, '0')).join(':')
-  const lagosTime = new Intl.DateTimeFormat('en-NG', {
-    timeZone: 'Africa/Lagos', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true,
-  }).format(now)
-  const lagosEventTime = nextOpen ? new Intl.DateTimeFormat('en-NG', {
-    timeZone: 'Africa/Lagos', weekday: 'short', day: '2-digit', month: 'short',
-    hour: '2-digit', minute: '2-digit', hour12: true,
-  }).format(nextOpen) : null
-  return <div className="market-session-clock" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap',padding:'14px 16px',margin:'12px 0',borderRadius:12,background:'var(--card-soft, #171f2b)',border:'1px solid var(--border, #283241)'}}>
-    <div style={{display:'flex',alignItems:'center',gap:10}}>
-      <span style={{width:10,height:10,borderRadius:'50%',background:session.open?'#18b890':'#ff647c',boxShadow:session.open?'0 0 0 5px rgba(24,184,144,.13)':'0 0 0 5px rgba(255,100,124,.13)'}} />
-      <div><div style={{fontWeight:800,color:session.open?'#18b890':'#ff647c',letterSpacing:'.04em'}}>{session.open ? 'MARKET OPEN' : 'MARKET CLOSED'}</div><div style={{fontSize:12,opacity:.72}}>XAUUSD · Exness schedule · {session.phase.replace('_',' ')}</div></div>
-    </div>
-    <div style={{textAlign:'right',marginLeft:'auto'}}>
-      {nextOpen ? <><div style={{fontSize:19,fontWeight:800,fontVariantNumeric:'tabular-nums'}}>Opens in {countdown}</div><div style={{fontSize:12,opacity:.72}}>Next opening: {lagosEventTime} WAT</div></> : <div style={{fontSize:13,fontWeight:700}}>Trading session active</div>}
-    </div>
-    <div style={{width:'100%',borderTop:'1px solid var(--border, #283241)',paddingTop:9,display:'flex',justifyContent:'space-between',gap:8,flexWrap:'wrap',fontSize:12,opacity:.8}}>
-      <span>Nigerian time (WAT · UTC+1)</span><strong style={{fontVariantNumeric:'tabular-nums'}}>{lagosTime}</strong>
-    </div>
-  </div>
-}
-
-function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme, livePrice = null, livePriceState = 'LIVE', livePriceProvider, candleProvider }: { data: Candle[]; digits: number; spotPoints?: SpotPoint[]; spotOnly?: boolean; theme: AppTheme; livePrice?: number | null; livePriceState?: 'LIVE' | 'STALE'; livePriceProvider?: string | null; candleProvider?: string | null }) {
+function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'LIVE', livePriceProvider, candleProvider }: { data: Candle[]; digits: number; theme: AppTheme; livePrice?: number | null; livePriceState?: 'LIVE' | 'STALE'; livePriceProvider?: string | null; candleProvider?: string | null }) {
   const host = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<any>(null)
@@ -340,26 +271,19 @@ function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme, li
       rightPriceScale: { ...palette.rightPriceScale, entireTextOnly: true },
       localization: { priceFormatter: (price: number) => price.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }) },
     })
-    const series = spotOnly
-      ? chart.addSeries(LineSeries, { color: '#27d6a0', lineWidth: 2, priceLineVisible: true, lastValueVisible: true, priceFormat: { type: 'price', precision: digits, minMove: 1 / (10 ** digits) } })
-      : chart.addSeries(CandlestickSeries, { upColor: '#27d6a0', downColor: '#ff647c', borderVisible: false, wickUpColor: '#27d6a0', wickDownColor: '#ff647c', priceFormat: { type: 'price', precision: digits, minMove: 1 / (10 ** digits) } })
+    const series = chart.addSeries(CandlestickSeries, { upColor: '#27d6a0', downColor: '#ff647c', borderVisible: false, wickUpColor: '#27d6a0', wickDownColor: '#ff647c', priceFormat: { type: 'price', precision: digits, minMove: 1 / (10 ** digits) } })
     chartRef.current = chart
     seriesRef.current = series
     return () => { chart.remove(); chartRef.current = null; seriesRef.current = null; livePriceLineRef.current = null }
-  }, [digits, spotOnly])
+  }, [digits])
   useEffect(() => {
     chartRef.current?.applyOptions(chartThemeOptions(theme))
   }, [theme])
   useEffect(() => {
     if (!seriesRef.current) return
-    if (spotOnly) {
-      const valid = spotPoints.filter(d => Number.isFinite(Number(d.time)) && Number.isFinite(d.value))
-      if (valid.length) { seriesRef.current.setData(valid); if (!hasFitContent.current) { chartRef.current?.timeScale().fitContent(); hasFitContent.current = true } }
-      return
-    }
     const valid = data.filter(d => Number.isFinite(Number(d.time)) && [d.open, d.high, d.low, d.close].every(Number.isFinite))
     if (valid.length) { seriesRef.current.setData(valid); if (!hasFitContent.current) { chartRef.current?.timeScale().fitContent(); hasFitContent.current = true } }
-  }, [data, spotPoints, spotOnly])
+  }, [data])
   useEffect(() => {
     const series = seriesRef.current
     if (!series) return
@@ -368,7 +292,7 @@ function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme, li
       livePriceLineRef.current = null
     }
     // Keep the chart's latest-price marker on the same provider as its candles.
-    if (spotOnly || livePrice == null || !Number.isFinite(livePrice) || livePrice <= 0) return
+    if (livePrice == null || !Number.isFinite(livePrice) || livePrice <= 0) return
     if (!livePriceProvider || !candleProvider || livePriceProvider !== candleProvider) return
     livePriceLineRef.current = series.createPriceLine({
       price: livePrice,
@@ -384,9 +308,9 @@ function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme, li
         livePriceLineRef.current = null
       }
     }
-  }, [livePrice, livePriceState, livePriceProvider, candleProvider, spotOnly, data])
+  }, [livePrice, livePriceState, livePriceProvider, candleProvider, data])
 
-  return <div className="chart" ref={host} aria-label={spotOnly ? 'Indicative live gold spot price chart' : 'Live candlestick chart'} />
+  return <div className="chart" ref={host} aria-label="Live candlestick chart" />
 }
 
 function trendToneClass(value: unknown): 'bullish' | 'bearish' | 'neutral' {
@@ -929,12 +853,6 @@ export default function App() {
   })
   const [ngxStatus, setNgxStatus] = useState(() => ngxData ? 'Showing saved market data while fresh data loads…' : 'Loading NGX market data…')
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
-  const [spotReference, setSpotReference] = useState<SpotReference | null>(() => {
-    const cached = readAppCache<SpotReference | null>('goldsight-xaus-spot-reference-v1', null)
-    return cached ? { ...cached, status: 'OFFLINE', note: 'Last saved indicative spot reference; not a live tradable quote.' } : null
-  })
-  const [spotPoints, setSpotPoints] = useState<SpotPoint[]>(() => readAppCache<SpotPoint[]>('goldsight-xaus-spot-points-v1', []))
-  const [, setSpotError] = useState('')
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
   const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
@@ -973,8 +891,6 @@ export default function App() {
     const saved = cached[stockCountry]
     setNgxData(saved ? { ...saved, status: 'OFFLINE', note: 'Showing the last saved market snapshot while fresh data loads.' } : null)
   }, [stockCountry])
-  useEffect(() => { if (spotReference?.price != null) writeAppCache('goldsight-xaus-spot-reference-v1', spotReference) }, [spotReference])
-  useEffect(() => { if (spotPoints.length) writeAppCache('goldsight-xaus-spot-points-v1', spotPoints.slice(-240)) }, [spotPoints])
   useEffect(() => { if (demoAccount) writeAppCache('goldsight-demo-account-snapshot-v1', demoAccount) }, [demoAccount])
   useEffect(() => {
     const syncMt5Snapshot = () => setMt5BridgeStatus(readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
@@ -1711,60 +1627,6 @@ export default function App() {
     document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => { cancelled = true; stopPolling(); document.removeEventListener('visibilitychange', handleVisibilityChange) }
   }, [stockCountry])
-
-  useEffect(() => {
-    let cancelled = false
-    let requestInFlight = false
-    const loadSpot = async () => {
-      if (cancelled || requestInFlight || document.visibilityState !== 'visible') return
-      requestInFlight = true
-      try {
-        const response = await fetch(`${API}/api/v1/spot/XAUUSD`, { cache: 'no-store' })
-        const json = await response.json() as SpotReference
-        if (!response.ok || json.status !== 'LIVE' || json.price == null || !Number.isFinite(json.price)) {
-          throw new Error(json.detail || 'XAUS spot reference is unavailable.')
-        }
-        if (!cancelled) {
-          setSpotReference(json)
-          writeAppCache('goldsight-xaus-spot-reference-v1', json)
-          setSpotError('')
-          if (json.updated_at) {
-            const time = Math.floor(new Date(json.updated_at).getTime() / 1000) as Time
-            setSpotPoints(old => {
-              if (old.some(point => Number(point.time) === Number(time))) return old
-              const next = [...old, { time, value: json.price! }].slice(-240)
-              writeAppCache('goldsight-xaus-spot-points-v1', next)
-              return next
-            })
-          }
-        }
-      } catch (e) {
-        if (!cancelled) setSpotError(e instanceof Error ? e.message : 'XAUS spot reference is unavailable.')
-      } finally {
-        requestInFlight = false
-      }
-    }
-    let id: number | undefined
-    const start = () => {
-      if (document.visibilityState !== 'visible' || id !== undefined) return
-      void loadSpot()
-      id = window.setInterval(() => { void loadSpot() }, 60000)
-    }
-    const stop = () => {
-      if (id !== undefined) { window.clearInterval(id); id = undefined }
-    }
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') start()
-      else stop()
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    start()
-    return () => {
-      cancelled = true
-      stop()
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -2580,11 +2442,13 @@ export default function App() {
       <article className="metric"><span>SPREAD</span><strong>{isLive && current?.spread != null ? fmt(current.spread, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{isLive ? dateFmt(updatedAt) : '—'}</strong></article>
     </section>
-    {symbol === 'XAUUSD' && <section className="metrics spot-reference" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><article className="metric"><span>XAUS · INDICATIVE GOLD SPOT</span><strong>{spotReference?.status === 'LIVE' && spotReference.price != null ? `${fmt(spotReference.price, 2)}` : '—'}</strong><small>{spotReference?.status === 'LIVE' ? `Source updated ${dateFmt(spotReference.updated_at)} · ${spotReference.age_seconds ?? '—'}s old` : ''}</small><details><summary>Source details</summary><p>Indicative spot mid-price only; not a broker quote and not used for signal candles.</p></details></article></section>}
-    <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}><div className="panel-head"><div><p className="eyebrow">PRICE ACTION</p><h2>{symbol === 'XAUUSD' && !isLive ? 'Gold indicative spot price trace' : `${({XAUUSD:'Gold',BTCUSD:'Bitcoin',EURGBP:'Euro / British Pound',EURUSD:'Euro / US Dollar',GBPUSD:'British Pound / US Dollar',USDJPY:'US Dollar / Japanese Yen',AUDUSD:'Australian Dollar / US Dollar',USDCAD:'US Dollar / Canadian Dollar',USDCHF:'US Dollar / Swiss Franc',NZDUSD:'New Zealand Dollar / US Dollar',USDNGN:'US Dollar / Nigerian Naira'} as Partial<Record<Symbol,string>>)[symbol] || symbol} candlestick chart`}</h2></div>{!(symbol === 'XAUUSD' && !isLive && spotReference?.price != null) && <div className="timeframes">{(['5m', '15m', '1h', '4h', '1w'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div>}</div>
-      {symbol === 'XAUUSD' && <MarketSessionClock />}
-      <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {symbol === 'XAUUSD' && !isLive && spotReference?.price != null ? 'INDICATIVE SPOT' : timeframe.toUpperCase()}</span><span>{isLive ? `SOURCE: ${current?.provider}` : symbol === 'XAUUSD' && spotReference?.price != null ? 'SOURCE: XAUS SPOT · ~60s UPDATES' : 'OFFLINE'}</span></div>
-      {current?.candles?.length ? <PriceChart data={current.candles} digits={digits} theme={theme} livePrice={displayedQuote?.price ?? null} livePriceState={isLive ? 'LIVE' : 'STALE'} livePriceProvider={displayedQuote?.provider} candleProvider={current?.provider} /> : symbol === 'XAUUSD' && spotReference?.price != null ? <PriceChart data={[]} digits={2} spotPoints={spotPoints} spotOnly theme={theme} /> : <div className="chart" aria-label="Chart unavailable" />}
+    <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
+      <div className="panel-head">
+        <div><p className="eyebrow">PRICE ACTION</p><h2>{`${({XAUUSD:'Gold',BTCUSD:'Bitcoin',EURGBP:'Euro / British Pound',EURUSD:'Euro / US Dollar',GBPUSD:'British Pound / US Dollar',USDJPY:'US Dollar / Japanese Yen',AUDUSD:'Australian Dollar / US Dollar',USDCAD:'US Dollar / Canadian Dollar',USDCHF:'US Dollar / Swiss Franc',NZDUSD:'New Zealand Dollar / US Dollar',USDNGN:'US Dollar / Nigerian Naira'} as Partial<Record<Symbol,string>>)[symbol] || symbol} candlestick chart`}</h2></div>
+        <div className="timeframes">{(['5m', '15m', '1h', '4h', '1w'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div>
+      </div>
+      <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {timeframe.toUpperCase()}</span><span>{isLive ? `SOURCE: ${current?.provider}` : 'OFFLINE'}</span></div>
+      {current?.candles?.length ? <PriceChart data={current.candles} digits={digits} theme={theme} livePrice={displayedQuote?.price ?? null} livePriceState={isLive ? 'LIVE' : 'STALE'} livePriceProvider={displayedQuote?.provider} candleProvider={current?.provider} /> : <div className="chart" aria-label="Chart unavailable" />}
       {isLive && <p className="chart-foot">{`Last update: ${dateFmt(updatedAt)} · Source: ${current?.provider}`}</p>}
     </section>
     
