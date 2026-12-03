@@ -2460,7 +2460,7 @@ export default function App() {
     <section className="panel liquidity-delivery-panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
         <div><p className="eyebrow">PARALLEL STRATEGY RESEARCH</p><h2>Liquidity Delivery</h2><p className="muted">Top-down map → primary/secondary liquidity → POI revisit → 5M confirmation.</p></div>
-        <span className={`liquidity-delivery-state ${Boolean(displayedLiquidityDelivery) ? 'candidate' : ''}`}>{(current?.liquidity_delivery?.status || 'WAITING_FOR_DATA').replace(/_/g,' ')}</span>
+        <span className={`liquidity-delivery-state ${Boolean(displayedLiquidityDelivery) ? 'candidate' : ''}`}>{displayedLiquidityDelivery ? `${liquidityDeliveryIsRetained ? 'RETAINED · ' : ''}${displayedLiquidityDelivery.status.replace(/_/g,' ')}` : (current?.liquidity_delivery?.status || 'WAITING_FOR_DATA').replace(/_/g,' ')}</span>
       </div>
       <p className="liquidity-delivery-note">Research-only reconstruction from the supplied charts. It does not replace the active SMC signal, enter Setup History, send alerts or trade the demo account.</p>
       {displayedLiquidityDelivery ? <p className={`liquidity-delivery-retained ${liquidityDeliveryIsRetained ? 'is-retained' : 'is-fresh'}`}>
