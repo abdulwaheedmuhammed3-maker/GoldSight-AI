@@ -81,18 +81,20 @@ Backend: `cd backend; pytest`. Frontend: `cd frontend; npm run build`.
 
 ## Signal logic and limitations
 
-- Supports 5m, 15m, 1h, and 4h analysis.
-- Uses completed candles only for EMA trend, recent structure break (BOS), sweep checks, and candle confirmation; spread is checked against proposed risk.
-- BUY/SELL only appears when trend, structure/sweep and candle confirmation align. Otherwise the correct output is NO SETUP.
+- Confirmed execution signals use 5m, 15m, 1h and 4h. The completed 1W candle is a required directional context filter, not a separate weekly entry signal.
+- Uses completed candles only for EMA trend, recent structure break (BOS), sweep checks and candle confirmation; the live broker quote and spread are checked independently.
+- BUY/SELL only appears when execution conditions align and every required higher timeframe, including 1W, has sufficient recent completed candles and agrees with the setup direction. Missing, stale, insufficient or opposed context suppresses actionable levels to NO SETUP while preserving a developing candidate where applicable.
+- Higher-timeframe candle freshness is checked separately from quote freshness. Weekly context requires at least 40 completed weekly candles and a completed weekly bar no older than the configured 10-day context window.
 - SL uses recent structure plus an average-range buffer; TP1/TP2/TP3 target 1R/2R/3R.
+- Setup outcome policy: once a TP level has been reached, a later SL does not overwrite that achieved TP result. When a completed candle touches both a TP and SL, the TP milestones are recorded and the SL event is retained independently; the final history status follows the highest TP reached. OHLC candles do not prove the intrabar order, so this convention is explicit rather than inferred from tick sequencing.
 - Signals are deterministic technical rules, not a trained AI model. Confidence is an uncalibrated alignment score. No backtest, win-rate or profitability claim is made.
-- Signals on 5m require aligned 15m, 1h and 4h trends; 15m requires aligned 1h and 4h; 1h requires aligned 4h. A setup is suppressed to NO SETUP if higher-timeframe data is offline or trend disagrees. The 4h signal is evaluated on its own timeframe. Persistent setup history requires `DATABASE_URL` pointing to PostgreSQL; the server polls 5m setups every minute and slower timeframes every 5 minutes and deduplicates by signal candle. Historical setups from before the recorder was deployed cannot be recovered unless the strategy is explicitly replayed over historical candles.
-- The chart refreshes every 15 seconds. When the provider is unavailable, the UI shows OFFLINE and hides price candles/signals.
+- The background recorder polls 5m on each 30-second cycle, with standalone 15m/1h/4h scans staggered at their candle schedules. Setup records are deduplicated by signal candle. Persistent history requires `DATABASE_URL`. The PostgreSQL connection pool defaults to six connections and a 20-second pool wait, bounded by `TRADESIGHT_DB_POOL_MAX_SIZE` (4–10) and `TRADESIGHT_DB_POOL_TIMEOUT_SECONDS` (10–30). Historical setups from before the recorder was deployed cannot be recovered unless the strategy is explicitly replayed over historical candles.
+- The chart refreshes every 30 seconds. When the provider is unavailable, the UI marks the feed OFFLINE and retains saved candles for context; stale data cannot issue a fresh setup.
 - No live broker order placement or broker-account trading. Persistent setup history and demo account state require PostgreSQL (`DATABASE_URL`). The current MVP is not a full multi-user authenticated trading platform.
 
 ## Environment variables
 
-Backend: `MARKET_DATA_PROVIDER=mt5` to select Exness MT5, optional `MT5_TERMINAL_PATH`, optional `MT5_SYMBOL_XAUUSD`, `MT5_SYMBOL_BTCUSD`, `MT5_SYMBOL_EURUSD`, `MT5_SYMBOL_GBPUSD`, `CORS_ORIGINS`, `DATABASE_URL` (required for persistent setup history), optional `SETUP_RECORDER_INTERVAL_SECONDS` (minimum 60).
+Backend: `MARKET_DATA_PROVIDER=mt5` to select Exness MT5, optional `MT5_TERMINAL_PATH`, optional `MT5_SYMBOL_XAUUSD`, `MT5_SYMBOL_BTCUSD`, `MT5_SYMBOL_EURUSD`, `MT5_SYMBOL_GBPUSD`, `CORS_ORIGINS`, `DATABASE_URL` (required for persistent setup history), optional `SETUP_RECORDER_INTERVAL_SECONDS` (minimum 30), `TRADESIGHT_DB_POOL_MAX_SIZE` (default 6, bounded 4–10), and `TRADESIGHT_DB_POOL_TIMEOUT_SECONDS` (default 20, bounded 10–30).
 Frontend: `VITE_API_BASE_URL`. Vite environment values are public, so never put secrets there.
 
 ## Deployment
