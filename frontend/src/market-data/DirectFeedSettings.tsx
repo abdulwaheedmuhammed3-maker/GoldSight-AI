@@ -9,10 +9,9 @@ import { useCanonicalQuote } from "./use-market-quote";
 import { isSnapshotQuote } from "./types";
 const OPTIONS=[...SUPPORTED_FOREX_SYMBOLS,...COMMODITY_SYMBOLS.filter(symbol=>symbol!=="XAUUSD")];
 function QuoteStatus({symbol}:{symbol:string}){
- const state=useCanonicalQuote(symbol),quote=state.quote,snapshot=isSnapshotQuote(quote),live=Boolean(quote&&state.freshness==="LIVE"&&!snapshot);
- const freshnessLabel=state.freshness==="LIVE"?"CONNECTED":state.freshness==="STALE"?"LAST KNOWN":state.freshness;
- const value=quote?new Intl.NumberFormat("en-US",{minimumFractionDigits:quote.digits,maximumFractionDigits:quote.digits}).format(quote.price):"Waiting for quote";
- return <div className="direct-feed-status-row"><div><strong>{symbol}</strong><span>{value}</span><small>{quote?quote.provider+" · "+new Date(quote.sourceTimeMs).toLocaleTimeString():state.lastError||freshnessLabel}</small></div><b className={live?"direct-feed-live":"direct-feed-muted"}>{!quote?freshnessLabel:snapshot?"SNAPSHOT":freshnessLabel}</b></div>;
+ const state=useCanonicalQuote(symbol),quote=state.quote;
+ const value=quote?new Intl.NumberFormat("en-US",{minimumFractionDigits:quote.digits,maximumFractionDigits:quote.digits}).format(quote.price):"—";
+ return <div className="direct-feed-status-row"><div><strong>{symbol}</strong><span>{value}</span>{quote?<small>{quote.provider+" · "+new Date(quote.sourceTimeMs).toLocaleTimeString()}</small>:null}</div></div>;
 }
 export default function DirectFeedSettings(){
  const secure=Capacitor.isNativePlatform()&&Capacitor.getPlatform()==="android";
