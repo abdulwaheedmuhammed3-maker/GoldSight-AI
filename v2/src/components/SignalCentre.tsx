@@ -56,20 +56,6 @@ function TrendPill({ label, value }: { label: string; value: string }) {
   );
 }
 
-function RejectionList({ codes }: { codes: readonly SignalRejectionCode[] }) {
-  if (codes.length === 0) return null;
-  return (
-    <div className="signal-rejection-list">
-      {codes.map((code) => (
-        <div className="signal-rejection-item" key={code}>
-          <span>•</span>
-          <span>{REJECTION_LABELS[code]}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function SignalResultCard({ signal }: { signal: TradingSignal }) {
   const digits = signal.instrumentId === "BTCUSD" || signal.instrumentId === "XAUUSD" ||
     signal.instrumentId === "XPTUSD" || signal.instrumentId === "XPDUSD" ||
@@ -357,8 +343,8 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       <div className="signal-market-reference">
         <div>
           <small>CANONICAL MARKET PRICE</small>
-          <strong>{selectedQuote ? formatPrice(selectedQuote.price, selectedQuote.digits) : "Waiting for first valid quote"}</strong>
-          <span>{selectedQuote ? selectedQuote.providerSymbol + " · " + selectedQuote.provider + " · " + formatAge(quoteState.quoteAgeMs) : "No quote received"}</span>
+          <strong>{selectedQuote ? formatPrice(selectedQuote.price, selectedQuote.digits) : "—"}</strong>
+          <span>{selectedQuote ? selectedQuote.providerSymbol + " · " + selectedQuote.provider + " · " + formatAge(quoteState.quoteAgeMs) : "—"}</span>
         </div>
         <div className="signal-quote-time">
           <small>SOURCE TIMESTAMP</small>
