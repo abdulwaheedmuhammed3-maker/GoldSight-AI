@@ -56,31 +56,12 @@ function formatPrice(price: number, digits: number): string {
 
 function FeedInstrumentStatus({
   symbol,
-  selected,
-  applied,
+  symbol,
 }: {
   symbol: FeedSymbol;
-  selected: boolean;
-  applied: boolean;
 }) {
   const state = useInstrumentMarketState(symbol);
   const quote = state.quote.quote;
-  const snapshotFresh = isSnapshotQuote(quote) &&
-    (state.quote.quoteAgeMs ?? Number.POSITIVE_INFINITY) <= 7 * 60_000;
-  const displayedStatus = snapshotFresh ? "SNAPSHOT" : state.quote.freshness;
-  const pinnedGoldWithoutStream = symbol === "XAUUSD" && !selected && !applied;
-  const status = pinnedGoldWithoutStream && !quote
-    ? "PINNED"
-    : !quote && !selected && !applied
-      ? "NOT SELECTED"
-      : !quote && selected && !applied
-        ? "PENDING"
-        : state.feedStatus === "CONNECTED"
-          ? displayedStatus
-          : state.feedStatus;
-
-  const statusLabel = status === "LIVE" ? "CONNECTED" : status === "STALE" ? "LAST KNOWN" : status;
-
   return (
     <div className="feed-status-row">
       <div>
@@ -88,9 +69,6 @@ function FeedInstrumentStatus({
         <span>{quote ? formatPrice(quote.price, quote.digits) : "—"}</span>
         {quote ? <small>{quote.provider} · {new Date(quote.sourceTimeMs).toLocaleTimeString()}</small> : null}
       </div>
-      <span className={"feed-state feed-" + status.toLowerCase().replace(/\s+/g, "-")}>
-        {statusLabel}
-      </span>
     </div>
   );
 }
@@ -330,8 +308,6 @@ export default function FeedSettingsPanel() {
             <FeedInstrumentStatus
               key={symbol}
               symbol={symbol}
-              selected={selectedSymbols.includes(symbol)}
-              applied={appliedSymbols.includes(symbol)}
             />
           ))}
       </div>
