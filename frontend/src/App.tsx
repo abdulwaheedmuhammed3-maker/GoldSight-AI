@@ -11,10 +11,8 @@ import StockPortfolio from './StockPortfolio'
 import BrokerBridge from './BrokerBridge'
 import BrokerConnection from './BrokerConnection'
 import WorkspaceManager from './WorkspaceManager'
-import DirectFeedSettings from './market-data/DirectFeedSettings'
 import { quoteStore, isDirectFeedConfigured } from './market-data/runtime'
 import { isSnapshotQuote } from './market-data/types'
-import './market-data/direct-feed.css'
 import BacktestAnalytics from './BacktestAnalytics'
 import WalkForwardValidation from './WalkForwardValidation'
 import RollingWalkForward from './RollingWalkForward'
@@ -2744,8 +2742,7 @@ export default function App() {
         <button className="refresh" onClick={() => void toggleFloatingOverlay()}>{overlayEnabled ? 'Turn off floating panel' : 'Enable floating panel'}</button>
         <p className="muted">{overlayStatus}</p>
       </div>
-      <DirectFeedSettings />
-      <div className="settings-group"><span>Data refresh</span><p className="muted">BTCUSD and selected Forex/commodity prices use direct provider streams where supported; non-selected instruments retain backend refresh. News, technology and remote-job feeds share one 10-second refresh scheduler while the app is visible. Refreshing checks for new items; it does not guarantee a new headline every 10 seconds. Feed connection status is shown in the header.</p><button className="refresh" type="button" disabled={settingsMarketRefreshing} aria-busy={settingsMarketRefreshing} onClick={() => void refreshMarketDataFromSettings()}>{settingsMarketRefreshing ? 'Refreshing market data…' : '↻ Refresh market data now'}</button><p className="muted" role="status" aria-live="polite">{settingsMarketRefreshStatus || 'Tap refresh to request fresh quotes and candle analysis. The result will appear here.'}</p></div>
+      <div className="settings-group"><span>Data refresh</span><p className="muted">BTCUSD uses its automatic Binance price stream. Other instruments use their configured backend market-data providers. News, technology and remote-job feeds share one 10-second refresh scheduler while the app is visible. Refreshing checks for new items; it does not guarantee a new headline every 10 seconds.</p><button className="refresh" type="button" disabled={settingsMarketRefreshing} aria-busy={settingsMarketRefreshing} onClick={() => void refreshMarketDataFromSettings()}>{settingsMarketRefreshing ? 'Refreshing market data…' : '↻ Refresh market data now'}</button><p className="muted" role="status" aria-live="polite">{settingsMarketRefreshStatus || 'Tap refresh to request fresh quotes and candle analysis. The result will appear here.'}</p></div>
       
     
       <div className="profile-settings-divider"></div>

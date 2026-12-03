@@ -1794,10 +1794,10 @@ def test_xauusd_provider_inherits_global_oanda_setting(monkeypatch):
     assert _primary_provider("XAUUSD") == "oanda"
 
 
-def test_xauusd_provider_specific_override_takes_precedence(monkeypatch):
+def test_legacy_siftingio_xau_override_falls_back_to_global_provider(monkeypatch):
     from app.market import _primary_provider
 
     monkeypatch.setenv("MARKET_DATA_PROVIDER", "oanda")
     monkeypatch.setenv("MARKET_DATA_PROVIDER_XAUUSD", "siftingio")
 
-    assert _primary_provider("XAUUSD") == "siftingio"
+    assert _primary_provider("XAUUSD") == "oanda"

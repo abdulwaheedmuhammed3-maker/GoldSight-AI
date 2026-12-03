@@ -606,7 +606,7 @@ def test_xau_siftingio_worker_is_skipped_when_oanda_is_primary(monkeypatch):
     assert called == []
 
 
-def test_xau_siftingio_worker_starts_when_siftingio_is_explicitly_selected(monkeypatch):
+def test_xau_siftingio_worker_stays_disabled_for_legacy_override(monkeypatch):
     from app import main
 
     called = []
@@ -616,4 +616,4 @@ def test_xau_siftingio_worker_starts_when_siftingio_is_explicitly_selected(monke
 
     main._start_xau_stream_if_selected()
 
-    assert called == [True]
+    assert called == []

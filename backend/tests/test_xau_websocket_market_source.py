@@ -14,44 +14,9 @@ def _tick(age_seconds=1):
     }
 
 
-def test_xau_quote_uses_fresh_websocket_tick(monkeypatch):
-    from app import siftingio_stream
-
-    monkeypatch.setattr(siftingio_stream, "get_xau_stream_status", lambda: {"last_tick": _tick(2)})
-    quote = market._quote_from_provider("XAUUSD", "siftingio")
-
-    assert quote["status"] == "LIVE"
-    assert quote["quote_type"] == "live_websocket_tick"
-    assert quote["provider"] == "SiftingIO WebSocket com ticks"
-    assert quote["bid"] == pytest.approx(4321.4)
-    assert quote["ask"] == pytest.approx(4321.6)
-    assert quote["quote_age_seconds"] <= 30
-
-
-def test_xau_quote_refuses_websocket_tick_older_than_30_seconds(monkeypatch):
-    from app import siftingio_stream
-
-    monkeypatch.setattr(siftingio_stream, "get_xau_stream_status", lambda: {"last_tick": _tick(31)})
-    with pytest.raises(market.MarketUnavailable, match="maximum 30s"):
+def test_siftingio_is_disabled_as_xau_quote_provider():
+    with pytest.raises(market.MarketUnavailable, match="does not support XAUUSD quotes"):
         market._quote_from_provider("XAUUSD", "siftingio")
-
-
-def test_siftingio_quote_falls_back_to_rest_snapshot_when_websocket_missing(monkeypatch):
-    from app import siftingio_stream
-
-    monkeypatch.setattr(siftingio_stream, "get_xau_stream_status", lambda: {"last_tick": None})
-    payload = {
-        "s": "XAUUSD", "b": "4321.20", "a": "4321.40",
-        "t": market.datetime.now(market.timezone.utc).isoformat(),
-    }
-    monkeypatch.setattr(market, "_siftingio_json", lambda *args, **kwargs: payload)
-
-    quote = market._quote_from_provider("XAUUSD", "siftingio")
-
-    assert quote["status"] == "STALE"
-    assert quote["quote_status"] == "SNAPSHOT"
-    assert quote["quote_transport"] == "REST_SNAPSHOT"
-    assert quote["price"] == pytest.approx(4321.30)
 
 
 def test_xau_stream_candles_override_historical_same_timestamp(monkeypatch):
