@@ -73,10 +73,9 @@ export default function WalkForwardValidation() {
       </div>
       <div className="panel" style={{padding:14,marginTop:12}}>
         <p className="eyebrow">ROBUSTNESS ASSESSMENT</p><h3>{result.robustness_verdict}</h3>
-        {result.warnings.map((warning, i) => <p className="score-note" key={i}>{warning}</p>)}
         <p className="chart-foot">Split: {Math.round(result.train_fraction * 100)}% train / {Math.round((1-result.train_fraction) * 100)}% OOS · ${result.split_time ? new Date(result.split_time * 1000).toISOString() : 'split time unavailable'}</p>
       </div>
-      <details style={{marginTop:12}}><summary>Validation method and limitations</summary><p>{result.method}</p><ul>{result.limitations.map((item, i) => <li key={i}>{item}</li>)}</ul></details>
+      <details style={{marginTop:12}}><summary>Validation details</summary><p>{result.method}</p><ul>{result.warnings.map((item, i) => <li key={i}>{item}</li>)}{result.limitations.map((item, i) => <li key={i}>{item}</li>)}</ul></details>
     </>}
   </section>
 }
