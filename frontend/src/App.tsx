@@ -1777,8 +1777,6 @@ export default function App() {
         },
       }));
       if (marketSymbol !== symbol) return;
-      setWatchQuote(patch);
-      setWatchQuoteError(live ? '' : (state.lastError || 'Waiting for a fresh provider tick.'));
       setData(current => current?.symbol === marketSymbol ? {
         ...current, price: quote.price, bid: quote.bid, ask: quote.ask, spread,
         digits: quote.digits, updated_at: updatedAt, quote_status: quoteStatus, provider: quote.provider,
