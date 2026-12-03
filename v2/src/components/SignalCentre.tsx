@@ -46,7 +46,11 @@ function formatAge(ageMs: number | null): string {
 }
 
 function TrendPill({ label, value }: { label: string; value: string }) {
-  const trend = value === "BULLISH" || value === "BEARISH" ? value : "—";
+  const trend = value === "BULLISH" || value.startsWith("BUY_")
+    ? "BULLISH"
+    : value === "BEARISH" || value.startsWith("SELL_")
+      ? "BEARISH"
+      : "—";
   const tone = trend === "BULLISH" ? "bullish" : trend === "BEARISH" ? "bearish" : "neutral";
   return (
     <div className="signal-trend-cell">
