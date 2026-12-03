@@ -12,7 +12,7 @@ function QuoteStatus({symbol}:{symbol:string}){
  const state=useCanonicalQuote(symbol),quote=state.quote,snapshot=isSnapshotQuote(quote),live=Boolean(quote&&state.freshness==="LIVE"&&!snapshot);
  const freshnessLabel=state.freshness==="LIVE"?"CONNECTED":state.freshness==="STALE"?"LAST KNOWN":state.freshness;
  const value=quote?new Intl.NumberFormat("en-US",{minimumFractionDigits:quote.digits,maximumFractionDigits:quote.digits}).format(quote.price):"Waiting for quote";
- return <div className="direct-feed-status-row"><div><strong>{symbol}</strong><span>{value}</span><small>{quote?quote.provider+" · "+new Date(quote.sourceTimeMs).toLocaleTimeString():state.lastError||freshnessLabel}</small></div><b className={live?"direct-feed-live":"direct-feed-muted"}>{!quote?state.freshness:snapshot?"SNAPSHOT":state.freshness}</b></div>;
+ return <div className="direct-feed-status-row"><div><strong>{symbol}</strong><span>{value}</span><small>{quote?quote.provider+" · "+new Date(quote.sourceTimeMs).toLocaleTimeString():state.lastError||freshnessLabel}</small></div><b className={live?"direct-feed-live":"direct-feed-muted"}>{!quote?freshnessLabel:snapshot?"SNAPSHOT":freshnessLabel}</b></div>;
 }
 export default function DirectFeedSettings(){
  const secure=Capacitor.isNativePlatform()&&Capacitor.getPlatform()==="android";
