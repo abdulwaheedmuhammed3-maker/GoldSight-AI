@@ -2535,3 +2535,43 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
 .backtest-cost-notice.is-warning strong{color:#f0cb7a}
 .backtest-cost-notice.is-estimate{border-color:#28664f;background:#10271f}
 .backtest-cost-notice.is-estimate strong{color:#78d8ad}
+
+
+/* Forecast screen: apply the requested colors to the actual metric cards. */
+.metrics .metric > .forecast-price-value{
+  color:#2563eb!important;
+}
+:root[data-theme="light"] .metrics .metric > .forecast-price-value{
+  color:#1d4ed8!important;
+}
+:root[data-theme="dark"] .metrics .metric > .forecast-price-value{
+  color:#60a5fa!important;
+}
+.metrics .metric > strong.trend.neutral{
+  color:#b98212!important;
+}
+:root[data-theme="light"] .metrics .metric > strong.trend.neutral{
+  color:#9b6a00!important;
+}
+:root[data-theme="dark"] .metrics .metric > strong.trend.neutral{
+  color:#f0c45a!important;
+}
+
+/* Restore strong contrast for the Forecast hero in light mode.
+   The global intro heading rule previously overrode the white hero text. */
+:root[data-theme="light"] .intro h1{
+  color:#ffffff!important;
+}
+:root[data-theme="light"] .intro .eyebrow{
+  color:#ffd45c!important;
+  text-shadow:0 1px 5px rgba(0,0,0,.7)!important;
+}
+:root[data-theme="light"] .intro h1 em{
+  color:#ffd45c!important;
+}
+:root[data-theme="light"] .reference-screen-heading .eyebrow{
+  color:#28634d!important;
+}
+:root[data-theme="light"] .reference-screen-heading p:not(.eyebrow){
+  color:#52655b!important;
+}
