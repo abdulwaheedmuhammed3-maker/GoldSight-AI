@@ -251,7 +251,7 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
     if (!livePriceProvider || !candleProvider || livePriceProvider !== candleProvider) return
     livePriceLineRef.current = series.createPriceLine({
       price: livePrice,
-      color: livePriceState === 'LIVE' ? '#655ee0' : '#a3a9bc',
+      color: livePriceState === 'LIVE' ? (theme === 'light' ? '#1d4ed8' : '#60a5fa') : '#a3a9bc',
       lineWidth: 1,
       lineStyle: 2,
       axisLabelVisible: true,
@@ -263,7 +263,7 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
         livePriceLineRef.current = null
       }
     }
-  }, [livePrice, livePriceState, livePriceProvider, candleProvider, data])
+  }, [livePrice, livePriceState, livePriceProvider, candleProvider, data, theme])
 
   return <div className="chart" ref={host} aria-label="Candlestick chart" />
 }
