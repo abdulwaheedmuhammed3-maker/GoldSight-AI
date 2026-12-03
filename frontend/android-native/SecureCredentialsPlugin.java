@@ -1,7 +1,5 @@
 package com.tradesight.app;
 
-import android.content.SharedPreferences;
-
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
