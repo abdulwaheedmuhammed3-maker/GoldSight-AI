@@ -346,10 +346,11 @@ function MarketSessionClock() {
   </div>
 }
 
-function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme }: { data: Candle[]; digits: number; spotPoints?: SpotPoint[]; spotOnly?: boolean; theme: AppTheme }) {
+function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme, markerPrice = null, markerLabel = 'LAST PRICE' }: { data: Candle[]; digits: number; spotPoints?: SpotPoint[]; spotOnly?: boolean; theme: AppTheme; markerPrice?: number | null; markerLabel?: 'LIVE PRICE' | 'LAST PRICE' | 'LAST CANDLE' }) {
   const host = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<any>(null)
+  const priceLineRef = useRef<any>(null)
   const hasFitContent = useRef(false)
   useEffect(() => {
     if (!host.current) return
@@ -363,10 +364,10 @@ function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme }: 
     })
     const series = spotOnly
       ? chart.addSeries(LineSeries, { color: '#27d6a0', lineWidth: 2, priceLineVisible: true, lastValueVisible: true, priceFormat: { type: 'price', precision: digits, minMove: 1 / (10 ** digits) } })
-      : chart.addSeries(CandlestickSeries, { upColor: '#27d6a0', downColor: '#ff647c', borderVisible: false, wickUpColor: '#27d6a0', wickDownColor: '#ff647c', priceFormat: { type: 'price', precision: digits, minMove: 1 / (10 ** digits) } })
+      : chart.addSeries(CandlestickSeries, { upColor: '#27d6a0', downColor: '#ff647c', borderVisible: false, wickUpColor: '#27d6a0', wickDownColor: '#ff647c', priceLineVisible: false, lastValueVisible: false, priceFormat: { type: 'price', precision: digits, minMove: 1 / (10 ** digits) } })
     chartRef.current = chart
     seriesRef.current = series
-    return () => { chart.remove(); chartRef.current = null; seriesRef.current = null }
+    return () => { chart.remove(); chartRef.current = null; seriesRef.current = null; priceLineRef.current = null }
   }, [digits, spotOnly])
   useEffect(() => {
     chartRef.current?.applyOptions(chartThemeOptions(theme))
@@ -381,6 +382,24 @@ function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme }: 
     const valid = data.filter(d => Number.isFinite(Number(d.time)) && [d.open, d.high, d.low, d.close].every(Number.isFinite))
     if (valid.length) { seriesRef.current.setData(valid); if (!hasFitContent.current) { chartRef.current?.timeScale().fitContent(); hasFitContent.current = true } }
   }, [data, spotPoints, spotOnly])
+  useEffect(() => {
+    const series = seriesRef.current
+    if (!series || spotOnly) return
+    if (priceLineRef.current) {
+      series.removePriceLine(priceLineRef.current)
+      priceLineRef.current = null
+    }
+    if (typeof markerPrice !== 'number' || !Number.isFinite(markerPrice) || markerPrice <= 0) return
+    const live = markerLabel === 'LIVE PRICE'
+    priceLineRef.current = series.createPriceLine({
+      price: markerPrice,
+      color: live ? '#20b88f' : '#98a5b5',
+      lineWidth: 1,
+      lineStyle: 2,
+      axisLabelVisible: true,
+      title: markerLabel,
+    })
+  }, [markerPrice, markerLabel, spotOnly, data])
   return <div className="chart" ref={host} aria-label={spotOnly ? 'Indicative live gold spot price chart' : 'Live candlestick chart'} />
 }
 
