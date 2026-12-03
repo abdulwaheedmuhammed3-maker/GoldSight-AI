@@ -239,6 +239,9 @@ function MarketConnectionStatus({
                   ? "CONNECTING"
                   : "KEY REQUIRED";
 
+  return null;
+
+  /*
   return (
     <div className="data-connection-group" aria-label="Market data connection status">
       <button
@@ -265,6 +268,7 @@ function MarketConnectionStatus({
       </button>
     </div>
   );
+  */
 }
 
 export default function App() {
