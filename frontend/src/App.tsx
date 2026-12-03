@@ -268,9 +268,9 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
   return <div className="chart" ref={host} aria-label="Candlestick chart" />
 }
 
-function trendDirectionLabel(value: unknown): 'BULLISH' | 'BEARISH' | '—' {
+function trendDirectionLabel(value: unknown): 'BULLISH' | 'BEARISH' | 'RANGE' {
   const trend = String(value ?? '').trim().toUpperCase()
-  return trend === 'BULLISH' || trend === 'BEARISH' ? trend : '—'
+  return trend === 'BULLISH' || trend === 'BEARISH' ? trend : 'RANGE'
 }
 
 function trendToneClass(value: unknown): 'bullish' | 'bearish' | 'neutral' {
@@ -2329,7 +2329,7 @@ export default function App() {
     <section className="intro" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}><div><p className="eyebrow">MARKET OVERVIEW / {symbol}</p><h1>Trade the evidence.<br/><em>Not the impulse.</em></h1><p className="muted">Confirmed-candle analysis with transparent entry, risk and invalidation levels.</p></div></section>
     <section className="metrics" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}>
       <article className="metric"><span>{isLive ? `PRICE · ${symbol}` : `LAST PRICE · ${symbol}`}</span><strong>{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
-      <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(trendRows.find(row => row.tf === timeframe)?.trend)}`}>{trendRows.find(row => row.tf === timeframe)?.trend || '—'}</strong></article>
+      <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(trendRows.find(row => row.tf === timeframe)?.trend)}`}>{trendRows.find(row => row.tf === timeframe)?.trend || 'RANGE'}</strong></article>
       <article className="metric"><span>SPREAD</span><strong>{isLive && current?.spread != null ? fmt(current.spread, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{isLive ? dateFmt(updatedAt) : '—'}</strong></article>
     </section>
@@ -2345,7 +2345,7 @@ export default function App() {
     
     <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} timeframe={timeframe} intelligence={current?.market_intelligence} />
       <section className="panel insight"><p className="eyebrow">MULTI-TIMEFRAME CONTEXT</p><h2>Trend alignment</h2>
-        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.tf.toUpperCase()}</span><b className={row.trend === '—' ? 'muted' : row.trend.toLowerCase()}>{row.trend}</b></div>)}
+        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.tf.toUpperCase()}</span><b className={row.trend === 'RANGE' ? 'muted' : row.trend.toLowerCase()}>{row.trend}</b></div>)}
         
         <div className="context-row"><span>Signal method</span><b>Rule-based SMC baseline</b></div><div className="context-row"><span>Order execution</span><b>Disabled</b></div>
         <details><summary>Analysis details</summary><p>Rule-based signal alignment is a scoring method, not a calibrated probability of profit.</p></details>
