@@ -175,6 +175,32 @@ def validate_demo_risk_pct(value: Any) -> float:
     return risk_pct
 
 
+def _demo_slice_realized_pnl(
+    trade: dict[str, Any],
+    lot: float,
+    price: float,
+    initial_lot: float,
+    targets: list[float],
+) -> float:
+    """Calculate realized P/L from original risk, even after a stop moves to breakeven."""
+    if lot <= 0 or initial_lot <= 0:
+        return 0.0
+    entry = float(trade["entry"])
+    direction = 1.0 if trade["side"] == "BUY" else -1.0
+    signed_move = (float(price) - entry) * direction
+
+    if trade.get("lot_size") and trade.get("contract_size") and trade.get("quote_to_account_rate"):
+        return signed_move * lot * float(trade["contract_size"]) * float(trade["quote_to_account_rate"])
+
+    # The current stop may have moved to entry after TP1. Derive original 1R
+    # from TP1 so later partial closes do not divide by a zero risk distance.
+    risk_distance = abs(float(targets[0]) - entry) if targets else abs(entry - float(trade["stop_loss"]))
+    if risk_distance <= 0 or not math.isfinite(risk_distance):
+        return 0.0
+    fraction = lot / initial_lot
+    return float(trade["risk_amount"]) * fraction * signed_move / risk_distance
+
+
 def demo_sizing_preview(
     *, symbol: str, side: str, entry: float, stop_loss: float,
     balance: float, used_margin: float = 0.0,
@@ -419,16 +445,8 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             tp3_done = bool(trade.get("tp3_done"))
             partial_pnl = float(trade.get("partial_pnl") or 0)
 
-            def _slice_pnl(lot, price, is_win):
-                if lot <= 0:
-                    return 0.0
-                if trade.get("lot_size") and trade.get("contract_size") and trade.get("quote_to_account_rate"):
-                    direction = 1.0 if trade["side"] == "BUY" else -1.0
-                    return (price - float(trade["entry"])) * direction * lot * float(trade["contract_size"]) * float(trade["quote_to_account_rate"])
-                risk_distance = abs(float(trade["entry"]) - float(trade["stop_loss"]))
-                reward_distance = abs(price - float(trade["entry"]))
-                fraction = lot / initial_lot if initial_lot > 0 else 0
-                return float(trade["risk_amount"]) * fraction * reward_distance / risk_distance if is_win and risk_distance > 0 else -float(trade["risk_amount"]) * fraction
+            def _slice_pnl(lot, price, _is_win=None):
+                return _demo_slice_realized_pnl(trade, lot, price, initial_lot, targets)
 
             if not won or not staged:
                 final_pnl = _slice_pnl(original_lot, exit_price, won)
