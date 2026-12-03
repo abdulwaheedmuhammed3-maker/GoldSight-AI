@@ -186,10 +186,13 @@ async def _persist_scan_result(
     if scan_error is not None or not isinstance(result, dict):
         return result, scan_duration, scan_error, False, 0.0
 
+    effective_timeframe = str(result.get("timeframe") or timeframe)
+    if effective_timeframe not in {"5m", "15m", "30m", "1h", "4h"}:
+        effective_timeframe = timeframe
     started = perf_counter()
     try:
         async with semaphore:
-            inserted = await asyncio.to_thread(record_setup, symbol, timeframe, result)
+            inserted = await asyncio.to_thread(record_setup, symbol, effective_timeframe, result)
         persist_error = None
     except Exception as exc:
         inserted = False
@@ -289,6 +292,9 @@ async def _poll_once(
                 if scan_error is not None:
                     raise scan_error
                 if isinstance(result, dict):
+                    effective_timeframe = str(result.get("timeframe") or timeframe)
+                    if effective_timeframe not in {"5m", "15m", "30m", "1h", "4h"}:
+                        effective_timeframe = timeframe
                     recorded += int(was_recorded)
                     # Persist the exact scanner signal before demo evaluation.
                     signal_data = result.get("signal") if isinstance(result.get("signal"), dict) else {}
@@ -301,14 +307,14 @@ async def _poll_once(
                         for reason in reasons:
                             reason_key = str(reason)[:180]
                             signal_reasons[reason_key] = signal_reasons.get(reason_key, 0) + 1
-                        logger.info("Scanner NO SETUP: %s %s signal=%s reasons=%s", symbol, timeframe, signal_status, reasons)
+                        logger.info("Scanner NO SETUP: %s %s signal=%s reasons=%s", symbol, effective_timeframe, signal_status, reasons)
 
                     # Demo execution is collected and processed in one bounded DB
                     # connection after all scan results have been persisted.
                     signal_age = signal_data.get("signal_age_seconds")
                     diagnostic = {
                         "symbol": symbol,
-                        "timeframe": timeframe,
+                        "timeframe": effective_timeframe,
                         "provider": str(result.get("provider") or "unknown")[:80],
                         "market_status": str(result.get("candle_status") or result.get("status") or "UNKNOWN")[:40],
                         "signal_status": str(signal_status or "UNKNOWN")[:40],
@@ -323,10 +329,10 @@ async def _poll_once(
                         "outcome_refresh_duration_seconds": None,
                     }
                     scan_diagnostics.append(diagnostic)
-                    demo_batch_items.append((symbol, timeframe, result, scan_setups))
-                    demo_diagnostic_pairs.append((result, diagnostic, symbol, timeframe))
-                    outcome_candle_time = _latest_completed_candle_time(result, timeframe)
-                    outcome_key = (symbol, timeframe)
+                    demo_batch_items.append((symbol, effective_timeframe, result, scan_setups))
+                    demo_diagnostic_pairs.append((result, diagnostic, symbol, effective_timeframe))
+                    outcome_candle_time = _latest_completed_candle_time(result, effective_timeframe)
+                    outcome_key = (symbol, effective_timeframe)
                     if outcome_candle_time is None:
                         diagnostic["outcome_refresh_status"] = "NO_COMPLETED_CANDLE"
                         diagnostic["outcome_refresh_duration_seconds"] = 0.0
@@ -342,7 +348,7 @@ async def _poll_once(
                             diagnostic,
                             asyncio.create_task(
                                 _refresh_outcomes_bounded(
-                                    symbol, timeframe, result, outcome_semaphore
+                                    symbol, effective_timeframe, result, outcome_semaphore
                                 )
                             ),
                             outcome_key,
