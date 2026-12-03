@@ -660,3 +660,7 @@
     font-size: 13px !important;
   }
 }
+
+/* Directional trend language: use green for bullish and red for bearish everywhere. */
+:is(.bullish,.trend-bullish) { color: var(--trade-buy, #36d6a3) !important; }
+:is(.bearish,.trend-bearish) { color: var(--trade-sell, #ff7188) !important; }

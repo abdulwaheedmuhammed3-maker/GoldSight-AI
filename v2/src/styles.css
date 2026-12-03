@@ -1439,4 +1439,8 @@ button { cursor: pointer; }
   .demo-position-metrics { gap: 4px; }
 }
 
-
+/* Directional trend language is consistent across every V2 trend display. */
+:is(.bullish,.trend-bullish), .signal-trend-cell .trend-bullish { color: #16855f !important; }
+:is(.bearish,.trend-bearish), .signal-trend-cell .trend-bearish { color: #c43e52 !important; }
+.theme-dark :is(.bullish,.trend-bullish), .theme-dark .signal-trend-cell .trend-bullish { color: #68dda8 !important; }
+.theme-dark :is(.bearish,.trend-bearish), .theme-dark .signal-trend-cell .trend-bearish { color: #ff94a3 !important; }
