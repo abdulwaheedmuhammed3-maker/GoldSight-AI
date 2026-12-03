@@ -991,7 +991,7 @@ export default function App() {
     if (marketLoadInFlight.current[symbol]) return false
     marketLoadInFlight.current[symbol] = true
     const requestId = ++marketRequestId.current
-    const tfs: TF[] = ['1w', '4h', '1h', '15m', '5m']
+    const tfs: TF[] = ['4h', '1h', '15m', '5m']
     // Restore the complete last-known market snapshots before waiting for the provider.
     // This combines candles with the saved signal/reasons instead of letting chart-cache
     // restoration overwrite the more complete forecast snapshot.
@@ -1023,6 +1023,33 @@ export default function App() {
       if (requestId !== marketRequestId.current) return false
       const next = batch.timeframes as Record<TF, Market>
       if (!next || !tfs.every(tf => next[tf])) throw new Error('Batch market response is incomplete.')
+      // Keep the new UI compatible with an older backend during a staged deploy.
+      // Older batches don't include weekly context; those clients fail closed until
+      // the new backend is deployed, while the weekly chart can still load history.
+      if (!next['1w']) {
+        let weeklyCandles = cachedMarkets['1w']?.candles || []
+        let weeklyProvider = cachedMarkets['1w']?.provider
+        let weeklyUpdatedAt = cachedMarkets['1w']?.updated_at || null
+        if (timeframe === '1w') {
+          try {
+            const weeklyResponse = await fetch(`${API}/api/v1/market/${symbol}/history?timeframe=1w&limit=240`, { cache: 'no-store' })
+            const weekly = await weeklyResponse.json()
+            if (!weeklyResponse.ok || !Array.isArray(weekly.candles) || weekly.candles.length === 0) throw new Error(weekly.detail || 'Weekly candle history is unavailable.')
+            weeklyCandles = weekly.candles
+            weeklyProvider = weekly.provider || weeklyProvider
+            weeklyUpdatedAt = weekly.updated_at || weeklyUpdatedAt
+          } catch {
+            // Keep any saved weekly chart, but never treat it as live signal context.
+          }
+        }
+        next['1w'] = {
+          ...next['4h'], timeframe: '1w', status: 'OFFLINE', quote_status: 'OFFLINE',
+          candles: weeklyCandles, provider: weeklyProvider || next['4h'].provider,
+          updated_at: weeklyUpdatedAt,
+          signal: { ...emptySignal, signal_fresh: false, trend: 'UNKNOWN',
+            reasons: ['Waiting for backend weekly directional context. Saved weekly candles are chart-only.'] },
+        } as Market
+      }
       const weeklyContext = next['1w']
       if (weeklyContext?.candles?.length) {
         try {
