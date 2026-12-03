@@ -398,7 +398,7 @@ function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme }: 
   return <div className="chart" ref={host} aria-label={spotOnly ? 'Indicative live gold spot price chart' : 'Live candlestick chart'} />
 }
 
-function SignalCard({ signal, digits, symbol, timeframe, intelligence }: { signal: Signal; digits: number; symbol: string; timeframe: TF; intelligence?: MarketIntelligence }) {
+function SignalCard({ signal, digits, symbol, timeframe }: { signal: Signal; digits: number; symbol: string; timeframe: TF; intelligence?: MarketIntelligence }) {
   const priceDigits = digits
   const signalFresh = signal.signal_fresh !== false
   const isTrade = signalFresh && (signal.status === 'BUY' || signal.status === 'SELL')
@@ -938,7 +938,7 @@ export default function App() {
     return cached ? { ...cached, status: 'OFFLINE', note: 'Last saved indicative spot reference; not a live tradable quote.' } : null
   })
   const [spotPoints, setSpotPoints] = useState<SpotPoint[]>(() => readAppCache<SpotPoint[]>('goldsight-xaus-spot-points-v1', []))
-  const [spotError, setSpotError] = useState('')
+  const [, setSpotError] = useState('')
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
   const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
@@ -2650,9 +2650,9 @@ export default function App() {
         <div className="stock-numbers"><div><small>PRICE · {ngxData.currency}</small><b>{stock.price == null ? '—' : Number(stock.price).toLocaleString('en-US',{maximumFractionDigits:3})}</b></div><div><small>RSI · 14</small><b>{stock.rsi14 ?? '—'}</b></div><div><small>TECH SCORE</small><b>{stock.technical_score ?? '—'}/100</b></div></div>
         <div className="stock-verdict">{stock.signal || 'WAIT — INSUFFICIENT DATA'} · {stock.trend || 'UNKNOWN'}</div>        <p className="score-note">{stock.reason}</p>
         <small className="score-note">{stock.fresh ? "Recent daily data" : "Stale daily data"} · {stock.history_bars} daily bars</small>
-        <small className="score-note">Holding horizon: {stock.holding_horizon || 'Not assigned'} · Entry/SL/TP: not generated; fundamentals and liquidity checks are missing.</small>
+        <details><summary>Screening details</summary><p>Holding horizon: {stock.holding_horizon || 'Not assigned'} · Entry, stop-loss and take-profit levels are not generated in this research view.</p></details>
       </article>)}</div> : <div className="chart-offline"><b>{typeof ngxData?.market === 'string' ? ngxData.market : (ngxData?.market?.name || (stockCountry === 'NG' ? 'NGX market snapshot' : 'Stock data not connected'))}</b><p>{ngxData?.note || ngxStatus}</p><small>Market data unavailable for this selection.</small></div>}
-      <p className="score-note">Research screening only · data may be delayed · not a buy recommendation.</p>
+      <details><summary>Stock research details</summary><p>Research screening only. Market data may be delayed; this section is not a buy recommendation.</p></details>
     </section></CollapsibleSection></StockSectionErrorBoundary>
     <section className="panel history-panel news-panel news-standalone" style={{display: activeTab === 'news' && ['ALL','NG','AF','GLOBAL'].includes(newsSection) ? 'block' : 'none'}}>      <div className="panel-head" style={{marginBottom:8,alignItems:'center',gap:8}}><div style={{minWidth:0,flex:1}}><h2 style={{fontSize:18,margin:0,lineHeight:1.2}}>Market News</h2><small className="muted">Global macro & company intelligence</small></div><div style={{display:'flex',alignItems:'center',gap:7,flex:'0 0 auto'}}><span className="history-count" style={{whiteSpace:'nowrap',fontSize:11,padding:'4px 8px'}}>{fundamentalItems.length} headlines</span><button type="button" aria-label="Refresh market news" title={fundamentalRefreshing ? "Refreshing market news…" : "Refresh market news"} disabled={fundamentalRefreshing} onClick={() => setNewsRefreshKey(current => current + 1)} style={{width:34,height:34,minWidth:34,padding:0,borderRadius:10,display:'inline-flex',alignItems:'center',justifyContent:'center',fontSize:20,lineHeight:1,opacity:fundamentalRefreshing ? 0.6 : 1,cursor:fundamentalRefreshing ? 'wait' : 'pointer'}}>{fundamentalRefreshing ? '⟳' : '↻'}</button></div></div>
       
