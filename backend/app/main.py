@@ -50,12 +50,12 @@ LIVE_QUOTE_MAX_AGE_SECONDS = 60
 _CONTEXT_FRAME_CACHE_TTL_SECONDS = {
     "15m": 180.0, "1h": 300.0, "4h": 600.0, "1w": 3600.0,
 }
-_CONTEXT_FRAME_SECONDS = {"15m": 900, "1h": 3600, "4h": 14400, "1w": 604800}
+_CONTEXT_FRAME_SECONDS = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1w": 604800}
 # Context ages are checked independently from the execution candle and broker quote.
 # The weekly allowance covers a completed weekly bar through the next trading week,
 # while still rejecting a missed/stale weekly data window.
 _CONTEXT_FRAME_MAX_AGE_SECONDS = {
-    "15m": 3600, "1h": 7200, "4h": 28800, "1w": 864000,
+    "5m": 600, "15m": 3600, "1h": 7200, "4h": 28800, "1w": 864000,
 }
 _CONTEXT_FRAME_CACHE_LOCK = Lock()
 _CONTEXT_FRAME_MARKET_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
@@ -205,22 +205,30 @@ def _apply_required_timeframe_context(
     *,
     timeframe: str,
 ) -> dict:
-    """Keep candidates visible but suppress actionable levels when any required context is stale or opposed."""
+    """Require at least three live, same-direction timeframe readings before exposing a setup.
+
+    The weekly timeframe remains a mandatory directional gate. The three-frame
+    minimum is counted across 1W, 4H, 1H, 15M and 5M, including the candidate's
+    own timeframe. Unknown, stale and missing readings never count as alignment.
+    """
     result = dict(signal)
-    diagnostics = []
-    alignment = []
-    for upper_tf in required_context:
-        item = dict(context_diagnostics.get(upper_tf) or {})
-        item.setdefault("timeframe", upper_tf)
+    timeframe_order = ("1w", "4h", "1h", "15m", "5m")
+    diagnostics_by_timeframe: dict[str, dict] = {}
+
+    for frame in timeframe_order:
+        item = dict(context_diagnostics.get(frame) or {})
+        item.setdefault("timeframe", frame)
         item.setdefault("trend", "UNKNOWN")
         item.setdefault("status", "OFFLINE")
         item.setdefault("age_seconds", None)
-        diagnostics.append(item)
-        # Keep the signal's established alignment payload compact and stable.
-        # Detailed freshness/state lives in context_timeframes on the batch response.
-        alignment.append({"timeframe": upper_tf, "trend": item["trend"]})
-    result["higher_timeframe_alignment"] = alignment
+        diagnostics_by_timeframe[frame] = item
 
+    # Preserve the existing higher_timeframe_alignment payload for clients,
+    # while exposing a complete confluence breakdown for audit/debug screens.
+    result["higher_timeframe_alignment"] = [
+        {"timeframe": frame, "trend": diagnostics_by_timeframe[frame]["trend"]}
+        for frame in required_context
+    ]
     status = str(result.get("status") or result.get("side") or "NO SETUP").upper()
     candidate_side = status if status in {"BUY", "SELL"} else result.get("candidate_side")
     if candidate_side not in {"BUY", "SELL"}:
@@ -228,16 +236,37 @@ def _apply_required_timeframe_context(
         return result
 
     expected = "BULLISH" if candidate_side == "BUY" else "BEARISH"
-    conflicts = [
-        item for item in diagnostics
-        if item.get("status") != "LIVE" or item.get("trend") != expected
+    aligned_frames = [
+        frame for frame in timeframe_order
+        if diagnostics_by_timeframe[frame].get("status") == "LIVE"
+        and diagnostics_by_timeframe[frame].get("trend") == expected
     ]
-    pending = list(result.get("pending_conditions") or [])
+    weekly = diagnostics_by_timeframe["1w"]
+    weekly_aligned = weekly.get("status") == "LIVE" and weekly.get("trend") == expected
+    confluence = {
+        "direction": candidate_side,
+        "aligned_count": len(aligned_frames),
+        "minimum_required": 3,
+        "aligned_timeframes": aligned_frames,
+        "weekly_required": True,
+        "weekly_status": weekly.get("status"),
+        "weekly_trend": weekly.get("trend"),
+        "passed": len(aligned_frames) >= 3 and weekly_aligned,
+    }
+    result["timeframe_confluence"] = confluence
 
-    for item in conflicts:
+    pending = list(result.get("pending_conditions") or [])
+    if not weekly_aligned:
         note = (
-            f'Wait for {item["timeframe"]} context alignment; candidate is {expected}, '
-            f'current trend is {item["trend"]} ({item["status"]}).'
+            "Wait for live 1W directional context to align; "
+            f"weekly trend is {weekly.get('trend')} ({weekly.get('status')})."
+        )
+        if note not in pending:
+            pending.append(note)
+    if len(aligned_frames) < 3:
+        note = (
+            f"At least 3 of 5 timeframes must align; currently "
+            f"{len(aligned_frames)}/5 support {candidate_side}."
         )
         if note not in pending:
             pending.append(note)
@@ -251,10 +280,7 @@ def _apply_required_timeframe_context(
         if note not in pending:
             pending.append(note)
 
-    if status in {"BUY", "SELL"} and conflicts:
-        conflict_text = "; ".join(
-            f'{item["timeframe"]} is {item["trend"]} ({item["status"]})' for item in conflicts
-        )
+    if status in {"BUY", "SELL"} and not confluence["passed"]:
         result.update({
             "status": "NO SETUP",
             "side": "NO SETUP",
@@ -268,7 +294,7 @@ def _apply_required_timeframe_context(
             "confidence": None,
             "trade_type": "NO TRADE",
             "reasons": (result.get("reasons") or []) + [
-                f"Candidate held back: required higher-timeframe context is missing, stale or opposed ({conflict_text})."
+                "Candidate held back: fewer than three live timeframes align or the required weekly context is missing, stale or opposed."
             ],
             "invalidation": (
                 "Candidate is cancelled if completed-candle structure breaks "
@@ -298,21 +324,82 @@ def _apply_batch_timeframe_context(
     timeframes: tuple[str, ...] = ("5m", "15m", "1h", "4h", "1w"),
     context_diagnostics: dict[str, dict] | None = None,
 ) -> dict:
-    """Apply the same live directional-context requirements to the batch UI."""
+    """Apply the same three-of-five live directional confluence rule to batch results."""
     index = timeframes.index(timeframe)
     required = timeframes[index + 1:]
-    diagnostics = context_diagnostics or {
-        upper_tf: {
-            "timeframe": upper_tf,
-            "trend": trends.get(upper_tf, "UNKNOWN"),
-            "status": "LIVE" if trends.get(upper_tf) not in {None, "UNKNOWN", "NONE"} else "OFFLINE",
-            "age_seconds": None,
-        }
-        for upper_tf in required
+    diagnostics = {
+        key: dict(value)
+        for key, value in (context_diagnostics or {}).items()
     }
+    for frame in ("1w", "4h", "1h", "15m", "5m"):
+        diagnostics.setdefault(frame, {
+            "timeframe": frame,
+            "trend": trends.get(frame, "UNKNOWN"),
+            "status": "LIVE" if trends.get(frame) not in {None, "UNKNOWN", "NONE"} else "OFFLINE",
+            "age_seconds": None,
+        })
     return _apply_required_timeframe_context(
         signal, required, diagnostics, timeframe=timeframe,
     )
+
+
+def _select_highest_correlated_trade_timeframe(results: dict[str, dict]) -> str | None:
+    """Keep one actionable setup per symbol: the highest timeframe with a confirmed entry."""
+    execution_order = ("4h", "1h", "15m", "5m")
+    selected: str | None = None
+    selected_side: str | None = None
+
+    for frame in execution_order:
+        market_data = results.get(frame) or {}
+        signal = market_data.get("signal") if isinstance(market_data.get("signal"), dict) else {}
+        status = str(signal.get("status") or signal.get("side") or "NO SETUP").upper()
+        if status in {"BUY", "SELL"}:
+            selected = frame
+            selected_side = status
+            break
+
+    if selected is None or selected_side is None:
+        return None
+
+    selected_signal = results[selected]["signal"]
+    selected_signal["timeframe"] = selected
+    selected_signal["trade_timeframe"] = selected
+    selected_signal["trade_name"] = selected.upper() + " " + selected_side
+
+    for frame in execution_order:
+        if frame == selected:
+            continue
+        market_data = results.get(frame) or {}
+        signal = market_data.get("signal") if isinstance(market_data.get("signal"), dict) else {}
+        status = str(signal.get("status") or signal.get("side") or "NO SETUP").upper()
+        if status not in {"BUY", "SELL"}:
+            continue
+        candidate = dict(signal)
+        candidate.update({
+            "status": "NO SETUP",
+            "side": "NO SETUP",
+            "setup_state": "DEVELOPING",
+            "candidate_side": status,
+            "entry": None,
+            "stop_loss": None,
+            "take_profits": [],
+            "rr": None,
+            "confidence": None,
+            "trade_type": "NO TRADE",
+            "trade_timeframe": selected,
+            "trade_name": selected.upper() + " " + selected_side,
+            "pending_conditions": [
+                f"This opportunity is consolidated under the higher confirmed {selected.upper()} setup."
+            ],
+            "reasons": [
+                f"{frame.upper()} entry is suppressed because the highest confirmed aligned setup is {selected.upper()}."
+            ],
+            "news_context": None,
+            "news_context_status": "NO_ACTIVE_SETUP",
+        })
+        market_data["signal"] = candidate
+
+    return selected
 
 
 def _live_quote_age_seconds(market_data: dict, now: datetime | None = None) -> float | None:
@@ -2060,6 +2147,7 @@ def market_batch(symbol: str):
     # Trend candles and Live Market Watch ticks are distinct provider reads.
     # A batch is LIVE only when every required timeframe has fresh completed candles.
     quote_snapshot = get_tracked_quote(symbol)
+    selected_trade_timeframe = _select_highest_correlated_trade_timeframe(results)
     weekly_data = fetched.get("1w") or {}
     weekly_diagnostics = context_diagnostics["1w"]
     weekly_state = (
@@ -2112,8 +2200,17 @@ def market_batch(symbol: str):
         "schedule_timezone": session["schedule_timezone"] if session else None,
         "timeframes": results,
         "context_timeframes": {
-            tf: context_diagnostics[tf] for tf in ("15m", "1h", "4h", "1w")
+            tf: context_diagnostics[tf] for tf in ("5m", "15m", "1h", "4h", "1w")
         },
+        "selected_trade_timeframe": selected_trade_timeframe,
+        "selected_trade": (
+            {
+                "timeframe": selected_trade_timeframe,
+                "side": results[selected_trade_timeframe]["signal"]["status"],
+                "trade_name": results[selected_trade_timeframe]["signal"].get("trade_name"),
+            }
+            if selected_trade_timeframe else None
+        ),
         "provider_fetches": len(fetched),
         "provider_fetch_timings_ms": fetch_timings_ms,
         "provider_batch_fetch_elapsed_ms": round((perf_counter() - batch_fetch_started) * 1000, 1),
@@ -2182,253 +2279,43 @@ def market_history(
 
 @app.get("/api/v1/market/{symbol}")
 def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4h)$"), scan_setups: bool = True):
+    """Return the single highest confirmed, three-timeframe-correlated setup for the symbol."""
     symbol = symbol.upper()
-    if symbol not in {"XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP"}:
-        raise HTTPException(status_code=404, detail="Supported symbols: XAUUSD, BTCUSD, EURUSD, GBPUSD and EURGBP.")
-    # Analyze every request. Duplicate notification protection belongs to the
-    # persisted signal key, not a symbol-wide timer that hides new opportunities.
-    try:
-        # Fetch the requested timeframe and every required directional-context
-        # timeframe together. The shared provider semaphore in market.py keeps
-        # aggregate upstream concurrency bounded across all instruments.
-        higher_map = {"5m": "15m", "15m": "1h", "30m": "1h", "1h": "4h"}
-        higher_tf = higher_map.get(timeframe)
-        required_context = {
-            "5m": ("15m", "1h", "4h", "1w"),
-            "15m": ("1h", "4h", "1w"),
-            "30m": ("1h", "4h", "1w"),
-            "1h": ("4h", "1w"),
-            "4h": ("1w",),
-        }.get(timeframe, ())
-        timeframe_requests = tuple(dict.fromkeys((timeframe, *required_context)))
-        fetched_frames: dict[str, dict] = {}
-        fetch_errors: dict[str, str] = {}
-
-        def fetch_one_timeframe(requested_tf: str):
-            if requested_tf == timeframe:
-                # Always fetch the execution timeframe live.
-                return fetch_timeframe_market(symbol, requested_tf)
-            return _fetch_cached_context_market(symbol, requested_tf)
-
-        with ThreadPoolExecutor(max_workers=min(5, len(timeframe_requests))) as executor:
-            pending = {
-                executor.submit(fetch_one_timeframe, requested_tf): requested_tf
-                for requested_tf in timeframe_requests
-            }
-            for future in as_completed(pending):
-                requested_tf = pending[future]
-                try:
-                    fetched_frames[requested_tf] = future.result()
-                except MarketUnavailable as exc:
-                    fetch_errors[requested_tf] = str(exc)
-
-        if timeframe not in fetched_frames:
-            raise MarketUnavailable(fetch_errors.get(timeframe, "Requested timeframe data is unavailable."))
-        data = dict(fetched_frames[timeframe])
-        data["timeframe"] = timeframe
-        higher_data = fetched_frames.get(higher_tf) if higher_tf else None
-        higher_candles = higher_data.get("candles", []) if higher_data else None
-        higher_error = fetch_errors.get(higher_tf) if higher_tf else None
-        if higher_tf:
-            data["higher_timeframe"] = higher_tf
-            data["higher_timeframe_status"] = (
-                higher_data.get("status", "UNKNOWN") if higher_data else "UNAVAILABLE"
-            )
-
-        # Normalize provider ordering before charting or signal calculations.
-        data["candles"] = normalize_candles(data.get("candles", []))
-        if higher_candles is not None:
-            higher_candles = normalize_candles(higher_candles)
-        context_diagnostics = {
-            upper_tf: _context_frame_diagnostics(fetched_frames.get(upper_tf), upper_tf)
-            for upper_tf in required_context
-        }
-
-        # Only bars whose full timeframe has elapsed can contribute to a live signal.
-        signal_candles = completed_candles(data["candles"], timeframe)
-        signal_higher_candles = (
-            completed_candles(higher_candles, higher_tf)
-            if higher_tf and higher_candles is not None else higher_candles
-        )
-        if scan_setups:
-            signal = analyze(
-                signal_candles, symbol, timeframe, data.get("spread"),
-                signal_higher_candles, include_last_completed=True,
-            )
-        else:
-            signal = no_setup("Setup scan paused: symbol-wide 10-minute cooldown is active.")
-            signal["signal_fresh"] = False
-            signal["signal_age_seconds"] = None
-            signal["last_completed_candle_time"] = None
-        # Required context is checked after the execution candle freshness gate below.
-        # The shared directional-context helper blocks missing, stale and opposed frames.
-        signal = _require_live_spread(signal, data)
-
-        # A signal must be based on a recently completed candle, not just a fresh quote.
-        candles = data.get("candles", [])
-        seconds = {"5m": 300, "15m": 900, "30m": 1800, "45m": 2700, "1h": 3600, "4h": 14400}[timeframe]
-        if signal_candles:
-            completed = signal_candles[-1]
-            candle_time = int(completed.get("time", 0))
-            age = int(datetime.now(timezone.utc).timestamp() - (candle_time + seconds))
-            signal["last_completed_candle_time"] = datetime.fromtimestamp(candle_time, timezone.utc).isoformat()
-            signal["signal_age_seconds"] = max(0, age)
-            freshness_window = _signal_freshness_window_seconds(timeframe)
-            signal["signal_fresh"] = -30 <= age <= freshness_window
-            if age > freshness_window:
-                signal = no_setup("Latest completed candle is stale; waiting for fresh candle data.")
-                signal["last_completed_candle_time"] = datetime.fromtimestamp(candle_time, timezone.utc).isoformat()
-                signal["signal_age_seconds"] = age
-                signal["signal_fresh"] = False
-                if higher_tf:
-                    signal["higher_timeframe"] = higher_tf
-                    signal["higher_timeframe_trend"] = "UNKNOWN" if higher_error else "CHECKED"
-        else:
-            signal = no_setup("Not enough candles to verify signal freshness.")
-            signal["signal_fresh"] = False
-            signal["signal_age_seconds"] = None
-            signal["last_completed_candle_time"] = None
-        # 4H/1H are directional context; 15m is the structure timeframe;
-        # 5m is the execution-confirmation timeframe. A conflict creates a
-        # visible developing candidate, never an actionable BUY/SELL.
-        signal = _apply_required_timeframe_context(
-            signal, required_context, context_diagnostics, timeframe=timeframe,
-        )
-        alignment = signal.get("higher_timeframe_alignment") or []
-
-        candidate_side = signal.get("status") if signal.get("status") in {"BUY", "SELL"} else signal.get("candidate_side")
-        expected = "BULLISH" if candidate_side == "BUY" else "BEARISH" if candidate_side == "SELL" else None
-        conflicts = [
-            item for item in alignment
-            if expected and item["trend"] != expected
-        ]
-        if signal.get("status") in {"BUY", "SELL"} and conflicts:
-            conflict_text = "; ".join(f'{item["timeframe"]} is {item["trend"]}' for item in conflicts)
-            signal.update({
-                "status": "NO SETUP", "side": "NO SETUP",
-                "setup_state": "DEVELOPING", "candidate_side": candidate_side,
-                "pending_conditions": [
-                    f"Wait for 4H/1H directional context to align ({conflict_text}).",
-                    "Wait for 15M structure confirmation and 5M entry confirmation.",
-                ],
-                "entry": None, "stop_loss": None, "take_profits": [], "rr": None,
-                "confidence": None, "trade_type": "NO TRADE",
-                "reasons": (signal.get("reasons") or []) + [
-                    f"Candidate held back: higher-timeframe context conflicts ({conflict_text})."
-                ],
-                "invalidation": "Candidate is cancelled if completed-candle structure breaks against its direction.",
-            })
-        elif signal.get("status") in {"BUY", "SELL"}:
-            signal.update(classify_trade_context(symbol, signal))
-        elif candidate_side in {"BUY", "SELL"}:
-            signal["setup_state"] = signal.get("setup_state") or "DEVELOPING"
-            signal["candidate_side"] = candidate_side
-            signal["trade_type"] = "NO TRADE"
-            existing_pending = signal.get("pending_conditions") or []
-            for item in alignment:
-                if item["trend"] != expected:
-                    note = f'Wait for {item["timeframe"]} context alignment; current trend is {item["trend"]}.'
-                    if note not in existing_pending:
-                        existing_pending.append(note)
-            signal["pending_conditions"] = existing_pending
-            signal["news_context"] = None
-            signal["news_context_status"] = "NO_ACTIVE_SETUP"
-        else:
-            signal["setup_state"] = signal.get("setup_state") or "WATCHING"
-            signal["trade_type"] = "NO TRADE"
-            signal["news_context"] = None
-            signal["news_context_status"] = "NO_ACTIVE_SETUP"
-        # Inspect the provider's current in-progress candle separately from the
-        # completed-candle signal path. A forming candidate is display-only:
-        # it has no levels and cannot reach Setup History, notifications or demo entry.
-        if scan_setups and data.get("status") == "LIVE":
-            forming_observation = evaluate_forming_candidate(
-                data.get("candles") or [], symbol, timeframe, data.get("spread"),
-                signal_higher_candles,
-            )
-            forming_signal = forming_observation.get("signal")
-            if forming_signal:
-                forming_signal = _require_live_spread(forming_signal, data)
-                if forming_signal.get("candidate_side") not in {"BUY", "SELL"}:
-                    forming_signal = None
-
-            latest_completed_time = (
-                int(signal_candles[-1]["time"]) if signal_candles else None
-            )
-            confirmed_signal = signal if signal.get("status") in {"BUY", "SELL"} else None
-            lifecycle = update_forming_lifecycle(
-                symbol,
-                timeframe,
-                forming_observation.get("candle_time"),
-                latest_completed_time,
-                forming_signal,
-                confirmed_signal,
-            )
-            if confirmed_signal:
-                signal["setup_state"] = "CONFIRMED"
-            elif lifecycle and lifecycle.get("status") in {"FORMING", "INVALIDATED"}:
-                lifecycle_signal = dict(lifecycle.get("signal") or forming_signal or {})
-                lifecycle_signal.update({
-                    "status": "NO SETUP",
-                    "side": "NO SETUP",
-                    "setup_state": lifecycle["status"],
-                    "candidate_side": lifecycle.get("side"),
-                    "entry": None,
-                    "stop_loss": None,
-                    "take_profits": [],
-                    "rr": None,
-                    "confidence": None,
-                    "trade_type": "NO TRADE",
-                    "signal_fresh": True,
-                    "signal_age_seconds": 0,
-                    "candidate_currently_valid": bool(lifecycle.get("candidate_currently_valid")),
-                })
-                if lifecycle["status"] == "INVALIDATED":
-                    lifecycle_signal["reasons"] = [lifecycle.get("reason") or "The forming candidate expired without confirmation."]
-                    lifecycle_signal["pending_conditions"] = []
-                    lifecycle_signal["invalidation"] = lifecycle.get("reason") or "The candle closed without a confirmed setup."
-                elif not lifecycle.get("candidate_currently_valid"):
-                    lifecycle_signal["reasons"] = [lifecycle.get("reason") or "The preliminary pattern is no longer present."]
-                    lifecycle_signal["pending_conditions"] = [
-                        "The live candle is still open. Wait for the existing confirmation rules or candle close."
-                    ]
-                if lifecycle["status"] == "FORMING":
-                    expected_side = "BULLISH" if lifecycle.get("side") == "BUY" else "BEARISH"
-                    pending = list(lifecycle_signal.get("pending_conditions") or [])
-                    for item in alignment:
-                        if item["trend"] != expected_side:
-                            note = f'Wait for {item["timeframe"]} context alignment; current trend is {item["trend"]}.'
-                            if note not in pending:
-                                pending.append(note)
-                    lifecycle_signal["pending_conditions"] = pending
-                signal = lifecycle_signal
-
-        data["signal"] = signal
-        # Feed every live, completed-candle market evaluation into the paper
-        # engine. Failures are logged but must never take down market data.
-        return data
-    except MarketUnavailable as exc:
-        session = xauusd_market_status() if symbol == "XAUUSD" else None
-        market_closed = bool(session and session["market_status"] == "MARKET_CLOSED")
-        payload = {
-            "symbol": symbol, "timeframe": timeframe,
-            "status": "MARKET_CLOSED" if market_closed else "OFFLINE",
-            "market_status": session["market_status"] if market_closed else "OFFLINE",
-            "market_phase": session["market_phase"] if market_closed else None,
-            "next_open_at": session["next_open_at"] if market_closed else None,
-            "schedule_timezone": session["schedule_timezone"] if market_closed else None,
+    batch = market_batch(symbol)
+    selected_timeframe = batch.get("selected_trade_timeframe")
+    chosen_timeframe = selected_timeframe or timeframe
+    frames = batch.get("timeframes") or {}
+    data = frames.get(chosen_timeframe) or frames.get(timeframe)
+    if not isinstance(data, dict):
+        data = {
+            "symbol": symbol, "timeframe": chosen_timeframe,
+            "status": "OFFLINE", "candle_status": "OFFLINE",
             "provider": "none", "price": None, "bid": None, "ask": None,
             "spread": None, "updated_at": None, "candles": [],
-            "signal": {
-                "status": "NO SETUP", "side": "NO SETUP", "entry": None,
-                "stop_loss": None, "take_profits": [], "rr": None,
-                "confidence": None,
-                "reasons": ["Exness XAUUSD market is closed; fresh signals are paused."] if market_closed else [str(exc)],
-                "invalidation": "No setup is available while the market is closed." if market_closed else "No setup is available while live data is offline.",
-                "signal_time": None, "trend": "UNKNOWN", "signal_fresh": False,
-            },
+            "signal": no_setup("No market analysis was returned for this timeframe."),
         }
-        return JSONResponse(status_code=503, content=payload)
+    else:
+        data = dict(data)
+
+    data["timeframe"] = chosen_timeframe
+    data["requested_timeframe"] = timeframe
+    data["selected_trade_timeframe"] = selected_timeframe
+    if not scan_setups:
+        data["signal"] = no_setup("Setup scan disabled for this request.")
+        data["signal"]["signal_fresh"] = False
+
+    if data.get("status") in {"OFFLINE", "MARKET_CLOSED"} and not data.get("candles"):
+        detail = (
+            (batch.get("provider_errors") or {}).get(chosen_timeframe)
+            or (data.get("signal") or {}).get("reasons", ["Market data unavailable."])[0]
+        )
+        return JSONResponse(status_code=503, content={
+            **data,
+            "detail": detail,
+            "signal": data.get("signal") or no_setup(str(detail)),
+        })
+    return data
+
 
 @app.get("/api/v1/research/{symbol}/history")
 def research_historical_market(
