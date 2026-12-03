@@ -328,7 +328,7 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                 """SELECT id, side, signal_time, entry, stop_loss, take_profits,
                           status, entered_at, reached_target, targets_hit, outcome_at, outcome_price
                    FROM goldsight_setup_history
-                   WHERE symbol=%s AND timeframe=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT')
+                   WHERE symbol=%s AND timeframe=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')
                    ORDER BY signal_time""", (symbol, timeframe)
             )
             rows = cursor.fetchall()
@@ -340,13 +340,12 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
             hit_indices = set(int(v) for v in (row.get("targets_hit") or []))
             reached_target = row.get("reached_target")
             final_status = final_price = final_stamp = None
-            # A TP1/TP2 status already persisted its target timestamp and
-            # price. Seed these values when re-evaluating later candles so a
-            # subsequent SL does not overwrite the outcome time with the stop
-            # candle (the TP remains the recorded highest target outcome).
+            # A prior TP status already persisted its target timestamp and price.
+            # Seed it when re-evaluating so a later SL does not overwrite the
+            # highest target outcome time. This includes TP3 while awaiting TP4.
             highest_tp_stamp = (
                 row.get("outcome_at")
-                if row["status"] in {"TP1_HIT", "TP2_HIT"}
+                if row["status"] in {"TP1_HIT", "TP2_HIT", "TP3_HIT"}
                 else None
             )
             for bar in bars:
@@ -398,9 +397,8 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                     if max(hit_indices) > previous_highest:
                         highest_tp_stamp = stamp
                 if candle_status:
-                    # TP1/TP2 are progress states, not terminal states: continue
-                    # through later completed candles so the recorded outcome can
-                    # advance to TP2/TP3. A stop or final target ends progression.
+                    # TP1–TP3 are progress states, not terminal states for four-target setups.
+                    # Continue through later completed candles until TP4 or SL.
                     if candle_status == "SL_HIT" or (targets and reached_target >= len(targets)):
                         final_status, final_price, final_stamp = _preserve_tp_outcome_after_stop(
                             candle_status, candle_price, stamp, hit_indices, targets, highest_tp_stamp
@@ -420,13 +418,13 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                 updated += 1
             elif entered_at is not None or hit_indices:
                 if row["status"] in {"TP1_HIT", "TP2_HIT"}:
-                    # If this refresh lacks enough candle history to re-evaluate,
-                    # retain the last known TP progress rather than reverting it.
+                    # If this refresh lacks enough candle history, retain the last known
+                    # TP1/TP2/TP3 progress rather than reverting it.
                     conn.execute(
                         """UPDATE goldsight_setup_history
                            SET entered_at=COALESCE(entered_at,%s),
                                reached_target=%s, targets_hit=%s::jsonb
-                           WHERE id=%s AND status IN ('TP1_HIT','TP2_HIT')""",
+                           WHERE id=%s AND status IN ('TP1_HIT','TP2_HIT','TP3_HIT')""",
                         (entered_at, reached_target, targets_json, row["id"]),
                     )
                 else:
@@ -471,7 +469,7 @@ def import_local_setups(items: list[dict[str, Any]]) -> dict[str, int]:
         raise RuntimeError("Persistent setup history is not configured.")
 
     allowed_timeframes = {"5m", "15m", "30m", "1h", "4h"}
-    allowed_statuses = {"DETECTED", "ACTIVE", "VOID", "SL_HIT", "TP1_HIT", "TP2_HIT", "TP3_HIT"}
+    allowed_statuses = {"DETECTED", "ACTIVE", "VOID", "SL_HIT", "TP1_HIT", "TP2_HIT", "TP3_HIT", "TP4_HIT"}
 
     def parse_stamp(value: Any) -> datetime | None:
         if not isinstance(value, str) or not value.strip():
