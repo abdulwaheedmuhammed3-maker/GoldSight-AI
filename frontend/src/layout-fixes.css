@@ -2575,3 +2575,15 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
 :root[data-theme="light"] .reference-screen-heading p:not(.eyebrow){
   color:#52655b!important;
 }
+
+
+/* Keep RANGE consistently yellow in the multi-timeframe trend table. */
+.insight .context-row > b.neutral{
+  color:#b98212!important;
+}
+:root[data-theme="light"] .insight .context-row > b.neutral{
+  color:#9b6a00!important;
+}
+:root[data-theme="dark"] .insight .context-row > b.neutral{
+  color:#f0c45a!important;
+}
