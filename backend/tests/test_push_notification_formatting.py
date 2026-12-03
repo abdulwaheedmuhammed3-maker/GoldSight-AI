@@ -33,6 +33,22 @@ def test_setup_notification_hides_internal_confidence_percentage():
     assert "CONFIDENCE" not in (title + body).upper()
 
 
+def test_tp4_outcome_notification_is_supported():
+    from app.push_notifications import _trade_outcome_notification_content
+
+    event = {
+        "setup_id": 42, "symbol": "XAUUSD", "timeframe": "4h", "side": "SELL",
+        "event_type": "TP4", "target_number": 4, "target_price": 3900.0,
+        "entry": 4000.0, "stop_loss": 4025.0,
+    }
+    event_key, title, body, payload = _trade_outcome_notification_content(event)
+
+    assert event_key == "trade-outcome:42:TP4"
+    assert "TP4 HIT" in title
+    assert "reached TP4" in body
+    assert payload["target_price"] == 3900.0
+
+
 def test_order_type_classifies_limit_and_stop_from_quote():
     assert classify_order_type("BUY", 100.0, 101.0) == "BUY LIMIT"
     assert classify_order_type("BUY", 102.0, 101.0) == "BUY STOP"
