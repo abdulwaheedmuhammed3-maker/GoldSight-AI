@@ -91,14 +91,14 @@ export default function MarketRegimeAnalysis() {
       {matrixError&&<div className="pip-error" role="alert">{matrixError}</div>}
       {matrixResult.length>0&&<div style={{overflowX:'auto',marginTop:12}}>
         <table style={{width:'100%',borderCollapse:'collapse',textAlign:'left'}}>
-          <thead><tr>{['Timeframe','Regime','Trades','Net result (R)','Expectancy (R/trade)','Sample note'].map(x=><th key={x} style={{padding:10,borderBottom:'1px solid var(--border,#283241)'}}>{x}</th>)}</tr></thead>
+          <thead><tr>{['Timeframe','Regime','Trades','Net result (R)','Expectancy (R/trade)'].map(x=><th key={x} style={{padding:10,borderBottom:'1px solid var(--border,#283241)'}}>{x}</th>)}</tr></thead>
           <tbody>{matrixResult.flatMap(row=>Object.entries(row.result.regimes).map(([name,regime])=><tr key={row.timeframe+name}>
             <td style={{padding:10}}>{row.timeframe}</td><td style={{padding:10}}>{labels[name]||name}</td><td style={{padding:10}}>{regime.trades}</td>
             <td style={{padding:10}} className={regime.net_r_total>=0?'green':'red'}>{fmt(regime.net_r_total)}</td><td style={{padding:10}}>{fmt(regime.expectancy_net_r_per_trade)}</td>
-            <td style={{padding:10}}>{regime.trades<20?'Low sample (<20 trades)':regime.trades<50?'Limited sample (<50 trades)':'Sample size ≥50 trades'}</td>
+
           </tr>))}</tbody>
         </table>
-        <p className="score-note">This compares independent historical slices, not a simultaneous portfolio. Low trade counts make expectancy unstable; no timeframe or regime is ranked as a guaranteed edge.</p>
+        <details><summary>Research details</summary><p>This compares independent historical slices, not a simultaneous portfolio. Low trade counts make expectancy unstable; no timeframe or regime is ranked as a guaranteed edge.</p></details>
       </div>}
     </div>
 
@@ -119,7 +119,7 @@ export default function MarketRegimeAnalysis() {
             <article className="metric"><span>PROFIT FACTOR</span><strong>{pf(segment.profit_factor)}</strong></article>
             <article className="metric"><span>MAX DRAWDOWN</span><strong>{fmt(segment.max_drawdown_r)} R</strong></article>
           </div>
-        </div>) : <p className="score-note">No segment in this regime met the minimum candle threshold.</p>}
+        </div>) : null}
       </div>)}
       {(() => {
         const entries = Object.entries(result.regimes)
@@ -142,12 +142,10 @@ export default function MarketRegimeAnalysis() {
             <article className="metric"><span>SELECTED REGIMES</span><strong className={chosen.netR>=0?'green':'red'}>{fmt(chosen.netR)} R</strong><small>{chosen.trades} trades · expectancy {fmt(chosen.expectancy)} R/trade</small></article>
             <article className="metric"><span>CHANGE VS BASELINE</span><strong className={chosen.netR-all.netR>=0?'green':'red'}>{fmt(chosen.netR-all.netR)} R</strong><small>{chosen.trades-all.trades} trades · excluded {excluded.length ? excluded.join(', ') : 'none'}</small></article>
           </div>
-          <p className="score-note">Descriptive aggregation of regime slices, not a rerun with a live filter. Slice boundaries restart strategy warm-up; overlapping trades and transition effects are not modeled as one continuous portfolio.</p>
+
         </div>
       })()}
-      <p className="score-note">Classified {result.classified_candles} candles. Skipped {result.skipped_short_segments} short segments (minimum {result.minimum_segment_candles} candles).</p>
-      <details style={{marginTop:12}}><summary>Method and limitations</summary><p>{result.method}</p><ul>{result.limitations.map((item,i)=><li key={i}>{item}</li>)}</ul></details>
-      <p className="chart-foot">Historical diagnostic only—not a live signal, prediction, or proof of a future trading edge. Results depend on available data and estimated costs.</p>
+      <details style={{marginTop:12}}><summary>Research details</summary><p>Classified {result.classified_candles} candles. Skipped {result.skipped_short_segments} short segments (minimum {result.minimum_segment_candles} candles).</p><p>Regime slices are descriptive historical groups, not a continuous portfolio simulation. Slice boundaries restart strategy warm-up; overlapping trades and transition effects are not modeled together.</p><p>Historical diagnostics are not live signals or predictions. Results depend on available data and estimated costs.</p><p>{result.method}</p><ul>{result.limitations.map((item,i)=><li key={i}>{item}</li>)}</ul></details>
     </>}
   </section>
 }
