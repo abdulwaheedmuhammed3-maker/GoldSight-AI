@@ -20,6 +20,21 @@ _pool: ConnectionPool | None = None
 _pool_lock = threading.Lock()
 
 
+def _database_pool_settings() -> tuple[int, float]:
+    """Return a bounded pool size and wait timeout for the API's concurrent recorder work."""
+    try:
+        configured_size = int(os.getenv("TRADESIGHT_DB_POOL_MAX_SIZE", "6"))
+    except (TypeError, ValueError):
+        configured_size = 6
+    try:
+        configured_timeout = float(os.getenv("TRADESIGHT_DB_POOL_TIMEOUT_SECONDS", "20"))
+    except (TypeError, ValueError):
+        configured_timeout = 20.0
+    max_size = max(4, min(10, configured_size))
+    timeout = max(10.0, min(30.0, configured_timeout))
+    return max_size, timeout
+
+
 def _get_pool() -> ConnectionPool:
     """Return the process-wide bounded pool used by hot-path persistence.
 
@@ -31,11 +46,12 @@ def _get_pool() -> ConnectionPool:
     if _pool is None:
         with _pool_lock:
             if _pool is None:
+                max_size, timeout = _database_pool_settings()
                 _pool = ConnectionPool(
                     conninfo=_database_url(),
                     min_size=1,
-                    max_size=2,
-                    timeout=10,
+                    max_size=max_size,
+                    timeout=timeout,
                     kwargs={"connect_timeout": 8},
                     reconnect_timeout=30,
                     name="tradesight-postgres",

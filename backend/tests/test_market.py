@@ -487,6 +487,7 @@ def test_mt5_market_rejects_future_historical_candles(monkeypatch):
         TIMEFRAME_M30 = 30
         TIMEFRAME_H1 = 60
         TIMEFRAME_H4 = 240
+        TIMEFRAME_W1 = 10080
 
         def copy_rates_from_pos(self, symbol, timeframe, start, count):
             return [
@@ -514,6 +515,7 @@ def test_mt5_market_rejects_non_finite_tick_timestamp(monkeypatch, bad_tick_time
         TIMEFRAME_M30 = 30
         TIMEFRAME_H1 = 60
         TIMEFRAME_H4 = 240
+        TIMEFRAME_W1 = 10080
 
         def copy_rates_from_pos(self, symbol, timeframe, start, count):
             return [
