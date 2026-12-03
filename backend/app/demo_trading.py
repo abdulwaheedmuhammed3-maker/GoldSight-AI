@@ -643,6 +643,37 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
     return trade_state_changed
 
 
+def _demo_pending_result(
+    trade_row: dict[str, Any] | None,
+    pending_row: dict[str, Any] | None,
+    open_count: int,
+    same_symbol_open: bool,
+) -> tuple[str, str] | None:
+    """Describe this signal's own queue state; never infer it from unrelated queue items."""
+    if trade_row:
+        if pending_row and "Automatically opened in the demo account" in str(pending_row.get("reason") or ""):
+            return "OPENED", "Demo trade opened automatically after risk and margin checks passed."
+        return "ALREADY_EXECUTED", "This setup already has a demo trade; duplicate execution was prevented."
+    if not pending_row:
+        return None
+
+    status = str(pending_row.get("status") or "").upper()
+    reason = str(pending_row.get("reason") or "").strip()
+    if status == "REJECTED":
+        return "REJECTED", reason or "The queued setup failed demo validation."
+    if status == "EXPIRED":
+        return "EXPIRED", reason or "The setup expired before it could be opened."
+    if status == "PENDING":
+        if open_count >= MAX_OPEN_TRADES:
+            return "WAITING_FOR_CAPACITY", f"All {MAX_OPEN_TRADES} demo trade slots are occupied."
+        if same_symbol_open:
+            return "WAITING_FOR_SYMBOL", "A demo position for this instrument is already open."
+        return "QUEUED", reason or "Setup is waiting for the next demo queue pass."
+    if status == "TRIGGERED":
+        return "TRIGGERED", reason or "The pending order was triggered."
+    return status or "PENDING", reason or "The demo queue has not reported a final result."
+
+
 def _demo_lot_size(symbol: str) -> float:
     """Return a simulation lot size without making it an entry condition."""
     return DEMO_FIXED_LOTS.get(str(symbol).upper(), 0.01)
@@ -817,40 +848,55 @@ def process_demo_market(
             account = _account(conn)
 
         # Setup History is the durable source for exact levels and deduplication.
-        if account.get("auto_trade") and side in {"BUY", "SELL"} and signal_time:
-            try:
-                key = _demo_signal_key(symbol, timeframe, str(side), str(signal_time))
-            except (TypeError, ValueError):
-                key = None
-            if key:
-                setup = conn.execute(
-                    """SELECT id, signal_key, symbol, timeframe, side, entry
-                       FROM goldsight_setup_history
-                       WHERE signal_key=%s AND symbol=%s AND timeframe=%s AND side=%s""",
-                    (key, symbol.upper(), timeframe.lower(), side),
-                ).fetchone()
-                if setup:
-                    result = conn.execute(
-                        """INSERT INTO goldsight_demo_pending_orders
-                           (signal_key,setup_id,symbol,timeframe,side,order_type,entry,created_at,status)
-                           VALUES (%s,%s,%s,%s,%s,'AUTO',%s,%s,'PENDING')
-                           ON CONFLICT (signal_key) DO NOTHING
-                           RETURNING id""",
-                        (
-                            setup["signal_key"], setup["id"], setup["symbol"],
-                            setup["timeframe"], setup["side"], float(setup["entry"]), now,
-                        ),
+        signal_key = None
+        matched_setup = False
+        if side in {"BUY", "SELL"} and not account.get("auto_trade"):
+            diagnostics.update(
+                status="MANUAL_APPROVAL_REQUIRED",
+                reason="Auto Trade is OFF. Select Take This Trade to open this setup.",
+            )
+        elif account.get("auto_trade") and side in {"BUY", "SELL"}:
+            if not signal_time:
+                diagnostics.update(
+                    status="SKIPPED",
+                    reason="The BUY/SELL signal has no candle timestamp, so it cannot be matched safely to Setup History.",
+                )
+            else:
+                try:
+                    signal_key = _demo_signal_key(symbol, timeframe, str(side), str(signal_time))
+                except (TypeError, ValueError):
+                    diagnostics.update(status="SKIPPED", reason="The BUY/SELL signal timestamp is invalid.")
+                if signal_key:
+                    setup = conn.execute(
+                        """SELECT id, signal_key, symbol, timeframe, side, entry
+                           FROM goldsight_setup_history
+                           WHERE signal_key=%s AND symbol=%s AND timeframe=%s AND side=%s""",
+                        (signal_key, symbol.upper(), timeframe.lower(), side),
                     ).fetchone()
-                    queued_this_signal = result is not None
-                    if not result:
-                        existing = conn.execute(
-                            "SELECT status FROM goldsight_demo_trades WHERE signal_key=%s",
-                            (key,),
+                    if setup:
+                        matched_setup = True
+                        result = conn.execute(
+                            """INSERT INTO goldsight_demo_pending_orders
+                               (signal_key,setup_id,symbol,timeframe,side,order_type,entry,created_at,status)
+                               VALUES (%s,%s,%s,%s,%s,'AUTO',%s,%s,'PENDING')
+                               ON CONFLICT (signal_key) DO NOTHING
+                               RETURNING id""",
+                            (
+                                setup["signal_key"], setup["id"], setup["symbol"],
+                                setup["timeframe"], setup["side"], float(setup["entry"]), now,
+                            ),
                         ).fetchone()
-                        if existing:
-                            diagnostics.update(status="ALREADY_EXECUTED", reason="This setup already has a demo trade.")
+                        queued_this_signal = result is not None
+                        if result:
+                            diagnostics.update(status="QUEUED", reason="Setup accepted for automatic demo execution.")
                     else:
-                        diagnostics.update(status="QUEUED", reason="Setup accepted for automatic demo execution.")
+                        diagnostics.update(
+                            status="SETUP_NOT_PERSISTED",
+                            reason=(
+                                "No Setup History record matched this exact signal "
+                                f"({symbol} {timeframe} {side} at {signal_time})."
+                            ),
+                        )
 
         should_drain_queue = (
             _queue_state is None
@@ -866,27 +912,30 @@ def process_demo_market(
         else:
             opened = 0
             remaining = int(_queue_state.get("remaining") or 0)
+        if signal_key and matched_setup:
+            trade_row = conn.execute(
+                "SELECT id, status FROM goldsight_demo_trades WHERE signal_key=%s",
+                (signal_key,),
+            ).fetchone()
+            pending_row = conn.execute(
+                "SELECT status, reason FROM goldsight_demo_pending_orders WHERE signal_key=%s",
+                (signal_key,),
+            ).fetchone()
+            open_count = int(conn.execute(
+                "SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'"
+            ).fetchone()["n"])
+            same_symbol_open = bool(conn.execute(
+                "SELECT 1 FROM goldsight_demo_trades WHERE symbol=%s AND status='OPEN' LIMIT 1",
+                (symbol,),
+            ).fetchone())
+            resolved = _demo_pending_result(trade_row, pending_row, open_count, same_symbol_open)
+            if resolved:
+                diagnostics.update(status=resolved[0], reason=resolved[1])
+        elif side not in {"BUY", "SELL"} and diagnostics["status"] == "NOT_EVALUATED":
+            diagnostics.update(status="NO_NEW_SETUP", reason="No BUY/SELL setup was supplied by this market scan.")
+
         conn.commit()
 
-    if opened:
-        diagnostics.update(
-            status="OPENED",
-            reason=f"{opened} demo trade(s) opened automatically at saved setup entry.",
-            opened_count=opened,
-            waiting_for_capacity=remaining,
-        )
-    elif remaining:
-        diagnostics.update(
-            status="WAITING_FOR_CAPACITY",
-            reason=f"{remaining} setup(s) queued; the demo account already has {MAX_OPEN_TRADES} open trades.",
-            waiting_for_capacity=remaining,
-        )
-    elif queued_this_signal:
-        diagnostics.update(status="QUEUED", reason="Setup queued for automatic demo execution.")
-    elif diagnostics["status"] == "NOT_EVALUATED" and not account.get("auto_trade"):
-        diagnostics.update(status="MANUAL_APPROVAL_REQUIRED", reason="Auto Trade is OFF. Select Take This Trade to open this setup.")
-    elif diagnostics["status"] == "NOT_EVALUATED":
-        diagnostics.update(status="NO_NEW_SETUP", reason="No new persisted BUY/SELL setup was supplied.")
     market_data["demo_entry_diagnostics"] = diagnostics
 
 
