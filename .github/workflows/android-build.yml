@@ -93,6 +93,41 @@ jobs:
         working-directory: frontend
         run: npx cap sync android
 
+      - name: Remove unused empty flatDir repositories
+        working-directory: frontend/android
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+
+          pattern = re.compile(r"flatDir\\s*\\{([^{}]*)\\}", re.MULTILINE | re.DOTALL)
+          removed = 0
+          preserved = 0
+          for gradle_file in Path(".").rglob("build.gradle"):
+              source = gradle_file.read_text(encoding="utf-8")
+
+              def replace_empty_repository(match):
+                  global removed, preserved
+                  dirs = re.findall(r"['\\"]([^'\\"]+)['\\"]", match.group(1))
+                  for directory in dirs:
+                      local_dir = (gradle_file.parent / directory).resolve()
+                      if local_dir.exists() and any(
+                          item.suffix.lower() in {".aar", ".jar"}
+                          for item in local_dir.rglob("*")
+                          if item.is_file()
+                      ):
+                          preserved += 1
+                          return match.group(0)
+                  removed += 1
+                  return ""
+
+              updated = pattern.sub(replace_empty_repository, source)
+              if updated != source:
+                  gradle_file.write_text(updated, encoding="utf-8")
+
+          print(f"Removed {removed} empty flatDir repository block(s); preserved {preserved} containing local libraries.")
+          PY
+
       - name: Configure permanent Android signing
         working-directory: frontend
         env:
@@ -150,7 +185,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --init-script "$RUNNER_TEMP/android-maven-mirror.init.gradle" assembleRelease
+          ./gradlew --warning-mode all --init-script "$RUNNER_TEMP/android-maven-mirror.init.gradle" assembleRelease
 
       - name: Verify APK signature and upgrade compatibility
         working-directory: frontend/android
