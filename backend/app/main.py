@@ -2150,11 +2150,11 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
         higher_map = {"5m": "15m", "15m": "1h", "30m": "1h", "1h": "4h"}
         higher_tf = higher_map.get(timeframe)
         required_context = {
-            "5m": ("15m", "1h", "4h"),
-            "15m": ("1h", "4h"),
-            "30m": ("1h", "4h"),
-            "1h": ("4h",),
-            "4h": (),
+            "5m": ("15m", "1h", "4h", "1w"),
+            "15m": ("1h", "4h", "1w"),
+            "30m": ("1h", "4h", "1w"),
+            "1h": ("4h", "1w"),
+            "4h": ("1w",),
         }.get(timeframe, ())
         timeframe_requests = tuple(dict.fromkeys((timeframe, *required_context)))
         fetched_frames: dict[str, dict] = {}
@@ -2166,7 +2166,7 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
                 return fetch_timeframe_market(symbol, requested_tf)
             return _fetch_cached_context_market(symbol, requested_tf)
 
-        with ThreadPoolExecutor(max_workers=min(4, len(timeframe_requests))) as executor:
+        with ThreadPoolExecutor(max_workers=min(5, len(timeframe_requests))) as executor:
             pending = {
                 executor.submit(fetch_one_timeframe, requested_tf): requested_tf
                 for requested_tf in timeframe_requests
@@ -2195,6 +2195,10 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
         data["candles"] = normalize_candles(data.get("candles", []))
         if higher_candles is not None:
             higher_candles = normalize_candles(higher_candles)
+        context_diagnostics = {
+            upper_tf: _context_frame_diagnostics(fetched_frames.get(upper_tf), upper_tf)
+            for upper_tf in required_context
+        }
 
         # Only bars whose full timeframe has elapsed can contribute to a live signal.
         signal_candles = completed_candles(data["candles"], timeframe)
@@ -2212,9 +2216,8 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
             signal["signal_fresh"] = False
             signal["signal_age_seconds"] = None
             signal["last_completed_candle_time"] = None
-        if higher_error and timeframe != "4h":
-            signal = no_setup(f"Higher-timeframe data unavailable ({higher_tf}); refusing to issue a trade signal.")
-            signal["higher_timeframe_trend"] = "UNKNOWN"
+        # Required context is checked after the execution candle freshness gate below.
+        # The shared directional-context helper blocks missing, stale and opposed frames.
         signal = _require_live_spread(signal, data)
 
         # A signal must be based on a recently completed candle, not just a fresh quote.
@@ -2244,15 +2247,10 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
         # 4H/1H are directional context; 15m is the structure timeframe;
         # 5m is the execution-confirmation timeframe. A conflict creates a
         # visible developing candidate, never an actionable BUY/SELL.
-        alignment = []
-        for upper_tf in required_context:
-            context_data = fetched_frames.get(upper_tf)
-            if context_data is None:
-                upper_trend = "UNKNOWN"
-            else:
-                upper_trend = calculate_trend(context_data.get("candles", []), upper_tf)
-            alignment.append({"timeframe": upper_tf, "trend": upper_trend})
-        signal["higher_timeframe_alignment"] = alignment
+        signal = _apply_required_timeframe_context(
+            signal, required_context, context_diagnostics, timeframe=timeframe,
+        )
+        alignment = signal.get("higher_timeframe_alignment") or []
 
         candidate_side = signal.get("status") if signal.get("status") in {"BUY", "SELL"} else signal.get("candidate_side")
         expected = "BULLISH" if candidate_side == "BUY" else "BEARISH" if candidate_side == "SELL" else None
