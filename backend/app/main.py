@@ -256,10 +256,13 @@ def _apply_required_timeframe_context(
     result["timeframe_confluence"] = confluence
 
     pending = list(result.get("pending_conditions") or [])
-    if not weekly_aligned:
+    for frame in timeframe_order:
+        item = diagnostics_by_timeframe[frame]
+        if item.get("status") == "LIVE" and item.get("trend") == expected:
+            continue
         note = (
-            "Wait for live 1W directional context to align; "
-            f"weekly trend is {weekly.get('trend')} ({weekly.get('status')})."
+            f'Wait for {frame.upper()} context alignment; current trend is '
+            f'{item.get("trend")} ({item.get("status")}).'
         )
         if note not in pending:
             pending.append(note)
