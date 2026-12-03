@@ -345,12 +345,23 @@
 :root[data-theme="dark"] .topbar .status.is-offline{color:#f0c15a!important}
 
 
-/* Live market prices are green; stale/offline prices retain neutral styling. */
+/* Live prices use blue; non-directional RANGE trend labels use yellow. */
 .home-market-tile .live-price-value{
-  color:#15966f!important;
+  color:#2563eb!important;
 }
-:root[data-theme="light"] .home-market-tile .live-price-value{color:#14845f!important}
-:root[data-theme="dark"] .home-market-tile .live-price-value{color:#35c99a!important}
+:root[data-theme="light"] .home-market-tile .live-price-value{color:#1d4ed8!important}
+:root[data-theme="dark"] .home-market-tile .live-price-value{color:#60a5fa!important}
+
+.signal-meta .neutral,
+.stock-verdict .neutral{
+  color:#b98212!important;
+}
+:root[data-theme="light"] :is(.signal-meta .neutral,.stock-verdict .neutral){
+  color:#9b6a00!important;
+}
+:root[data-theme="dark"] :is(.signal-meta .neutral,.stock-verdict .neutral){
+  color:#f0c45a!important;
+}
 
 
 /* TradeSight header: definitive responsive fit */
