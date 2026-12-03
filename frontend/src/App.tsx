@@ -1739,7 +1739,6 @@ export default function App() {
   const mt5Heartbeat = mt5BridgeStatus?.last_seen_at || mt5Account?.received_at || null
   const mt5HeartbeatAge = mt5Heartbeat ? quoteAgeNow - new Date(mt5Heartbeat).getTime() : Number.POSITIVE_INFINITY
   const mt5AccountFresh = Boolean(mt5Account?.connected === true && mt5HeartbeatAge >= 0 && mt5HeartbeatAge <= 90000)
-  const mt5AccountState = !mt5BridgeStatus ? 'NOT CONNECTED' : !mt5Account ? 'WAITING' : mt5AccountFresh ? 'CONNECTED' : mt5Account.connected ? 'LAST SYNC' : 'TERMINAL OFFLINE'
   const accountMoneyFmt = (value: unknown) => typeof value === 'number' && Number.isFinite(value)
     ? `${mt5Account?.account_currency || ''} ${value.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`.trim()
     : '—'
@@ -1750,62 +1749,6 @@ export default function App() {
     const trend = rawTrend === 'BULLISH' || rawTrend === 'BEARISH' ? rawTrend : '—'
     return { tf, trend }
   }), [allTf])
-  const [watchQuote, setWatchQuote] = useState<any>(() => {
-    const quote = readCachedQuote(symbol)
-    return quote ? { ...quote, symbol, status: 'OFFLINE', last_known: true } : null
-  })
-  const [watchQuoteError, setWatchQuoteError] = useState('')
-  useEffect(() => {
-    let cancelled = false
-    let requestInFlight = false
-    let interval: number | undefined
-    setWatchQuote((current: any) => current?.symbol === symbol ? current : (() => {
-      const quote = readCachedQuote(symbol)
-      return quote ? { ...quote, symbol, status: 'OFFLINE', last_known: true } : null
-    })())
-    setWatchQuoteError('')
-    const loadWatchQuote = async () => {
-      if (cancelled || requestInFlight || document.visibilityState === 'hidden' || isDirectFeedConfigured(symbol)) return
-      requestInFlight = true
-      try {
-        const response = await fetch(`${API}/api/v1/quotes/${symbol}`, { cache: 'no-store' })
-        const quote = await response.json()
-        if (!response.ok || quote.status !== 'LIVE' || typeof quote.price !== 'number' || !Number.isFinite(quote.price)) {
-          throw new Error(quote.detail || 'Independent quote feed unavailable')
-        }
-        if (!cancelled) {
-          setWatchQuote(quote)
-          writeAppCache(quoteCacheKey(symbol), { price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread: quote.spread ?? null, digits: quote.digits, updated_at: quote.updated_at || new Date().toISOString(), provider: quote.provider || null })
-        }
-      } catch (error) {
-        if (!cancelled) setWatchQuoteError(error instanceof Error ? error.message : 'Independent quote feed unavailable')
-      } finally {
-        requestInFlight = false
-      }
-    }
-    const startPolling = () => {
-      if (cancelled || document.visibilityState === 'hidden' || interval !== undefined) return
-      void loadWatchQuote()
-      interval = window.setInterval(() => { void loadWatchQuote() }, 15000)
-    }
-    const stopPolling = () => {
-      if (interval !== undefined) {
-        window.clearInterval(interval)
-        interval = undefined
-      }
-    }
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') stopPolling()
-      else startPolling()
-    }
-    startPolling()
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-    return () => {
-      cancelled = true
-      stopPolling()
-      document.removeEventListener('visibilitychange', handleVisibilityChange)
-    }
-  }, [symbol])
   useEffect(() => {
     const symbols: Symbol[] = ['XAUUSD', 'BTCUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD', 'USDNGN', 'EURGBP'];
     const unsubscribers = symbols.map((marketSymbol) => quoteStore.subscribe(marketSymbol, (state) => {
@@ -2317,7 +2260,6 @@ export default function App() {
       <section className="dashboard-account-card" aria-label="MT5 account summary">
         <div className="dashboard-account-top">
           <div><span>MT5 ACCOUNT</span><small>{mt5Account ? `${mt5Account.broker || 'MetaTrader 5'} · ${mt5Account.account_currency || 'account'}${mt5Account.account_login ? ` · ••••${String(mt5Account.account_login).slice(-4)}` : ''}` : 'Read-only account connection'}</small></div>
-          <span className="dashboard-account-status">{mt5AccountState}</span>
         </div>
         <strong className="dashboard-balance">{mt5Account?.balance != null ? accountMoneyFmt(mt5Account.balance) : '—'}</strong>
         <div className="dashboard-account-bottom">
@@ -2425,7 +2367,7 @@ export default function App() {
             return <button type="button" className="reference-market-row" key={marketSymbol} onClick={() => { switchMarket(marketSymbol); setActiveTab('forecast') }}>
               <span className={`reference-market-coin ${marketSymbol === 'BTCUSD' ? 'bitcoin' : marketSymbol === 'XAUUSD' ? 'gold' : 'fx'}`}>{marketSymbol === 'XAUUSD' ? 'Au' : marketSymbol === 'BTCUSD' ? '₿' : marketSymbol.slice(0,2)}</span>
               <span className="reference-market-name"><b>{marketSymbol}</b><small>{title}</small></span>
-              <span className="reference-market-value"><b>{typeof price === 'number' ? fmt(price, priceDigitsFor(marketSymbol)) : '—'}</b><small className={live ? 'is-live' : 'is-offline'}>{live ? 'AVAILABLE' : q?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'}</small></span>
+              <span className="reference-market-value"><b>{typeof price === 'number' ? fmt(price, priceDigitsFor(marketSymbol)) : '—'}</b></span>
               <span className="reference-market-spark" aria-hidden="true">⌁⌁⌁</span>
             </button>
           })}
