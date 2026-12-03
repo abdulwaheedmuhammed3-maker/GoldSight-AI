@@ -161,6 +161,14 @@ const readCachedQuote = (marketSymbol: Symbol): CachedQuote | null => {
     return saved && Number.isFinite(saved.price) ? saved : null
   } catch { return null }
 }
+const getLastValidSpread = (marketSymbol: Symbol, ...candidates: unknown[]): number | null => {
+  const valid = candidates.find((value): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0
+  )
+  if (typeof valid === 'number') return valid
+  const cached = readCachedQuote(marketSymbol)?.spread
+  return typeof cached === 'number' && Number.isFinite(cached) && cached >= 0 ? cached : null
+}
 
 // Shared snapshots restore previously fetched data immediately. Cached provider data
 // is always marked OFFLINE so an old quote can never be mistaken for a live quote.
@@ -900,9 +908,10 @@ export default function App() {
           const quote = await response.json()
           if (!response.ok || quote.status !== 'LIVE' || typeof quote.price !== 'number' || !Number.isFinite(quote.price)) return
           if (requestId !== marketRequestId.current) return
-          const saved = { price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread: quote.spread ?? null, digits: quote.digits, updated_at: quote.updated_at || new Date().toISOString(), provider: quote.provider || null }
+          const spread = getLastValidSpread(symbol, quote.spread)
+          const saved = { price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread, digits: quote.digits, updated_at: quote.updated_at || new Date().toISOString(), provider: quote.provider || null }
           try { window.localStorage.setItem(quoteCacheKey(symbol), JSON.stringify(saved)) } catch {}
-          setData(current => current?.symbol === symbol ? { ...current, price: quote.price, bid: quote.bid ?? current.bid, ask: quote.ask ?? current.ask, spread: quote.spread ?? current.spread, updated_at: saved.updated_at, quote_status: 'LIVE', provider: quote.provider || current.provider } : { symbol, status: 'OFFLINE', quote_status: 'LIVE', price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread: quote.spread ?? null, updated_at: saved.updated_at, timeframe, candles: [], signal: { ...emptySignal, reasons: ['Quote received; waiting for fresh candle analysis.'] }, provider: quote.provider || undefined })
+          setData(current => current?.symbol === symbol ? { ...current, price: quote.price, bid: quote.bid ?? current.bid, ask: quote.ask ?? current.ask, spread: spread ?? current.spread, updated_at: saved.updated_at, quote_status: 'LIVE', provider: quote.provider || current.provider } : { symbol, status: 'OFFLINE', quote_status: 'LIVE', price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread, updated_at: saved.updated_at, timeframe, candles: [], signal: { ...emptySignal, reasons: ['Quote received; waiting for fresh candle analysis.'] }, provider: quote.provider || undefined })
           setUpdatedAt(saved.updated_at)
         })
         .catch(() => {})
@@ -1010,7 +1019,7 @@ export default function App() {
       }
       const primaryQuote = next['15m']
       if (primaryQuote?.status === 'LIVE' && typeof primaryQuote.price === 'number' && Number.isFinite(primaryQuote.price)) {
-        writeAppCache(quoteCacheKey(symbol), { price: primaryQuote.price, bid: primaryQuote.bid ?? null, ask: primaryQuote.ask ?? null, spread: primaryQuote.spread ?? null, digits: primaryQuote.digits, updated_at: primaryQuote.updated_at || new Date().toISOString(), provider: primaryQuote.provider || null })
+        writeAppCache(quoteCacheKey(symbol), { price: primaryQuote.price, bid: primaryQuote.bid ?? null, ask: primaryQuote.ask ?? null, spread: getLastValidSpread(symbol, primaryQuote.spread), digits: primaryQuote.digits, updated_at: primaryQuote.updated_at || new Date().toISOString(), provider: primaryQuote.provider || null })
       }
       marketMemoryRef.current = { ...marketMemoryRef.current, [symbol]: next }
       setAllTf(next)
@@ -1101,7 +1110,7 @@ export default function App() {
               signal: { trend: 'UNKNOWN' },
               quote_type: json.quote_type || 'broker_quote',
             }
-            writeAppCache(quoteCacheKey(marketSymbol), { price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread: quote.spread ?? null, digits: quote.digits, updated_at: quote.updated_at, provider: quote.provider || null })
+            writeAppCache(quoteCacheKey(marketSymbol), { price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread: getLastValidSpread(marketSymbol, quote.spread), digits: quote.digits, updated_at: quote.updated_at, provider: quote.provider || null })
             return [marketSymbol, quote] as const
           } catch (error) {
             const saved = readCachedQuote(marketSymbol)
@@ -1193,13 +1202,13 @@ export default function App() {
               const applyQuote = (market: Market | null): Market | null => {
                 if (!market || market.symbol !== marketSymbol) return market
                 return nextQuote
-                  ? { ...market, price: nextQuote.price, bid: nextQuote.bid ?? market.bid, ask: nextQuote.ask ?? market.ask, spread: nextQuote.spread ?? market.spread, updated_at: nextQuote.updated_at, quote_status: 'LIVE' }
+                  ? { ...market, price: nextQuote.price, bid: nextQuote.bid ?? market.bid, ask: nextQuote.ask ?? market.ask, spread: getLastValidSpread(marketSymbol, nextQuote.spread, market.spread), updated_at: nextQuote.updated_at, quote_status: 'LIVE' }
                   : { ...market, quote_status: 'OFFLINE', status: 'OFFLINE' }
               }
               setData(current => applyQuote(current))
               setAllTf(previous => Object.fromEntries(Object.entries(previous).map(([tf, market]) => [tf, applyQuote(market || null)])) as Partial<Record<TF, Market>>)
               if (live) {
-                const saved = { price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread: quote.spread ?? null, digits: quote.digits, updated_at: quote.updated_at, provider: quote.provider || null }
+                const saved = { price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread: getLastValidSpread(marketSymbol, quote.spread), digits: quote.digits, updated_at: quote.updated_at, provider: quote.provider || null }
                 try { window.localStorage.setItem(quoteCacheKey(marketSymbol), JSON.stringify(saved)) } catch {}
                 setUpdatedAt(quote.updated_at)
               }
@@ -1754,9 +1763,15 @@ export default function App() {
   }, [lastLiveQuotes])
   useEffect(() => {
     if (!isLive || current?.price == null) return
-    setLastLiveQuotes(previous => ({ ...previous, [symbol]: { price: current.price, bid: current.bid, ask: current.ask, spread: current.spread, digits: current.digits, updated_at: current.updated_at } }))
+    setLastLiveQuotes(previous => ({ ...previous, [symbol]: { price: current.price, bid: current.bid, ask: current.ask, spread: getLastValidSpread(symbol, current.spread, previous[symbol]?.spread), digits: current.digits, updated_at: current.updated_at } }))
   }, [isLive, current?.price, current?.bid, current?.ask, current?.spread, current?.digits, current?.updated_at, symbol])
   const displayedQuote = isLive ? current : lastLiveQuotes[symbol]
+  const displayedSpread = getLastValidSpread(
+    symbol,
+    isLive ? current?.spread : null,
+    lastLiveQuotes[symbol]?.spread,
+    current?.spread,
+  )
   const quoteAgeNow = useQuoteAgeClock()
   const mt5Account = mt5BridgeStatus?.snapshot && typeof mt5BridgeStatus.snapshot === 'object' ? mt5BridgeStatus.snapshot : null
   const mt5DevicePaired = Boolean(mt5BridgeStatus?.device_id && (mt5BridgeStatus?.status === 'paired' || mt5BridgeStatus?.cached === true))
@@ -1779,7 +1794,8 @@ export default function App() {
       const snapshot = isSnapshotQuote(quote);
       const live = state.freshness === 'LIVE' && !snapshot;
       const updatedAt = new Date(quote.sourceTimeMs).toISOString();
-      const spread = quote.bid != null && quote.ask != null ? quote.ask - quote.bid : null;
+      const observedSpread = quote.bid != null && quote.ask != null ? quote.ask - quote.bid : null
+      const spread = getLastValidSpread(marketSymbol, observedSpread);
       const quoteStatus = snapshot ? 'SNAPSHOT' : state.freshness === 'WAITING' ? 'OFFLINE' : state.freshness;
       const patch = {
         symbol: marketSymbol, status: live ? 'LIVE' : 'OFFLINE',
@@ -2347,7 +2363,7 @@ export default function App() {
     <section className="metrics" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}>
       <article className="metric"><span>{isLive ? `PRICE · ${symbol}` : `LAST PRICE · ${symbol}`}</span><strong className="forecast-price-value">{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(trendRows.find(row => row.tf === timeframe)?.trend)}`}>{trendRows.find(row => row.tf === timeframe)?.trend || 'RANGE'}</strong></article>
-      <article className="metric"><span>SPREAD</span><strong>{isLive && current?.spread != null ? fmt(current.spread, priceDigitsFor(symbol)) : '—'}</strong></article>
+      <article className="metric"><span>SPREAD</span><strong className="forecast-spread-value">{displayedSpread != null ? fmt(displayedSpread, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{isLive ? dateFmt(updatedAt) : '—'}</strong></article>
     </section>
     <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
@@ -2362,7 +2378,7 @@ export default function App() {
     
     <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} timeframe={timeframe} intelligence={current?.market_intelligence} />
       <section className="panel insight"><p className="eyebrow">MULTI-TIMEFRAME CONTEXT</p><h2>Trend alignment</h2>
-        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.tf.toUpperCase()}</span><b className={row.trend === 'RANGE' ? 'muted' : row.trend.toLowerCase()}>{row.trend}</b></div>)}
+        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.tf.toUpperCase()}</span><b className={row.trend === 'RANGE' ? 'neutral' : row.trend.toLowerCase()}>{row.trend}</b></div>)}
         
         <div className="context-row"><span>Signal method</span><b>Rule-based SMC baseline</b></div><div className="context-row"><span>Order execution</span><b>Disabled</b></div>
         <details><summary>Analysis details</summary><p>Rule-based signal alignment is a scoring method, not a calibrated probability of profit.</p></details>
