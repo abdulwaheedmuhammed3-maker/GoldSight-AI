@@ -89,7 +89,7 @@ def test_weekly_must_still_agree_even_when_three_lower_timeframes_align() -> Non
 
     assert result["status"] == "NO SETUP"
     assert result["entry"] is None
-    assert any("1W context alignment" in item for item in result["pending_conditions"])
+    assert any("1w context alignment" in item for item in result["pending_conditions"])
 
 
 def test_highest_aligned_execution_timeframe_becomes_trade_name() -> None:
