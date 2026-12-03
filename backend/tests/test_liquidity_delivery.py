@@ -61,11 +61,13 @@ def test_confirmed_pivots_never_use_unconfirmed_right_edge():
 
 def test_liquidity_pools_group_equal_lows_and_keep_single_swing_labels():
     bars = []
-    lows = [105, 103, 101, 101.04, 99, 97, 97.03, 95]
+    lows = [105, 104, 103, 104, 105, 104, 103.02, 104, 105, 103,
+            101, 102, 103, 102, 101.03, 102, 103, 101, 99, 100,
+            101, 100, 99.01, 100, 101]
     for index, low in enumerate(lows):
         bars.append({
-            "time": index, "open": low + 1, "high": low + 2,
-            "low": low, "close": low + 0.5,
+            "time": index, "open": low + 1, "high": low + 3,
+            "low": low, "close": low + 2,
         })
     pools = _liquidity_pools(bars, direction="SELL", current_price=110, atr=1)
     assert any(pool["pool_type"] == "EQUAL_LOWS" and pool["pivot_count"] >= 2 for pool in pools)
