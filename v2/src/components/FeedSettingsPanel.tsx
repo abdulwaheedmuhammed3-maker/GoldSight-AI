@@ -53,12 +53,7 @@ function formatPrice(price: number, digits: number): string {
   }).format(price);
 }
 
-function FeedInstrumentStatus({
-  symbol,
-  symbol,
-}: {
-  symbol: FeedSymbol;
-}) {
+function FeedInstrumentStatus({ symbol }: { symbol: FeedSymbol }) {
   const state = useInstrumentMarketState(symbol);
   const quote = state.quote.quote;
   return (
