@@ -278,7 +278,7 @@ const writeAppCache = (key: string, value: unknown) => {
 const readCachedMarkets = (marketSymbol: Symbol): Partial<Record<TF, Market>> => {
   const result: Partial<Record<TF, Market>> = {}
   const quote = readCachedQuote(marketSymbol)
-  for (const tf of ['4h', '1h', '15m', '5m'] as TF[]) {
+  for (const tf of ['1w', '4h', '1h', '15m', '5m'] as TF[]) {
     try {
       const snapshot = readAppCache<Market | null>(`${marketSymbol}:${tf}:forecastSnapshot`, null)
       const chart = readAppCache<{ candles?: Candle[]; updated_at?: string | null; provider?: string | null } | null>(chartCacheKey(marketSymbol, tf), null)
@@ -991,7 +991,7 @@ export default function App() {
     if (marketLoadInFlight.current[symbol]) return false
     marketLoadInFlight.current[symbol] = true
     const requestId = ++marketRequestId.current
-    const tfs: TF[] = ['4h', '1h', '15m', '5m']
+    const tfs: TF[] = ['1w', '4h', '1h', '15m', '5m']
     // Restore the complete last-known market snapshots before waiting for the provider.
     // This combines candles with the saved signal/reasons instead of letting chart-cache
     // restoration overwrite the more complete forecast snapshot.
@@ -1023,16 +1023,17 @@ export default function App() {
       if (requestId !== marketRequestId.current) return false
       const next = batch.timeframes as Record<TF, Market>
       if (!next || !tfs.every(tf => next[tf])) throw new Error('Batch market response is incomplete.')
-      if (timeframe === '1w') {
+      const weeklyContext = next['1w']
+      if (weeklyContext?.candles?.length) {
         try {
-          const weeklyResponse = await fetch(`${API}/api/v1/market/${symbol}/history?timeframe=1w&limit=240`, { cache: 'no-store' })
-          const weekly = await weeklyResponse.json()
-          if (!weeklyResponse.ok || !Array.isArray(weekly.candles) || weekly.candles.length === 0) throw new Error(weekly.detail || 'Weekly candle history is unavailable.')
-          next['1w'] = { ...next['4h'], timeframe: '1w', candles: weekly.candles, provider: weekly.provider || next['4h'].provider, updated_at: weekly.updated_at || next['4h'].updated_at, signal: { ...emptySignal, signal_fresh: false, reasons: ['Weekly chart context only. Trade signals use the 4H, 1H, 15M and 5M execution chain.'] } } as Market
-          try { window.localStorage.setItem(chartCacheKey(symbol, '1w'), JSON.stringify({ candles: weekly.candles, savedAt: new Date().toISOString(), updated_at: weekly.updated_at || null, provider: weekly.provider || null })) } catch {}
-        } catch (weeklyError) {
-          next['1w'] = cachedMarkets['1w'] || { ...next['4h'], timeframe: '1w', status: 'OFFLINE', candles: [], signal: { ...emptySignal, signal_fresh: false, reasons: [weeklyError instanceof Error ? weeklyError.message : 'Weekly candle history is unavailable.'] } } as Market
-        }
+          window.localStorage.setItem(chartCacheKey(symbol, '1w'), JSON.stringify({
+            candles: weeklyContext.candles,
+            savedAt: new Date().toISOString(),
+            updated_at: weeklyContext.updated_at || null,
+            provider: weeklyContext.provider || null,
+          }))
+          window.localStorage.setItem(`XAUUSD:1w:forecastSnapshot`, JSON.stringify(weeklyContext))
+        } catch {}
       }
       for (const tf of tfs) {
         const market = next[tf]
@@ -1903,7 +1904,7 @@ export default function App() {
     ? `${mt5Account?.account_currency || ''} ${value.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`.trim()
     : '—'
   const digits = priceDigitsFor(symbol)
-  const trendRows = useMemo(() => (['4h', '1h', '15m', '5m'] as TF[]).map(tf => {
+  const trendRows = useMemo(() => (['1w', '4h', '1h', '15m', '5m'] as TF[]).map(tf => {
     const market = allTf[tf]
     const rawTrend = String(market?.signal?.trend || 'UNKNOWN').toUpperCase()
     const hasTrend = rawTrend !== 'UNKNOWN' && rawTrend !== '—' && rawTrend !== 'NONE'
@@ -2035,7 +2036,7 @@ export default function App() {
     if (candidate.status !== 'BUY' && candidate.status !== 'SELL') return candidate
     const rank: Record<TF, number> = { '5m': 0, '15m': 1, '1h': 2, '4h': 3, '1w': 4 }
     const expectedTrend = candidate.status === 'BUY' ? 'BULLISH' : 'BEARISH'
-    const higher = (['5m', '15m', '1h', '4h'] as TF[]).filter(tf => rank[tf] > rank[timeframe])
+    const higher = (['5m', '15m', '1h', '4h', '1w'] as TF[]).filter(tf => rank[tf] > rank[timeframe])
     const missing = higher.filter(tf => allTf[tf]?.status !== 'LIVE' || allTf[tf]?.signal?.trend !== expectedTrend)
     if (missing.length) return { ...emptySignal, trend: candidate.trend, signal_time: candidate.signal_time, reasons: [`Setup rejected: higher timeframe confirmation is missing or opposed on ${missing.map(x => x.toUpperCase()).join(', ')}.`, ...candidate.reasons], invalidation: 'No active setup; wait until all higher timeframes align.' }
     return candidate
