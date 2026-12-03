@@ -55,20 +55,13 @@ def test_demo_trade_levels_must_be_finite_and_directionally_valid() -> None:
     assert not _valid_trade_levels("BUY", float("nan"), 95, 110)
 
 
-def test_demo_account_uses_fixed_user_selected_volume_per_instrument() -> None:
-    from app.demo_trading import DEMO_FIXED_LOTS
+def test_demo_account_keeps_only_gold_and_bitcoin_fixed_volumes() -> None:
+    from app.demo_trading import DEMO_FIXED_LOTS, DEMO_DYNAMIC_SYMBOLS
 
-    assert DEMO_FIXED_LOTS == {
-        "XAUUSD": 0.01,
-        "BTCUSD": 0.03,
-        "EURUSD": 0.08,
-        "GBPUSD": 0.08,
-        "USDJPY": 0.08,
-        "AUDUSD": 0.08,
-        "USDCAD": 0.08,
-        "USDCHF": 0.08,
-        "NZDUSD": 0.08,
-        "EURGBP": 0.08,
+    assert DEMO_FIXED_LOTS == {"XAUUSD": 0.01, "BTCUSD": 0.03}
+    assert set(DEMO_DYNAMIC_SYMBOLS) == {
+        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
+        "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
     }
 
 
@@ -120,38 +113,67 @@ def test_global_demo_reset_deletes_trades_and_signal_history_before_balance_rese
     assert "auto_trade=FALSE" in reset
 
 
-def test_demo_sizing_preview_reports_fixed_lot_risk_rejection(monkeypatch) -> None:
+def test_demo_forex_sizing_scales_lot_to_fit_one_percent_risk(monkeypatch) -> None:
     from app.demo_trading import demo_sizing_preview
 
     monkeypatch.setattr("app.demo_trading._quote_to_ngn_demo_rate", lambda symbol: (1344.0, "BROKER_CONFIGURED"))
     result = demo_sizing_preview(
         symbol="EURUSD", side="BUY", entry=1.12195, stop_loss=1.12087225,
-        balance=305901.77, used_margin=0.0,
+        balance=305901.77, used_margin=0.0, risk_pct=1.0,
     )
-    assert result["status"] == "REJECTED"
-    assert result["configured_lot"] == 0.08
-    assert result["quote_to_ngn_rate"] == 1344.0
-    assert result["quote_to_ngn_rate_source"] == "BROKER_CONFIGURED"
+    assert result["status"] == "PASS"
+    assert result["configured_lot"] is None
+    assert result["lot_sizing_mode"] == "RISK_BASED"
+    assert result["recommended_lot"] == 0.02
     assert result["risk_budget_ngn"] == 3059.02
-    assert result["risk_budget_ok"] is False
-    assert "1% budget" in result["reason"]
-    assert "Estimated margin exceeds the 50% utilization cap." not in result["reason"]
-    assert result["estimated_margin_ngn"] is None
+    assert result["estimated_loss_ngn"] <= result["risk_budget_ngn"]
+    assert result["risk_budget_ok"] is True
 
 
-def test_demo_sizing_preview_passes_when_fixed_volume_within_risk_and_margin(monkeypatch) -> None:
+def test_demo_forex_lot_size_uses_selected_demo_risk(monkeypatch) -> None:
     from app.demo_trading import demo_sizing_preview
 
     monkeypatch.setattr("app.demo_trading._quote_to_ngn_demo_rate", lambda symbol: (1344.0, "BROKER_CONFIGURED"))
     result = demo_sizing_preview(
         symbol="EURUSD", side="BUY", entry=1.12, stop_loss=1.1199,
-        balance=305901.77, used_margin=0.0,
+        balance=305901.77, used_margin=0.0, risk_pct=2.0,
     )
     assert result["status"] == "PASS"
-    assert result["configured_lot"] == 0.08
-    assert result["recommended_lot"] == 0.08
-    assert result["risk_budget_ok"] is True
-    assert result["margin_capacity_ok"] is True
+    assert result["risk_per_trade_pct"] == 2.0
+    assert result["recommended_lot"] == 0.45
+    assert result["risk_budget_ngn"] == 6118.04
+    assert result["estimated_loss_ngn"] <= result["risk_budget_ngn"]
+
+
+def test_demo_fixed_xau_and_btc_lots_are_never_resized(monkeypatch) -> None:
+    from app.demo_trading import demo_sizing_preview
+
+    monkeypatch.setattr("app.demo_trading._quote_to_ngn_demo_rate", lambda symbol: (1344.0, "BROKER_CONFIGURED"))
+    xau = demo_sizing_preview(
+        symbol="XAUUSD", side="BUY", entry=4200, stop_loss=4190,
+        balance=300000, risk_pct=5.0,
+    )
+    btc = demo_sizing_preview(
+        symbol="BTCUSD", side="BUY", entry=65000, stop_loss=64000,
+        balance=300000, risk_pct=5.0,
+    )
+    assert xau["configured_lot"] == xau["recommended_lot"] == 0.01
+    assert btc["configured_lot"] == btc["recommended_lot"] == 0.03
+    assert xau["lot_sizing_mode"] == btc["lot_sizing_mode"] == "FIXED"
+
+
+def test_demo_risk_setting_is_validated_between_quarter_and_five_percent() -> None:
+    from app.demo_trading import validate_demo_risk_pct
+
+    assert validate_demo_risk_pct(0.25) == 0.25
+    assert validate_demo_risk_pct(1) == 1.0
+    assert validate_demo_risk_pct(5) == 5.0
+    for invalid in (0, 0.1, 5.01, float("nan"), float("inf"), True, "bad"):
+        try:
+            validate_demo_risk_pct(invalid)
+        except ValueError:
+            continue
+        raise AssertionError(f"Invalid demo risk should be rejected: {invalid!r}")
 
 
 def test_demo_sizing_preview_rejects_wrong_stop_direction(monkeypatch) -> None:
