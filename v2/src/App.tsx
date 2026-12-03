@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import MarketWatchCard from "./components/MarketWatchCard";
 import MarketChartPanel from "./components/MarketChartPanel";
 import FeedSettingsPanel from "./components/FeedSettingsPanel";
@@ -7,9 +7,6 @@ import DemoExecutionSettings from "./components/DemoExecutionSettings";
 import SignalCentre from "./components/SignalCentre";
 import PortfolioDashboard from "./components/PortfolioDashboard";
 import type { SupportedTimeframe } from "./domain/market-data/market-data-engine";
-import { getQuoteDisplayFreshness } from "./domain/market-data/quote-store";
-import { getMarketSessionStatus } from "./domain/market-data/market-session";
-import { useInstrumentMarketState } from "./hooks/use-market-data";
 import { useVisibleInstrumentSymbols } from "./hooks/use-visible-instruments";
 import { COMMODITY_DETAILS, COMMODITY_SYMBOLS } from "./domain/market-data/instrument-catalog";
 
@@ -149,128 +146,6 @@ function ComingSoon() {
   );
 }
 
-function MarketConnectionStatus({
-  onOpenSettings,
-  selectedSymbols,
-}: {
-  onOpenSettings: () => void;
-  selectedSymbols: readonly string[];
-}) {
-  const [marketClock, setMarketClock] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setMarketClock(Date.now()), 15_000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  const btc = useInstrumentMarketState("BTCUSD");
-  const gold = useInstrumentMarketState("XAUUSD");
-  const otherCommodityStates = [
-    useInstrumentMarketState("XAGUSD"),
-    useInstrumentMarketState("XPTUSD"),
-    useInstrumentMarketState("XPDUSD"),
-    useInstrumentMarketState("XALUSD"),
-    useInstrumentMarketState("XCUUSD"),
-    useInstrumentMarketState("XNIUSD"),
-    useInstrumentMarketState("XPBUSD"),
-    useInstrumentMarketState("XZNUSD"),
-    useInstrumentMarketState("WTIUSD"),
-    useInstrumentMarketState("UKOUSD"),
-    useInstrumentMarketState("NATGAS"),
-  ];
-  const fxStates = [
-    useInstrumentMarketState("EURUSD"),
-    useInstrumentMarketState("GBPUSD"),
-    useInstrumentMarketState("USDJPY"),
-    useInstrumentMarketState("AUDUSD"),
-    useInstrumentMarketState("USDCAD"),
-    useInstrumentMarketState("USDCHF"),
-    useInstrumentMarketState("NZDUSD"),
-    useInstrumentMarketState("EURGBP"),
-  ];
-  const selectedSymbolSet = new Set(selectedSymbols);
-  const commodityFxStates = [gold, ...otherCommodityStates, ...fxStates]
-    .filter((state) => selectedSymbolSet.has(state.quote.instrumentId));
-
-  const btcDisplayFreshness = getQuoteDisplayFreshness(btc.quote);
-  const btcStatus = btcDisplayFreshness === "LIVE" || btcDisplayFreshness === "SNAPSHOT" || btcDisplayFreshness === "STALE"
-    ? btcDisplayFreshness
-    : btc.feedStatus === "CONNECTING"
-      ? "CONNECTING"
-      : btc.feedStatus === "CONNECTED"
-        ? "WAITING DATA"
-        : btc.feedStatus === "ERROR"
-          ? "ERROR"
-          : "OFFLINE";
-
-  const commodityFxLiveCount = commodityFxStates.filter((state) =>
-    getQuoteDisplayFreshness(state.quote) === "LIVE",
-  ).length;
-  const commodityFxSnapshotCount = commodityFxStates.filter((state) =>
-    getQuoteDisplayFreshness(state.quote) === "SNAPSHOT",
-  ).length;
-  const commodityFxValidCount = commodityFxLiveCount + commodityFxSnapshotCount;
-  const commodityFxSessionsOpen = commodityFxStates.filter((state) =>
-    getMarketSessionStatus(state.quote.instrumentId, marketClock).isOpen,
-  ).length;
-  const commodityFxSessionCount = commodityFxStates.length;
-  const commodityFxHasQuote = commodityFxStates.some((state) => state.quote.quote !== null);
-  const commodityFxHasConnection = commodityFxStates.some((state) => state.feedStatus === "CONNECTED");
-  const commodityFxHasError = commodityFxStates.some((state) => state.feedStatus === "ERROR");
-  const commodityFxIsConnecting = commodityFxStates.some((state) => state.feedStatus === "CONNECTING");
-  const commodityFxStatus = commodityFxStates.length === 0
-    ? "NO SELECTION"
-    : commodityFxSessionsOpen === 0
-      ? "CLOSED"
-      : commodityFxLiveCount === commodityFxStates.length
-      ? "LIVE"
-    : commodityFxSnapshotCount === commodityFxStates.length
-      ? "SNAPSHOT"
-      : commodityFxValidCount === commodityFxStates.length && commodityFxLiveCount > 0 && commodityFxSnapshotCount > 0
-        ? "MIXED"
-        : commodityFxValidCount > 0
-          ? "PARTIAL"
-          : commodityFxHasQuote
-            ? "STALE"
-            : commodityFxHasConnection
-              ? "WAITING DATA"
-              : commodityFxHasError
-                ? "ERROR"
-                : commodityFxIsConnecting
-                  ? "CONNECTING"
-                  : "KEY REQUIRED";
-
-  return null;
-
-  /*
-  return (
-    <div className="data-connection-group" aria-label="Market data connection status">
-      <button
-        className={"data-connection-pill data-" + btcStatus.toLowerCase().replace(/\s+/g, "-")}
-        type="button"
-        onClick={onOpenSettings}
-        title={btc.detail ?? "BTCUSD reference uses Binance Spot BTCUSDT (USDT-denominated)."} 
-      >
-        <i /> BTC {btcStatus === "LIVE" ? "CONNECTED" : btcStatus === "STALE" ? "LAST KNOWN" : btcStatus}
-      </button>
-      <button
-        className={"data-connection-pill data-" + commodityFxStatus.toLowerCase().replace(/\s+/g, "-")}
-        type="button"
-        onClick={onOpenSettings}
-        title={
-          "COMMODITY/FX validated quotes: " + commodityFxLiveCount + "/" + commodityFxStates.length +
-          "; fresh REST snapshots: " + commodityFxSnapshotCount + ". " +
-          "Trading sessions open: " + commodityFxSessionsOpen + "/" + commodityFxSessionCount + ". " +
-          "Commodity feeds: " + [gold, ...otherCommodityStates].map((state) => state.quote.freshness === "LIVE" ? "CONNECTED" : state.quote.freshness === "STALE" ? "LAST KNOWN" : state.quote.freshness).join(", ") + ". " +
-          "Forex feeds: " + fxStates.map((state) => state.quote.freshness === "LIVE" ? "CONNECTED" : state.quote.freshness === "STALE" ? "LAST KNOWN" : state.quote.freshness).join(", ")
-        }
-      >
-        <i /> {commodityFxStatus === "CLOSED" ? "FX/COM SESSIONS CLOSED" : "MARKETS " + (commodityFxStatus === "LIVE" ? "CONNECTED" : commodityFxStatus === "STALE" ? "LAST KNOWN" : commodityFxStatus)}{commodityFxStatus === "PARTIAL" ? " " + commodityFxValidCount + "/" + commodityFxStates.length : ""}
-      </button>
-    </div>
-  );
-  */
-}
-
 export default function App() {
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [activePage, setActivePage] = useState<string>("overview");
@@ -328,10 +203,6 @@ export default function App() {
           </button>
           <div className="breadcrumb"><span>WORKSPACE</span><b>›</b><strong>{currentPage.label}</strong></div>
           <div className="top-actions">
-            <MarketConnectionStatus
-              onOpenSettings={() => setActivePage("settings")}
-              selectedSymbols={visibleInstrumentSymbols.filter((symbol) => symbol !== "BTCUSD")}
-            />
             <span className="top-status"><i /> LOCAL APP</span>
             <button
               className={"settings-button" + (activePage === "settings" ? " active" : "")}
