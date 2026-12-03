@@ -9,7 +9,6 @@ import { getMarketSessionStatus } from "../domain/market-data/market-session";
 import { marketEngine } from "../domain/market-data/runtime";
 import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
 import { useCanonicalQuote } from "../hooks/use-market-data";
-import { isSnapshotQuote } from "../domain/market-data/types";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
 import PriceChart from "./PriceChart";
 
