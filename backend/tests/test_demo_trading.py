@@ -135,12 +135,12 @@ def test_demo_forex_lot_size_uses_selected_demo_risk(monkeypatch) -> None:
 
     monkeypatch.setattr("app.demo_trading._quote_to_ngn_demo_rate", lambda symbol: (1344.0, "BROKER_CONFIGURED"))
     result = demo_sizing_preview(
-        symbol="EURUSD", side="BUY", entry=1.12, stop_loss=1.1199,
+        symbol="EURUSD", side="BUY", entry=1.12, stop_loss=1.119,
         balance=305901.77, used_margin=0.0, risk_pct=2.0,
     )
     assert result["status"] == "PASS"
     assert result["risk_per_trade_pct"] == 2.0
-    assert result["recommended_lot"] == 0.45
+    assert result["recommended_lot"] == 0.04
     assert result["risk_budget_ngn"] == 6118.04
     assert result["estimated_loss_ngn"] <= result["risk_budget_ngn"]
 
@@ -154,7 +154,7 @@ def test_demo_fixed_xau_and_btc_lots_are_never_resized(monkeypatch) -> None:
         balance=300000, risk_pct=5.0,
     )
     btc = demo_sizing_preview(
-        symbol="BTCUSD", side="BUY", entry=65000, stop_loss=64000,
+        symbol="BTCUSD", side="BUY", entry=65000, stop_loss=64900,
         balance=300000, risk_pct=5.0,
     )
     assert xau["configured_lot"] == xau["recommended_lot"] == 0.01
