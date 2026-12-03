@@ -10,14 +10,14 @@ if not gradle.exists():
 
 text = gradle.read_text(encoding="utf-8")
 
-if not ("signingConfigs {" in text and "signingConfig signingConfigs.release" in text):
+if not ("signingConfigs {" in text and "signingConfig = signingConfigs.release" in text):
     signing_block = """
     signingConfigs {
         release {
-            storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
-            storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
-            keyAlias System.getenv("ANDROID_KEY_ALIAS")
-            keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+            storeFile = file(System.getenv("ANDROID_KEYSTORE_PATH"))
+            storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("ANDROID_KEY_ALIAS")
+            keyPassword = System.getenv("ANDROID_KEY_PASSWORD")
         }
     }
 
@@ -40,8 +40,8 @@ if not release_match:
 body_start = build_types.end() + release_match.start(2)
 body_end = build_types.end() + release_match.end(2)
 body = text[body_start:body_end]
-if "signingConfig signingConfigs.release" not in body:
-    body = "\n            signingConfig signingConfigs.release" + body
+if "signingConfig = signingConfigs.release" not in body:
+    body = "\n            signingConfig = signingConfigs.release" + body
     text = text[:body_start] + body + text[body_end:]
 
 version_code = os.environ.get("ANDROID_VERSION_CODE")
