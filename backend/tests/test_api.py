@@ -404,7 +404,9 @@ def test_batch_timeframe_context_rejects_actionable_signal_when_weekly_context_m
 def test_context_frame_diagnostics_accepts_fresh_completed_weekly_history():
     from app.main import _context_frame_diagnostics
 
-    now = 1_800_000_000.0
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).timestamp()
     seconds = 604_800
     latest_completed_start = int(now // seconds) * seconds - seconds
     candles = []
@@ -432,7 +434,9 @@ def test_context_frame_diagnostics_accepts_fresh_completed_weekly_history():
 def test_context_frame_diagnostics_rejects_stale_weekly_history():
     from app.main import _context_frame_diagnostics
 
-    now = 1_800_000_000.0
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc).timestamp()
     seconds = 604_800
     latest_start = int((now - 25 * 86400) // seconds) * seconds - seconds
     candles = []
