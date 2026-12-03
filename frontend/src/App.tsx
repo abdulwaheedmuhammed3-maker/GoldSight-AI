@@ -839,6 +839,7 @@ export default function App() {
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
   const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
+  const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
   const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
   const [demoBusy, setDemoBusy] = useState(false)
   const marketRequestId = useRef(0)
@@ -1621,13 +1622,20 @@ export default function App() {
       if (cancelled || requestInFlight || document.visibilityState === 'hidden') return
       requestInFlight = true
       try {
-        const response = await fetch(`${API}/api/v1/demo/account`, { cache: 'no-store' })
+        const [response, recorderResponse] = await Promise.all([
+          fetch(`${API}/api/v1/demo/account`, { cache: 'no-store' }),
+          fetch(`${API}/api/v1/setups/recorder-status`, { cache: 'no-store' }).catch(() => null),
+        ])
         const json = await response.json()
         if (!response.ok) throw new Error(json.detail || 'Trading account unavailable.')
         if (!cancelled) {
           setDemoAccount(json)
           writeAppCache('goldsight-demo-account-snapshot-v1', json)
           setDemoStatus('Trading account · server-side position management')
+          if (recorderResponse?.ok) {
+            const recorder = await recorderResponse.json()
+            setDemoRecorderStatus(recorder)
+          }
         }
       } catch (error) {
         if (!cancelled) setDemoStatus(error instanceof Error ? error.message : 'Trading account unavailable.')
@@ -1764,6 +1772,14 @@ export default function App() {
     setLastLiveQuotes(previous => ({ ...previous, [symbol]: { price: current.price, bid: current.bid, ask: current.ask, spread: getLastValidSpread(symbol, current.spread, previous[symbol]?.spread), digits: current.digits, updated_at: current.updated_at } }))
   }, [isLive, current?.price, current?.bid, current?.ask, current?.spread, current?.digits, current?.updated_at, symbol])
   const displayedQuote = isLive ? current : lastLiveQuotes[symbol]
+  const lastProviderUpdateAt = (
+    current?.symbol === symbol ? current?.updated_at : null
+  ) || lastLiveQuotes[symbol]?.updated_at || readCachedQuote(symbol)?.updated_at || null
+  const latestDemoChecks = (
+    Array.isArray(demoRecorderStatus?.scan_diagnostics_last_poll)
+      ? demoRecorderStatus.scan_diagnostics_last_poll
+      : []
+  ).filter((item: any) => ['BUY', 'SELL'].includes(String(item.signal_status || '').toUpperCase())).slice(-6).reverse()
   const displayedSpread = getLastValidSpread(
     symbol,
     isLive ? current?.spread : null,
@@ -2362,7 +2378,7 @@ export default function App() {
       <article className="metric"><span>{isLive ? `PRICE · ${symbol}` : `LAST PRICE · ${symbol}`}</span><strong className="forecast-price-value">{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(trendRows.find(row => row.tf === timeframe)?.trend)}`}>{trendRows.find(row => row.tf === timeframe)?.trend || 'RANGE'}</strong></article>
       <article className="metric"><span>SPREAD</span><strong className="forecast-spread-value">{displayedSpread != null ? fmt(displayedSpread, priceDigitsFor(symbol)) : '—'}</strong></article>
-      <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{isLive ? dateFmt(updatedAt) : '—'}</strong></article>
+      <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{dateFmt(lastProviderUpdateAt)}</strong></article>
     </section>
     <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
@@ -2654,8 +2670,18 @@ export default function App() {
         <article className="metric"><span>OPEN POSITIONS</span><strong>{demoAccount?.open_count ?? 0} / 3</strong></article>
         <article className="metric"><span>RISK PER TRADE</span><strong>{demoAccount?.risk_per_trade_pct ?? 1}%</strong><small>Of current balance</small></article>
       </div>
+      <details className="demo-diagnostics">
+        <summary>Latest automatic demo checks</summary>
+        <p className="muted">Recorder: {demoRecorderStatus?.running ? 'RUNNING' : demoRecorderStatus?.enabled ? 'NOT RUNNING' : 'UNAVAILABLE'} · Last poll: {dateFmt(demoRecorderStatus?.last_poll_at || null)}</p>
+        {latestDemoChecks.length ? <div className="demo-diagnostic-list">
+          {latestDemoChecks.map((item: any, index: number) => <article className="demo-diagnostic-row" key={`${item.symbol}-${item.timeframe}-${item.last_completed_candle_time || index}`}>
+            <div className="demo-diagnostic-heading"><b>{item.symbol} · {String(item.timeframe || '').toUpperCase()}</b><span>{item.signal_status} · {item.demo_status}</span></div>
+            <p>{item.demo_reason || 'No demo-entry reason was reported.'}</p>
+          </article>)}
+        </div> : <p className="muted">No BUY/SELL candidate was reported in the latest recorder poll.</p>}
+        {demoRecorderStatus?.last_error && <p className="muted">Recorder warning: {demoRecorderStatus.last_error}</p>}
+      </details>
 
-      
       <div className="panel-head demo-trades-head"><h2>Positions & history</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
       {demoAccount?.trades?.length ? <div className="history-list">{demoAccount.trades.map((trade: any) => {
         const mark = trade.status === 'OPEN' ? getDemoMark(trade) : null
