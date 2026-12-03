@@ -42,8 +42,8 @@ def _candidate_inputs(now: datetime):
         "open": 103.45, "high": 103.75, "low": 102.25, "close": 102.55,
     })
     quote = {
-        "status": "LIVE", "price": 103.0, "bid": 102.99,
-        "ask": 103.01, "spread": 0.02,
+        "status": "LIVE", "price": 103.99, "bid": 103.98,
+        "ask": 104.00, "spread": 0.02,
         "updated_at": now.isoformat(), "provider": "TestProvider",
     }
     return frames, quote
@@ -111,7 +111,7 @@ def test_liquidity_delivery_candidate_is_research_only_and_maps_dols(monkeypatch
         "app.liquidity_delivery.detect_supply_demand_zones",
         lambda *args, **kwargs: {
             "supply": [{
-                "lower": 102.8, "upper": 103.3, "midpoint": 103.05,
+                "lower": 103.7, "upper": 104.2, "midpoint": 103.95,
                 "strength_score": 80, "pivot_count": 3, "touch_count": 2,
                 "freshness": "FRESH", "zone_status": "ACTIVE", "invalidated": False,
             }],
