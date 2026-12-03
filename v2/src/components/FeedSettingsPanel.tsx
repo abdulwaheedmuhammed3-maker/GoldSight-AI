@@ -83,7 +83,7 @@ function FeedInstrumentStatus({
     <div className="feed-status-row">
       <div>
         <strong>{symbol}</strong>
-        <span>{quote ? formatPrice(quote.price, quote.digits) : "Waiting for first valid quote"}</span>
+        <span>{quote ? formatPrice(quote.price, quote.digits) : "—"}</span>
         {quote ? <small>{quote.provider} · {new Date(quote.sourceTimeMs).toLocaleTimeString()}</small> : null}
       </div>
       <span className={"feed-state feed-" + status.toLowerCase().replace(/\s+/g, "-")}>
