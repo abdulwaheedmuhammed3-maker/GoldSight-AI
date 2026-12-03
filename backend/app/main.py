@@ -207,6 +207,7 @@ def _apply_required_timeframe_context(
 ) -> dict:
     """Keep candidates visible but suppress actionable levels when any required context is stale or opposed."""
     result = dict(signal)
+    diagnostics = []
     alignment = []
     for upper_tf in required_context:
         item = dict(context_diagnostics.get(upper_tf) or {})
@@ -214,7 +215,10 @@ def _apply_required_timeframe_context(
         item.setdefault("trend", "UNKNOWN")
         item.setdefault("status", "OFFLINE")
         item.setdefault("age_seconds", None)
-        alignment.append(item)
+        diagnostics.append(item)
+        # Keep the signal's established alignment payload compact and stable.
+        # Detailed freshness/state lives in context_timeframes on the batch response.
+        alignment.append({"timeframe": upper_tf, "trend": item["trend"]})
     result["higher_timeframe_alignment"] = alignment
 
     status = str(result.get("status") or result.get("side") or "NO SETUP").upper()
@@ -225,7 +229,7 @@ def _apply_required_timeframe_context(
 
     expected = "BULLISH" if candidate_side == "BUY" else "BEARISH"
     conflicts = [
-        item for item in alignment
+        item for item in diagnostics
         if item.get("status") != "LIVE" or item.get("trend") != expected
     ]
     pending = list(result.get("pending_conditions") or [])
