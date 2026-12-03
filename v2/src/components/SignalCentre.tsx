@@ -356,8 +356,8 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       <div className="signal-trend-grid">
         <TrendPill label="4H TREND" value={result.diagnostics.trend4h} freshness={result.diagnostics.candles["4h"].completedCount === 0 ? "INSUFFICIENT" : result.diagnostics.candles["4h"].fresh ? "LIVE" : "STALE"} />
         <TrendPill label="1H TREND" value={result.diagnostics.trend1h} freshness={result.diagnostics.candles["1h"].completedCount === 0 ? "INSUFFICIENT" : result.diagnostics.candles["1h"].fresh ? "LIVE" : "STALE"} />
-        <TrendPill label="15M STRUCTURE" value={result.diagnostics.structure15m} />
-        <TrendPill label="5M TRIGGER" value={result.diagnostics.structure5m} />
+        <TrendPill label="15M STRUCTURE" value={result.diagnostics.structure15m} freshness={result.diagnostics.candles["15m"].completedCount === 0 ? "INSUFFICIENT" : result.diagnostics.candles["15m"].fresh ? "LIVE" : "STALE"} />
+        <TrendPill label="5M TRIGGER" value={result.diagnostics.structure5m} freshness={result.diagnostics.candles["5m"].completedCount === 0 ? "INSUFFICIENT" : result.diagnostics.candles["5m"].fresh ? "LIVE" : "STALE"} />
       </div>
 
       <div className="signal-timeframe-grid">
