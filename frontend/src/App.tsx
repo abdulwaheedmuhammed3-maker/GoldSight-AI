@@ -1745,15 +1745,9 @@ export default function App() {
     : '—'
   const digits = priceDigitsFor(symbol)
   const trendRows = useMemo(() => (['1w', '4h', '1h', '15m', '5m'] as TF[]).map(tf => {
-    const market = allTf[tf]
-    const rawTrend = String(market?.signal?.trend || 'UNKNOWN').toUpperCase()
+    const rawTrend = String(allTf[tf]?.signal?.trend || 'UNKNOWN').toUpperCase()
     const hasTrend = rawTrend !== 'UNKNOWN' && rawTrend !== '—' && rawTrend !== 'NONE'
-    const live = market?.status === 'LIVE'
-    const hasCachedAnalysis = Boolean(market && (hasTrend || (Array.isArray(market.candles) && market.candles.length > 0)))
-    const state = live ? (hasTrend ? 'UPDATED' : 'TREND UNKNOWN')
-      : hasCachedAnalysis ? 'LAST KNOWN'
-      : market?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'
-    return { tf, trend: hasTrend ? rawTrend : '—', state, live }
+    return { tf, trend: hasTrend ? rawTrend : '—' }
   }), [allTf])
   const [watchQuote, setWatchQuote] = useState<any>(() => {
     const quote = readCachedQuote(symbol)
@@ -2393,7 +2387,7 @@ export default function App() {
     <section className="intro" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}><div><p className="eyebrow">MARKET OVERVIEW / {symbol}</p><h1>Trade the evidence.<br/><em>Not the impulse.</em></h1><p className="muted">Confirmed-candle analysis with transparent entry, risk and invalidation levels.</p></div><div className={`session ${isLive ? 'live-session' : ''}`}><span className="pulse" /> {isLive ? 'FEED AVAILABLE' : current?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'}<small>{current?.provider || 'Waiting for provider'}</small></div></section>
     <section className="metrics" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}>
       <article className="metric"><span>{isLive ? `PRICE · ${symbol}` : `LAST PRICE · ${symbol}`}</span><strong>{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
-      <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(trendRows.find(row => row.tf === timeframe)?.trend)}`}>{trendRows.find(row => row.tf === timeframe)?.trend || 'UNKNOWN'}</strong><small>{trendRows.find(row => row.tf === timeframe)?.state || 'OFFLINE'}</small></article>
+      <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(trendRows.find(row => row.tf === timeframe)?.trend)}`}>{trendRows.find(row => row.tf === timeframe)?.trend || 'UNKNOWN'}</strong></article>
       <article className="metric"><span>SPREAD</span><strong>{isLive && current?.spread != null ? fmt(current.spread, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{isLive ? dateFmt(updatedAt) : '—'}</strong></article>
     </section>
@@ -2409,7 +2403,7 @@ export default function App() {
     
     <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} timeframe={timeframe} intelligence={current?.market_intelligence} />
       <section className="panel insight"><p className="eyebrow">MULTI-TIMEFRAME CONTEXT</p><h2>Trend alignment</h2>
-        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.tf.toUpperCase()}</span><b className={row.trend === '—' ? 'muted' : row.trend.toLowerCase()}>{row.trend}</b><small className={row.state === 'UPDATED' ? 'green' : row.state === 'LAST KNOWN' ? 'muted' : 'red'}>{row.state}</small></div>)}
+        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.tf.toUpperCase()}</span><b className={row.trend === '—' ? 'muted' : row.trend.toLowerCase()}>{row.trend}</b></div>)}
         <div className="context-row"><span>Candle feed</span><b className={isLive ? 'green' : 'red'}>{isLive ? 'AVAILABLE · ' + (current?.provider || 'Provider') : current?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'}</b></div>
         <div className="context-row"><span>Market Watch</span><b className={watchQuote ? 'green' : 'red'}>{watchQuote ? 'AVAILABLE · ' + fmt(watchQuote.price, digits) : watchQuoteError ? 'OFFLINE' : 'CHECKING'}</b></div>
         {watchQuote?.updated_at && <p className="score-note">Quote updated: {dateFmt(watchQuote.updated_at)} · independent tick feed</p>}
