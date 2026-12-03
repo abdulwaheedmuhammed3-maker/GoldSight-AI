@@ -199,6 +199,27 @@ const isStandardFxSessionClosed = (symbol: Symbol, date = new Date()) => {
   if (symbol === 'XAUUSD') return !exnessGoldSession(date).open
   return standardFxSymbols.includes(symbol) && !isForexSessionOpen(date)
 }
+const nextMarketOpenCache = new Map<string, Date | null>()
+const nextMarketOpenAt = (symbol: Symbol, now: Date) => {
+  if (symbol === 'BTCUSD' || !isStandardFxSessionClosed(symbol, now)) return null
+  const minuteKey = Math.floor(now.getTime() / 60000)
+  const cacheKey = symbol + ':' + minuteKey
+  if (nextMarketOpenCache.has(cacheKey)) {
+    const cached = nextMarketOpenCache.get(cacheKey)
+    return cached ? new Date(cached) : null
+  }
+  const candidate = new Date(now)
+  candidate.setUTCSeconds(0, 0)
+  candidate.setUTCMinutes(candidate.getUTCMinutes() + 1)
+  let nextOpen: Date | null = null
+  for (let i = 0; i < 8 * 24 * 60; i++, candidate.setUTCMinutes(candidate.getUTCMinutes() + 1)) {
+    if (!isStandardFxSessionClosed(symbol, candidate)) { nextOpen = new Date(candidate); break }
+  }
+  if (nextMarketOpenCache.size > 20) nextMarketOpenCache.clear()
+  nextMarketOpenCache.set(cacheKey, nextOpen)
+  return nextOpen ? new Date(nextOpen) : null
+}
+
 const chartCacheKey = (symbol: string, timeframe: TF) => `tradesight-chart:${symbol}:${timeframe}`
 const quoteCacheKey = (symbol: Symbol) => `tradesight-last-quote:${symbol}`
 type CachedQuote = { price: number; updated_at: string | null; provider?: string | null; bid?: number | null; ask?: number | null; spread?: number | null; digits?: number }
