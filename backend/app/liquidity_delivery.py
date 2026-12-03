@@ -154,6 +154,27 @@ def _liquidity_pools(
     return pools
 
 
+def _target_levels_from_pools(
+    pools: list[dict[str, Any]], *, direction: str, entry: float,
+    max_targets: int = MAX_TARGETS,
+) -> list[float]:
+    """Return up to four distinct forward prices that are actual mapped DOL levels."""
+    if direction not in {"BUY", "SELL"} or not _finite(entry) or max_targets < 1:
+        return []
+    levels: list[float] = []
+    tolerance = max(abs(float(entry)) * 1e-8, 1e-9)
+    for pool in pools:
+        lower, upper = float(pool["lower"]), float(pool["upper"])
+        pool_levels = (lower, upper) if direction == "BUY" else (upper, lower)
+        for target in pool_levels:
+            is_forward = target > entry if direction == "BUY" else target < entry
+            is_distinct = all(abs(target - existing) > tolerance for existing in levels)
+            if is_forward and is_distinct:
+                levels.append(target)
+    levels.sort(reverse=direction == "SELL")
+    return levels[:max_targets]
+
+
 def _find_poi(
     frames: dict[str, list[dict[str, float]]],
     *, direction: str, current_price: float,
@@ -326,7 +347,7 @@ def analyze_liquidity_delivery(
         "status": "WAITING_FOR_DATA",
         "side": None,
         "timeframe_alignment": {},
-        "primary_dol": None, "secondary_dol": None,
+        "primary_dol": None, "secondary_dol": None, "additional_dol_pools": [],
         "poi": None, "confirmation": None,
         "entry": None, "stop_loss": None,
         "take_profits": [], "rr": [],
@@ -402,6 +423,7 @@ def analyze_liquidity_delivery(
     primary, secondary = pools[0], pools[1]
     result["primary_dol"] = primary
     result["secondary_dol"] = secondary
+    result["additional_dol_pools"] = pools[2:6]
     result["reasons"].append(
         f"Primary draw on liquidity: {primary['pool_type'].replace('_', ' ').lower()} at {primary['level']:g}."
     )
@@ -433,18 +455,14 @@ def analyze_liquidity_delivery(
     if risk < float(quote["spread"]) * 2.0:
         return _watching("Stop distance is too small relative to the live spread.", base=result)
 
-    raw_targets: list[float] = []
-    for pool in (primary, secondary):
-        near_edge = pool["lower"] if direction == "BUY" else pool["upper"]
-        far_edge = pool["upper"] if direction == "BUY" else pool["lower"]
-        for target in (near_edge, far_edge):
-            target = float(target)
-            directionally_valid = target > entry if direction == "BUY" else target < entry
-            if directionally_valid and (not raw_targets or abs(target - raw_targets[-1]) > max(abs(entry) * 1e-8, 1e-9)):
-                raw_targets.append(target)
-    raw_targets.sort(reverse=direction == "SELL")
-    if len(raw_targets) < 2:
-        return _watching("The mapped DOL pools do not provide at least two distinct forward targets.", base=result)
+    raw_targets = _target_levels_from_pools(
+        pools, direction=direction, entry=entry, max_targets=MAX_TARGETS,
+    )
+    if len(raw_targets) < MAX_TARGETS:
+        return _watching(
+            f"Only {len(raw_targets)} distinct forward DOL levels are mapped; four are required for TP1–TP4.",
+            base=result,
+        )
 
     reward_distances = [
         (target - entry) if direction == "BUY" else (entry - target)
@@ -464,7 +482,7 @@ def analyze_liquidity_delivery(
         "rr": rrs,
         "entry_timeframe": "5m",
         "stop_method": "Beyond the far POI boundary plus a 15M ATR buffer (minimum two spreads).",
-        "reasons": result["reasons"] + [confirmation["reason"], "Targets are mapped to the primary and secondary 4H liquidity pools."],
+        "reasons": result["reasons"] + [confirmation["reason"], "TP1–TP4 are mapped to four distinct confirmed external 4H liquidity levels."],
         "pending_conditions": [],
         "signal_time": datetime.fromtimestamp(frames["5m"][-1]["time"], timezone.utc).isoformat(),
     })
