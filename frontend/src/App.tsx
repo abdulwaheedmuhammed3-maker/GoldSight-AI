@@ -2399,11 +2399,24 @@ export default function App() {
       </article>)}</div> : <div className="ngx-empty" aria-hidden="true" />}
       <details><summary>Stock research details</summary><p>Research screening only. Market data may be delayed; this section is not a buy recommendation.</p></details>
     </section></CollapsibleSection></StockSectionErrorBoundary>
-    <section className="panel history-panel news-panel news-standalone" style={{display: activeTab === 'news' && ['ALL','NG','AF','GLOBAL'].includes(newsSection) ? 'block' : 'none'}}>      <div className="panel-head" style={{marginBottom:8,alignItems:'center',gap:8}}><div style={{minWidth:0,flex:1}}><h2 style={{fontSize:18,margin:0,lineHeight:1.2}}>Market News</h2><small className="muted">Global macro & company intelligence</small></div><div style={{display:'flex',alignItems:'center',gap:7,flex:'0 0 auto'}}><span className="history-count" style={{whiteSpace:'nowrap',fontSize:11,padding:'4px 8px'}}>{fundamentalItems.length} headlines</span><button type="button" aria-label="Refresh market news" title={fundamentalRefreshing ? "Refreshing market news…" : "Refresh market news"} disabled={fundamentalRefreshing} onClick={() => setNewsRefreshKey(current => current + 1)} style={{width:34,height:34,minWidth:34,padding:0,borderRadius:10,display:'inline-flex',alignItems:'center',justifyContent:'center',fontSize:20,lineHeight:1,opacity:fundamentalRefreshing ? 0.6 : 1,cursor:fundamentalRefreshing ? 'wait' : 'pointer'}}>{fundamentalRefreshing ? '⟳' : '↻'}</button></div></div>
+    <section className="panel history-panel news-panel news-standalone" style={{display: activeTab === 'news' ? 'block' : 'none'}}>      <div className="panel-head" style={{marginBottom:8,alignItems:'center',gap:8}}><div style={{minWidth:0,flex:1}}><h2 style={{fontSize:18,margin:0,lineHeight:1.2}}>Market News</h2><small className="muted">Global macro & company intelligence</small></div><div style={{display:'flex',alignItems:'center',gap:7,flex:'0 0 auto'}}><span className="history-count" style={{whiteSpace:'nowrap',fontSize:11,padding:'4px 8px'}}>{fundamentalItems.length} headlines</span><button type="button" aria-label="Refresh market news" title={fundamentalRefreshing ? "Refreshing market news…" : "Refresh market news"} disabled={fundamentalRefreshing} onClick={() => setNewsRefreshKey(current => current + 1)} style={{width:34,height:34,minWidth:34,padding:0,borderRadius:10,display:'inline-flex',alignItems:'center',justifyContent:'center',fontSize:20,lineHeight:1,opacity:fundamentalRefreshing ? 0.6 : 1,cursor:fundamentalRefreshing ? 'wait' : 'pointer'}}>{fundamentalRefreshing ? '⟳' : '↻'}</button></div></div>
       
       <div className="news-filters news-region-filters news-section-tabs" role="tablist" aria-label="News categories">
-        {[{id:'ALL',label:'All'},{id:'NG',label:'🇳🇬 Nigeria'},{id:'AF',label:'🌍 Africa'},{id:'GLOBAL',label:'Global'},{id:'TECH',label:'Technology'},{id:'WEB',label:'Web Dev'},{id:'AI',label:'AI'},{id:'JOBS',label:'Remote Jobs'}].map(option => <button type="button" role="tab" key={option.id} className={newsSection === option.id ? 'selected' : ''} aria-selected={newsSection === option.id} onClick={() => { setNewsSection(option.id as typeof newsSection); setShowAllNews(false); if(option.id === 'NG' || option.id === 'AF' || option.id === 'GLOBAL' || option.id === 'ALL') setNewsCountry(option.id); }}>{option.label}</button>)}
+        {[{id:'ALL',label:'All'},{id:'NG',label:'🇳🇬 Nigeria'},{id:'AF',label:'🌍 Africa'},{id:'GLOBAL',label:'Global'},{id:'TECH',label:'Technology'},{id:'WEB',label:'Web Dev'},{id:'AI',label:'AI'},{id:'JOBS',label:'Remote Jobs'}].map(option => <button type="button" role="tab" key={option.id} className={newsSection === option.id ? 'selected' : ''} aria-selected={newsSection === option.id} onClick={() => {
+           setNewsSection(option.id as typeof newsSection);
+           setShowAllNews(false);
+           if (['NG', 'AF', 'GLOBAL', 'ALL'].includes(option.id)) {
+             setNewsCountry(option.id);
+           } else {
+             setNewsCountry('ALL');
+             setNewsSearchQuery('');
+             setNewsReadFilter('ALL');
+             setNewsFocus('ALL');
+             setSelectedNewsIds([]);
+           }
+         }}>{option.label}</button>)}
       </div>
+      {['ALL', 'NG', 'AF', 'GLOBAL'].includes(newsSection) && <>
       {(newsCountry === 'AF' || africanCountryCodes.includes(newsCountry)) && <>
         <label className="news-country-select-label" htmlFor="africa-country-select" style={{fontSize:12,margin:"6px 0",display:"block"}}>Narrow Africa by country</label>
         <select id="africa-country-select" aria-label="Filter African news by country" value={["DZ","AO","BJ","BW","BF","BI","CV","CM","CF","TD","KM","CG","CD","CI","DJ","EG","GQ","ER","SZ","ET","GA","GM","GH","GN","GW","KE","LS","LR","LY","MG","MW","ML","MR","MU","MA","MZ","NA","NE","NG","RW","ST","SN","SC","SL","SO","ZA","SS","SD","TZ","TG","TN","UG","ZM","ZW"].includes(newsCountry) ? newsCountry : ''} onChange={event => { if (!event.target.value) { setNewsCountry('AF'); return }; setNewsCountry(event.target.value); setShowAllNews(false) }}>
@@ -2499,13 +2512,14 @@ export default function App() {
       </article>)}</div> : <div className="history-empty">No matching headlines published in the last 24 hours. {fundamentalStatus}</div>}
       {!showAllNews && <button className="refresh" disabled={fundamentalRefreshing} onClick={() => { setShowAllNews(true); setNewsRefreshKey(key => key + 1) }}>{fundamentalRefreshing ? 'Loading fresh headlines…' : 'View More · Fetch all fresh news'}</button>}
       {showAllNews && <button className="refresh" disabled={fundamentalRefreshing} onClick={() => { setNewsRefreshKey(key => key + 1) }}>{fundamentalRefreshing ? 'Refreshing…' : 'Refresh all news'}</button>}
+      </>}
     </section>
     {([{id:'TECH',title:'Technology',eyebrow:'TECHNOLOGY NEWS',description:'Technology industry and innovation updates'},{id:'WEB',title:'Web Development',eyebrow:'DEVELOPER ECOSYSTEM',description:'Web development tools, frameworks and ecosystem updates'},{id:'AI',title:'AI News',eyebrow:'ARTIFICIAL INTELLIGENCE',description:'AI models, research, tools and industry developments'},{id:'JOBS',title:'Remote Jobs',eyebrow:'CAREER OPPORTUNITIES',description:'Remote roles and career opportunities'}] as const).map(category => {
       const items = opportunityItems.filter(item => item.category === category.id)
       return <section key={category.id} className="panel history-panel opportunity-panel news-standalone" style={{display: activeTab === 'news' && newsSection === category.id ? 'block' : 'none'}}>
         <div className="panel-head"><div><p className="eyebrow">{category.eyebrow}</p><h2>{category.title}</h2><p className="muted">{category.description}</p></div><span className="history-count">{items.length} updates</span></div>
         {items.length ? <div className="history-list">{items.slice(0, 50).map(item => <article className="news-card opportunity-card" key={item.id}>
-          <img className="news-card-image" src={item.image_url || item.source_image_url || ''} onError={event => { if (item.source_image_url && event.currentTarget.src !== item.source_image_url) event.currentTarget.src = item.source_image_url; else event.currentTarget.style.display = 'none' }} alt="" loading="lazy" />
+          {(item.image_url || item.source_image_url) && <img className="news-card-image" src={item.image_url || item.source_image_url || undefined} onError={event => { if (item.source_image_url && event.currentTarget.src !== item.source_image_url) event.currentTarget.src = item.source_image_url; else event.currentTarget.style.display = 'none' }} alt="" loading="lazy" />}
           <div className="news-meta"><span className="opportunity-category">{category.id === 'JOBS' ? 'REMOTE JOB' : category.id === 'WEB' ? 'WEB & DEVELOPMENT' : category.id === 'AI' ? 'ARTIFICIAL INTELLIGENCE' : 'TECHNOLOGY'}</span><span>{item.source}</span><time>{dateFmt(item.published_at)}</time></div>
           <a href={item.url} target="_blank" rel="noreferrer" className="news-title">{item.title}</a>
           {category.id === 'JOBS' && <div className={item.eligibility === 'Potentially open to Nigeria' ? 'job-eligibility likely' : 'job-eligibility'}>{item.eligibility === 'Potentially open to Nigeria' ? <><span aria-hidden="true">✓ </span>Potentially available for Nigerians</> : item.eligibility || 'Not confirmed · check employer policy'}</div>}
