@@ -369,7 +369,7 @@ function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme, li
     }
     // Keep the chart's latest-price marker on the same provider as its candles.
     if (spotOnly || livePrice == null || !Number.isFinite(livePrice) || livePrice <= 0) return
-    if (livePriceProvider && candleProvider && livePriceProvider !== candleProvider) return
+    if (!livePriceProvider || !candleProvider || livePriceProvider !== candleProvider) return
     livePriceLineRef.current = series.createPriceLine({
       price: livePrice,
       color: livePriceState === 'LIVE' ? '#655ee0' : '#a3a9bc',
@@ -1929,8 +1929,8 @@ export default function App() {
     const live = market?.status === 'LIVE'
     const hasCachedAnalysis = Boolean(market && (hasTrend || (Array.isArray(market.candles) && market.candles.length > 0)))
     const state = live ? (hasTrend ? 'LIVE' : 'TREND UNKNOWN')
-      : market?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED'
-      : hasCachedAnalysis ? 'STALE' : 'OFFLINE'
+      : hasCachedAnalysis ? 'STALE'
+      : market?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'
     return { tf, trend: hasTrend ? rawTrend : '—', state, live }
   }), [allTf])
   const [watchQuote, setWatchQuote] = useState<any>(() => {
