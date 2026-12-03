@@ -44,6 +44,7 @@ def main() -> None:
                       COUNT(*) FILTER (WHERE status = 'TP1_HIT') AS tp1_count,
                       COUNT(*) FILTER (WHERE status = 'TP2_HIT') AS tp2_count,
                       COUNT(*) FILTER (WHERE status = 'TP3_HIT') AS tp3_count,
+                      COUNT(*) FILTER (WHERE status = 'TP4_HIT') AS tp4_count,
                       MIN(detected_at) AS first_detected_at,
                       MAX(detected_at) AS last_detected_at
                FROM goldsight_setup_history
