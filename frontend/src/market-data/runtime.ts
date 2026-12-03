@@ -1,27 +1,19 @@
 import { BinanceSpotAdapter } from "./binance-spot-adapter";
 import type { FeedConnection, FeedStatus, MarketFeedAdapter } from "./feed-adapter";
-import { SiftingIoAdapter } from "./siftingio-adapter";
-import { MAX_FREE_LIVE_SUBSCRIPTIONS, readSelectedSiftingIoSymbols } from "./feed-preferences";
-import { SIFTING_IO_INSTRUMENTS } from "./instrument-catalog";
 import { IndexedDbQuotePersistence } from "./quote-persistence";
 import { QuoteStore } from "./quote-store";
-import { readSiftingIoCredential } from "./secure-credentials";
+import { clearSiftingIoCredential } from "./secure-credentials";
 
-export const FEED_CONNECTION_CHANGED_EVENT = "tradesight:v1-feed-connection-changed";
+const LEGACY_SIFTINGIO_SELECTION_KEY = "tradesight-v1-sifting-symbols";
 const persistence = typeof indexedDB === "undefined" ? undefined : new IndexedDbQuotePersistence();
 export const quoteStore = new QuoteStore({
-  maxAgeMs: (symbol, provider) => provider === "Binance Spot" && symbol === "BTCUSD" ? 5_000
-    : provider === "SiftingIO Market Data" ? 30_000 : 15_000,
+  maxAgeMs: (symbol, provider) => provider === "Binance Spot" && symbol === "BTCUSD" ? 5_000 : 15_000,
   persistence,
 });
 const binance = new BinanceSpotAdapter();
 const connections = new Map<string, FeedConnection>();
-let activeSiftingSymbols: string[] = [];
 let startup: Promise<void> | null = null;
 
-function notifyConnectionChange(): void {
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(FEED_CONNECTION_CHANGED_EVENT));
-}
 function attach(adapter: MarketFeedAdapter, symbol: string): void {
   connections.get(symbol)?.close();
   quoteStore.setActiveProvider(symbol, adapter.providerId);
@@ -34,46 +26,38 @@ function attach(adapter: MarketFeedAdapter, symbol: string): void {
         quoteStore.setConnection(symbol, false);
         if (detail) quoteStore.failRefresh(symbol, detail);
       }
-      notifyConnectionChange();
     },
   });
   connections.set(symbol, connection);
 }
-export function getAppliedSiftingIoSymbols(): string[] { return [...activeSiftingSymbols]; }
+
+/** BTCUSD is the only V1 instrument using a direct client-side price stream. */
 export function isDirectFeedConfigured(symbol: string): boolean {
-  return symbol === "BTCUSD" || activeSiftingSymbols.includes(symbol);
+  return symbol === "BTCUSD";
 }
-export function connectBitcoinFeed(): void { attach(binance, "BTCUSD"); }
-export function connectSiftingIoFeeds(apiKey: string, symbols: readonly string[]): void {
-  const key = apiKey.trim();
-  if (!key) throw new Error("A SiftingIO market-data API key is required.");
-  const supported = new Set<string>(SIFTING_IO_INSTRUMENTS);
-  const selection = [...new Set(symbols.filter(symbol => symbol !== "XAUUSD" && supported.has(symbol)))].slice(0, MAX_FREE_LIVE_SUBSCRIPTIONS);
-  if (!selection.length) throw new Error("Select at least one supported instrument.");
-  disconnectSiftingIoFeeds();
-  const adapter = new SiftingIoAdapter(key, selection);
-  activeSiftingSymbols = selection;
-  for (const symbol of selection) attach(adapter, symbol);
-  notifyConnectionChange();
+
+export function connectBitcoinFeed(): void {
+  attach(binance, "BTCUSD");
 }
-export function disconnectSiftingIoFeeds(): void {
-  for (const symbol of activeSiftingSymbols) {
-    connections.get(symbol)?.close();
-    connections.delete(symbol);
-    quoteStore.setConnection(symbol, false);
-  }
-  activeSiftingSymbols = [];
-  notifyConnectionChange();
-}
+
+/** Hydrate cached quotes, remove retired SiftingIO credentials, then start Binance. */
 export function startMarketDataRuntime(): Promise<void> {
   if (startup) return startup;
   startup = (async () => {
-    try { await quoteStore.hydrate(); } catch (error) { console.warn("Could not restore V1 quote cache.", error); }
-    connectBitcoinFeed();
     try {
-      const key = await readSiftingIoCredential();
-      if (key) connectSiftingIoFeeds(key, readSelectedSiftingIoSymbols());
-    } catch (error) { console.warn("Could not restore V1 SiftingIO connection.", error); }
+      await quoteStore.hydrate();
+    } catch (error) {
+      console.warn("Could not restore V1 quote cache.", error);
+    }
+    try {
+      if (typeof localStorage !== "undefined") localStorage.removeItem(LEGACY_SIFTINGIO_SELECTION_KEY);
+      await clearSiftingIoCredential();
+    } catch (error) {
+      // The old encrypted credential is never read or used. Keep startup healthy if
+      // an older Android installation cannot complete the one-time cleanup.
+      console.warn("Could not clear the retired SiftingIO credential.", error);
+    }
+    connectBitcoinFeed();
   })();
   return startup;
 }
