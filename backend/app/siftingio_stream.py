@@ -420,6 +420,14 @@ def _on_open(ws: websocket.WebSocketApp) -> None:
         last_error=None,
         last_close_code=None,
         last_close_reason=None,
+        application_pings_sent=0,
+        application_pongs_received=0,
+        last_application_ping_at=None,
+        last_application_pong_at=None,
+        control_ping_frames_received=0,
+        control_pong_frames_received=0,
+        last_control_ping_at=None,
+        last_control_pong_at=None,
     )
 
 
@@ -461,6 +469,13 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
                     message.get("max_subs"),
                 )
                 ws.send(json.dumps({"op": "subscribe", "product": "com", "symbols": [SYMBOL]}))
+                # Send the first keepalive immediately; subsequent pings run on
+                # their own thread and remain independent of market tick traffic.
+                ws.send(json.dumps({"op": "ping"}))
+                _set_state(
+                    application_pings_sent=1,
+                    last_application_ping_at=datetime.now(timezone.utc).isoformat(),
+                )
                 threading.Thread(
                     target=_send_application_pings,
                     args=(ws,),
@@ -588,6 +603,12 @@ def _on_close(ws: websocket.WebSocketApp, close_status_code: Any, close_msg: Any
         was_subscribed = bool(_state.get("subscribed"))
         ticks_received = int(_state.get("ticks_received", 0))
         last_provider_frame_type = _state.get("last_provider_frame_type")
+        app_pings_sent = int(_state.get("application_pings_sent", 0))
+        app_pongs_received = int(_state.get("application_pongs_received", 0))
+        last_app_ping_at = _state.get("last_application_ping_at")
+        last_app_pong_at = _state.get("last_application_pong_at")
+        control_pings = int(_state.get("control_ping_frames_received", 0))
+        control_pongs = int(_state.get("control_pong_frames_received", 0))
     reason = str(close_msg or "")[:240]
     close_code = int(close_status_code) if isinstance(close_status_code, int) else None
     detail = reason or (
@@ -605,8 +626,12 @@ def _on_close(ws: websocket.WebSocketApp, close_status_code: Any, close_msg: Any
         last_error=f"{close_code}: {detail}" if close_code is not None else detail,
     )
     LOGGER.warning(
-        "SiftingIO WebSocket closed code=%s reason=%s authenticated=%s subscribed=%s ticks_received=%s last_provider_frame=%s",
-        close_code, detail, was_authenticated, was_subscribed, ticks_received, last_provider_frame_type,
+        "SiftingIO WebSocket closed code=%s reason=%s authenticated=%s subscribed=%s "
+        "ticks_received=%s last_provider_frame=%s app_pings_sent=%s app_pongs_received=%s "
+        "last_app_ping_at=%s last_app_pong_at=%s control_pings=%s control_pongs=%s",
+        close_code, detail, was_authenticated, was_subscribed, ticks_received,
+        last_provider_frame_type, app_pings_sent, app_pongs_received,
+        last_app_ping_at, last_app_pong_at, control_pings, control_pongs,
     )
 
 
