@@ -13,15 +13,23 @@ from app.setup_history import database_configured, _database_url
 
 STARTING_BALANCE = 300_000.0
 RISK_FRACTION = 0.01
+DEFAULT_RISK_PCT = RISK_FRACTION * 100
+MIN_RISK_PCT = 0.25
+MAX_RISK_PCT = 5.0
 MAX_OPEN_TRADES = 3
 MAX_MARGIN_UTILIZATION = 0.50
 
-# User-selected fixed volumes for the demo account.
-DEMO_FIXED_LOTS = {
-    "XAUUSD": 0.01, "BTCUSD": 0.03,
-    "EURUSD": 0.08, "GBPUSD": 0.08, "USDJPY": 0.08,
-    "AUDUSD": 0.08, "USDCAD": 0.08, "USDCHF": 0.08, "NZDUSD": 0.08, "EURGBP": 0.08,
-}
+# XAUUSD and BTCUSD retain the user's selected fixed demo volumes.
+DEMO_FIXED_LOTS = {"XAUUSD": 0.01, "BTCUSD": 0.03}
+# Supported Forex pairs are sized dynamically from the account risk setting.
+DEMO_DYNAMIC_SYMBOLS = (
+    "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
+    "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
+)
+DEMO_SUPPORTED_SYMBOLS = frozenset(DEMO_FIXED_LOTS) | frozenset(DEMO_DYNAMIC_SYMBOLS)
+DEMO_MIN_DYNAMIC_LOT = 0.01
+DEMO_MAX_DYNAMIC_LOT = 1000.0
+DEMO_VOLUME_STEP = 0.01
 
 logger = logging.getLogger(__name__)
 
@@ -154,15 +162,30 @@ def _quote_to_ngn_demo_rate(symbol: str) -> tuple[float | None, str]:
     return None, "UNAVAILABLE"
 
 
+def validate_demo_risk_pct(value: Any) -> float:
+    """Validate the account-wide demo risk setting."""
+    if isinstance(value, bool):
+        raise ValueError("Demo risk per trade must be between 0.25% and 5%.")
+    try:
+        risk_pct = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Demo risk per trade must be numeric.") from exc
+    if not math.isfinite(risk_pct) or not MIN_RISK_PCT <= risk_pct <= MAX_RISK_PCT:
+        raise ValueError(f"Demo risk per trade must be between {MIN_RISK_PCT:g}% and {MAX_RISK_PCT:g}%.")
+    return risk_pct
+
+
 def demo_sizing_preview(
     *, symbol: str, side: str, entry: float, stop_loss: float,
     balance: float, used_margin: float = 0.0,
+    risk_pct: float = DEFAULT_RISK_PCT,
 ) -> dict[str, Any]:
-    """Preview the same fixed-volume risk and margin checks used by demo entries."""
+    """Preview fixed XAU/BTC lots or risk-sized Forex volume with the demo risk setting."""
     symbol = str(symbol).upper().strip()
     side = str(side).upper().strip()
-    if symbol not in DEMO_FIXED_LOTS:
+    if symbol not in DEMO_SUPPORTED_SYMBOLS:
         raise ValueError("Unsupported demo symbol.")
+    risk_pct = validate_demo_risk_pct(risk_pct)
     if side not in {"BUY", "SELL"}:
         raise ValueError("Side must be BUY or SELL.")
     try:
@@ -174,16 +197,25 @@ def demo_sizing_preview(
     if (side == "BUY" and stop_loss >= entry) or (side == "SELL" and stop_loss <= entry):
         raise ValueError("Stop-loss must be below entry for BUY and above entry for SELL.")
 
+    fixed_lot = DEMO_FIXED_LOTS.get(symbol)
+    volume_mode = "FIXED" if fixed_lot is not None else "RISK_BASED"
+    if fixed_lot is not None:
+        min_volume = max_volume = fixed_lot
+    else:
+        min_volume, max_volume = DEMO_MIN_DYNAMIC_LOT, DEMO_MAX_DYNAMIC_LOT
+
     quote_rate, rate_source = _quote_to_ngn_demo_rate(symbol)
     if quote_rate is None:
         return {
             "status": "REJECTED", "symbol": symbol, "side": side,
-            "configured_lot": DEMO_FIXED_LOTS[symbol], "quote_to_ngn_rate": None,
+            "configured_lot": fixed_lot, "lot_sizing_mode": volume_mode,
+            "risk_per_trade_pct": risk_pct, "quote_to_ngn_rate": None,
             "quote_to_ngn_rate_source": rate_source, "estimated_loss_ngn": None,
-            "risk_budget_ngn": round(balance * RISK_FRACTION, 2),
+            "risk_budget_ngn": round(balance * risk_pct / 100.0, 2),
             "estimated_margin_ngn": None, "used_margin_ngn": round(used_margin, 2),
             "margin_limit_ngn": round(balance * MAX_MARGIN_UTILIZATION, 2),
-            "margin_capacity_ok": False, "reason": "Quote-currency-to-NGN conversion rate unavailable.",
+            "margin_capacity_ok": False, "risk_budget_ok": False,
+            "reason": "Quote-currency-to-NGN conversion rate unavailable.",
         }
 
     contract_size = 100.0 if symbol == "XAUUSD" else 1.0 if symbol == "BTCUSD" else 100_000.0
@@ -197,28 +229,34 @@ def demo_sizing_preview(
 
     from app.risk_calculator import calculate_position_size
     sizing = calculate_position_size(
-        symbol=symbol, side=side, balance=balance, risk_pct=RISK_FRACTION * 100,
+        symbol=symbol, side=side, balance=balance, risk_pct=risk_pct,
         entry=entry, stop_loss=stop_loss, leverage=leverage,
         contract_size=contract_size, quote_to_account_rate=quote_rate,
-        volume_step=0.01, min_volume=DEMO_FIXED_LOTS[symbol],
-        max_volume=DEMO_FIXED_LOTS[symbol], margin_per_lot_quote=margin_per_lot_quote,
+        volume_step=DEMO_VOLUME_STEP, min_volume=min_volume,
+        max_volume=max_volume, margin_per_lot_quote=margin_per_lot_quote,
     )
     risk_ok = sizing.get("status") == "OK" and float(sizing.get("estimated_loss", math.inf)) <= float(sizing.get("risk_budget", 0))
     margin_ok = sizing.get("status") == "OK" and _has_margin_capacity(balance, used_margin, float(sizing.get("estimated_margin", math.inf)))
     reasons = []
     if not risk_ok:
+        if volume_mode == "FIXED":
+            risk_detail = f"Fixed {fixed_lot:.2f} lot volume exceeds the {risk_pct:g}% demo risk budget."
+        else:
+            risk_detail = f"Risk-based Forex sizing cannot fit the {risk_pct:g}% budget at the minimum {DEMO_MIN_DYNAMIC_LOT:.2f} lot."
         reasons.append(
-            f"Fixed lot risk exceeds the 1% budget or sizing failed (estimated loss {sizing.get('estimated_loss', sizing.get('estimated_loss_at_minimum_lot'))} NGN; budget {sizing.get('risk_budget')} NGN; sizing status {sizing.get('status')})."
+            f"{risk_detail} Estimated loss {sizing.get('estimated_loss', sizing.get('estimated_loss_at_minimum_lot'))} NGN; "
+            f"budget {sizing.get('risk_budget')} NGN; sizing status {sizing.get('status')}."
         )
     if not margin_ok and sizing.get("estimated_margin") is not None:
         reasons.append("Estimated margin exceeds the 50% utilization cap.")
     return {
         "status": "PASS" if risk_ok and margin_ok else "REJECTED",
-        "symbol": symbol, "side": side, "configured_lot": DEMO_FIXED_LOTS[symbol],
+        "symbol": symbol, "side": side, "configured_lot": fixed_lot,
+        "lot_sizing_mode": volume_mode, "risk_per_trade_pct": risk_pct,
         "recommended_lot": sizing.get("recommended_lot", 0.0),
         "quote_to_ngn_rate": quote_rate, "quote_to_ngn_rate_source": rate_source,
         "estimated_loss_ngn": sizing.get("estimated_loss", sizing.get("estimated_loss_at_minimum_lot")),
-        "risk_budget_ngn": sizing.get("risk_budget", round(balance * RISK_FRACTION, 2)),
+        "risk_budget_ngn": sizing.get("risk_budget", round(balance * risk_pct / 100.0, 2)),
         "estimated_margin_ngn": sizing.get("estimated_margin"),
         "used_margin_ngn": round(used_margin, 2),
         "margin_limit_ngn": round(balance * MAX_MARGIN_UTILIZATION, 2),
@@ -236,6 +274,7 @@ def initialize_demo_store() -> None:
             balance DOUBLE PRECISION NOT NULL,
             starting_balance DOUBLE PRECISION NOT NULL,
             auto_trade BOOLEAN NOT NULL DEFAULT FALSE,
+            risk_per_trade_pct DOUBLE PRECISION NOT NULL DEFAULT 1.0,
             created_at TIMESTAMPTZ NOT NULL,
             updated_at TIMESTAMPTZ NOT NULL
           )
@@ -261,6 +300,7 @@ def initialize_demo_store() -> None:
             target_levels TEXT NOT NULL DEFAULT '[]'
           )
         """)
+        conn.execute("ALTER TABLE goldsight_demo_account ADD COLUMN IF NOT EXISTS risk_per_trade_pct DOUBLE PRECISION NOT NULL DEFAULT 1.0")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS signal_candle_time BIGINT NOT NULL DEFAULT 0")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS target_levels TEXT NOT NULL DEFAULT '[]'")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS tp1_done BOOLEAN NOT NULL DEFAULT FALSE")
@@ -680,7 +720,7 @@ def _demo_lot_size(symbol: str) -> float:
 
 
 def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
-    """Open fresh queued demo setups only after fixed-lot risk and margin checks."""
+    """Open fresh queued setups after account risk, lot sizing and margin checks."""
     open_count = int(conn.execute(
         "SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'"
     ).fetchone()["n"])
@@ -710,7 +750,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
         symbol = str(queued.get("symbol") or "").upper()
         side = str(queued.get("side") or "").upper()
         timeframe = str(queued.get("timeframe") or "").lower()
-        if symbol not in DEMO_FIXED_LOTS or side not in {"BUY", "SELL"} or not targets:
+        if symbol not in DEMO_SUPPORTED_SYMBOLS or side not in {"BUY", "SELL"} or not targets:
             conn.execute(
                 "UPDATE goldsight_demo_pending_orders SET status='REJECTED', reason=%s WHERE id=%s",
                 ("Saved setup has an unsupported symbol, side or target levels.", queued["pending_id"]),
@@ -751,6 +791,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
         sizing = demo_sizing_preview(
             symbol=symbol, side=side, entry=entry, stop_loss=stop,
             balance=float(account["balance"]), used_margin=used_margin,
+            risk_pct=float(account.get("risk_per_trade_pct") or DEFAULT_RISK_PCT),
         )
         if sizing.get("status") != "PASS":
             conn.execute(
@@ -760,7 +801,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
             continue
 
         risk_amount = float(sizing["estimated_loss_ngn"])
-        lot_size = float(sizing.get("recommended_lot") or DEMO_FIXED_LOTS[symbol])
+        lot_size = float(sizing.get("recommended_lot") or DEMO_FIXED_LOTS.get(symbol) or 0.0)
         contract_size = 100.0 if symbol == "XAUUSD" else 1.0 if symbol == "BTCUSD" else 100_000.0
         quote_rate = float(sizing["quote_to_ngn_rate"])
         inserted = conn.execute(
@@ -1012,7 +1053,7 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
         targets = setup.get("take_profits") or []
         if isinstance(targets, str):
             targets = json.loads(targets)
-        if symbol not in DEMO_FIXED_LOTS or side not in {"BUY", "SELL"} or not targets or not _valid_trade_levels(side, entry, stop, targets[0]):
+        if symbol not in DEMO_SUPPORTED_SYMBOLS or side not in {"BUY", "SELL"} or not targets or not _valid_trade_levels(side, entry, stop, targets[0]):
             raise ValueError("This setup has unsupported symbols or invalid entry, stop-loss or target levels.")
         key = str(setup.get("signal_key") or "")
         if not key:
@@ -1030,6 +1071,7 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
         sizing = demo_sizing_preview(
             symbol=symbol, side=side, entry=entry, stop_loss=stop,
             balance=float(account["balance"]), used_margin=used_margin,
+            risk_pct=float(account.get("risk_per_trade_pct") or DEFAULT_RISK_PCT),
         )
         if sizing.get("status") != "PASS":
             raise ValueError(str(sizing.get("reason") or "Demo risk or margin checks failed."))
@@ -1118,6 +1160,23 @@ def close_demo_trade(trade_id: int) -> dict[str, Any]:
     return get_demo_account()
 
 
+def set_demo_risk(risk_pct: Any) -> dict[str, Any]:
+    """Persist the account-wide demo risk setting used by every automatic/manual entry."""
+    validated = validate_demo_risk_pct(risk_pct)
+    if not database_configured():
+        raise RuntimeError("Demo trading requires DATABASE_URL.")
+    initialize_demo_store()
+    now = datetime.now(timezone.utc)
+    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+        _account(conn, for_update=True)
+        conn.execute(
+            "UPDATE goldsight_demo_account SET risk_per_trade_pct=%s, updated_at=%s WHERE id=1",
+            (validated, now),
+        )
+        conn.commit()
+    return get_demo_account()
+
+
 def set_demo_automation(enabled: bool) -> dict[str, Any]:
     """Persist the user automatic demo execution preference."""
     if not database_configured():
@@ -1154,7 +1213,7 @@ def get_demo_account() -> dict[str, Any]:
           "status":"ok","currency":"NGN","balance":round(float(account["balance"]),2),
           "starting_balance":float(account["starting_balance"]),
           "realized_pnl":round(realized,2),"open_count":int(totals["open_count"] or 0),
-          "max_open_trades":MAX_OPEN_TRADES,"risk_per_trade_pct":RISK_FRACTION*100,
+          "max_open_trades":MAX_OPEN_TRADES,"risk_per_trade_pct":float(account.get("risk_per_trade_pct") or DEFAULT_RISK_PCT),
           "max_margin_utilization_pct":MAX_MARGIN_UTILIZATION*100,
           "auto_trade":bool(account.get("auto_trade", False)),
           "management":"Trades with three saved targets scale out 50% at TP1, 25% at TP2 and the remaining 25% at TP3, regardless of confidence; stop moves to breakeven after TP1. Trades with fewer than three saved targets close at their available take-profit. SL closes the remaining volume. If SL and TP are touched in the same candle, SL is prioritized.",
@@ -1162,7 +1221,7 @@ def get_demo_account() -> dict[str, Any]:
           "risk_engine":"SIGNAL_DRIVEN_PAPER_EXECUTION",
           "fx_rate_configured":_quote_to_ngn_demo_rate("XAUUSD")[0] is not None,
           "fx_rate_source":_quote_to_ngn_demo_rate("XAUUSD")[1],
-          "supported_demo_symbols":["XAUUSD","BTCUSD","EURUSD","GBPUSD","USDJPY","AUDUSD","USDCAD","USDCHF","NZDUSD","EURGBP"],
+          "supported_demo_symbols":list(DEMO_FIXED_LOTS) + list(DEMO_DYNAMIC_SYMBOLS),
           "pending_orders":[{**p,"created_at":p["created_at"].isoformat()} for p in pending_orders],
           "pending_order_count":len(pending_orders),
           "trades":[{**t,"opened_at":t["opened_at"].isoformat(),"closed_at":t["closed_at"].isoformat() if t["closed_at"] else None} for t in trades]
