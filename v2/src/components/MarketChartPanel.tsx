@@ -69,11 +69,8 @@ export default function MarketChartPanel({
   }, [instrumentId, providerId, timeframe]);
 
   const price = quote.quote;
-  const quoteStatus = getQuoteDisplayFreshness(quote);
   const session = getMarketSessionStatus(instrumentId, clock);
   const marketClosed = !session.isOpen;
-  const status = marketClosed ? "MARKET CLOSED" : quoteStatus;
-  const statusLabel = status === "LIVE" ? "CONNECTED" : status === "STALE" ? "LAST KNOWN" : status;
 
   return (
     <article className="surface chart-panel">
@@ -83,7 +80,6 @@ export default function MarketChartPanel({
           <h2>{instrumentId}</h2>
 
         </div>
-        <span className={"chart-state state-" + (marketClosed ? "market-closed" : status.toLowerCase())}>{statusLabel}</span>
       </div>
 
       <div className="chart-price-strip">
