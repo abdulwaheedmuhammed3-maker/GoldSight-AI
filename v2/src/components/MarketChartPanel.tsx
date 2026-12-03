@@ -81,11 +81,7 @@ export default function MarketChartPanel({
         <div>
           <span className="card-kicker">PRICE ACTION · CANONICAL FEED</span>
           <h2>{instrumentId}</h2>
-          <p>{marketClosed
-            ? session.detail + " The last accepted price remains visible; new signals and outcome checks are paused."
-            : isSnapshotQuote(price)
-              ? "The price is a provider reference snapshot; chart candles remain sourced from historical market data."
-              : "Watchlist, chart marker and live candle use the same accepted quote snapshot."}</p>
+
         </div>
         <span className={"chart-state state-" + (marketClosed ? "market-closed" : status.toLowerCase())}>{status}</span>
       </div>
@@ -140,11 +136,7 @@ export default function MarketChartPanel({
 
       <PriceChart instrumentId={instrumentId} timeframe={timeframe} providerId={providerId} />
 
-      {historyError ? (
-        <div className="chart-error" role="status">
-          Historical candles could not be refreshed: {historyError}. The last accepted quote remains visible.
-        </div>
-      ) : null}
+      {historyError ? <details><summary>Chart history details</summary><p>{historyError}</p></details> : null}
 
       <div className="chart-footer">
         <span>TIMEFRAME <b>{timeframe.toUpperCase()}</b></span>
