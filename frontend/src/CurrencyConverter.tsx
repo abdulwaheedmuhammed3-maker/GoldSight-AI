@@ -133,7 +133,7 @@ export default function CurrencyConverter() {
   const targetSuggestions = getSuggestions(targetSearch)
   const flagImage = (region?: string) => region ? 'https://flagcdn.com/w80/' + region.toLowerCase() + '.png' : ''
   return <section className="panel pip-panel currency-panel">
-    <div className="panel-head"><div><p className="eyebrow">GLOBAL MONEY TOOLS</p><h2>Live Currency Converter</h2></div><span className="history-count">{data?.status === 'LIVE' ? 'RATES LIVE' : data?.status === 'STALE' ? 'STALE RATES' : busy ? 'UPDATING' : 'OFFLINE'}</span></div>
+    <div className="panel-head"><div><p className="eyebrow">GLOBAL MONEY TOOLS</p><h2>Live Currency Converter</h2></div><span className="history-count">{data?.status === 'LIVE' ? 'LIVE' : data?.status === 'STALE' ? 'CACHED' : busy ? 'UPDATING' : 'OFFLINE'}</span></div>
     <div className="pip-fields">
       <label>Amount<input inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} placeholder="Enter amount" /></label>
       <label className="currency-search-field">Search from country, capital or currency<input type="search" value={baseSearch} onChange={event => setBaseSearch(event.target.value)} placeholder="Type a country, e.g. Nigeria" autoComplete="off" /></label>
@@ -150,8 +150,6 @@ export default function CurrencyConverter() {
     </div>
     <div className="pip-direction"><button className="refresh" onClick={() => { setBase(target); setTarget(base) }}>⇄ Swap currencies</button><button className="refresh" onClick={() => { setData(null); setError(''); void fetch(API + '/api/v1/currencies/' + base, { cache: 'no-store' }).then(async r => { const json = await r.json(); if (!r.ok) throw new Error(json.detail || 'Refresh failed'); setData(json) }).catch(e => setError(e instanceof Error ? e.message : 'Could not refresh rates.')) }} disabled={busy}>↻ Refresh</button></div>
     {converted == null || safeRate === null ? <div className="pip-error">{error || 'This currency pair is not available yet. Choose another currency or refresh rates.'}</div> : <div className="pip-results"><article><span>CONVERTED AMOUNT</span><strong>{money(converted, target)}</strong><small>{Number(amount).toLocaleString()} {base} × {safeRate.toLocaleString(undefined, { maximumFractionDigits: 8 })}</small></article><article><span>EXCHANGE RATE</span><strong>1 {base} = {safeRate.toLocaleString(undefined, { maximumFractionDigits: 8 })} {target}</strong><small>1 {target} = {(1 / safeRate).toLocaleString(undefined, { maximumFractionDigits: 8 })} {base}</small></article></div>}
-    <details className="rate-details"><summary>Rate source & update</summary><p>{data?.currency_count ?? '—'} currencies · {data?.provider || 'Open Exchange Rate API'} · Updated {updated}. Reference rates refresh every 15 minutes.</p></details>
-    {data?.warning && <p className="pip-error">{data.warning}</p>}
-    <p className="score-note">Reference rates only · Not broker execution prices. Country and capital labels are representative mappings only; some currencies are shared by multiple countries or territories.</p>
+    <details className="rate-details"><summary>Rate source and basis</summary><p>{data?.currency_count ?? '—'} currencies · {data?.provider || 'Open Exchange Rate API'} · Updated {updated}. Reference rates refresh every 15 minutes.</p>{data?.warning ? <p>{data.warning}</p> : null}<p>Reference rates are not broker execution prices. Country and capital labels are representative mappings; some currencies are shared by multiple countries or territories.</p></details>
   </section>
 }
