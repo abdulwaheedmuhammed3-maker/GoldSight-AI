@@ -29,6 +29,7 @@ export default function MarketWatchCard({
   const session = getMarketSessionStatus(symbol, clock);
   const isClosed = !session.isOpen;
   const freshnessClass = displayFreshness.toLowerCase();
+  const freshnessLabel = displayFreshness === "LIVE" ? "CONNECTED" : displayFreshness === "STALE" ? "LAST KNOWN" : displayFreshness;
 
   useEffect(() => {
     const timer = window.setInterval(() => setClock(Date.now()), 15_000);
@@ -51,7 +52,7 @@ export default function MarketWatchCard({
 
       <div className="market-card-foot">
         <div className="market-state-group">
-          <span className={"state-pill " + freshnessClass}><i /> {displayFreshness}</span>
+          <span className={"state-pill " + freshnessClass}><i /> {freshnessLabel}</span>
           {isClosed ? (
             <span className="state-pill market-closed" title={session.detail}><i /> SESSION CLOSED</span>
           ) : null}
