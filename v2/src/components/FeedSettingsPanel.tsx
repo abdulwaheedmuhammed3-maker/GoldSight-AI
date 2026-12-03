@@ -69,31 +69,6 @@ function FeedInstrumentStatus({
     (state.quote.quoteAgeMs ?? Number.POSITIVE_INFINITY) <= 7 * 60_000;
   const displayedStatus = snapshotFresh ? "SNAPSHOT" : state.quote.freshness;
   const pinnedGoldWithoutStream = symbol === "XAUUSD" && !selected && !applied;
-  const transportDetail = quote?.transport === "WEBSOCKET"
-    ? "WebSocket · tick-by-tick streaming"
-    : quote?.transport === "WEBSOCKET_SNAPSHOT"
-      ? "WebSocket initial reference snapshot"
-      : quote?.transport === "REST_SNAPSHOT"
-        ? state.detail?.toLowerCase().startsWith("rest")
-          ? state.detail
-          : "REST reference snapshot"
-        : null;
-  const quoteDetail = quote
-    ? (transportDetail ?? state.detail ?? quote.provider) + " · " + new Date(quote.sourceTimeMs).toLocaleTimeString()
-    : null;
-  const emptyDetail = pinnedGoldWithoutStream
-    ? "Gold stays visible in TradeSight · select it above to request a live SiftingIO stream"
-    : !selected && !applied
-      ? "Not selected · choose this symbol above to include it in the feed"
-      : selected && !applied
-        ? "Selection saved · reconnect to apply it"
-        : state.detail ?? (
-        state.feedStatus === "CONNECTING"
-          ? "Connecting to provider..."
-          : state.feedStatus === "ERROR"
-            ? "Provider connection error"
-            : "Waiting for the first provider quote"
-      );
   const status = pinnedGoldWithoutStream && !quote
     ? "PINNED"
     : !quote && !selected && !applied
@@ -108,8 +83,8 @@ function FeedInstrumentStatus({
     <div className="feed-status-row">
       <div>
         <strong>{symbol}</strong>
-        <span>{quote ? formatPrice(quote.price, quote.digits) : "Waiting for first valid quote"}</span>
-        <small>{quoteDetail ?? emptyDetail}</small>
+        <span>{quote ? formatPrice(quote.price, quote.digits) : "—"}</span>
+        {quote ? <small>{quote.provider} · {new Date(quote.sourceTimeMs).toLocaleTimeString()}</small> : null}
       </div>
       <span className={"feed-state feed-" + status.toLowerCase().replace(/\s+/g, "-")}>
         {status}
@@ -232,8 +207,7 @@ export default function FeedSettingsPanel() {
       ).length;
       setMessage(
         "Feed connections started for " + streamingFx + " Forex and " + streamingCommodities +
-        " commodity selections. TradeSight requests live streams in your selection order; symbols beyond SiftingIO's acknowledged subscription limit use reference snapshots and cannot generate live signal setups." +
-        credentialNote,
+        " commodity selections." + credentialNote,
       );
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not start the market-data feed.");
@@ -272,13 +246,7 @@ export default function FeedSettingsPanel() {
           <strong>Preferred streaming symbols</strong>
           <span>{selectedSymbols.length}/{MAX_FREE_LIVE_SUBSCRIPTIONS} shared live slots</span>
         </div>
-        {!selectionIsApplied ? (
-          <div className="feed-message feed-selection-pending" role="status">
-            {appliedSymbols.length > 0
-              ? "Your saved priorities differ from the active feed connection. The checkboxes are saved, but the current streams will not change until you reconnect."
-              : "No SiftingIO selection is currently connected. Connect the saved priorities below to start these feeds."}
-          </div>
-        ) : null}
+
         <div className="feed-symbol-grid">
           {FEED_SYMBOLS.map(({ symbol }) => (
             <label className={"feed-symbol-option " + (selectedSymbols.includes(symbol) ? "selected" : "")} key={symbol}>
@@ -298,7 +266,7 @@ export default function FeedSettingsPanel() {
             </label>
           ))}
         </div>
-        <p className="feed-plan-note">The SiftingIO free plan provides five shared live WebSocket symbol subscriptions across Forex and commodities. You can select five instruments total; selection order determines priority. The first five are connected as live streams when the provider acknowledges all five. These instruments can drive candles, signal scans and TP/SL monitoring. To watch another instrument, deselect one first. Unselected catalogue instruments are not polled, avoiding REST snapshot overuse. The free tier is for individual internal, non-commercial use; each permitted user must use their own key.</p>
+        <details className="feed-plan-details"><summary>Feed plan details</summary><p>The SiftingIO free plan provides five shared live WebSocket symbol subscriptions across Forex and commodities. Selection order determines priority. Live-stream acknowledgement is required for signal scans and TP/SL monitoring. The free tier is for individual internal, non-commercial use; each permitted user must use their own key.</p></details>
       </div>
 
       <label className="feed-key-label" htmlFor="sifting-api-key">SiftingIO API key</label>
@@ -366,10 +334,10 @@ export default function FeedSettingsPanel() {
           ))}
       </div>
 
-      <div className="feed-security-note">
-        <strong>Free-tier and credential handling</strong>
+      <details className="feed-security-details"><summary>Credential security details</summary>
+<strong>Free-tier and credential handling</strong>
         <p>On Android, the optional remembered key is encrypted with a device-bound AES key held by Android Keystore; it is not written in plaintext to localStorage or IndexedDB. In browser/PWA mode, the key remains in memory only and must be entered again after a restart. Disconnect deletes the remembered key. SiftingIO requires the key in the WebSocket connection URL, so it may be visible in browser developer tools or connection diagnostics while connected. Use a dedicated, revocable market-data key only. Each user must use their own key for their own permitted use; do not embed a shared key in the public website. Never enter a broker password, Exness private key or account login here.</p>
-      </div>
+      </details>
     </section>
   );
 }

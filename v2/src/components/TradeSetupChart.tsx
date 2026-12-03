@@ -81,11 +81,7 @@ export default function TradeSetupChart({
         providerId={providerId}
         levels={levels}
       />
-      {historyMessage ? (
-        <div className="chart-error" role="status">
-          Candle history could not be refreshed: {historyMessage}
-        </div>
-      ) : null}
+      {historyMessage ? <details><summary>Chart history details</summary><p>{historyMessage}</p></details> : null}
     </section>
   );
 }

@@ -70,9 +70,10 @@ export default function RollingWalkForward() {
         <article className="metric"><span>OOS NET RESULT</span><strong className={result.aggregate.out_of_sample_net_r_total>=0?'green':'red'}>{fmt(result.aggregate.out_of_sample_net_r_total)} R</strong></article>
         <article className="metric"><span>POSITIVE FOLDS</span><strong>{result.aggregate.positive_oos_folds}/{result.aggregate.total_folds}</strong></article>
       </div>
-      <div className="panel" style={{padding:14,marginTop:12}}><p className="eyebrow">ROBUSTNESS VERDICT</p><h3>{result.robustness_verdict}</h3>{result.warnings.map((w,i)=><p className="score-note" key={i}>{w}</p>)}</div>
+      <div className="panel" style={{padding:14,marginTop:12}}><p className="eyebrow">ROBUSTNESS VERDICT</p><h3>{result.robustness_verdict}</h3></div>
       <div className="panel" style={{padding:14,marginTop:12}}><div className="panel-head"><div><p className="eyebrow">FOLD DETAILS</p><h3>Train vs unseen test window</h3></div></div>
-        {result.folds.map(f=><div key={f.fold} style={{padding:'12px 0',borderTop:'1px solid var(--border,#283241)'}}>
+        <details style={{marginTop:12}}><summary>Validation details</summary><p>{result.method}</p><ul>{result.warnings.map((w,i)=><li key={i}>{w}</li>)}{result.limitations.map((item,i)=><li key={i}>{item}</li>)}</ul></details>
+      {result.folds.map(f=><div key={f.fold} style={{padding:'12px 0',borderTop:'1px solid var(--border,#283241)'}}>
           <div className="panel-head"><strong>Fold {f.fold}</strong><span className="history-count">{time(f.oos_start)} — {time(f.oos_end)}</span></div>
           <div className="metrics demo-metrics">
             <article className="metric"><span>TRAIN TRADES</span><strong>{f.training.trades??'—'}</strong><small>{f.training_candles} candles</small></article>

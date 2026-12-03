@@ -202,7 +202,6 @@ const isStandardFxSessionClosed = (symbol: Symbol, date = new Date()) => {
 const nextMarketOpenCache = new Map<string, Date | null>()
 const nextMarketOpenAt = (symbol: Symbol, now: Date) => {
   if (symbol === 'BTCUSD' || !isStandardFxSessionClosed(symbol, now)) return null
-  // The opening target only changes at minute boundaries; countdown components render every second.
   const minuteKey = Math.floor(now.getTime() / 60000)
   const cacheKey = symbol + ':' + minuteKey
   if (nextMarketOpenCache.has(cacheKey)) {
@@ -219,39 +218,6 @@ const nextMarketOpenAt = (symbol: Symbol, now: Date) => {
   if (nextMarketOpenCache.size > 20) nextMarketOpenCache.clear()
   nextMarketOpenCache.set(cacheKey, nextOpen)
   return nextOpen ? new Date(nextOpen) : null
-}
-
-function MarketOpensCountdown({ symbol }: { symbol: Symbol }) {
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    let timer: number | undefined
-    const start = () => {
-      if (document.visibilityState !== 'visible' || timer !== undefined) return
-      setNow(new Date())
-      timer = window.setInterval(() => setNow(new Date()), 1000)
-    }
-    const stop = () => {
-      if (timer !== undefined) { window.clearInterval(timer); timer = undefined }
-    }
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') start()
-      else stop()
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    start()
-    return () => { stop(); document.removeEventListener('visibilitychange', onVisibilityChange) }
-  }, [])
-  const target = nextMarketOpenAt(symbol, now)
-  if (!target) return null
-  const seconds = Math.max(0, Math.floor((target.getTime() - now.getTime()) / 1000))
-  const days = Math.floor(seconds / 86400)
-  const hours = Math.floor((seconds % 86400) / 3600)
-  const minutes = Math.floor((seconds % 3600) / 60)
-  const secs = seconds % 60
-  const timerText = days > 0
-    ? `${days}d ${String(hours).padStart(2, '0')}h ${String(minutes).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`
-    : `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
-  return <small className="market-opens-countdown">Market opens in <strong>{timerText}</strong></small>
 }
 
 const chartCacheKey = (symbol: string, timeframe: TF) => `tradesight-chart:${symbol}:${timeframe}`
@@ -398,18 +364,18 @@ function PriceChart({ data, digits, spotPoints = [], spotOnly = false, theme }: 
   return <div className="chart" ref={host} aria-label={spotOnly ? 'Indicative live gold spot price chart' : 'Live candlestick chart'} />
 }
 
-function SignalCard({ signal, digits, symbol, timeframe, intelligence }: { signal: Signal; digits: number; symbol: string; timeframe: TF; intelligence?: MarketIntelligence }) {
+function SignalCard({ signal, digits, symbol, timeframe }: { signal: Signal; digits: number; symbol: string; timeframe: TF; intelligence?: MarketIntelligence }) {
   const priceDigits = digits
   const signalFresh = signal.signal_fresh !== false
   const isTrade = signalFresh && (signal.status === 'BUY' || signal.status === 'SELL')
-  const displayStatus = !signalFresh && (signal.status === 'BUY' || signal.status === 'SELL') ? 'STALE SIGNAL' : signal.status || 'NO SETUP'
+  const displayStatus = isTrade ? signal.status : 'NO SETUP'
   return <section className="panel signal-panel">
     <div className="panel-head"><div><p className="eyebrow">LATEST SETUP</p><h2>Signal</h2><p className="signal-market">{symbol} · {timeframe.toUpperCase()}</p></div><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',justifyContent:'flex-end'}}>{isTrade && <><span className="signal-badge none">{signal.trade_type || 'TECHNICAL TRADE'}</span>{signal.entry_style === 'SNIPER' && <span className="signal-badge buy">SNIPER ENTRY</span>}</>}<span className={`signal-badge ${isTrade ? signal.status.toLowerCase() : 'none'}`}>{displayStatus}</span></div></div>
     {isTrade ? <div className="signal-levels">
       <div><span>ENTRY</span><b>{fmt(signal.entry, priceDigits)}</b></div><div><span>STOP LOSS</span><b className="red">{fmt(signal.stop_loss, priceDigits)}</b></div>
       {signal.take_profits.map((tp, i) => <div key={i}><span>TP{i + 1} · 1:{signal.rr?.[i] ?? i + 1}</span><b className="green">{fmt(tp, priceDigits)}</b></div>)}
       <div><span>RULE SCORE</span><b>{signal.confidence}%</b></div>
-    </div> : <div className="no-setup"><b>{!signalFresh ? 'Signal is stale — levels hidden' : signal.setup_state === 'FORMING' ? `Forming ${signal.candidate_side || ''} setup — not an entry yet` : signal.setup_state === 'INVALIDATED' ? `Previous ${signal.candidate_side || ''} candidate invalidated` : signal.setup_state === 'DEVELOPING' ? `Developing ${signal.candidate_side || ''} setup — not an entry yet` : intelligence?.headline || 'No valid setup right now'}</b><p>{!signalFresh ? 'The signal candle is no longer fresh. Wait for a new completed candle and refreshed analysis before considering any levels.' : signal.setup_state === 'FORMING' ? (signal.candidate_currently_valid === false ? 'The preliminary pattern is no longer present on the live candle. It remains non-tradable while the candle is open.' : 'This is an intrabar candidate from a live, still-forming candle. It is not a trade; the candle must close and pass the normal confirmation and risk checks.') : signal.setup_state === 'INVALIDATED' ? 'The candle closed without passing the existing confirmation rules. No trade was created.' : signal.setup_state === 'DEVELOPING' ? 'TradeSight has identified a directional candidate. It will only become actionable after the missing confirmations are complete.' : intelligence?.message || 'Waiting for confirmation.'}</p>{signal.pending_conditions?.length ? <ul>{signal.pending_conditions.map((condition, index) => <li key={index}>{condition}</li>)}</ul> : null}{intelligence?.action && <p className="score-note">{intelligence.action}</p>}</div>}
+    </div> : <div className="no-setup"><b>NO CONFIRMED SETUP</b></div>}
     <div className="signal-meta"><span>Trend: <b>{signal.trend || 'UNKNOWN'}</b></span></div>
   </section>
 }
@@ -499,7 +465,7 @@ function PositionSizer({ symbol }: { symbol: Symbol }) {
   }
 
   const money = (value: number) => (currency === 'NGN' ? '₦' : '$') + Number(value).toLocaleString('en-US', { maximumFractionDigits: 2 })
-  if (symbol !== 'XAUUSD') return <section className="panel pip-panel"><div className="panel-head"><div><p className="eyebrow">RISK MANAGEMENT</p><h2>Position Size Calculator</h2><p className="muted">{symbol} · Broker contract profile required</p></div></div><div className="chart-offline"><b>Position sizing is not enabled for this instrument yet</b><p>Live price analysis and pip calculation remain available. We must verify this instrument’s contract size, profit currency, account-currency conversion, volume limits and margin rules with the broker before calculating a lot size.</p></div></section>
+  if (symbol !== 'XAUUSD') return null
   return <section className="panel pip-panel">
     <div className="panel-head"><div><p className="eyebrow">RISK MANAGEMENT</p><h2>Position Size Calculator</h2><p className="muted">{symbol} · Exness broker profile</p></div><span className="history-count">BROKER SPECS</span></div>
     {symbol === 'XAUUSD' && <div className="spec-chips"><span>NGN</span><span>₦100K reference balance</span><span>1:200</span><span>1% risk</span><details><summary>Broker specs</summary><p>Exness XAUUSD · Contract 100 · 2 digits · Margin XAU · Profit USD · Min lot 0.01 · Step 0.01 · Max 1,000.</p></details></div>}
@@ -938,7 +904,7 @@ export default function App() {
     return cached ? { ...cached, status: 'OFFLINE', note: 'Last saved indicative spot reference; not a live tradable quote.' } : null
   })
   const [spotPoints, setSpotPoints] = useState<SpotPoint[]>(() => readAppCache<SpotPoint[]>('goldsight-xaus-spot-points-v1', []))
-  const [spotError, setSpotError] = useState('')
+  const [, setSpotError] = useState('')
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
   const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
@@ -2584,11 +2550,11 @@ export default function App() {
       <article className="metric"><span>SPREAD</span><strong>{isLive && current?.spread != null ? fmt(current.spread, priceDigitsFor(symbol)) : '—'}</strong><small>{current?.provider_note || 'Provider-reported bid/ask spread'}</small></article>
       <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{isLive ? dateFmt(updatedAt) : '—'}</strong><small>Refresh interval: 30 seconds</small></article>
     </section>
-    {symbol === 'XAUUSD' && <section className="metrics spot-reference" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><article className="metric"><span>XAUS · INDICATIVE GOLD SPOT</span><strong>{spotReference?.status === 'LIVE' && spotReference.price != null ? `${fmt(spotReference.price, 2)}` : '—'}</strong><small>{spotReference?.status === 'LIVE' ? `Source updated ${dateFmt(spotReference.updated_at)} · ${spotReference.age_seconds ?? '—'}s old` : `Spot reference unavailable${spotError ? `: ${spotError}` : ''}`}</small><small>Spot mid-price only — not a broker quote. No bid/ask, spread or signal candles.</small></article></section>}
+    {symbol === 'XAUUSD' && <section className="metrics spot-reference" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><article className="metric"><span>XAUS · INDICATIVE GOLD SPOT</span><strong>{spotReference?.status === 'LIVE' && spotReference.price != null ? `${fmt(spotReference.price, 2)}` : '—'}</strong><small>{spotReference?.status === 'LIVE' ? `Source updated ${dateFmt(spotReference.updated_at)} · ${spotReference.age_seconds ?? '—'}s old` : ''}</small><details><summary>Source details</summary><p>Indicative spot mid-price only; not a broker quote and not used for signal candles.</p></details></article></section>}
     <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}><div className="panel-head"><div><p className="eyebrow">PRICE ACTION</p><h2>{symbol === 'XAUUSD' && !isLive ? 'Gold indicative spot price trace' : `${({XAUUSD:'Gold',BTCUSD:'Bitcoin',EURGBP:'Euro / British Pound',EURUSD:'Euro / US Dollar',GBPUSD:'British Pound / US Dollar',USDJPY:'US Dollar / Japanese Yen',AUDUSD:'Australian Dollar / US Dollar',USDCAD:'US Dollar / Canadian Dollar',USDCHF:'US Dollar / Swiss Franc',NZDUSD:'New Zealand Dollar / US Dollar',USDNGN:'US Dollar / Nigerian Naira'} as Partial<Record<Symbol,string>>)[symbol] || symbol} candlestick chart`}</h2></div>{!(symbol === 'XAUUSD' && !isLive && spotReference?.price != null) && <div className="timeframes">{(['5m', '15m', '1h', '4h', '1w'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div>}</div>
       {symbol === 'XAUUSD' && <MarketSessionClock />}
-      <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {symbol === 'XAUUSD' && !isLive && spotReference?.price != null ? 'INDICATIVE SPOT' : timeframe.toUpperCase()}</span><span>{isLive ? `SOURCE: ${current?.provider}` : symbol === 'XAUUSD' && spotReference?.price != null ? 'SOURCE: XAUS SPOT · ~60s UPDATES' : 'NO VERIFIED MARKET DATA'}</span></div>
-      {current?.candles?.length ? <PriceChart data={current.candles} digits={digits} theme={theme} /> : symbol === 'XAUUSD' && spotReference?.price != null ? <PriceChart data={[]} digits={2} spotPoints={spotPoints} spotOnly theme={theme} /> : <div className="chart-offline"><span className="offline-icon">⌁</span><b>{isStandardFxSessionClosed(symbol) ? 'Market closed' : 'Market data unavailable'}</b>{isStandardFxSessionClosed(symbol) && <MarketOpensCountdown symbol={symbol} />}<p>{isStandardFxSessionClosed(symbol) ? 'The market is outside its standard trading session. The chart will appear when saved or historical candles are available.' : (lastError || 'The data provider is not connected.')}</p></div>}
+      <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {symbol === 'XAUUSD' && !isLive && spotReference?.price != null ? 'INDICATIVE SPOT' : timeframe.toUpperCase()}</span><span>{isLive ? `SOURCE: ${current?.provider}` : symbol === 'XAUUSD' && spotReference?.price != null ? 'SOURCE: XAUS SPOT · ~60s UPDATES' : 'OFFLINE'}</span></div>
+      {current?.candles?.length ? <PriceChart data={current.candles} digits={digits} theme={theme} /> : symbol === 'XAUUSD' && spotReference?.price != null ? <PriceChart data={[]} digits={2} spotPoints={spotPoints} spotOnly theme={theme} /> : <div className="chart" aria-label="Chart unavailable" />}
       {isLive && <p className="chart-foot">{`Last update: ${dateFmt(updatedAt)} · Source: ${current?.provider}`}</p>}
     </section>
     
@@ -2598,9 +2564,9 @@ export default function App() {
         <div className="context-row"><span>Candle feed</span><b className={isLive ? 'green' : 'red'}>{isLive ? 'LIVE · ' + (current?.provider || 'Provider') : current?.status === 'MARKET_CLOSED' ? 'MARKET CLOSED' : 'OFFLINE'}</b></div>
         <div className="context-row"><span>Live Market Watch</span><b className={watchQuote ? 'green' : 'red'}>{watchQuote ? 'LIVE · ' + fmt(watchQuote.price, digits) : watchQuoteError ? 'OFFLINE' : 'CHECKING'}</b></div>
         {watchQuote?.updated_at && <p className="score-note">Quote updated: {dateFmt(watchQuote.updated_at)} · independent tick feed</p>}
-        {watchQuoteError && <p className="score-note">Live Market Watch quote unavailable: {watchQuoteError}</p>}
+        
         <div className="context-row"><span>Signal method</span><b>Rule-based SMC baseline</b></div><div className="context-row"><span>Order execution</span><b>Disabled</b></div>
-        <p className="score-note">Rule-based analysis · Not a verified win probability.</p>
+        <details><summary>Analysis details</summary><p>Rule-based signal alignment is a scoring method, not a calibrated probability of profit.</p></details>
       </section>
     </section>
     <section className="reference-markets-screen" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
@@ -2650,9 +2616,9 @@ export default function App() {
         <div className="stock-numbers"><div><small>PRICE · {ngxData.currency}</small><b>{stock.price == null ? '—' : Number(stock.price).toLocaleString('en-US',{maximumFractionDigits:3})}</b></div><div><small>RSI · 14</small><b>{stock.rsi14 ?? '—'}</b></div><div><small>TECH SCORE</small><b>{stock.technical_score ?? '—'}/100</b></div></div>
         <div className="stock-verdict">{stock.signal || 'WAIT — INSUFFICIENT DATA'} · {stock.trend || 'UNKNOWN'}</div>        <p className="score-note">{stock.reason}</p>
         <small className="score-note">{stock.fresh ? "Recent daily data" : "Stale daily data"} · {stock.history_bars} daily bars</small>
-        <small className="score-note">Holding horizon: {stock.holding_horizon || 'Not assigned'} · Entry/SL/TP: not generated; fundamentals and liquidity checks are missing.</small>
-      </article>)}</div> : <div className="chart-offline"><b>{typeof ngxData?.market === 'string' ? ngxData.market : (ngxData?.market?.name || (stockCountry === 'NG' ? 'NGX market snapshot' : 'Stock data not connected'))}</b><p>{ngxData?.note || ngxStatus}</p><small>Market data unavailable for this selection.</small></div>}
-      <p className="score-note">Research screening only · data may be delayed · not a buy recommendation.</p>
+        <details><summary>Screening details</summary><p>Holding horizon: {stock.holding_horizon || 'Not assigned'} · Entry, stop-loss and take-profit levels are not generated in this research view.</p></details>
+      </article>)}</div> : <div className="ngx-empty" aria-hidden="true" />}
+      <details><summary>Stock research details</summary><p>Research screening only. Market data may be delayed; this section is not a buy recommendation.</p></details>
     </section></CollapsibleSection></StockSectionErrorBoundary>
     <section className="panel history-panel news-panel news-standalone" style={{display: activeTab === 'news' && ['ALL','NG','AF','GLOBAL'].includes(newsSection) ? 'block' : 'none'}}>      <div className="panel-head" style={{marginBottom:8,alignItems:'center',gap:8}}><div style={{minWidth:0,flex:1}}><h2 style={{fontSize:18,margin:0,lineHeight:1.2}}>Market News</h2><small className="muted">Global macro & company intelligence</small></div><div style={{display:'flex',alignItems:'center',gap:7,flex:'0 0 auto'}}><span className="history-count" style={{whiteSpace:'nowrap',fontSize:11,padding:'4px 8px'}}>{fundamentalItems.length} headlines</span><button type="button" aria-label="Refresh market news" title={fundamentalRefreshing ? "Refreshing market news…" : "Refresh market news"} disabled={fundamentalRefreshing} onClick={() => setNewsRefreshKey(current => current + 1)} style={{width:34,height:34,minWidth:34,padding:0,borderRadius:10,display:'inline-flex',alignItems:'center',justifyContent:'center',fontSize:20,lineHeight:1,opacity:fundamentalRefreshing ? 0.6 : 1,cursor:fundamentalRefreshing ? 'wait' : 'pointer'}}>{fundamentalRefreshing ? '⟳' : '↻'}</button></div></div>
       

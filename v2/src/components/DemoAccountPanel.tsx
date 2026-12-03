@@ -280,9 +280,10 @@ export default function DemoAccountPanel() {
 
       {message ? <p className="demo-message success" role="status">{message}</p> : null}
       {error ? <p className="demo-message error" role="alert">{error}</p> : null}
-      <p className="demo-disclaimer">
-        Simulation only. No broker orders are sent. Risk is capped at 5% per position and three positions can be open at once; a single instrument cannot be stacked across multiple timeframes. Targets are simulated as one-third exits at 1R, 2R and 3R. Spread, commission, swap, slippage, contract-size and currency-conversion differences are not modeled. Demo execution mode is controlled in Settings. When Auto Trade is OFF, each setup requires your confirmation; when ON, only eligible validated setups are entered automatically. Manual exit uses the latest available simulated mark price.
-      </p>
+      <details className="demo-disclaimer-details">
+        <summary>Demo account details</summary>
+        <p className="demo-disclaimer">Simulation only; no broker orders are sent. Risk is capped at 5% per position and three positions can be open at once. Targets are simulated as one-third exits at 1R, 2R and 3R. Spread, commission, swap, slippage, contract-size and currency-conversion differences are not modeled. Auto Trade is controlled in Settings.</p>
+      </details>
     </section>
   );
 }

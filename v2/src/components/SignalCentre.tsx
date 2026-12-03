@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { analyzeTradingSignal } from "../domain/signals/signal-engine";
-import type { SignalRejectionCode, TradingSignal, SignalTimeframe } from "../domain/signals/signal-engine";
+import type { TradingSignal, SignalTimeframe } from "../domain/signals/signal-engine";
 import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
 import { isSnapshotQuote } from "../domain/market-data/types";
 import { isMarketSessionOpen } from "../domain/market-data/market-session";
@@ -15,7 +15,7 @@ import type { OutcomeMonitorSnapshot } from "../domain/signals/outcome-monitor";
 import type { SignalScannerSnapshot } from "../domain/signals/signal-scanner";
 import TradeSetupChart from "./TradeSetupChart";
 import DemoAccountPanel from "./DemoAccountPanel";
-import { useCanonicalQuote, useCandles, useInstrumentMarketState } from "../hooks/use-market-data";
+import { useCanonicalQuote, useCandles } from "../hooks/use-market-data";
 import {
   getNativeMarketMonitorStatus,
   isNativeMarketMonitorAvailable,
@@ -31,22 +31,6 @@ const TIMEFRAME_SECONDS: Record<SignalTimeframe, number> = {
   "15m": 900,
   "1h": 3_600,
   "4h": 14_400,
-};
-
-const REJECTION_LABELS: Record<SignalRejectionCode, string> = {
-  MARKET_CLOSED: "Market session is closed; signal generation is paused",
-  NO_LIVE_QUOTE: "Waiting for a fresh live quote",
-  SOURCE_MISMATCH: "Quote and candle sources do not match",
-  INVALID_QUOTE: "Quote failed timestamp or price validation",
-  INSUFFICIENT_HISTORY: "Not enough completed candles across all timeframes",
-  STALE_CANDLES: "One or more timeframe candle sets are stale",
-  HIGHER_TIMEFRAME_CONFLICT: "4H and 1H direction do not agree",
-  NO_TIMEFRAME_TRIGGER: "No valid structure trigger on this timeframe",
-  NO_15M_CONFIRMATION: "No matching 15M structure confirmation",
-  NO_5M_TRIGGER: "No matching 5M execution trigger",
-  INVALID_RISK: "Stop distance or volatility calculation is invalid",
-  RISK_TOO_LARGE: "Stop distance is too large or too close to spread",
-  INVALID_TARGETS: "Target prices failed validation",
 };
 
 function formatPrice(value: number, digits: number): string {
@@ -68,20 +52,6 @@ function TrendPill({ label, value }: { label: string; value: string }) {
     <div className="signal-trend-cell">
       <span>{label}</span>
       <b className={"trend-" + tone}>{value}</b>
-    </div>
-  );
-}
-
-function RejectionList({ codes }: { codes: readonly SignalRejectionCode[] }) {
-  if (codes.length === 0) return null;
-  return (
-    <div className="signal-rejection-list">
-      {codes.map((code) => (
-        <div className="signal-rejection-item" key={code}>
-          <span>•</span>
-          <span>{REJECTION_LABELS[code]}</span>
-        </div>
-      ))}
     </div>
   );
 }
@@ -133,7 +103,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
   const [instrumentId, setInstrumentId] = useState<Instrument>("XAUUSD");
   const [clock, setClock] = useState(() => Date.now());
   const [historyState, setHistoryState] = useState<"IDLE" | "LOADING" | "READY" | "CACHED" | "ERROR">("IDLE");
-  const [historyMessage, setHistoryMessage] = useState<string | null>(null);
+  const [, setHistoryMessage] = useState<string | null>(null);
   const [outcomeSnapshot, setOutcomeSnapshot] = useState<OutcomeMonitorSnapshot>(() => outcomeMonitor.getSnapshot());
   const [selectedActiveSetupId, setSelectedActiveSetupId] = useState<string | null>(null);
   const [scannerSnapshot, setScannerSnapshot] = useState<SignalScannerSnapshot>(() => signalScanner.getSnapshot());
@@ -172,7 +142,6 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
     .join(" · ");
   const providerId = instrumentId === "BTCUSD" ? "Binance Spot" : "SiftingIO Market Data";
   const quoteSubscription = useCanonicalQuote(instrumentId);
-  const marketState = useInstrumentMarketState(instrumentId);
 
   const candles4h = useCandles(instrumentId, "4h", providerId);
   const candles1h = useCandles(instrumentId, "1h", providerId);
@@ -272,7 +241,6 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
   })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles4h, candles1h, candles15m, candles5m, providerId, clock]);
 
   const result = timeframeResults.find((item) => item.timeframe === "5m")?.result ?? timeframeResults[0].result;
-  const fullChainDiagnostics = result.diagnostics;
   const selectedQuote = quoteState.quote;
 
   useEffect(() => outcomeMonitor.subscribe(setOutcomeSnapshot), []);
@@ -368,14 +336,14 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
             <option key={symbol} value={symbol}>{symbol}</option>
           ))}
         </select>
-        <span>{!marketOpen ? "MARKET CLOSED · SCANNING PAUSED" : historyState === "LOADING" ? "Checking history…" : historyState === "READY" ? "History checked" : historyState === "CACHED" ? "Using available cache" : historyState === "ERROR" ? "History unavailable" : "Ready"}</span>
+        <span>{!marketOpen ? "PAUSED" : historyState === "LOADING" ? "CHECKING" : historyState === "READY" ? "READY" : historyState === "CACHED" ? "CACHED" : historyState === "ERROR" ? "CHECK" : "READY"}</span>
       </div>
 
       <div className="signal-market-reference">
         <div>
           <small>CANONICAL MARKET PRICE</small>
-          <strong>{selectedQuote ? formatPrice(selectedQuote.price, selectedQuote.digits) : "Waiting for first valid quote"}</strong>
-          <span>{selectedQuote ? selectedQuote.providerSymbol + " · " + selectedQuote.provider + " · " + formatAge(quoteState.quoteAgeMs) : "No quote received"}</span>
+          <strong>{selectedQuote ? formatPrice(selectedQuote.price, selectedQuote.digits) : "—"}</strong>
+          <span>{selectedQuote ? selectedQuote.providerSymbol + " · " + selectedQuote.provider + " · " + formatAge(quoteState.quoteAgeMs) : "—"}</span>
         </div>
         <div className="signal-quote-time">
           <small>SOURCE TIMESTAMP</small>
@@ -411,18 +379,11 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
                 </span>
               </div>
               {!marketOpen ? (
-                <div className="signal-timeframe-rejection">
-                  <p className="signal-no-reasons">Scanning is paused until this market's next scheduled session.</p>
-                </div>
+                <div className="signal-timeframe-rejection" aria-hidden="true" />
               ) : displayedSignal ? (
                 <SignalResultCard signal={displayedSignal} />
               ) : (
-                <div className="signal-timeframe-rejection">
-                  <RejectionList codes={candidate.diagnostics.rejectionCodes} />
-                  {candidate.diagnostics.rejectionCodes.length === 0 ? (
-                    <p className="signal-no-reasons">Waiting for a qualifying structure trigger.</p>
-                  ) : null}
-                </div>
+                <div className="signal-timeframe-rejection" aria-hidden="true" />
               )}
             </section>
           );
@@ -494,80 +455,12 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
 
       {showDemoAccount ? <DemoAccountPanel /> : null}
 
-      <section className="signal-diagnostics-panel" aria-label="Signal engine diagnostics">
-        <div className="signal-diagnostics-heading">
-          <div>
-            <strong>Signal engine diagnostics</strong>
-            <span>Live quote, feed connection and completed history used by the strict multi-timeframe rules</span>
-          </div>
-          <span className={"signal-diagnostics-state " + (marketOpen && quoteStatus === "LIVE" ? "is-ready" : "is-blocked")}>
-            {!marketOpen ? "MARKET CLOSED" : quoteStatus === "LIVE" ? "LIVE INPUT" : "SIGNAL INPUT BLOCKED"}
-          </span>
-        </div>
 
-        <div className="signal-diagnostics-quote">
-          <div>
-            <small>PROVIDER CONNECTION</small>
-            <b>{marketState.feedStatus}</b>
-          </div>
-          <div>
-            <small>QUOTE FRESHNESS</small>
-            <b>{quoteStatus}</b>
-          </div>
-          <div>
-            <small>TRANSPORT</small>
-            <b>{selectedQuote?.transport ?? "NO QUOTE"}</b>
-          </div>
-          <div>
-            <small>QUOTE AGE</small>
-            <b>{formatAge(quoteState.quoteAgeMs)}</b>
-          </div>
-        </div>
-        {!marketOpen
-          ? <p className="signal-diagnostics-detail">This instrument is outside its scheduled trading session. New signal scans, strategy candles and TP/SL quote evaluation are paused; BTCUSD remains available 24/7.</p>
-          : marketState.detail ? <p className="signal-diagnostics-detail">{marketState.detail}</p> : null}
-
-        <div className="signal-candle-health">
-          <div className="signal-candle-health-heading">
-            <strong>Required candle history · 5M execution chain</strong>
-            <span>Minimum 40 completed bars per timeframe</span>
-          </div>
-          {TIMEFRAMES.map((timeframe) => {
-            const candle = fullChainDiagnostics.candles[timeframe];
-            const status = !candle.sufficientHistory
-              ? "INSUFFICIENT"
-              : !candle.fresh
-                ? "STALE"
-                : "READY";
-            return (
-              <div className="signal-candle-health-row" key={timeframe}>
-                <strong>{timeframe.toUpperCase()}</strong>
-                <span>{candle.completedCount}/{candle.minimumRequired} completed</span>
-                <small>{candle.latestAgeMs === null ? "No completed candle" : "Last close " + formatAge(candle.latestAgeMs) + " ago"}</small>
-                <b className={"signal-candle-health-state state-" + status.toLowerCase()}>{status}</b>
-              </div>
-            );
-          })}
-        </div>
-        <div className="signal-diagnostics-foot">
-          <strong>Note:</strong> Candles only qualify when completed. A live quote alone cannot generate a signal without sufficient fresh history and a confirmed structural trigger.
-        </div>
-      </section>
-
-      {historyMessage ? <div className="chart-error" role="status">{historyMessage}</div> : null}
 
       <div className="outcome-alert-controls">
         <div>
           <strong>New setup, TP1, TP2, TP3 and Stop Loss alerts</strong>
-          <span>
-            {notificationPermission === "granted"
-              ? "Device notifications enabled"
-              : notificationPermission === "denied"
-                ? "Notifications permission denied in device settings"
-                : notificationPermission === "unsupported"
-                  ? "Native notifications unavailable in this browser"
-                  : "Enable system notifications for new setups and target/stop events"}
-          </span>
+          <span>{notificationPermission === "granted" ? "ON" : "OFF"}</span>
         </div>
         <button type="button" onClick={enableOutcomeNotifications} disabled={notificationBusy || notificationPermission === "granted"}>
           {notificationBusy ? "Enabling…" : notificationPermission === "granted" ? "Enabled" : "Enable signal alerts"}
@@ -638,7 +531,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
           </div>
         </div>
         {visibleScannerRecords.length === 0 ? (
-          <p className="signal-no-reasons">Waiting for validated market ticks. Connect the selected Gold/Forex feeds to start scanning those instruments; BTCUSD starts automatically when internet is available.</p>
+          <div className="signal-scan-records" aria-hidden="true" />
         ) : (
           <div className="signal-scan-records">
             {visibleScannerRecords.slice(0, 10).map((record) => (
@@ -664,19 +557,12 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
                         ? "SETUP"
                         : "NO SETUP"}
                 </span>
-                <div className="signal-scan-detail">
-                  {record.sessionDetail ??
-                    (record.status === "SIGNAL"
-                      ? record.signalId
-                      : record.rejectionCodes.length
-                        ? record.rejectionCodes.slice(0, 2).map((code) => REJECTION_LABELS[code]).join(" · ")
-                        : "No rejection recorded")}
-                </div>
+                <div className="signal-scan-detail">{record.status === "SIGNAL" ? record.signalId : ""}</div>
                 <span className="signal-scan-count">
                   {!isMarketSessionOpen(record.instrumentId, clock) || record.status === "MARKET_CLOSED"
-                    ? record.scanCount + " valid scans · PAUSED"
+                    ? record.scanCount + " scans"
                     : record.status === "WAITING_FOR_TICK"
-                      ? record.scanCount + " valid scans · WAITING"
+                      ? record.scanCount + " scans"
                       : record.scanCount + " scans · " + record.generatedCount + " new"}
                 </span>
               </div>
