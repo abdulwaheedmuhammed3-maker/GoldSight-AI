@@ -1408,25 +1408,6 @@ def _quote_from_provider(symbol: str, provider: str) -> dict[str, Any]:
     if provider == "exness" and symbol in {"XAUUSD", "BTCUSD"}:
         from app.exness import exness_quote
         return exness_quote(symbol)
-    if provider == "siftingio" and symbol == "XAUUSD":
-        try:
-            return _siftingio_stream_quote()
-        except MarketUnavailable as stream_error:
-            try:
-                quote = _siftingio_quote(symbol)
-                # REST is a reference snapshot, never a live tick or signal input.
-                quote["status"] = "STALE"
-                quote["quote_status"] = "SNAPSHOT"
-                quote["quote_transport"] = "REST_SNAPSHOT"
-                quote["provider_note"] = (
-                    "SiftingIO REST top-of-book snapshot; stream unavailable: "
-                    + str(stream_error)[:160]
-                )
-                return quote
-            except MarketUnavailable as rest_error:
-                raise MarketUnavailable(
-                    f"SiftingIO stream and REST quote are unavailable: {stream_error}; {rest_error}"
-                ) from rest_error
     if provider == "binance" and symbol == "BTCUSD":
         return binance_quote(symbol)
     if provider == "oanda":
@@ -1445,8 +1426,6 @@ def _market_from_provider(symbol: str, timeframe: str, limit: int, provider: str
         return exness_market(symbol, timeframe, limit=limit)
     if provider == "binance" and symbol == "BTCUSD":
         return binance_market(timeframe, limit=limit)
-    if provider == "siftingio" and symbol == "XAUUSD":
-        return _siftingio_market(timeframe, limit=limit)
     if provider == "oanda":
         return _oanda_market(symbol, timeframe, limit=limit)
     if provider == "mt5":
@@ -1465,6 +1444,9 @@ def _fallback_provider(symbol: str) -> str:
         return "biquote"
     if symbol == "BTCUSD" and configured == "oanda":
         return "binance"
+    # SiftingIO is retired as a V1 market-data provider.
+    if configured == "siftingio":
+        return ""
     return configured
 
 
@@ -1472,9 +1454,13 @@ def _primary_provider(symbol: str) -> str:
     """Choose the instrument-specific provider, inheriting the global mode for gold."""
     if symbol == "XAUUSD":
         requested = os.getenv("MARKET_DATA_PROVIDER_XAUUSD", "").strip().lower()
+        if requested == "siftingio":
+            # Ignore legacy SiftingIO overrides and fall back to the configured
+            # global provider instead of continuing to request the retired API.
+            requested = ""
         if not requested:
             requested = os.getenv("MARKET_DATA_PROVIDER", "exness").strip().lower()
-        return requested if requested in {"exness", "oanda", "mt5", "siftingio"} else "exness"
+        return requested if requested in {"exness", "oanda", "mt5"} else "exness"
     defaults = {
         "XAUUSD": "exness",
         "BTCUSD": "exness",
