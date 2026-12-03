@@ -83,7 +83,7 @@ def test_liquidity_delivery_requires_fresh_complete_five_timeframe_context():
     statuses["1w"] = "STALE"
 
     result = analyze_liquidity_delivery(
-        symbol="BTCUSD", candles_by_timeframe=frames,
+        symbol=symbol, candles_by_timeframe=frames,
         timeframe_statuses=statuses, quote=quote, now=now,
     )
 
@@ -108,7 +108,11 @@ def test_liquidity_delivery_never_uses_an_old_or_missing_quote():
     assert "stale" in result["pending_conditions"][0].lower()
 
 
-def test_liquidity_delivery_candidate_is_research_only_and_maps_dols(monkeypatch):
+@pytest.mark.parametrize("symbol", [
+    "XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY",
+    "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP",
+])
+def test_liquidity_delivery_candidate_is_research_only_and_maps_dols(monkeypatch, symbol):
     now = datetime.now(timezone.utc)
     frames, quote = _candidate_inputs(now)
     monkeypatch.setattr(
@@ -129,6 +133,7 @@ def test_liquidity_delivery_candidate_is_research_only_and_maps_dols(monkeypatch
         quote=quote, now=now,
     )
 
+    assert result["symbol"] == symbol
     assert result["side"] == "SELL"
     assert result["timeframe_alignment"]["1w"]["trend"] == "BEARISH"
     assert result["primary_dol"] is not None
