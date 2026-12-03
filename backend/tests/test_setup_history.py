@@ -197,12 +197,35 @@ def test_all_targets_touched_records_final_target_and_complete_progression():
     from app.setup_history import _same_candle_outcome
 
     status, price, touched = _same_candle_outcome(
-        "BUY", low=3995.0, high=4035.0, stop=3990.0,
-        targets=[4010.0, 4020.0, 4030.0],
+        "BUY", low=3995.0, high=4045.0, stop=3990.0,
+        targets=[4010.0, 4020.0, 4030.0, 4040.0],
+    )
+    assert status == "TP4_HIT"
+    assert price == 4040.0
+    assert touched == [0, 1, 2, 3]
+
+
+def test_three_target_legacy_setup_still_ends_at_tp3():
+    from app.setup_history import _same_candle_outcome
+
+    status, price, touched = _same_candle_outcome(
+        "SELL", low=3965.0, high=4005.0, stop=4010.0,
+        targets=[3990.0, 3980.0, 3970.0],
     )
     assert status == "TP3_HIT"
-    assert price == 4030.0
+    assert price == 3970.0
     assert touched == [0, 1, 2]
+
+
+def test_tp4_outcome_is_preserved_if_a_later_stop_is_seen():
+    from app.setup_history import _preserve_tp_outcome_after_stop
+
+    stop_stamp = datetime(2026, 11, 5, 11, 0, tzinfo=timezone.utc)
+    tp_stamp = datetime(2026, 11, 5, 10, 0, tzinfo=timezone.utc)
+    targets = [4010.0, 4020.0, 4030.0, 4040.0]
+    assert _preserve_tp_outcome_after_stop(
+        "SL_HIT", 3990.0, stop_stamp, {0, 1, 2, 3}, targets, tp_stamp
+    ) == ("TP4_HIT", 4040.0, tp_stamp)
 
 
 
