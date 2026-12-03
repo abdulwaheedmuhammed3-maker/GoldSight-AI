@@ -46,12 +46,13 @@ function formatAge(ageMs: number | null): string {
   return (ageMs / 1_000).toFixed(1) + " s";
 }
 
-function TrendPill({ label, value }: { label: string; value: string }) {
+function TrendPill({ label, value, freshness }: { label: string; value: string; freshness: "LIVE" | "STALE" | "INSUFFICIENT" }) {
   const tone = value === "BULLISH" ? "bullish" : value === "BEARISH" ? "bearish" : "neutral";
   return (
     <div className="signal-trend-cell">
       <span>{label}</span>
       <b className={"trend-" + tone}>{value}</b>
+      <small>{freshness}</small>
     </div>
   );
 }
@@ -353,8 +354,8 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       </div>
 
       <div className="signal-trend-grid">
-        <TrendPill label="4H TREND" value={result.diagnostics.trend4h} />
-        <TrendPill label="1H TREND" value={result.diagnostics.trend1h} />
+        <TrendPill label="4H TREND" value={result.diagnostics.trend4h} freshness={result.diagnostics.candles["4h"].completedCount === 0 ? "INSUFFICIENT" : result.diagnostics.candles["4h"].fresh ? "LIVE" : "STALE"} />
+        <TrendPill label="1H TREND" value={result.diagnostics.trend1h} freshness={result.diagnostics.candles["1h"].completedCount === 0 ? "INSUFFICIENT" : result.diagnostics.candles["1h"].fresh ? "LIVE" : "STALE"} />
         <TrendPill label="15M STRUCTURE" value={result.diagnostics.structure15m} />
         <TrendPill label="5M TRIGGER" value={result.diagnostics.structure5m} />
       </div>
