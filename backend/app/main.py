@@ -47,18 +47,60 @@ LIVE_QUOTE_MAX_AGE_SECONDS = 60
 # Lower-timeframe setup scans use higher timeframes only as directional context.
 # Cache those candle snapshots until shortly after their next expected close so
 # eleven instruments do not refetch the same 15m/1h/4h history on every poll.
-_CONTEXT_FRAME_CACHE_TTL_SECONDS = {"15m": 180.0, "1h": 300.0, "4h": 600.0}
+_CONTEXT_FRAME_CACHE_TTL_SECONDS = {
+    "15m": 180.0, "1h": 300.0, "4h": 600.0, "1w": 3600.0,
+}
+_CONTEXT_FRAME_SECONDS = {"15m": 900, "1h": 3600, "4h": 14400, "1w": 604800}
+# Context ages are checked independently from the execution candle and broker quote.
+# The weekly allowance covers a completed weekly bar through the next trading week,
+# while still rejecting a missed/stale weekly data window.
+_CONTEXT_FRAME_MAX_AGE_SECONDS = {
+    "15m": 3600, "1h": 7200, "4h": 28800, "1w": 864000,
+}
 _CONTEXT_FRAME_CACHE_LOCK = Lock()
 _CONTEXT_FRAME_MARKET_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
 
 
-def _fetch_cached_context_market(symbol: str, timeframe: str) -> dict:
-    """Reuse a recent, validated higher-timeframe candle snapshot for context only.
+def _context_frame_diagnostics(
+    market_data: dict | None,
+    timeframe: str,
+    now_ts: float | None = None,
+) -> dict:
+    """Return a trend only when enough completed higher-timeframe candles are recent."""
+    seconds = _CONTEXT_FRAME_SECONDS.get(timeframe)
+    max_age = _CONTEXT_FRAME_MAX_AGE_SECONDS.get(timeframe)
+    if seconds is None or max_age is None:
+        return {"timeframe": timeframe, "trend": "UNKNOWN", "status": "OFFLINE", "age_seconds": None}
+    if not isinstance(market_data, dict) or market_data.get("status") != "LIVE":
+        return {"timeframe": timeframe, "trend": "UNKNOWN", "status": "OFFLINE", "age_seconds": None}
+    now = datetime.now(timezone.utc).timestamp() if now_ts is None else float(now_ts)
+    try:
+        bars = completed_candles(market_data.get("candles") or [], timeframe, now_ts=now)
+    except (MarketUnavailable, TypeError, ValueError, OverflowError):
+        return {"timeframe": timeframe, "trend": "UNKNOWN", "status": "OFFLINE", "age_seconds": None}
+    if len(bars) < 40:
+        return {"timeframe": timeframe, "trend": "UNKNOWN", "status": "INSUFFICIENT", "age_seconds": None}
+    latest = bars[-1]
+    age = now - (int(latest["time"]) + seconds)
+    if age < -30 or age > max_age:
+        return {
+            "timeframe": timeframe, "trend": "UNKNOWN", "status": "STALE",
+            "age_seconds": round(age, 1),
+        }
+    trend = calculate_trend(bars, timeframe)
+    if trend == "UNKNOWN":
+        return {
+            "timeframe": timeframe, "trend": "UNKNOWN", "status": "INSUFFICIENT",
+            "age_seconds": round(max(0.0, age), 1),
+        }
+    return {
+        "timeframe": timeframe, "trend": trend, "status": "LIVE",
+        "age_seconds": round(max(0.0, age), 1),
+    }
 
-    The requested scan timeframe is always fetched live. A context snapshot is
-    invalidated at its forming candle's close boundary, and the signal's own
-    completed-candle/freshness gates remain unchanged.
-    """
+
+def _fetch_cached_context_market(symbol: str, timeframe: str) -> dict:
+    """Reuse recent higher-timeframe candles; the trend gate still validates their age."""
     ttl = _CONTEXT_FRAME_CACHE_TTL_SECONDS.get(timeframe)
     if ttl is None:
         return fetch_market(symbol, timeframe)
@@ -66,7 +108,7 @@ def _fetch_cached_context_market(symbol: str, timeframe: str) -> dict:
     key = (symbol.upper(), timeframe)
     now_mono = monotonic()
     now_epoch = datetime.now(timezone.utc).timestamp()
-    seconds = {"15m": 900, "1h": 3600, "4h": 14400}[timeframe]
+    seconds = _CONTEXT_FRAME_SECONDS[timeframe]
 
     with _CONTEXT_FRAME_CACHE_LOCK:
         cached = _CONTEXT_FRAME_MARKET_CACHE.get(key)
@@ -81,7 +123,6 @@ def _fetch_cached_context_market(symbol: str, timeframe: str) -> dict:
             and int(latest.get("time", 0)) + seconds <= now_epoch
         )
         if now_mono - cached_at < ttl and not forming_bar_expired:
-            # Copy the outer object so request handlers cannot mutate the cache.
             return dict(cached_data)
 
     fresh = fetch_market(symbol, timeframe)
@@ -157,19 +198,23 @@ def _batch_provider_errors(timeframe_errors: dict[str, str], quote_snapshot: dic
 
 
 
-def _apply_batch_timeframe_context(
+def _apply_required_timeframe_context(
     signal: dict,
+    required_context: tuple[str, ...],
+    context_diagnostics: dict[str, dict],
+    *,
     timeframe: str,
-    trends: dict[str, str],
-    timeframes: tuple[str, ...] = ("5m", "15m", "1h", "4h"),
 ) -> dict:
-    """Keep developing candidates visible while reserving trade levels for aligned setups."""
+    """Keep candidates visible but suppress actionable levels when any required context is stale or opposed."""
     result = dict(signal)
-    index = timeframes.index(timeframe)
-    alignment = [
-        {"timeframe": upper_tf, "trend": trends.get(upper_tf, "UNKNOWN")}
-        for upper_tf in timeframes[index + 1:]
-    ]
+    alignment = []
+    for upper_tf in required_context:
+        item = dict(context_diagnostics.get(upper_tf) or {})
+        item.setdefault("timeframe", upper_tf)
+        item.setdefault("trend", "UNKNOWN")
+        item.setdefault("status", "OFFLINE")
+        item.setdefault("age_seconds", None)
+        alignment.append(item)
     result["higher_timeframe_alignment"] = alignment
 
     status = str(result.get("status") or result.get("side") or "NO SETUP").upper()
@@ -179,13 +224,16 @@ def _apply_batch_timeframe_context(
         return result
 
     expected = "BULLISH" if candidate_side == "BUY" else "BEARISH"
-    conflicts = [item for item in alignment if item["trend"] != expected]
+    conflicts = [
+        item for item in alignment
+        if item.get("status") != "LIVE" or item.get("trend") != expected
+    ]
     pending = list(result.get("pending_conditions") or [])
 
     for item in conflicts:
         note = (
-            f'Wait for {item["timeframe"]} context alignment; '
-            f'candidate is {expected}, current trend is {item["trend"]}.'
+            f'Wait for {item["timeframe"]} context alignment; candidate is {expected}, '
+            f'current trend is {item["trend"]} ({item["status"]}).'
         )
         if note not in pending:
             pending.append(note)
@@ -201,7 +249,7 @@ def _apply_batch_timeframe_context(
 
     if status in {"BUY", "SELL"} and conflicts:
         conflict_text = "; ".join(
-            f'{item["timeframe"]} is {item["trend"]}' for item in conflicts
+            f'{item["timeframe"]} is {item["trend"]} ({item["status"]})' for item in conflicts
         )
         result.update({
             "status": "NO SETUP",
@@ -216,7 +264,7 @@ def _apply_batch_timeframe_context(
             "confidence": None,
             "trade_type": "NO TRADE",
             "reasons": (result.get("reasons") or []) + [
-                f"Candidate held back: higher-timeframe context conflicts ({conflict_text})."
+                f"Candidate held back: required higher-timeframe context is missing, stale or opposed ({conflict_text})."
             ],
             "invalidation": (
                 "Candidate is cancelled if completed-candle structure breaks "
@@ -226,7 +274,6 @@ def _apply_batch_timeframe_context(
             "news_context_status": "NO_ACTIVE_SETUP",
         })
     elif status in {"BUY", "SELL"}:
-        # The caller may attach news context only after every higher timeframe agrees.
         result["pending_conditions"] = []
     else:
         result.update({
@@ -238,6 +285,30 @@ def _apply_batch_timeframe_context(
             "news_context_status": "NO_ACTIVE_SETUP",
         })
     return result
+
+
+def _apply_batch_timeframe_context(
+    signal: dict,
+    timeframe: str,
+    trends: dict[str, str],
+    timeframes: tuple[str, ...] = ("5m", "15m", "1h", "4h", "1w"),
+    context_diagnostics: dict[str, dict] | None = None,
+) -> dict:
+    """Apply the same live directional-context requirements to the batch UI."""
+    index = timeframes.index(timeframe)
+    required = timeframes[index + 1:]
+    diagnostics = context_diagnostics or {
+        upper_tf: {
+            "timeframe": upper_tf,
+            "trend": trends.get(upper_tf, "UNKNOWN"),
+            "status": "LIVE" if trends.get(upper_tf) not in {None, "UNKNOWN", "NONE"} else "OFFLINE",
+            "age_seconds": None,
+        }
+        for upper_tf in required
+    }
+    return _apply_required_timeframe_context(
+        signal, required, diagnostics, timeframe=timeframe,
+    )
 
 
 def _live_quote_age_seconds(market_data: dict, now: datetime | None = None) -> float | None:
@@ -1795,6 +1866,7 @@ def market_batch(symbol: str):
     scan_setups = True
 
     timeframes = ("5m", "15m", "1h", "4h")
+    context_timeframes = (*timeframes, "1w")
     fetched = {}
     errors = {}
     fetch_timings_ms = {}
@@ -1802,14 +1874,15 @@ def market_batch(symbol: str):
     batch_route_started = batch_fetch_started
     analysis_timings_ms = {}
 
-    # One provider fetch per timeframe. The old per-timeframe route fetched the
-    # same higher-timeframe candles repeatedly for each of the four requests.
-    with ThreadPoolExecutor(max_workers=4) as executor:
+    # Weekly direction is fetched once alongside the four execution charts and
+    # reused as context; it is not an independent weekly entry signal.
+    with ThreadPoolExecutor(max_workers=5) as executor:
         pending = {}
         fetch_started = {}
-        for tf in timeframes:
+        for tf in context_timeframes:
             fetch_started[tf] = perf_counter()
-            pending[executor.submit(fetch_market, symbol, tf)] = tf
+            fetcher = _fetch_cached_context_market if tf == "1w" else fetch_market
+            pending[executor.submit(fetcher, symbol, tf)] = tf
         for future in as_completed(pending):
             tf = pending[future]
             try:
@@ -1822,10 +1895,11 @@ def market_batch(symbol: str):
     session = xauusd_market_status() if symbol == "XAUUSD" else None
     session_closed = bool(session and session["market_status"] == "MARKET_CLOSED")
 
-    trends = {
-        tf: calculate_trend(data.get("candles", []), tf)
-        for tf, data in fetched.items()
+    context_diagnostics = {
+        tf: _context_frame_diagnostics(fetched.get(tf), tf)
+        for tf in context_timeframes
     }
+    trends = {tf: item["trend"] for tf, item in context_diagnostics.items()}
     results = {}
 
     for timeframe in timeframes:
@@ -1919,7 +1993,9 @@ def market_batch(symbol: str):
                 -30 <= candle_age <= _signal_freshness_window_seconds(timeframe)
             )
 
-        signal = _apply_batch_timeframe_context(signal, timeframe, trends)
+        signal = _apply_batch_timeframe_context(
+            signal, timeframe, trends, context_diagnostics=context_diagnostics,
+        )
         if signal.get("status") in {"BUY", "SELL"}:
             signal.update(classify_trade_context(symbol, signal))
         else:
@@ -1940,6 +2016,43 @@ def market_batch(symbol: str):
     # Trend candles and Live Market Watch ticks are distinct provider reads.
     # A batch is LIVE only when every required timeframe has fresh completed candles.
     quote_snapshot = get_tracked_quote(symbol)
+    weekly_data = fetched.get("1w") or {}
+    weekly_diagnostics = context_diagnostics["1w"]
+    weekly_state = (
+        "LIVE" if weekly_diagnostics["status"] == "LIVE"
+        else "STALE" if weekly_diagnostics["status"] in {"STALE", "INSUFFICIENT"}
+        else "OFFLINE"
+    )
+    weekly_quote = fetched.get("4h") or {}
+    results["1w"] = {
+        "symbol": symbol,
+        "timeframe": "1w",
+        "status": weekly_state,
+        "candle_status": weekly_state,
+        "quote_status": quote_snapshot.get("status", "OFFLINE"),
+        "provider": weekly_data.get("provider", "none"),
+        "price": weekly_quote.get("price") or quote_snapshot.get("price"),
+        "bid": weekly_quote.get("bid") or quote_snapshot.get("bid"),
+        "ask": weekly_quote.get("ask") or quote_snapshot.get("ask"),
+        "spread": weekly_quote.get("spread") or quote_snapshot.get("spread"),
+        "digits": weekly_quote.get("digits", 2),
+        "updated_at": quote_snapshot.get("updated_at") or weekly_quote.get("updated_at"),
+        "candles": normalize_candles(weekly_data.get("candles", [])),
+        "signal": {
+            "status": "NO SETUP", "side": "NO SETUP",
+            "entry": None, "stop_loss": None, "take_profits": [],
+            "rr": None, "confidence": None, "reasons": [
+                "Weekly candles provide directional context only; entries use the 4H, 1H, 15M and 5M execution chain."
+                if weekly_state == "LIVE" else
+                f"Weekly directional context is {weekly_state.lower()}; actionable setups are paused."
+            ],
+            "invalidation": "Weekly trend is context, not a weekly entry signal.",
+            "signal_time": None, "trend": weekly_diagnostics["trend"],
+            "signal_fresh": False, "signal_age_seconds": weekly_diagnostics["age_seconds"],
+        },
+        "context_status": weekly_diagnostics["status"],
+        "context_age_seconds": weekly_diagnostics["age_seconds"],
+    }
     candle_states = [results[tf].get("candle_status", "OFFLINE") for tf in timeframes]
     candle_status = _batch_candle_feed_status(candle_states, session_closed=session_closed)
     return {
@@ -1954,6 +2067,9 @@ def market_batch(symbol: str):
         "next_open_at": session["next_open_at"] if session else None,
         "schedule_timezone": session["schedule_timezone"] if session else None,
         "timeframes": results,
+        "context_timeframes": {
+            tf: context_diagnostics[tf] for tf in ("15m", "1h", "4h", "1w")
+        },
         "provider_fetches": len(fetched),
         "provider_fetch_timings_ms": fetch_timings_ms,
         "provider_batch_fetch_elapsed_ms": round((perf_counter() - batch_fetch_started) * 1000, 1),
