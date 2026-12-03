@@ -3,21 +3,22 @@ import { SplashScreen } from '@capacitor/splash-screen'
 import { PushNotifications, type Token } from '@capacitor/push-notifications'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import { registerPlugin } from '@capacitor/core'
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 import { createChart, CandlestickSeries, type IChartApi, type CandlestickData, type Time } from 'lightweight-charts'
 import CurrencyConverter from './CurrencyConverter'
-import Education from './Education'
-import StockPortfolio from './StockPortfolio'
 import BrokerBridge from './BrokerBridge'
 import BrokerConnection from './BrokerConnection'
 import WorkspaceManager from './WorkspaceManager'
 import { quoteStore, isDirectFeedConfigured } from './market-data/runtime'
 import { isSnapshotQuote } from './market-data/types'
-import BacktestAnalytics from './BacktestAnalytics'
-import WalkForwardValidation from './WalkForwardValidation'
-import RollingWalkForward from './RollingWalkForward'
-import MarketRegimeAnalysis from './MarketRegimeAnalysis'
-import SetupPerformance from './SetupPerformance'
+
+const Education = lazy(() => import('./Education'))
+const StockPortfolio = lazy(() => import('./StockPortfolio'))
+const BacktestAnalytics = lazy(() => import('./BacktestAnalytics'))
+const WalkForwardValidation = lazy(() => import('./WalkForwardValidation'))
+const RollingWalkForward = lazy(() => import('./RollingWalkForward'))
+const MarketRegimeAnalysis = lazy(() => import('./MarketRegimeAnalysis'))
+const SetupPerformance = lazy(() => import('./SetupPerformance'))
 
 type OverlayPlugin = {
   checkPermission(): Promise<{ granted: boolean }>
@@ -117,14 +118,17 @@ type MarketIntelligence = { state: string; headline: string; message: string; ac
 type LiquidityPool = { side: string; lower: number; upper: number; level: number; pivot_count: number; pool_type: string; distance: number }
 type LiquidityDeliveryResearch = {
   model: string; label: string; status: string; side: 'BUY' | 'SELL' | null;
+  analysis_time?: string; signal_time?: string;
   research_only: boolean; execution_enabled: boolean;
   timeframe_alignment?: Record<string, {trend: string; status: string}>;
   primary_dol?: LiquidityPool | null; secondary_dol?: LiquidityPool | null;
+  additional_dol_pools?: LiquidityPool[];
   poi?: {type: string; source_timeframe: string; lower: number; upper: number; strength_score: number; distance_atr: number; method_note?: string} | null;
   confirmation?: {confirmed: boolean; poi_revisited?: boolean; trigger?: string | null; reason: string} | null;
   entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[];
   reasons: string[]; pending_conditions: string[]; method_note?: string;
 }
+type LiquidityDeliverySnapshot = { data: LiquidityDeliveryResearch; saved_at: string }
 type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence; liquidity_delivery?: LiquidityDeliveryResearch }
 const emptySignal: Signal = { status: 'NO SETUP', side: 'NO SETUP', entry: null, stop_loss: null, take_profits: [], rr: null, confidence: null, reasons: ['Waiting for market data.'], invalidation: 'No active setup.', signal_time: null, trend: 'UNKNOWN' }
 const decodeHtmlEntities = (value: string) => { const node = document.createElement('textarea'); let decoded = value; for (let i = 0; i < 2; i++) { node.innerHTML = decoded; if (node.value === decoded) break; decoded = node.value } return decoded }
@@ -768,6 +772,9 @@ export default function App() {
     return (['5m','15m','1h','4h'] as string[]).includes(saved) ? saved as TF : '15m'
   })
   const [data, setData] = useState<Market | null>(() => readCachedMarkets(symbol)[timeframe] || readCachedMarkets(symbol)['15m'] || null)
+  const [liquidityDeliverySnapshots, setLiquidityDeliverySnapshots] = useState<Record<string, LiquidityDeliverySnapshot>>(
+    () => readAppCache<Record<string, LiquidityDeliverySnapshot>>('goldsight-v1-liquidity-delivery-last-generated-v1', {})
+  )
   const [homeMarkets, setHomeMarkets] = useState<Record<string, any>>(() => {
     const saved = readAppCache<Record<string, any>>('goldsight-home-markets-v1', {})
     return Object.fromEntries((['XAUUSD','BTCUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','USDNGN','EURGBP'] as Symbol[]).map(marketSymbol => {
@@ -1772,6 +1779,38 @@ export default function App() {
   const demoEquity = Number(demoAccount?.balance ?? 300000) + demoUnrealizedPnl
   const current = data?.symbol === symbol && data?.timeframe === timeframe ? data : allTf[timeframe] ?? data
   const isLive = current?.status === 'LIVE' && current.price != null
+  const liveLiquidityDelivery = current?.symbol === symbol && current?.liquidity_delivery?.symbol === symbol
+    && current.liquidity_delivery.status === 'RESEARCH_CANDIDATE'
+    && Number.isFinite(current.liquidity_delivery.entry)
+    && Number.isFinite(current.liquidity_delivery.stop_loss)
+    && Array.isArray(current.liquidity_delivery.take_profits)
+    && current.liquidity_delivery.take_profits.length === 4
+    && current.liquidity_delivery.take_profits.every(Number.isFinite)
+    && Array.isArray(current.liquidity_delivery.rr)
+    && current.liquidity_delivery.rr.length === 4
+    && current.liquidity_delivery.rr.every(Number.isFinite)
+    ? current.liquidity_delivery
+    : null
+  useEffect(() => {
+    if (!liveLiquidityDelivery) return
+    const nextStamp = Date.parse(liveLiquidityDelivery.analysis_time || liveLiquidityDelivery.signal_time || '')
+    if (!Number.isFinite(nextStamp)) return
+    const existing = liquidityDeliverySnapshots[symbol]
+    const previousStamp = Date.parse(existing?.data?.analysis_time || existing?.data?.signal_time || existing?.saved_at || '')
+    if (Number.isFinite(previousStamp) && nextStamp <= previousStamp) return
+    const nextSnapshot: LiquidityDeliverySnapshot = {
+      data: liveLiquidityDelivery,
+      saved_at: new Date(nextStamp).toISOString(),
+    }
+    setLiquidityDeliverySnapshots(previous => {
+      const next = { ...previous, [symbol]: nextSnapshot }
+      writeAppCache('goldsight-v1-liquidity-delivery-last-generated-v1', next)
+      return next
+    })
+  }, [symbol, liveLiquidityDelivery, liquidityDeliverySnapshots])
+  const cachedLiquidityDelivery = liquidityDeliverySnapshots[symbol]
+  const displayedLiquidityDelivery = liveLiquidityDelivery || cachedLiquidityDelivery?.data || null
+  const liquidityDeliveryIsRetained = !liveLiquidityDelivery && Boolean(cachedLiquidityDelivery?.data)
   const [lastLiveQuotes, setLastLiveQuotes] = useState<Record<string, any>>(() => {
     try {
       const saved = localStorage.getItem('goldsight:last-verified-quotes')
@@ -2368,7 +2407,7 @@ export default function App() {
             <div className="dashboard-top-setup-levels">
               <span>ENTRY <b>{fmt(item.entry, priceDigitsFor(item.symbol))}</b></span>
               <span>STOP LOSS <b>{fmt(item.stop_loss, priceDigitsFor(item.symbol))}</b></span>
-              {item.take_profits.slice(0, 3).map((tp, index) => <span key={`${item.key}-tp${index + 1}`}>TP{index + 1} <b>{fmt(tp, priceDigitsFor(item.symbol))}</b></span>)}
+              {item.take_profits.slice(0, 4).map((tp, index) => <span key={`${item.key}-tp${index + 1}`}>TP{index + 1} <b>{fmt(tp, priceDigitsFor(item.symbol))}</b></span>)}
             </div>
             <div className="dashboard-top-setup-footer"><span>{targetProgressLabel(item)}</span><b>View setup ↗</b></div>
           </button>)}
@@ -2386,7 +2425,7 @@ export default function App() {
         </button>)}</div> : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
         {history.length > 5 && <button className="refresh history-toggle" onClick={() => setActiveTab('trade')}>View all</button>}
       </section>
-    <Education />
+    {activeTab === 'forecast' && <Suspense fallback={<p className="muted">Loading learning resources…</p>}><Education /></Suspense>}
 </section>
     <nav className="market-tabs" aria-label="Markets" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}>{marketOrder.map(market => <button key={market} data-market-symbol={market} className={symbol === market ? 'active' : ''} onClick={() => switchMarket(market)}>{marketLabels[market]} <small>{market}</small></button>)}<button className="refresh" onClick={() => void load(true)}>↻ Refresh</button></nav>
     <section className="reference-trade-heading" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}>
@@ -2421,41 +2460,46 @@ export default function App() {
     <section className="panel liquidity-delivery-panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
         <div><p className="eyebrow">PARALLEL STRATEGY RESEARCH</p><h2>Liquidity Delivery</h2><p className="muted">Top-down map → primary/secondary liquidity → POI revisit → 5M confirmation.</p></div>
-        <span className={`liquidity-delivery-state ${current?.liquidity_delivery?.status === 'RESEARCH_CANDIDATE' ? 'candidate' : ''}`}>{(current?.liquidity_delivery?.status || 'WAITING_FOR_DATA').replace(/_/g,' ')}</span>
+        <span className={`liquidity-delivery-state ${Boolean(displayedLiquidityDelivery) ? 'candidate' : ''}`}>{(current?.liquidity_delivery?.status || 'WAITING_FOR_DATA').replace(/_/g,' ')}</span>
       </div>
       <p className="liquidity-delivery-note">Research-only reconstruction from the supplied charts. It does not replace the active SMC signal, enter Setup History, send alerts or trade the demo account.</p>
+      {displayedLiquidityDelivery ? <p className={`liquidity-delivery-retained ${liquidityDeliveryIsRetained ? 'is-retained' : 'is-fresh'}`}>
+        {liquidityDeliveryIsRetained
+          ? `LAST GENERATED · ${dateFmt(cachedLiquidityDelivery?.data?.analysis_time || cachedLiquidityDelivery?.data?.signal_time || cachedLiquidityDelivery?.saved_at || null)} · Retained for ${symbol}; not a fresh signal.`
+          : `NEW RESEARCH PRICE · ${dateFmt(displayedLiquidityDelivery.analysis_time || displayedLiquidityDelivery.signal_time || null)}`}
+      </p> : <p className="liquidity-delivery-retained is-empty">No complete four-target research price has been generated for {symbol} yet.</p>}
       <div className="liquidity-delivery-alignment">
         {(['1w','4h','1h','15m','5m'] as const).map(tf => {
-          const item = current?.liquidity_delivery?.timeframe_alignment?.[tf]
+          const item = displayedLiquidityDelivery?.timeframe_alignment?.[tf]
           const trend = item?.trend || 'UNKNOWN'
           return <div className="liquidity-delivery-frame" key={tf}><small>{tf.toUpperCase()}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b></div>
         })}
       </div>
       <div className="liquidity-delivery-objectives">
-        {[{title:'PRIMARY DOL',pool:current?.liquidity_delivery?.primary_dol},{title:'SECONDARY DOL',pool:current?.liquidity_delivery?.secondary_dol}].map(item => <div className="liquidity-delivery-objective" key={item.title}>
+        {[{title:'PRIMARY DOL',pool:displayedLiquidityDelivery?.primary_dol},{title:'SECONDARY DOL',pool:displayedLiquidityDelivery?.secondary_dol}].map(item => <div className="liquidity-delivery-objective" key={item.title}>
           <small>{item.title}</small>
           {item.pool ? <><b>{item.pool.pool_type.replace(/_/g,' ')}</b><strong>{fmt(item.pool.lower,digits)} – {fmt(item.pool.upper,digits)}</strong><span>Reference {fmt(item.pool.level,digits)} · {item.pool.pivot_count} pivot(s)</span></> : <span>Not mapped yet</span>}
         </div>)}
       </div>
       <div className="liquidity-delivery-poi">
         <small>POINT OF INTEREST</small>
-        {current?.liquidity_delivery?.poi ? <><b>{current.liquidity_delivery.poi.type.replace(/_/g,' ')} · {current.liquidity_delivery.poi.source_timeframe.toUpperCase()}</b><span>{fmt(current.liquidity_delivery.poi.lower,digits)} – {fmt(current.liquidity_delivery.poi.upper,digits)} · Strength {current.liquidity_delivery.poi.strength_score}/100 · {current.liquidity_delivery.poi.distance_atr} ATR away</span></> : <span>Waiting for a nearby confirmed supply/demand zone.</span>}
+        {displayedLiquidityDelivery?.poi ? <><b>{displayedLiquidityDelivery.poi.type.replace(/_/g,' ')} · {displayedLiquidityDelivery.poi.source_timeframe.toUpperCase()}</b><span>{fmt(displayedLiquidityDelivery.poi.lower,digits)} – {fmt(displayedLiquidityDelivery.poi.upper,digits)} · Strength {displayedLiquidityDelivery.poi.strength_score}/100 · {displayedLiquidityDelivery.poi.distance_atr} ATR away</span></> : <span>Waiting for a nearby confirmed supply/demand zone.</span>}
       </div>
       <div className="liquidity-delivery-confirmation">
         <small>5M EXECUTION CONFIRMATION</small>
-        <b>{current?.liquidity_delivery?.confirmation?.confirmed ? (current?.liquidity_delivery?.confirmation?.trigger || 'CONFIRMED').replace(/_/g,' ') : 'WAITING'}</b>
-        <span>{current?.liquidity_delivery?.confirmation?.reason || 'Waiting for a POI revisit and completed-candle confirmation.'}</span>
+        <b>{displayedLiquidityDelivery?.confirmation?.confirmed ? (displayedLiquidityDelivery?.confirmation?.trigger || 'CONFIRMED').replace(/_/g,' ') : 'WAITING'}</b>
+        <span>{displayedLiquidityDelivery?.confirmation?.reason || 'Waiting for a POI revisit and completed-candle confirmation.'}</span>
       </div>
-      {current?.liquidity_delivery?.status === 'RESEARCH_CANDIDATE' && <div className="liquidity-delivery-levels">
-        <div><small>RESEARCH ENTRY</small><b>{fmt(current?.liquidity_delivery?.entry,digits)}</b></div>
-        <div><small>INVALIDATION / SL</small><b>{fmt(current?.liquidity_delivery?.stop_loss,digits)}</b></div>
-        {current?.liquidity_delivery?.take_profits.map((target,index) => <div key={index}><small>TP{index+1} · {current?.liquidity_delivery?.rr?.[index] ?? '—'}R</small><b>{fmt(target,digits)}</b></div>)}
+      {Boolean(displayedLiquidityDelivery) && <div className="liquidity-delivery-levels">
+        <div><small>RESEARCH ENTRY</small><b>{fmt(displayedLiquidityDelivery?.entry,digits)}</b></div>
+        <div><small>INVALIDATION / SL</small><b>{fmt(displayedLiquidityDelivery?.stop_loss,digits)}</b></div>
+        {displayedLiquidityDelivery?.take_profits.map((target,index) => <div key={index}><small>TP{index+1} · {displayedLiquidityDelivery?.rr?.[index] ?? '—'}R</small><b>{fmt(target,digits)}</b></div>)}
       </div>}
       <details className="liquidity-delivery-details">
         <summary>Analysis reasoning and waiting conditions</summary>
-        {(current?.liquidity_delivery?.reasons || []).map((reason,index) => <p key={index}>• {reason}</p>)}
+        {(displayedLiquidityDelivery?.reasons || []).map((reason,index) => <p key={index}>• {reason}</p>)}
         {(current?.liquidity_delivery?.pending_conditions || []).map((reason,index) => <p key={index}>• {reason}</p>)}
-        <p className="muted">{current?.liquidity_delivery?.method_note}</p>
+        <p className="muted">{displayedLiquidityDelivery?.method_note}</p>
       </details>
     </section>
     <section className="reference-markets-screen" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
@@ -2485,7 +2529,7 @@ export default function App() {
       <p className="reference-market-footnote">Prices are shown only when a provider quote is available. Offline instruments are never replaced with sample prices.</p>
       <button type="button" className="reference-secondary-link" onClick={() => setActiveTab('forecast')}>Open full trade analysis ↗</button>
     </section>
-    <CollapsibleSection title="Nigeria economy" visible={activeTab === 'market'}><div className="stocks-portfolio-first" style={{display: activeTab === 'market' ? 'block' : 'none'}}><StockPortfolio /></div></CollapsibleSection>
+    <CollapsibleSection title="Nigeria economy" visible={activeTab === 'market'}><div className="stocks-portfolio-first" style={{display: activeTab === 'market' ? 'block' : 'none'}}>{activeTab === 'market' && <Suspense fallback={<p className="muted">Loading market intelligence…</p>}><StockPortfolio /></Suspense>}</div></CollapsibleSection>
     <StockSectionErrorBoundary country={stockCountry}><CollapsibleSection title="Stock market intelligence" visible={activeTab === 'market'}><section className="panel history-panel ngx-panel" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
       <div className="panel-head"><div><p className="eyebrow">GLOBAL EQUITIES · SIGNALS ONLY</p><h2>{ngxData?.flag || "🌐"} Stock Intelligence</h2></div></div>
       <p className="muted">Signals only · Starting research capital ₦100,000–₦500,000 · Short-term and long-term research. No orders are placed.</p>
@@ -2767,7 +2811,7 @@ export default function App() {
       <div className="tab-hero connect-hero"><p className="eyebrow">MT5 TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
       <BrokerConnection />
     </section></CollapsibleSection>
-    <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></div></CollapsibleSection>
+    <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}>{activeTab === 'trade' && <Suspense fallback={<p className="muted">Loading backtest and validation tools…</p>}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></Suspense>}</div></CollapsibleSection>
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
     <CollapsibleSection title="Profile & settings" visible={activeTab === 'settings'}>
     <section className="panel settings-panel profile-account-panel" style={{display: activeTab === 'settings' ? 'block' : 'none'}}>
