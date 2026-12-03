@@ -234,6 +234,7 @@ def _send_setup_notification_once(symbol: str, timeframe: str, signal: dict[str,
     entry = signal.get("entry")
     sl = signal.get("stop_loss")
     tps = signal.get("take_profits") or []
+    upper_symbol = str(symbol or "").upper().replace("/", "").replace("_", "")
     title, body = _format_setup_notification_content(
         symbol, order_type, timeframe, entry, sl, tps,
     )
