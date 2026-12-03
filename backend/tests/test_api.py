@@ -25,7 +25,7 @@ def test_health_endpoint_reports_provider_expectations() -> None:
     assert "BTCUSD" in payload["providers"]
 
 
-def test_batch_timeframe_context_keeps_conflicted_buy_as_developing_candidate() -> None:
+def test_batch_timeframe_context_requires_three_correlated_timeframes() -> None:
     from app.main import _apply_batch_timeframe_context
 
     signal = {
@@ -34,9 +34,11 @@ def test_batch_timeframe_context_keeps_conflicted_buy_as_developing_candidate() 
         "rr": [1.0, 2.0, 3.0], "confidence": 72,
         "reasons": ["Bullish structure and candle confirmation."],
     }
+    # Only 1W and 5M agree with BUY. The 15M, 1H and 4H readings
+    # do not provide the required third live directional confirmation.
     result = _apply_batch_timeframe_context(
         signal, "15m",
-        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BEARISH", "4h": "UNKNOWN", "1w": "BULLISH"},
+        {"5m": "BULLISH", "15m": "BEARISH", "1h": "BEARISH", "4h": "UNKNOWN", "1w": "BULLISH"},
     )
 
     assert result["status"] == "NO SETUP"
@@ -46,9 +48,86 @@ def test_batch_timeframe_context_keeps_conflicted_buy_as_developing_candidate() 
     assert result["stop_loss"] is None
     assert result["take_profits"] == []
     assert result["confidence"] is None
+    assert result["timeframe_confluence"]["aligned_count"] == 2
+    assert result["timeframe_confluence"]["minimum_required"] == 3
     assert any("1h context alignment" in item for item in result["pending_conditions"])
     assert any("4h context alignment" in item for item in result["pending_conditions"])
-    assert any("5M entry confirmation" in item for item in result["pending_conditions"])
+    assert any("3 of 5 timeframes" in item for item in result["pending_conditions"])
+
+
+def test_three_correlated_timeframes_allow_actionable_setup_when_weekly_agrees() -> None:
+    from app.main import _apply_batch_timeframe_context
+
+    signal = {
+        "status": "BUY", "side": "BUY", "trend": "BULLISH",
+        "entry": 4050.0, "stop_loss": 4040.0,
+        "take_profits": [4060.0, 4070.0, 4080.0],
+    }
+    result = _apply_batch_timeframe_context(
+        signal, "4h",
+        {"5m": "BEARISH", "15m": "BEARISH", "1h": "BULLISH", "4h": "BULLISH", "1w": "BULLISH"},
+    )
+
+    assert result["status"] == "BUY"
+    assert result["entry"] == 4050.0
+    assert result["timeframe_confluence"]["aligned_count"] == 3
+    assert result["timeframe_confluence"]["aligned_timeframes"] == ["1w", "4h", "1h"]
+
+
+def test_weekly_must_still_agree_even_when_three_lower_timeframes_align() -> None:
+    from app.main import _apply_batch_timeframe_context
+
+    signal = {
+        "status": "BUY", "side": "BUY", "trend": "BULLISH",
+        "entry": 4050.0, "stop_loss": 4040.0,
+        "take_profits": [4060.0, 4070.0, 4080.0],
+    }
+    result = _apply_batch_timeframe_context(
+        signal, "1h",
+        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BULLISH", "4h": "BEARISH", "1w": "BEARISH"},
+    )
+
+    assert result["status"] == "NO SETUP"
+    assert result["entry"] is None
+    assert any("1W context alignment" in item for item in result["pending_conditions"])
+
+
+def test_highest_confirmed_execution_timeframe_becomes_trade_name() -> None:
+    from app.main import _select_highest_correlated_trade_timeframe
+
+    results = {
+        "4h": {"signal": {"status": "BUY", "side": "BUY"}},
+        "1h": {"signal": {"status": "BUY", "side": "BUY"}},
+        "15m": {"signal": {"status": "BUY", "side": "BUY"}},
+        "5m": {"signal": {"status": "BUY", "side": "BUY"}},
+    }
+
+    selected = _select_highest_correlated_trade_timeframe(results)
+
+    assert selected == "4h"
+    assert results["4h"]["signal"]["trade_timeframe"] == "4h"
+    assert results["4h"]["signal"]["trade_name"] == "4H BUY"
+    assert results["1h"]["signal"]["status"] == "NO SETUP"
+    assert results["15m"]["signal"]["status"] == "NO SETUP"
+    assert results["5m"]["signal"]["status"] == "NO SETUP"
+
+
+def test_one_hour_is_selected_when_it_is_the_highest_confirmed_execution_signal() -> None:
+    from app.main import _select_highest_correlated_trade_timeframe
+
+    results = {
+        "4h": {"signal": {"status": "NO SETUP", "side": "NO SETUP"}},
+        "1h": {"signal": {"status": "BUY", "side": "BUY"}},
+        "15m": {"signal": {"status": "BUY", "side": "BUY"}},
+        "5m": {"signal": {"status": "BUY", "side": "BUY"}},
+    }
+
+    selected = _select_highest_correlated_trade_timeframe(results)
+
+    assert selected == "1h"
+    assert results["1h"]["signal"]["trade_name"] == "1H BUY"
+    assert results["15m"]["signal"]["status"] == "NO SETUP"
+    assert results["5m"]["signal"]["status"] == "NO SETUP"
 
 
 def test_batch_timeframe_context_keeps_candidate_pending_until_entry_confirmation() -> None:
