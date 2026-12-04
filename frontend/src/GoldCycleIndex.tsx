@@ -70,6 +70,8 @@ type GciData = {
     formula:string
     cycle_detection:string
     regime:string
+    thresholds?:string
+    validation?:string
   }
   research_only?:boolean
   trade_signal?:boolean
@@ -188,6 +190,7 @@ export default function GoldCycleIndex() {
         <div>
           <div className="gci-score">{score?.toFixed(1)}<small> / 450</small></div>
           <div className="gci-band">{data?.band} <span>({data?.band_range})</span></div>
+          <small className="gci-provisional">Provisional bands · calibration pending</small>
         </div>
         <div className="gci-regime">
           <small>WEEKLY REGIME</small>
@@ -249,6 +252,8 @@ export default function GoldCycleIndex() {
         <p><b>Formula:</b> {data?.method?.formula}</p>
         <p><b>Cycle detection:</b> {data?.method?.cycle_detection}</p>
         <p><b>Trend regime:</b> {data?.method?.regime}</p>
+        <p><b>Threshold status:</b> {data?.method?.thresholds}</p>
+        <p><b>Validation:</b> {data?.method?.validation}</p>
         <p><b>Source:</b> {data?.provider || 'Official connected XAUUSD weekly feed'} · Last completed week: {dateLabel(data?.as_of)}</p>
       </details>
     </> : <div className="gci-empty">
