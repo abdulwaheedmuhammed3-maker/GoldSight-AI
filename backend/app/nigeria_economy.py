@@ -39,7 +39,7 @@ def _number(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     try:
-        result = float(str(value).replace(",", "").strip())
+        result = float(str(value).replace(",", "").replace("%", "").strip())
         return result if math.isfinite(result) else None
     except (TypeError, ValueError):
         return None
@@ -49,10 +49,17 @@ def _rows(payload: Any) -> list[dict[str, Any]]:
     if isinstance(payload, list):
         return [row for row in payload if isinstance(row, dict)]
     if isinstance(payload, dict):
-        for name in ("data", "Data", "items", "Items", "results", "Results"):
+        for name in ("data", "Data", "items", "Items", "results", "Results", "result", "Result", "records", "Records", "table", "Table", "value", "Value"):
             value = payload.get(name)
             if isinstance(value, list):
                 return [row for row in value if isinstance(row, dict)]
+            if isinstance(value, dict):
+                nested = _rows(value)
+                if nested:
+                    return nested
+        row_keys = {_key(name) for name in payload}
+        if row_keys.intersection({"weightedavgrate", "allitemsyearon", "foodyearon", "centralrate"}):
+            return [payload]
     return []
 
 
