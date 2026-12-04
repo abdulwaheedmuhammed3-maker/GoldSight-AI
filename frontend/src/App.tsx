@@ -350,8 +350,9 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
       series.removePriceLine(livePriceLineRef.current)
       livePriceLineRef.current = null
     }
-    // Keep the chart's latest-price marker on the same provider as its candles.
-    if (livePrice == null || !Number.isFinite(livePrice) || livePrice <= 0) return
+    // Only draw a current-price marker when the quote is validated as fresh
+    // and shares the exact provider used by the candles.
+    if (livePriceState !== 'LIVE' || livePrice == null || !Number.isFinite(livePrice) || livePrice <= 0) return
     if (!livePriceProvider || !candleProvider || livePriceProvider !== candleProvider) return
     livePriceLineRef.current = series.createPriceLine({
       price: livePrice,
@@ -359,7 +360,7 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
       lineWidth: 1,
       lineStyle: 2,
       axisLabelVisible: true,
-      title: livePriceState === 'LIVE' ? 'PRICE' : 'LAST PRICE',
+      title: 'PRICE',
     })
     return () => {
       if (livePriceLineRef.current) {
@@ -2907,7 +2908,7 @@ export default function App() {
           </div>
           
           {stock.next_dividend ? <p className="stock-dividend-next"><b>Next ex-dividend:</b> {stock.next_dividend.ex_dividend_date || stock.next_dividend.date || '—'} · <b>Pay date:</b> {stock.next_dividend.pay_date || stock.next_dividend.payment_date || '—'} · <b>Amount:</b> {stock.next_dividend.dividend_per_share == null ? '—' : `${stock.next_dividend.currency || stock.fundamentals?.reported_currency || ngxData.currency || ''} ${formatStockNumber(stock.next_dividend.dividend_per_share)}`}</p> : <p className="stock-dividend-next">—</p>}
-          {!stock.fundamentals || !Object.values(stock.fundamentals).some((value:any) => typeof value === 'number' && Number.isFinite(value)) ? <p className="stock-fundamental-status">{stock.fundamental_status === 'PENDING' ? '—' : '—'}</p> : <small className="score-note">Source: {stock.fundamentals?.source || 'Provider'} · Period: {stock.fundamentals?.period || stock.fundamentals?.updated_at || stock.fundamentals_updated_at || 'Not supplied'}</small>}
+          {!stock.fundamentals || !Object.values(stock.fundamentals).some((value:any) => typeof value === 'number' && Number.isFinite(value)) ? <p className="stock-fundamental-status">'—'</p> : <small className="score-note">Source: {stock.fundamentals?.source || 'Provider'} · Period: {stock.fundamentals?.period || '—'}</small>}
         </details>
       </article>)}</div> : <div className="ngx-empty" aria-hidden="true" />}
       
