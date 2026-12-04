@@ -305,6 +305,7 @@ def initialize_demo_store() -> None:
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS target_levels TEXT NOT NULL DEFAULT '[]'")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS tp1_done BOOLEAN NOT NULL DEFAULT FALSE")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS tp2_done BOOLEAN NOT NULL DEFAULT FALSE")
+        conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS tp3_done BOOLEAN NOT NULL DEFAULT FALSE")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS partial_pnl DOUBLE PRECISION NOT NULL DEFAULT 0")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS confidence DOUBLE PRECISION")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS staged_management BOOLEAN NOT NULL DEFAULT FALSE")
@@ -392,7 +393,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 targets = [float(trade["take_profit"])]
 
             hit_targets = []
-            for index, target in enumerate(targets[:3], start=1):
+            for index, target in enumerate(targets[:4], start=1):
                 reached = high >= target if trade["side"] == "BUY" else low <= target
                 if reached:
                     hit_targets.append((index, target))
@@ -409,7 +410,8 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             reason = "SL" if hit_sl else f"TP{hit_targets[-1][0]}"
             original_lot = float(trade.get("lot_size") or 1.0)  # Legacy rows without volume use normalized risk-based PnL.
             staged = bool(trade.get("staged_management")) and len(targets) >= 3
-            tp1_done, tp2_done = bool(trade.get("tp1_done")), bool(trade.get("tp2_done"))
+            tp1_done, tp2_done, tp3_done = (bool(trade.get("tp1_done")), bool(trade.get("tp2_done")), bool(trade.get("tp3_done")))
+            four_target_management = staged and len(targets) >= 4
             partial_pnl = float(trade.get("partial_pnl") or 0)
 
             def _slice_pnl(lot, price, is_win):
@@ -433,32 +435,60 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 trade_state_changed = True
                 continue
 
-            # Strong setup: 50% at TP1, 25% at TP2, final 25% at TP3.
             remaining_lot = original_lot
             newly_realized = 0.0
-            if not tp1_done and any(index >= 1 for index, _ in hit_targets):
-                qty = min(remaining_lot, original_lot * 0.50)
-                newly_realized += _slice_pnl(qty, targets[0], True)
-                remaining_lot -= qty
-                tp1_done = True
-            if tp1_done and not tp2_done and len(targets) >= 2 and any(index >= 2 for index, _ in hit_targets):
-                qty = min(remaining_lot, original_lot * 0.25)
-                newly_realized += _slice_pnl(qty, targets[1], True)
-                remaining_lot -= qty
-                tp2_done = True
-            if tp1_done and tp2_done and len(targets) >= 3 and any(index >= 3 for index, _ in hit_targets):
-                newly_realized += _slice_pnl(remaining_lot, targets[2], True)
-                total_pnl = partial_pnl + newly_realized
-                conn.execute("""UPDATE goldsight_demo_trades SET status='CLOSED',closed_at=%s,
-                  exit_price=%s,pnl=%s,partial_pnl=%s,close_reason='TP3',lot_size=0,
-                  tp1_done=TRUE,tp2_done=TRUE WHERE id=%s""",
-                  (now, targets[2], total_pnl, total_pnl, trade["id"]))
-            elif newly_realized:
+            if four_target_management:
+                # Keep the existing 50% TP1 and 25% TP2 reductions. Split the
+                # remaining quarter evenly between TP3 and the new TP4.
+                if not tp1_done and any(index >= 1 for index, _ in hit_targets):
+                    qty = min(remaining_lot, original_lot * 0.50)
+                    newly_realized += _slice_pnl(qty, targets[0], True)
+                    remaining_lot -= qty
+                    tp1_done = True
+                if tp1_done and not tp2_done and any(index >= 2 for index, _ in hit_targets):
+                    qty = min(remaining_lot, remaining_lot * 0.50)
+                    newly_realized += _slice_pnl(qty, targets[1], True)
+                    remaining_lot -= qty
+                    tp2_done = True
+                if tp1_done and tp2_done and not tp3_done and any(index >= 3 for index, _ in hit_targets):
+                    qty = min(remaining_lot, remaining_lot * 0.50)
+                    newly_realized += _slice_pnl(qty, targets[2], True)
+                    remaining_lot -= qty
+                    tp3_done = True
+                if tp3_done and any(index >= 4 for index, _ in hit_targets):
+                    newly_realized += _slice_pnl(remaining_lot, targets[3], True)
+                    total_pnl = partial_pnl + newly_realized
+                    conn.execute("""UPDATE goldsight_demo_trades SET status='CLOSED',closed_at=%s,
+                      exit_price=%s,pnl=%s,partial_pnl=%s,close_reason='TP4',lot_size=0,
+                      tp1_done=TRUE,tp2_done=TRUE,tp3_done=TRUE WHERE id=%s""",
+                      (now, targets[3], total_pnl, total_pnl, trade["id"]))
+                    remaining_lot = 0.0
+            else:
+                # Three-target legacy positions retain their original TP1/TP2/TP3 handling.
+                if not tp1_done and any(index >= 1 for index, _ in hit_targets):
+                    qty = min(remaining_lot, original_lot * 0.50)
+                    newly_realized += _slice_pnl(qty, targets[0], True)
+                    remaining_lot -= qty
+                    tp1_done = True
+                if tp1_done and not tp2_done and len(targets) >= 2 and any(index >= 2 for index, _ in hit_targets):
+                    qty = min(remaining_lot, original_lot * 0.25)
+                    newly_realized += _slice_pnl(qty, targets[1], True)
+                    remaining_lot -= qty
+                    tp2_done = True
+                if tp1_done and tp2_done and len(targets) >= 3 and any(index >= 3 for index, _ in hit_targets):
+                    newly_realized += _slice_pnl(remaining_lot, targets[2], True)
+                    total_pnl = partial_pnl + newly_realized
+                    conn.execute("""UPDATE goldsight_demo_trades SET status='CLOSED',closed_at=%s,
+                      exit_price=%s,pnl=%s,partial_pnl=%s,close_reason='TP3',lot_size=0,
+                      tp1_done=TRUE,tp2_done=TRUE WHERE id=%s""",
+                      (now, targets[2], total_pnl, total_pnl, trade["id"]))
+                    remaining_lot = 0.0
+            if newly_realized and remaining_lot > 0:
                 partial_pnl += newly_realized
                 conn.execute("""UPDATE goldsight_demo_trades SET lot_size=%s,stop_loss=%s,
-                  tp1_done=%s,tp2_done=%s,partial_pnl=%s,pnl=%s,close_reason=%s,last_mark_price=%s WHERE id=%s""",
+                  tp1_done=%s,tp2_done=%s,tp3_done=%s,partial_pnl=%s,pnl=%s,close_reason=%s,last_mark_price=%s WHERE id=%s""",
                   (remaining_lot, float(trade["entry"]) if tp1_done else float(trade["stop_loss"]),
-                   tp1_done, tp2_done, partial_pnl, partial_pnl, reason, float(bar["close"]), trade["id"]))
+                   tp1_done, tp2_done, tp3_done, partial_pnl, partial_pnl, reason, float(bar["close"]), trade["id"]))
             if newly_realized:
                 conn.execute("UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1", (newly_realized, now))
                 trade_state_changed = True
@@ -675,7 +705,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                           (saved_setup["id"], key, symbol, timeframe, side, float(entry), float(stop), float(targets[0]),
                            float(sizing["estimated_loss"]), now, signal_candle_time,
                            float(sizing["recommended_lot"]), float(sizing["estimated_margin"]), fx_rate, contract_size,
-                           json.dumps([float(value) for value in targets[:3]]), float(saved_setup.get("confidence") or 0), bool(len(targets) >= 3), float(entry)))
+                           json.dumps([float(value) for value in targets[:4]]), float(saved_setup.get("confidence") or 0), bool(len(targets) >= 3), float(entry)))
                 except (TypeError, ValueError, KeyError) as sizing_exc:
                     diagnostics.update(status="REJECTED", reason=f"Demo position sizing error: {sizing_exc}")
                     logger.warning("Demo sizing rejected %s %s: %s", symbol, timeframe, sizing_exc)
@@ -817,7 +847,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
                 queued["setup_id"], queued["signal_key"], symbol, timeframe, side,
                 entry, stop, float(targets[0]), risk_amount, now,
                 int(signal_time.timestamp()), lot_size, float(sizing["estimated_margin_ngn"]),
-                quote_rate, contract_size, json.dumps([float(value) for value in targets[:3]]),
+                quote_rate, contract_size, json.dumps([float(value) for value in targets[:4]]),
                 float(queued.get("confidence") or 0), bool(len(targets) >= 3), entry,
             ),
         ).fetchone()
@@ -1103,7 +1133,7 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
                 setup["id"], key, symbol, timeframe, side, entry, stop, float(targets[0]),
                 float(sizing["estimated_loss_ngn"]), now, candle_time, lot_size,
                 float(sizing["estimated_margin_ngn"]), float(sizing["quote_to_ngn_rate"]),
-                contract_size, json.dumps([float(value) for value in targets[:3]]),
+                contract_size, json.dumps([float(value) for value in targets[:4]]),
                 float(setup.get("confidence") or 0), len(targets) >= 3, entry,
             ),
         )
