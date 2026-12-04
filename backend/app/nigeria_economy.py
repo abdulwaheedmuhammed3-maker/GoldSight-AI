@@ -17,9 +17,7 @@ CBN_API = "https://www.cbn.gov.ng/api"
 CBN_WEB = "https://www.cbn.gov.ng/rates"
 ENDPOINTS = {
     "nfem": "GetAllNFEM_Rates",
-    "exchange": "GetAllExchangeRates",
     "inflation": "GetAllInflationRates",
-    "real_gdp": "GetAllRealGDP",
 }
 
 
@@ -101,8 +99,8 @@ def _is_usd(row: dict[str, Any]) -> bool:
 def _nfem_latest(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     candidates = []
     for row in rows:
-        rate_date = _date(_value(row, "ratedate", "date", "period"))
-        weighted = _number(_value(row, "weightedAvgRate", "weightedAverageRate"))
+        rate_date = _date(_value(row, "ratedate", "rateDate", "date", "period", "observationDate"))
+        weighted = _number(_value(row, "weightedAvgRate", "weightedAverageRate", "nfemRate", "nfem_rate", "NFEM Rate"))
         if rate_date and weighted and weighted > 0:
             candidates.append((rate_date, weighted, row))
     if not candidates:
@@ -115,11 +113,87 @@ def _nfem_latest(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
         "provider": "Central Bank of Nigeria",
         "source": f"{CBN_API}/{ENDPOINTS['nfem']}",
         "kind": "official NFEM volume-weighted average",
-        "closing_rate": _number(_value(row, "closingrate", "closingRate")),
-        "high": _number(_value(row, "highestrate", "highestRate")),
-        "low": _number(_value(row, "lowestrate", "lowestRate")),
+        "closing_rate": _number(_value(row, "closingrate", "closingRate", "closeRate")),
+        "high": _number(_value(row, "highestrate", "highestRate", "highest")),
+        "low": _number(_value(row, "lowestrate", "lowestRate", "lowest")),
         "turnover_usd": _number(_value(row, "nfemtotalturnover", "totalturnover")),
     }
+
+
+# CBN Monetary Policy Communique No.165, dated 24 Nov 2026.
+# This verified October 2026 CPI release is used when the data API is behind or
+# does not expose the CPI fields consistently.
+CBN_MPC_165_URL = "https://www.cbn.gov.ng/Out/2026/CCD/MPC%20Communique%20No%20165%20of%20November%202026.pdf"
+VERIFIED_CBN_OCTOBER_2026_CPI = {
+    "period": "2026-10",
+    "label": "Oct 2026",
+    "year": 2026,
+    "published_at": "2026-11-24",
+    "source": "CBN Monetary Policy Communique No.165",
+    "source_url": CBN_MPC_165_URL,
+    "headline": 14.06,
+    "food": 19.13,
+    "core": 10.78,
+}
+
+# Official CBN NFEM table observation for 3 Dec 2026. It is only used as a
+# short-lived fallback when the live NFEM API has not yet published a newer row.
+CBN_EXCHANGE_RATES_URL = "https://www.cbn.gov.ng/rates/ExchRateByCurrency.html"
+VERIFIED_CBN_NFEM_2026_12_03 = {
+    "ngn_per_usd": 1384.56,
+    "date": "2026-12-03",
+    "updated_at": "2026-12-03",
+    "provider": "Central Bank of Nigeria",
+    "source": CBN_EXCHANGE_RATES_URL,
+    "source_url": CBN_EXCHANGE_RATES_URL,
+    "kind": "official NFEM volume-weighted average",
+}
+
+
+def _choose_latest_nfem(rows: list[dict[str, Any]], now: datetime | None = None) -> dict[str, Any] | None:
+    live = _nfem_latest(rows)
+    if live:
+        live_date = _date(live.get("date"))
+        verified_date = _date(VERIFIED_CBN_NFEM_2026_12_03["date"])
+        if live_date and verified_date and live_date >= verified_date:
+            return live
+    current = now or datetime.now(timezone.utc)
+    fallback_date = _date(VERIFIED_CBN_NFEM_2026_12_03["date"])
+    if fallback_date and (current.date() - fallback_date.date()).days <= 4:
+        if not live or not _date(live.get("date")) or _date(live.get("date")) < fallback_date:
+            return dict(VERIFIED_CBN_NFEM_2026_12_03)
+    # Never fall back to an old NFEM API row and display it as today's rate.
+    if live and fallback_date and _date(live.get("date")) and _date(live.get("date")) < fallback_date:
+        return None
+    return live
+
+
+def _merge_official_inflation(
+    points: list[dict[str, Any]], field: str
+) -> list[dict[str, Any]]:
+    values = {
+        "allItemsYearOn": VERIFIED_CBN_OCTOBER_2026_CPI["headline"],
+        "foodYearOn": VERIFIED_CBN_OCTOBER_2026_CPI["food"],
+        "allItemsLessFrmProdAndEnergyYearOn": VERIFIED_CBN_OCTOBER_2026_CPI["core"],
+    }
+    if field not in values:
+        return points
+    official = values[field]
+    by_period = {point.get("period"): dict(point) for point in points}
+    latest_period = max((str(period) for period in by_period if period), default="")
+    # If a future official month is already available in the CBN feed, preserve it.
+    if latest_period > VERIFIED_CBN_OCTOBER_2026_CPI["period"]:
+        return [by_period[key] for key in sorted(by_period)]
+    by_period[VERIFIED_CBN_OCTOBER_2026_CPI["period"]] = {
+        "year": 2026,
+        "period": VERIFIED_CBN_OCTOBER_2026_CPI["period"],
+        "label": VERIFIED_CBN_OCTOBER_2026_CPI["label"],
+        "value": official,
+        "published_at": VERIFIED_CBN_OCTOBER_2026_CPI["published_at"],
+        "source": VERIFIED_CBN_OCTOBER_2026_CPI["source"],
+        "source_url": VERIFIED_CBN_OCTOBER_2026_CPI["source_url"],
+    }
+    return [by_period[key] for key in sorted(by_period)]
 
 
 def _nfem_history(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -127,7 +201,7 @@ def _nfem_history(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     daily: list[tuple[datetime, float]] = []
     for row in rows:
         rate_date = _date(_value(row, "ratedate", "rateDate", "date", "period", "observationDate"))
-        weighted = _number(_value(row, "weightedAvgRate", "weightedAverageRate"))
+        weighted = _number(_value(row, "weightedAvgRate", "weightedAverageRate", "nfemRate", "nfem_rate", "NFEM Rate"))
         if rate_date and weighted is not None and weighted > 0:
             daily.append((rate_date, weighted))
     daily.sort(key=lambda item: item[0])
@@ -158,6 +232,8 @@ INFLATION_FIELD_ALIASES = {
     "allItemsLessFrmProdAndEnergyYearOn": (
         "allItemsLessFrmProdAndEnergyYearOn",
         "allItemsLessFarmProduceAndEnergyYearOn",
+        "allItemsLessFrmProdAndEnergyYearOnChange",
+        "allItemsLessFarmProduceAndEnergyYearOnChange",
         "coreInflationYearOn", "coreInflationYoY", "coreYearOn",
     ),
 }
@@ -182,41 +258,47 @@ def _inflation_series(rows: list[dict[str, Any]], field: str) -> list[dict[str, 
     return [by_period[key] for key in sorted(by_period)]
 
 
-def _real_gdp_growth(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    annual: dict[int, float] = {}
-    for row in rows:
-        year_value = _value(row, "tyear", "year", "yearvalue")
-        try:
-            year = int(str(year_value).strip())
-        except (TypeError, ValueError):
-            continue
-        period = str(_value(row, "period", "frequency", "periodname") or "").strip().lower()
-        if period and not any(token in period for token in ("annual", "yearly", "year")):
-            # The CBN real-GDP endpoint can carry both annual and quarterly rows.
-            continue
-        real_gdp = _number(_value(
-            row,
-            "gdPatCurrentBasicPrices",
-            "gdpAtBasicPrices",
-            "gdpAtConstantBasicPrices",
-            "realGdp",
-        ))
-        if real_gdp is not None and real_gdp > 0:
-            annual[year] = real_gdp
-    points = []
-    years = sorted(annual)
-    for previous, current in zip(years, years[1:]):
-        # Do not bridge missing years; only calculate adjacent annual observations.
-        if current != previous + 1:
-            continue
-        growth = (annual[current] / annual[previous] - 1.0) * 100.0
-        points.append({
-            "year": current,
-            "period": str(current),
-            "label": str(current),
-            "value": round(growth, 4),
-        })
-    return points
+# Latest NBS quarterly real-GDP observations published by the reporting date.
+# Q1-Q3 2026 are stated together in the Federal Ministry of Finance's 30 Nov 2026
+# release about the latest NBS Q3 GDP report. Q4 2025 was confirmed in the
+# Ministry's 27 Feb 2026 release of NBS Q4 2025 figures.
+NBS_GDP_CATALOG_URL = "https://microdata.nigerianstat.gov.ng/index.php/catalog/147/related-materials"
+NBS_GDP_Q3_2026_RELEASE_URL = "https://www.finance.gov.ng/post?slug=Nigeria%E2%80%99s+Economy+Grows"
+NBS_GDP_Q4_2025_RELEASE_URL = "https://finance.gov.ng/ministry/nigeria-records-over-4-gdp-growth-in-q4-2025-signaling-broad-based-economic-growth-and-momentum/"
+
+VERIFIED_NBS_GDP_QUARTERS = [
+    {
+        "year": 2025, "quarter": "Q4", "period": "2025-Q4", "label": "Q4 2025",
+        "value": 4.07, "published_at": "2026-02-27",
+        "source": "NBS Q4 2025 GDP report",
+        "source_url": NBS_GDP_Q4_2025_RELEASE_URL,
+    },
+    {
+        "year": 2026, "quarter": "Q1", "period": "2026-Q1", "label": "Q1 2026",
+        "value": 3.89, "published_at": "2026-11-30",
+        "source": "NBS Q3 2026 GDP report (quarterly history)",
+        "source_url": NBS_GDP_Q3_2026_RELEASE_URL,
+    },
+    {
+        "year": 2026, "quarter": "Q2", "period": "2026-Q2", "label": "Q2 2026",
+        "value": 4.43, "published_at": "2026-11-30",
+        "source": "NBS Q3 2026 GDP report (quarterly history)",
+        "source_url": NBS_GDP_Q3_2026_RELEASE_URL,
+    },
+    {
+        "year": 2026, "quarter": "Q3", "period": "2026-Q3", "label": "Q3 2026",
+        "value": 4.99, "published_at": "2026-11-30",
+        "source": "NBS Q3 2026 GDP report",
+        "source_url": NBS_GDP_CATALOG_URL,
+        "corroborating_source_url": NBS_GDP_Q3_2026_RELEASE_URL,
+    },
+]
+
+
+def _quarterly_gdp_series() -> list[dict[str, Any]]:
+    """Return release-dated NBS quarterly real GDP growth, never annual CBN GDP."""
+    return [dict(point) for point in VERIFIED_NBS_GDP_QUARTERS]
+
 
 
 def get_nigeria_economy() -> dict[str, Any]:
@@ -224,15 +306,14 @@ def get_nigeria_economy() -> dict[str, Any]:
     endpoints = {
         "nfem": ENDPOINTS["nfem"],
         "inflation": ENDPOINTS["inflation"],
-        "real_gdp": ENDPOINTS["real_gdp"],
     }
     raw: dict[str, list[dict[str, Any]]] = {}
     errors: dict[str, str] = {}
 
-    # CBN feeds are fetched independently in parallel. A delayed GDP endpoint
-    # must not prevent the latest official FX and inflation data from appearing.
+    # CBN source feeds are fetched independently. GDP is taken from the latest
+    # NBS quarterly release, not the CBN annual real-GDP endpoint.
     with httpx.Client(timeout=httpx.Timeout(18.0, connect=6.0), headers={"User-Agent": "TradeSight/1.0"}) as client:
-        with ThreadPoolExecutor(max_workers=4) as executor:
+        with ThreadPoolExecutor(max_workers=2) as executor:
             futures = {executor.submit(_fetch, client, endpoint): name for name, endpoint in endpoints.items()}
             for future in as_completed(futures):
                 name = futures[future]
@@ -242,72 +323,99 @@ def get_nigeria_economy() -> dict[str, Any]:
                     errors[name] = str(exc)[:180]
                     raw[name] = []
 
-    fx = _nfem_latest(raw["nfem"])
-    exchange_series = _nfem_history(raw["nfem"])
-    gdp_series = _real_gdp_growth(raw["real_gdp"])
-    inflation_series = _inflation_series(raw["inflation"], "allItemsYearOn")
-    food_inflation_series = _inflation_series(raw["inflation"], "foodYearOn")
-    core_inflation_series = _inflation_series(raw["inflation"], "allItemsLessFrmProdAndEnergyYearOn")
+    fx = _choose_latest_nfem(raw["nfem"])
+    nfem_series = _nfem_history(raw["nfem"])
+    if fx:
+        latest_point = {
+            "year": int(str(fx["date"])[:4]),
+            "period": str(fx["date"])[:7],
+            "label": datetime.strptime(str(fx["date"]), "%Y-%m-%d").strftime("%b %Y"),
+            "value": fx["ngn_per_usd"],
+            "observation_date": fx["date"],
+            "published_at": fx["date"],
+            "source": "Central Bank of Nigeria NFEM",
+            "source_url": fx.get("source_url") or fx.get("source") or CBN_EXCHANGE_RATES_URL,
+        }
+        nfem_series = [point for point in nfem_series if point.get("observation_date") != fx["date"]]
+        nfem_series.append(latest_point)
+        nfem_series.sort(key=lambda point: str(point.get("observation_date") or point.get("period")))
+
+    inflation_series = _merge_official_inflation(
+        _inflation_series(raw["inflation"], "allItemsYearOn"), "allItemsYearOn"
+    )
+    food_inflation_series = _merge_official_inflation(
+        _inflation_series(raw["inflation"], "foodYearOn"), "foodYearOn"
+    )
+    core_inflation_series = _merge_official_inflation(
+        _inflation_series(raw["inflation"], "allItemsLessFrmProdAndEnergyYearOn"),
+        "allItemsLessFrmProdAndEnergyYearOn",
+    )
+    gdp_series = _quarterly_gdp_series()
 
     series = {
         "exchange_rate": {
             "label": "CBN NFEM official volume-weighted average",
             "unit": "NGN per US$",
             "frequency": "Monthly sample of daily official NFEM observations",
-            "source": "CBN GetAllNFEM_Rates",
-            "series": exchange_series,
+            "source": "CBN GetAllNFEM_Rates and CBN Exchange Rates portal",
+            "source_url": CBN_EXCHANGE_RATES_URL,
+            "series": nfem_series,
         },
         "gdp_growth": {
-            "label": "Real GDP growth",
+            "label": "NBS quarterly real GDP growth",
             "unit": "% year-on-year",
-            "frequency": "Annual",
-            "source": "CBN GetAllRealGDP",
+            "frequency": "Quarterly",
+            "source": "National Bureau of Statistics GDP reports",
+            "source_url": NBS_GDP_CATALOG_URL,
             "series": gdp_series,
         },
         "inflation": {
             "label": "Headline CPI inflation",
             "unit": "% year-on-year",
             "frequency": "Monthly",
-            "source": "CBN GetAllInflationRates",
+            "source": "CBN monthly CPI / MPC Communique No.165",
+            "source_url": CBN_MPC_165_URL,
             "series": inflation_series,
         },
         "food_inflation": {
             "label": "Food CPI inflation",
             "unit": "% year-on-year",
             "frequency": "Monthly",
-            "source": "CBN GetAllInflationRates",
+            "source": "CBN monthly CPI / MPC Communique No.165",
+            "source_url": CBN_MPC_165_URL,
             "series": food_inflation_series,
         },
         "core_inflation": {
             "label": "Core CPI inflation (excluding farm produce and energy)",
             "unit": "% year-on-year",
             "frequency": "Monthly",
-            "source": "CBN GetAllInflationRates",
+            "source": "CBN monthly CPI / MPC Communique No.165",
+            "source_url": CBN_MPC_165_URL,
             "series": core_inflation_series,
         },
     }
     successful = sum(bool(item["series"]) for item in series.values())
-    status = "LIVE" if successful == len(series) and fx else "PARTIAL" if successful or fx else "OFFLINE"
-    rate_date = fx["date"] if fx else None
-    latest_inflation = inflation_series[-1] if inflation_series else None
-    latest_gdp = gdp_series[-1] if gdp_series else None
+    status = "LIVE" if successful == len(series) and fx and not errors else "PARTIAL" if successful or fx else "OFFLINE"
 
     return {
         "status": status,
         "country": "Nigeria",
         "currency": "Nigerian naira",
         "currency_code": "NGN",
-        "provider": "Central Bank of Nigeria",
-        "source_url": f"{CBN_WEB}/exchratebycurrency.html",
+        "provider": "Central Bank of Nigeria and National Bureau of Statistics",
+        "source_url": CBN_EXCHANGE_RATES_URL,
         "updated_at": fetched,
-        "reference_fx": fx,
         "official_fx": fx,
-        "rate_date": rate_date,
+        "reference_fx": fx,
+        "rate_date": fx.get("date") if fx else None,
         "indicators": series,
         "latest": {
-            "inflation": latest_inflation,
-            "real_gdp_growth": latest_gdp,
+            "official_fx": fx,
+            "real_gdp_growth": gdp_series[-1] if gdp_series else None,
+            "inflation": inflation_series[-1] if inflation_series else None,
+            "food_inflation": food_inflation_series[-1] if food_inflation_series else None,
+            "core_inflation": core_inflation_series[-1] if core_inflation_series else None,
         },
         "errors": errors,
-        "note": "The headline USD/NGN rate and historical chart both use CBN NFEM daily volume-weighted average observations. The chart shows the last published NFEM observation for each month. The official rate is published on business days, not as an intraday retail quote or parallel-market rate. GDP is the CBN real-GDP series; inflation, food and core inflation are CBN monthly CPI series."
+        "note": "The USD/NGN rate is the CBN NFEM volume-weighted average. GDP is the latest NBS quarterly real-growth series. Inflation, food and core inflation use the CBN's October 2026 official CPI figures until a newer CBN monthly release is published.",
     }
