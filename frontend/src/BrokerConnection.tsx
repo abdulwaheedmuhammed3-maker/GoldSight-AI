@@ -73,7 +73,7 @@ export default function BrokerConnection({ authToken = '', onAuthenticated, onDi
   const [busy, setBusy] = useState(false)
   const [, setError] = useState('')
   const [showToken, setShowToken] = useState(false)
-  const [lastChecked, setLastChecked] = useState<Date | null>(null)
+  const [, setLastChecked] = useState<Date | null>(null)
 
   const connect = async () => {
     const clean = token.trim()
@@ -123,8 +123,6 @@ export default function BrokerConnection({ authToken = '', onAuthenticated, onDi
     return () => window.clearInterval(timer)
   }, [])
   const snapshot = status?.snapshot
-  const heartbeatTime = status?.last_seen_at || snapshot?.received_at || null
-  const recent = !status?.cached && heartbeatTime ? Date.now() - new Date(heartbeatTime).getTime() < 90000 : false
 
   return <section className="panel broker-connection-panel">
     <div className="panel-head">
@@ -188,7 +186,6 @@ export default function BrokerConnection({ authToken = '', onAuthenticated, onDi
         </div>
       </>}
       <button type="button" className="bridge-secondary" onClick={() => void connect()} disabled={busy || token.trim().length < 40}>{busy ? 'Refreshing…' : 'Refresh connection status'}</button>
-      {error && <p className="bridge-error" role="alert">{error}</p>}
       <button type="button" className="bridge-secondary danger" onClick={disconnect}>Disconnect this screen</button>
       <p className="score-note">Disconnecting removes the token from this screen only. To revoke the terminal's access, use the administrator revoke command in the MT5 README.</p>
     </>}
