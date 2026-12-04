@@ -2602,7 +2602,7 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
 .liquidity-delivery-frame,.liquidity-delivery-objective,.liquidity-delivery-poi,.liquidity-delivery-confirmation,.liquidity-delivery-levels>div{min-width:0;padding:11px;border:1px solid var(--line,rgba(130,150,140,.2));border-radius:13px;background:var(--surface-soft,rgba(120,140,130,.06))}
 .liquidity-delivery-frame{display:flex;flex-direction:column;gap:6px}
 .liquidity-delivery-frame small,.liquidity-delivery-objective small,.liquidity-delivery-poi small,.liquidity-delivery-confirmation small,.liquidity-delivery-levels small{font-size:.63rem;letter-spacing:.07em;color:var(--muted)}
-.liquidity-delivery-frame b{font-size:.76rem;overflow-wrap:anywhere}
+.liquidity-delivery-frame b{font-size:clamp(.56rem,2.2vw,.76rem);line-height:1.2;white-space:nowrap;overflow-wrap:normal;letter-spacing:0}
 .liquidity-delivery-objectives{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
 .liquidity-delivery-objective,.liquidity-delivery-poi,.liquidity-delivery-confirmation{display:flex;flex-direction:column;gap:6px}
 .liquidity-delivery-objective>b,.liquidity-delivery-poi>b,.liquidity-delivery-confirmation>b{font-size:.82rem}
