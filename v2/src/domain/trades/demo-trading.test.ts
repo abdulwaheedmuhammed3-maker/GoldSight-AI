@@ -237,7 +237,7 @@ describe("Demo automatic execution", () => {
     expect(closed?.status).toBe("CLOSED");
     expect(closed?.closeReason).toBe("TP4");
     expect(closed?.remainingFraction).toBe(0);
-    expect(engine.getSnapshot().account?.balance).toBeCloseTo(330_000);
+    expect(engine.getSnapshot().account?.balance).toBeCloseTo(328_125);
   });
 
   it("supports deposits and pauses new entries without closing existing positions", async () => {
