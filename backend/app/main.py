@@ -40,6 +40,7 @@ from app.ngx_intelligence import get_ngx_intelligence
 from app.stock_intelligence import get_stock_intelligence
 from app.stock_portfolio import initialize_portfolio_store, get_portfolio, deposit as stock_wallet_deposit, trade as stock_portfolio_trade
 from app.mt5_bridge import initialize_bridge_store, pair_device, record_heartbeat, list_devices, revoke_device
+from app.siftingio_proxy import router as siftingio_direct_feed_router
 
 
 LIVE_QUOTE_MAX_AGE_SECONDS = 60
@@ -473,6 +474,7 @@ def _require_live_spread(signal: dict, market_data: dict) -> dict:
     return signal
 
 app = FastAPI(title="GoldSight AI API", version="0.3.0", description="Live market data and explainable rule-based signals. No order execution.")
+app.include_router(siftingio_direct_feed_router)
 
 @app.get("/api/v1/providers/exness/diagnostics")
 def exness_auth_diagnostics():
