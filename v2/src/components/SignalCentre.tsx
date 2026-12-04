@@ -370,7 +370,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
               <div className="signal-timeframe-heading">
                 <strong>{timeframe.toUpperCase()} candidate</strong>
                 <span className={"signal-scan-status " + (marketOpen && displayedSignal ? "has-signal" : "no-signal")}>
-                  {!marketOpen ? "MARKET CLOSED" : registeredSetup ? "ACTIVE · LEVELS LOCKED" : displayedSignal ? "SETUP VALIDATED" : "NO SETUP"}
+                  {!marketOpen ? "NO SETUP" : registeredSetup ? "ACTIVE" : displayedSignal ? "SETUP" : "NO SETUP"}
                 </span>
               </div>
               {!marketOpen ? (
@@ -500,57 +500,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         )}
       </div>
 
-      <div className="signal-scan-audit">
-        <div className="signal-scan-audit-head">
-          <div>
-            <strong>Background instrument scanner</strong>
-            <span>Scans only during each instrument's trading session; BTCUSD runs 24/7</span>
-          </div>
-          <div className="signal-scan-totals">
-            <b>{scannerSnapshot.totalScans} <small>SCANS</small></b>
-            <b>{scannerSnapshot.totalSignals} <small>NEW SETUPS</small></b>
-          </div>
-        </div>
-        {visibleScannerRecords.length === 0 ? (
-          <div className="signal-scan-records" aria-hidden="true" />
-        ) : (
-          <div className="signal-scan-records">
-            {visibleScannerRecords.slice(0, 10).map((record) => (
-              <div className="signal-scan-record" key={record.instrumentId}>
-                <div className="signal-scan-name">
-                  <strong>{record.instrumentId}</strong>
-                  <small>{record.provider} · {new Date(record.scannedAt).toLocaleTimeString()}</small>
-                </div>
-                <span className={"signal-scan-status " + (
-                  !isMarketSessionOpen(record.instrumentId, clock) || record.status === "MARKET_CLOSED"
-                    ? "market-closed"
-                    : record.status === "WAITING_FOR_TICK"
-                      ? "waiting-for-tick"
-                      : record.status === "SIGNAL"
-                        ? "has-signal"
-                        : "no-signal"
-                )}>
-                  {!isMarketSessionOpen(record.instrumentId, clock) || record.status === "MARKET_CLOSED"
-                    ? "MARKET CLOSED"
-                    : record.status === "WAITING_FOR_TICK"
-                      ? "WAITING FOR TICK"
-                      : record.status === "SIGNAL"
-                        ? "SETUP"
-                        : "NO SETUP"}
-                </span>
-                <div className="signal-scan-detail">{record.status === "SIGNAL" ? record.signalId : ""}</div>
-                <span className="signal-scan-count">
-                  {!isMarketSessionOpen(record.instrumentId, clock) || record.status === "MARKET_CLOSED"
-                    ? record.scanCount + " scans"
-                    : record.status === "WAITING_FOR_TICK"
-                      ? record.scanCount + " scans"
-                      : record.scanCount + " scans · " + record.generatedCount + " new"}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      <div className="signal-scan-audit" hidden aria-hidden="true" />
 
       <div className="signal-foot">
         <span><i /> SIGNAL ENGINE</span>
