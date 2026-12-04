@@ -291,6 +291,17 @@ def test_demo_staged_tp_management_requires_four_target_setup():
     assert "When a completed candle touches both SL and a target" in code
 
 
+def test_demo_stop_after_partial_tp_closes_only_remaining_volume():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    management = code[code.index("def _manage_demo_market("):code.index("\ndef _drain_demo_setup_queue")]
+    assert "final_lot = current_lot" in management
+    assert "_slice_pnl(final_lot, exit_price, won)" in management
+    assert "(trade[\"id\"], reason, exit_price, final_lot, final_pnl, now)" in management
+
+
 def test_demo_new_entries_require_four_correctly_ordered_targets():
     from app.demo_trading import _valid_four_targets
 
