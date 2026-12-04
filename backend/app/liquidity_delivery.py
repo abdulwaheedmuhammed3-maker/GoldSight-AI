@@ -351,10 +351,36 @@ def analyze_liquidity_delivery(
             missing.append(tf)
     result["timeframe_alignment"] = alignment
 
+    # The reference price is independent of whether every higher timeframe is ready.
+    # Prefer a verified live quote; otherwise retain the last completed 5M close as
+    # a research-only reference. This prevents a missing 1W/4H/1H/15M feed from
+    # incorrectly blanking a valid 5M reference price.
+    quote = quote or {}
+    quote_ok, quote_reason = _quote_is_fresh(quote, now)
+    quote_price = quote.get("price")
+    if quote_ok and (not _finite(quote_price) or float(quote_price) <= 0):
+        quote_ok = False
+        quote_reason = "The live quote price is invalid."
+    candle_reference = frames["5m"][-1]["close"] if frames["5m"] else None
+    reference_price = float(quote_price) if quote_ok else candle_reference
+    result["quote_status"] = "LIVE" if quote_ok else "STALE_OR_OFFLINE"
+    if reference_price is not None and _finite(reference_price) and float(reference_price) > 0:
+        reference_price = float(reference_price)
+        result["reference_price"] = round(reference_price, 10)
+        result["price_basis"] = "LIVE_QUOTE" if quote_ok else "LAST_COMPLETED_5M_CLOSE"
+        if not quote_ok and candle_reference is not None:
+            result["reasons"].append(
+                f"Using the last completed 5M close as a research reference because {quote_reason.lower()} This is not an executable broker price."
+            )
+    else:
+        reference_price = None
+
     if not market_open:
         result["status"] = "MARKET_CLOSED"
         result["context_only"] = True
         result["pending_conditions"] = ["Market session is closed; structural readings are historical context only."]
+        if reference_price is None:
+            result["pending_conditions"].append("No valid completed 5M candle or fresh live quote is available for the research reference price.")
         return result
 
     if missing:
@@ -363,6 +389,8 @@ def analyze_liquidity_delivery(
         result["pending_conditions"] = [
             f"Delivery calculation paused until fresh completed candles (minimum {MIN_CANDLES}) are available for: {', '.join(tf.upper() for tf in missing)}."
         ]
+        if reference_price is None:
+            result["pending_conditions"].append("No valid completed 5M candle or fresh live quote is available for the research reference price.")
         return result
 
     # Populate structural readings before checking the independent quote.
@@ -374,22 +402,9 @@ def analyze_liquidity_delivery(
         for tf in TIMEFRAMES
     }
 
-    quote_ok, quote_reason = _quote_is_fresh(quote or {}, now)
-    reference_price = (
-        float(quote["price"])
-        if quote_ok and _finite(quote.get("price")) and float(quote["price"]) > 0
-        else float(frames["5m"][-1]["close"])
-    )
-    if not math.isfinite(reference_price) or reference_price <= 0:
-        result["pending_conditions"] = ["A valid completed 5M candle close is required for the research reference price."]
+    if reference_price is None:
+        result["pending_conditions"] = ["A valid completed 5M candle close or fresh live quote is required for the research reference price."]
         return result
-    result["reference_price"] = round(reference_price, 10)
-    result["price_basis"] = "LIVE_QUOTE" if quote_ok else "LAST_COMPLETED_5M_CLOSE"
-    result["quote_status"] = "LIVE" if quote_ok else "STALE_OR_OFFLINE"
-    if not quote_ok:
-        result["reasons"].append(
-            f"Using the last completed 5M close as a research reference because {quote_reason.lower()} This is not an executable broker price."
-        )
 
     weekly, four_hour, one_hour = trends["1w"], trends["4h"], trends["1h"]
     if weekly not in {"BULLISH", "BEARISH"}:
