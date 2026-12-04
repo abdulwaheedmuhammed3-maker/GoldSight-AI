@@ -29,6 +29,33 @@ WFE_MARKET_CAP_AS_OF="July 2026"
 CACHE={}
 FMP_FUNDAMENTALS_TTL_SECONDS=12*60*60
 FMP_CACHE: dict[str, tuple[float, dict]] = {}
+
+FUNDAMENTAL_COVERAGE_FIELDS = (
+    "pe_ratio", "pb_ratio", "eps", "roe", "roa",
+    "profit_margin", "debt_equity", "current_ratio", "dividend_yield",
+)
+
+
+def research_coverage(fundamentals: dict | None, status: str | None = None) -> dict:
+    """Report provider-supplied company-ratio coverage; never rate a stock."""
+    values = fundamentals if isinstance(fundamentals, dict) else {}
+    available = [
+        field for field in FUNDAMENTAL_COVERAGE_FIELDS
+        if isinstance(values.get(field), (int, float))
+        and not isinstance(values.get(field), bool)
+        and values.get(field) == values.get(field)
+    ]
+    total = len(FUNDAMENTAL_COVERAGE_FIELDS)
+    count = len(available)
+    return {
+        "available_fields": count,
+        "total_fields": total,
+        "coverage_percent": round(count / total * 100),
+        "available": available,
+        "status": "GOOD" if count >= 7 else "PARTIAL" if count >= 3 else "LIMITED",
+        "provider_status": status or ("AVAILABLE" if count else "NOT_AVAILABLE"),
+        "is_investment_rating": False,
+    }
 def _coverage_status(requested, rows, benchmark):
  """Conservative completeness label for watchlist and benchmark data."""
  returned=len(rows)
@@ -173,7 +200,7 @@ def get_stock_intelligence(country="NG",refresh=False):
    q=_chart(ticker)
    fundamentals,next_dividend,research_status=_get_fmp_research(ticker)
    candidate=q["fresh"] and q["trend"]=="BULLISH" and q["technical_score"]>=70
-   q.update({"ticker":ticker,"name":name,"signal":"TECHNICAL WATCH" if candidate else "WAIT / AVOID","holding_horizon":"2–20 trading sessions; review daily" if candidate else "Not assigned","entry":None,"stop_loss":None,"take_profit":None,"fundamentals":fundamentals,"fundamental_status":research_status.get("fundamentals","NOT_CONFIGURED"),"fundamentals_updated_at":fundamentals.get("updated_at"),"next_dividend":next_dividend,"dividend_status":research_status.get("dividends","NOT_CONFIGURED"),"reason":"Technical screening only. Company ratios and dividend dates are separate research inputs, not a BUY signal. Verify filings, valuation, exchange liquidity, and a risk-defined entry."})
+   q.update({"ticker":ticker,"name":name,"signal":"TECHNICAL WATCH" if candidate else "WAIT / AVOID","holding_horizon":"2–20 trading sessions; review daily" if candidate else "Not assigned","entry":None,"stop_loss":None,"take_profit":None,"fundamentals":fundamentals,"fundamental_status":research_status.get("fundamentals","NOT_CONFIGURED"),"research_coverage":research_coverage(fundamentals,research_status.get("fundamentals")),"fundamentals_updated_at":fundamentals.get("updated_at"),"next_dividend":next_dividend,"dividend_status":research_status.get("dividends","NOT_CONFIGURED"),"reason":"Technical screening only. Company ratios and dividend dates are separate research inputs, not a BUY signal. Verify filings, valuation, exchange liquidity, and a risk-defined entry."})
    rows.append(q)
   except Exception as e: errors.append({"ticker":ticker,"error":str(e)[:140]})
  benchmark=None
