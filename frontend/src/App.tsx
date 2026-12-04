@@ -2764,7 +2764,7 @@ export default function App() {
       </div>
       <div className="liquidity-delivery-poi">
         <small>POINT OF INTEREST</small>
-        {displayedLiquidityResearch?.poi ? <><b>{displayedLiquidityDelivery.poi.type.replace(/_/g,' ')} · {displayedLiquidityDelivery.poi.source_timeframe.toUpperCase()}</b><span>{fmt(displayedLiquidityDelivery.poi.lower,digits)} – {fmt(displayedLiquidityDelivery.poi.upper,digits)} · Strength {displayedLiquidityDelivery.poi.strength_score}/100 · {displayedLiquidityDelivery.poi.distance_atr} ATR away</span></> : <span>Waiting for a nearby confirmed supply/demand zone.</span>}
+        {displayedLiquidityResearch?.poi ? <><b>{displayedLiquidityResearch.poi.type.replace(/_/g,' ')} · {displayedLiquidityResearch.poi.source_timeframe.toUpperCase()}</b><span>{fmt(displayedLiquidityResearch.poi.lower,digits)} – {fmt(displayedLiquidityResearch.poi.upper,digits)} · Strength {displayedLiquidityResearch.poi.strength_score}/100 · {displayedLiquidityResearch.poi.distance_atr} ATR away</span></> : <span>Waiting for a nearby confirmed supply/demand zone.</span>}
       </div>
       <div className="liquidity-delivery-confirmation">
         <small>5M EXECUTION CONFIRMATION</small>
