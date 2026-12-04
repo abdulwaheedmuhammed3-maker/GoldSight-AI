@@ -432,7 +432,7 @@ function PipCalculator({ symbol }: { symbol: Symbol }) {
       <label>Take-profit price<input inputMode="decimal" value={target} onChange={e => setTarget(e.target.value)} /></label>
       <label>Pip size<input inputMode="decimal" value={pipSize} onChange={e => setPipSize(e.target.value)} /><small>Confirm your broker's pip convention.</small></label>
     </div>
-    {result.error ? <div className="pip-error">{result.error}</div> : <div className="pip-results">
+    {!result.error ? <div className="pip-results">
       <article><span>STOP-LOSS DISTANCE</span><strong>{fmt(result.stopPips, 1)} pips</strong></article>
       <article><span>TAKE-PROFIT DISTANCE</span><strong>{fmt(result.targetPips, 1)} pips</strong></article>
       <article><span>RISK : REWARD</span><strong>1 : {fmt(result.rr, 2)}</strong></article>
@@ -506,7 +506,6 @@ function PositionSizer({ symbol }: { symbol: Symbol }) {
       <label>Maximum lot<input inputMode="decimal" value={maxVolume} onChange={e => setMaxVolume(e.target.value)} /></label>
       <label>Margin per 1.00 lot (USD)<input inputMode="decimal" value={marginPerLot} onChange={e => setMarginPerLot(e.target.value)} /><small>MT5 screenshot reference: {symbol === 'XAUUSD' ? '$398.52 buy / $398.48 sell' : '$234.54 buy / $234.36 sell'}. Indicative only; margin changes.</small></label>
     </div>    <button className="refresh" onClick={() => void calculate()} disabled={busy}>{busy ? 'Calculating…' : 'Calculate safe lot size'}</button>
-    {error && <div className="pip-error">{error}</div>}
     {result && <div className="pip-results">
       {result.status === 'OK' ? <>
         <article><span>RECOMMENDED LOT</span><strong>{result.recommended_lot}</strong></article>
@@ -538,11 +537,7 @@ class StockSectionErrorBoundary extends Component<StockSectionErrorBoundaryProps
     console.error('[TradeSight] Stock Intelligence section failed to render', { country: this.props.country, error, componentStack: info.componentStack })
   }
   render() {
-    if (this.state.hasError) return <section className="panel history-panel ngx-panel" role="alert">
-      <div className="panel-head"><div><p className="eyebrow">GLOBAL EQUITIES · {this.props.country}</p><h2>Stock Intelligence temporarily unavailable</h2></div><span className="history-count">RECOVERABLE ERROR</span></div>
-      <p className="muted">The selected market caused this section to fail. TradeSight and the rest of the Market screen are still available.</p>
-      <button type="button" onClick={() => this.setState({ hasError: false })}>Retry Stock Intelligence</button>
-    </section>
+    if (this.state.hasError) return null
     return this.props.children
   }
 }
@@ -2710,7 +2705,7 @@ export default function App() {
   return <main className={`shell ${activeTab === 'home' ? 'is-home-screen' : ''}`}>
     {showLaunchScreen && <div className="tradesight-launch-screen" role="status" aria-label="Launching TradeSight"><img src="/tradesight-splash.png" alt="TradeSight — Markets Beyond Borders" /><span className="tradesight-launch-spinner" /><span className="tradesight-launch-label">Loading TradeSight...</span></div>}
     {selectedSetup && <TradeSetupChart setup={selectedSetup} theme={theme} onClose={() => setSelectedSetup(null)} />}
-    <header className="topbar"><a className="brand" href="#"><span className="brand-mark"><img src="/tradesight-header-logo.png" alt="TradeSight — Markets Beyond Borders" /></span><span>TradeSight<small>REAL-TIME MARKET INTELLIGENCE</small></span></a><div className="topbar-actions"><div className={`status ${pageActive ? 'is-live' : 'is-offline'}`}><span className="dot" />{pageActive ? 'APP ACTIVE' : 'IN BACKGROUND'} <span className="divider">|</span> <span>{pageActive ? 'Market updates enabled' : 'Updates paused in background'}</span></div></div></header>
+    <header className="topbar"><a className="brand" href="#"><span className="brand-mark"><img src="/tradesight-header-logo.png" alt="TradeSight — Markets Beyond Borders" /></span><span>TradeSight<small>REAL-TIME MARKET INTELLIGENCE</small></span></a><div className="topbar-actions" /></header>
     <section className="home-dashboard" style={{display: activeTab === 'home' ? 'block' : 'none'}}>
       <div className="home-command-center">
       <section className="dashboard-welcome">
@@ -2791,10 +2786,9 @@ export default function App() {
     </section>
     <section className="intro" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}><div><p className="eyebrow">MARKET OVERVIEW / {symbol}</p><h1>Trade the evidence.<br/><em>Not the impulse.</em></h1><p className="muted">Confirmed-candle analysis with transparent entry, risk and invalidation levels.</p></div></section>
     <section className="metrics" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}>
-      <article className="metric"><span>{isLive ? `PRICE · ${symbol}` : `LAST PRICE · ${symbol}`}</span><strong className="forecast-price-value">{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
+      <article className="metric"><span>PRICE · {symbol}</span><strong className="forecast-price-value">{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(trendRows.find(row => row.tf === timeframe)?.trend)}`}>{trendRows.find(row => row.tf === timeframe)?.trend || 'RANGE'}</strong></article>
       <article className="metric"><span>SPREAD</span><strong className="forecast-spread-value">{displayedSpread != null ? fmt(displayedSpread, priceDigitsFor(symbol)) : '—'}</strong></article>
-      <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{dateFmt(lastProviderUpdateAt)}</strong></article>
     </section>
     <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
@@ -2803,7 +2797,7 @@ export default function App() {
       </div>
       <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {timeframe.toUpperCase()}</span></div>
       {current?.candles?.length ? <PriceChart data={current.candles} digits={digits} theme={theme} livePrice={displayedQuote?.price ?? null} livePriceState={isLive ? 'LIVE' : 'STALE'} livePriceProvider={displayedQuote?.provider} candleProvider={current?.provider} /> : <div className="chart" aria-label="Chart unavailable" />}
-      {isLive && <p className="chart-foot">{`Last update: ${dateFmt(updatedAt)} · Source: ${current?.provider}`}</p>}
+
     </section>
     
     <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} signalTimeframe={signalForUiTimeframe} />
@@ -2817,13 +2811,7 @@ export default function App() {
     <section className="panel liquidity-delivery-panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
         <div><p className="eyebrow">PARALLEL STRATEGY RESEARCH</p><h2>Liquidity Delivery</h2><p className="muted">Top-down map → primary/secondary liquidity → POI revisit → 5M confirmation.</p></div>
-        <span className={`liquidity-delivery-state ${currentLiquidityDelivery?.status === 'RESEARCH_CANDIDATE' ? 'candidate' : ''}`}>{(currentLiquidityDelivery?.status || displayedLiquidityDelivery?.status || 'WAITING_FOR_DATA').replace(/_/g,' ')}</span>
       </div>
-      {displayedLiquidityDelivery && <p className={`liquidity-delivery-retained ${liquidityDeliveryIsRetained ? 'is-retained' : 'is-fresh'}`}>
-        {liquidityDeliveryIsRetained
-          ? `LAST GENERATED · ${dateFmt(cachedLiquidityDelivery?.data?.analysis_time || cachedLiquidityDelivery?.data?.signal_time || cachedLiquidityDelivery?.saved_at || null)} · Retained for ${symbol}; not a fresh signal.`
-          : `NEW RESEARCH PRICE · ${dateFmt(displayedLiquidityDelivery.analysis_time || displayedLiquidityDelivery.signal_time || null)}`}
-      </p>}
       <div className="liquidity-delivery-reference">
         <small>RESEARCH REFERENCE PRICE</small>
         <b>{fmt(displayedLiquidityReference?.price, digits)}</b>
@@ -2841,7 +2829,7 @@ export default function App() {
         {(['1w','4h','1h','15m','5m'] as const).map(tf => {
           const item = displayedLiquidityContext?.timeframe_alignment?.[tf]
           const trend = item?.trend && item.trend !== 'UNKNOWN' ? item.trend : '—'
-          return <div className="liquidity-delivery-frame" key={tf}><small>{tf.toUpperCase()}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b><span style={{display:'block',fontSize:8,opacity:0.7,marginTop:3}}>{item?.status || 'NO DATA'}{typeof item?.candles === 'number' ? ` · ${item.candles}/${item.required_candles || 40}` : ''}</span></div>
+          return <div className="liquidity-delivery-frame" key={tf}><small>{tf.toUpperCase()}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b></div>
         })}
       </div>
       <div className="liquidity-delivery-objectives">
@@ -3041,11 +3029,10 @@ export default function App() {
             finally { setNewsTranslationBusy(current => ({...current,[item.id]:false})) }
           }}>{newsTranslationBusy[item.id] ? 'Translating…' : newsTranslations[item.id] ? (showOriginalNewsIds.includes(item.id) ? 'Show English' : 'Show original') : 'Translate to English'}</button>
           {newsTranslations[item.id] && <small className="muted">Machine translation · English</small>}
-          {newsTranslationErrors[item.id] && <small role="status" style={{color:'var(--danger, #e57373)'}}>{newsTranslationErrors[item.id]}</small>}
         </div>}
         <a href={item.url} target="_blank" rel="noreferrer" className="news-title">{item.language !== 'en' && newsTranslations[item.id] && !showOriginalNewsIds.includes(item.id) ? newsTranslations[item.id].title : item.title}</a>
         {(item.language !== 'en' && newsTranslations[item.id] && !showOriginalNewsIds.includes(item.id) ? newsTranslations[item.id].summary : item.summary) && <p className="muted">{decodeHtmlEntities(item.language !== 'en' && newsTranslations[item.id] && !showOriginalNewsIds.includes(item.id) ? newsTranslations[item.id].summary : item.summary)}</p>}
-      </article>)}</div> : <div className="history-empty">No matching headlines published in the last 24 hours. {fundamentalStatus}</div>}
+      </article>)}</div> : <div className="history-empty">No matching headlines published in the last 24 hours.</div>}
       {!showAllNews && <button className="refresh" disabled={fundamentalRefreshing} onClick={() => { setShowAllNews(true); setNewsRefreshKey(key => key + 1) }}>{fundamentalRefreshing ? 'Loading fresh headlines…' : 'View More · Fetch all fresh news'}</button>}
       {showAllNews && <button className="refresh" disabled={fundamentalRefreshing} onClick={() => { setNewsRefreshKey(key => key + 1) }}>{fundamentalRefreshing ? 'Refreshing…' : 'Refresh all news'}</button>}
       </>}
@@ -3168,8 +3155,7 @@ export default function App() {
             <p>{item.demo_reason || 'No demo-entry reason was reported.'}</p>
           </article>)}
         </div> : <p className="muted">No BUY/SELL candidate was reported in the latest recorder poll.</p>}
-        {demoRecorderStatus?.last_error && <p className="muted">Recorder warning: {demoRecorderStatus.last_error}</p>}
-      </details>
+              </details>
 
       <div className="panel-head demo-trades-head"><h2>Positions & history</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
       {demoAccount?.trades?.length ? <div className="history-list">{demoAccount.trades.map((trade: any) => {
@@ -3194,7 +3180,7 @@ export default function App() {
           {trade.status === 'OPEN' && <button type="button" className="refresh" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit Trade'}</button>}
         </div>
       })}</div> : <div className="history-empty">No positions yet. TradeSight will wait for a fresh, fully aligned setup.</div>}
-      <p className="chart-foot">{demoStatus}. Position history shown here is simulated. Place and manage broker orders in MT5. If the backend sleeps, automatic monitoring pauses too.</p>
+      <p className="chart-foot">Position history shown here is simulated. Place and manage broker orders in MT5.</p>
     </section></CollapsibleSection>
 
 
