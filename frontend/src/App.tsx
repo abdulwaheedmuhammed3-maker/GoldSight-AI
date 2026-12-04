@@ -1844,15 +1844,15 @@ export default function App() {
     ? current.liquidity_delivery
     : null
   const liveLiquidityDelivery = currentLiquidityDelivery?.status === 'RESEARCH_CANDIDATE'
-    && Number.isFinite(current.liquidity_delivery.entry)
-    && Number.isFinite(current.liquidity_delivery.stop_loss)
-    && Array.isArray(current.liquidity_delivery.take_profits)
-    && current.liquidity_delivery.take_profits.length === 4
-    && current.liquidity_delivery.take_profits.every(Number.isFinite)
-    && Array.isArray(current.liquidity_delivery.rr)
-    && current.liquidity_delivery.rr.length === 4
-    && current.liquidity_delivery.rr.every(Number.isFinite)
-    ? current.liquidity_delivery
+    && Number.isFinite(currentLiquidityDelivery.entry)
+    && Number.isFinite(currentLiquidityDelivery.stop_loss)
+    && Array.isArray(currentLiquidityDelivery.take_profits)
+    && currentLiquidityDelivery.take_profits.length === 4
+    && currentLiquidityDelivery.take_profits.every(Number.isFinite)
+    && Array.isArray(currentLiquidityDelivery.rr)
+    && currentLiquidityDelivery.rr.length === 4
+    && currentLiquidityDelivery.rr.every(Number.isFinite)
+    ? currentLiquidityDelivery
     : null
   useEffect(() => {
     if (!liveLiquidityDelivery) return
@@ -2561,7 +2561,7 @@ export default function App() {
       <div className="liquidity-delivery-alignment">
         {(['1w','4h','1h','15m','5m'] as const).map(tf => {
           const item = displayedLiquidityContext?.timeframe_alignment?.[tf]
-          const trend = item?.trend || 'UNKNOWN'
+          const trend = item?.trend && item.trend !== 'UNKNOWN' ? item.trend : '—'
           return <div className="liquidity-delivery-frame" key={tf}><small>{tf.toUpperCase()}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b></div>
         })}
       </div>
