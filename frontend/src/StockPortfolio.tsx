@@ -58,7 +58,7 @@ function MacroLine({
 export default function StockPortfolio() {
   const [nigeriaData,setNigeriaData] = useState<any>(() => {
     const cached = readDataCache<any>('tradesight-nigeria-economy-snapshot-v1',null)
-    return cached ? { ...cached, status:'STALE' } : null
+    return cached ? { ...cached, status:'STALE', cache_fallback:true } : null
   })
   const [macroStatus,setMacroStatus] = useState(() => readDataCache<any>('tradesight-nigeria-economy-snapshot-v1',null) ? 'Showing saved CBN indicators while fresh data loads…' : 'Loading official CBN data…')
 
@@ -70,9 +70,23 @@ export default function StockPortfolio() {
         const json = await response.json()
         if (!response.ok) throw new Error(json.detail || 'CBN Nigeria economy data unavailable')
         if (active) {
-          setNigeriaData(json)
-          writeDataCache('tradesight-nigeria-economy-snapshot-v1',json)
-          setMacroStatus(json.status === 'OFFLINE' ? 'CBN data is temporarily unavailable; saved CBN observations retained.' : 'CBN data loaded')
+          setNigeriaData((current:any) => {
+            const hasCurrentFx = typeof json?.official_fx?.ngn_per_usd === 'number' && Number.isFinite(json.official_fx.ngn_per_usd) && json.official_fx.ngn_per_usd > 0
+            const next = hasCurrentFx ? { ...json, cache_fallback:false } : {
+              ...json,
+              official_fx: current?.official_fx || json?.official_fx || null,
+              reference_fx: current?.reference_fx || json?.reference_fx || null,
+              cache_fallback: !!current?.official_fx?.ngn_per_usd,
+            }
+            if (hasCurrentFx || Array.isArray(next?.indicators?.exchange_rate?.series)) {
+              writeDataCache('tradesight-nigeria-economy-snapshot-v1',next)
+            }
+            return next
+          })
+          const hasCurrentFx = typeof json?.official_fx?.ngn_per_usd === 'number' && Number.isFinite(json.official_fx.ngn_per_usd) && json.official_fx.ngn_per_usd > 0
+          setMacroStatus(hasCurrentFx
+            ? (json.status === 'OFFLINE' ? 'Latest CBN NFEM fixing received with partial macro coverage.' : 'CBN NFEM rate and macro data loaded.')
+            : 'No valid NFEM fixing was received from CBN. The last saved official rate is retained and labelled with its original date.')
         }
       } catch (error) {
         if (active) setMacroStatus(error instanceof Error ? error.message : 'CBN Nigeria economy data unavailable; saved observations retained.')
@@ -94,7 +108,7 @@ export default function StockPortfolio() {
       <div>
         <small>OFFICIAL CBN / NFEM · USD/NGN</small>
         <strong>{typeof fx?.ngn_per_usd === 'number' ? '₦'+Number(fx.ngn_per_usd).toLocaleString('en-NG',{minimumFractionDigits:2,maximumFractionDigits:4}) : '—'}</strong>
-        <span>{fx?.date ? `Rate date: ${fx.date} · Volume-weighted average` : 'Latest CBN NFEM rate unavailable'}</span>
+        <span>{fx?.date ? `${nigeriaData?.cache_fallback ? 'Last saved CBN NFEM fixing' : 'CBN NFEM publication'} · ${fx.date} · Volume-weighted average` : 'Latest CBN NFEM rate unavailable — waiting for a valid CBN publication'}</span>
       </div>
       <b>🇳🇬 NIGERIAN NAIRA<br/><small>NGN</small></b>
     </div>
