@@ -153,7 +153,8 @@ export default function FeedSettingsPanel() {
       setHasSavedCredential(false);
       setMessage("SiftingIO disconnected and the saved device key was deleted. Reopening TradeSight will not reconnect until you connect again.");
     } catch {
-      setMessage("SiftingIO disconnected, but the saved key could not be deleted. Please try Disconnect again.");
+      console.error("[TradeSight] Disconnected feed credential could not be deleted.");
+      setMessage(null);
     }
   };
 
