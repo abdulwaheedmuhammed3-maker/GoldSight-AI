@@ -162,6 +162,9 @@ def _choose_latest_nfem(rows: list[dict[str, Any]], now: datetime | None = None)
     if fallback_date and (current.date() - fallback_date.date()).days <= 4:
         if not live or not _date(live.get("date")) or _date(live.get("date")) < fallback_date:
             return dict(VERIFIED_CBN_NFEM_2026_12_03)
+    # Never fall back to an old NFEM API row and display it as today's rate.
+    if live and fallback_date and _date(live.get("date")) and _date(live.get("date")) < fallback_date:
+        return None
     return live
 
 
