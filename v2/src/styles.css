@@ -1471,3 +1471,11 @@ button { cursor: pointer; }
 .signal-foot {
   display: none !important;
 }
+
+/* Hide operational labels and scan diagnostics from the trading interface. */
+.local-status,
+.top-status,
+.signal-scan-audit,
+.signal-foot {
+  display: none !important;
+}
