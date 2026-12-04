@@ -1840,8 +1840,10 @@ export default function App() {
   const demoEquity = Number(demoAccount?.balance ?? 300000) + demoUnrealizedPnl
   const current = data?.symbol === symbol && data?.timeframe === timeframe ? data : allTf[timeframe] ?? data
   const isLive = current?.status === 'LIVE' && current.price != null
-  const liveLiquidityDelivery = current?.symbol === symbol && current?.liquidity_delivery?.symbol === symbol
-    && current.liquidity_delivery.status === 'RESEARCH_CANDIDATE'
+  const currentLiquidityDelivery = current?.symbol === symbol && current?.liquidity_delivery?.symbol === symbol
+    ? current.liquidity_delivery
+    : null
+  const liveLiquidityDelivery = currentLiquidityDelivery?.status === 'RESEARCH_CANDIDATE'
     && Number.isFinite(current.liquidity_delivery.entry)
     && Number.isFinite(current.liquidity_delivery.stop_loss)
     && Array.isArray(current.liquidity_delivery.take_profits)
@@ -1890,6 +1892,7 @@ export default function App() {
   const displayedLiquidityReference = liveLiquidityReference || cachedLiquidityReference || null
   const cachedLiquidityDelivery = liquidityDeliverySnapshots[symbol]
   const displayedLiquidityDelivery = liveLiquidityDelivery || cachedLiquidityDelivery?.data || null
+  const displayedLiquidityContext = currentLiquidityDelivery || displayedLiquidityDelivery
   const liquidityDeliveryIsRetained = !liveLiquidityDelivery && Boolean(cachedLiquidityDelivery?.data)
   const [lastLiveQuotes, setLastLiveQuotes] = useState<Record<string, any>>(() => {
     try {
@@ -2557,7 +2560,7 @@ export default function App() {
       </div>
       <div className="liquidity-delivery-alignment">
         {(['1w','4h','1h','15m','5m'] as const).map(tf => {
-          const item = displayedLiquidityDelivery?.timeframe_alignment?.[tf]
+          const item = displayedLiquidityContext?.timeframe_alignment?.[tf]
           const trend = item?.trend || 'UNKNOWN'
           return <div className="liquidity-delivery-frame" key={tf}><small>{tf.toUpperCase()}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b></div>
         })}
@@ -2585,7 +2588,7 @@ export default function App() {
       <details className="liquidity-delivery-details">
         <summary>Analysis reasoning and waiting conditions</summary>
         {(displayedLiquidityDelivery?.reasons || []).map((reason,index) => <p key={index}>• {reason}</p>)}
-        {(current?.liquidity_delivery?.pending_conditions || []).map((reason,index) => <p key={index}>• {reason}</p>)}
+        {(currentLiquidityDelivery?.pending_conditions || []).map((reason,index) => <p key={index}>• {reason}</p>)}
         <p className="muted">{displayedLiquidityDelivery?.method_note}</p>
       </details>
     </section>
