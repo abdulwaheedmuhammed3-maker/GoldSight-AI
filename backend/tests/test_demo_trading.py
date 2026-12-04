@@ -330,7 +330,8 @@ def test_legacy_demo_trades_without_lot_size_keep_risk_based_pnl_fallback():
 
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
-    assert 'original_lot = float(trade.get("lot_size") or 1.0)' in code
+    assert 'current_lot = float(trade.get("lot_size") or 1.0)' in code
+    assert "original_lot = current_lot / remaining_fraction" in code
     assert 'if trade.get("lot_size") and trade.get("contract_size")' in code
 
 
