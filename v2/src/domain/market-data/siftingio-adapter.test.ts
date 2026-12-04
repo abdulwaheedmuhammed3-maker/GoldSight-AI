@@ -188,22 +188,26 @@ describe("SiftingIO connection-wide subscription capacity", () => {
 
 
 describe("SiftingIO REST quote snapshots", () => {
-  it("normalizes an unstreamed FX pair from the batched snapshot schema", () => {
+  it("normalizes an unstreamed FX pair from the batched top-of-book snapshot", () => {
     const now = 1_800_000_000_100;
-    const quote = normalizeSiftingIoTick({
-      f: "tick",
+    const quote = normalizeSiftingIoTopOfBookQuote({
       s: "USDCHF",
       p: "0.81245",
       b: "0.81240",
+      B: "1500000",
       a: "0.81250",
+      A: "1200000",
       t: 1_800_000_000_000,
-    }, now, "USDCHF", "REST_SNAPSHOT");
+    }, now, "USDCHF");
 
     expect(quote?.provider).toBe("SiftingIO Market Data");
     expect(quote?.transport).toBe("REST_SNAPSHOT");
     expect(quote?.instrumentId).toBe("USDCHF");
     expect(quote?.price).toBe(0.81245);
-    expect(quote?.priceBasis).toBe("last");
+    expect(quote?.priceBasis).toBe("mid");
+    expect(quote?.bid).toBe(0.81240);
+    expect(quote?.ask).toBe(0.81250);
+    expect(quote?.last).toBeNull();
   });
 
   it("uses the actual bid/ask midpoint for an unstreamed commodity quote", () => {
@@ -238,7 +242,7 @@ describe("SiftingIO request error diagnostics", () => {
     expect(describeSiftingIoRequestError(new TypeError("Failed to fetch"), "Forex snapshot"))
       .toContain("failed before an HTTP response");
     expect(describeSiftingIoRequestError(new TypeError("Failed to fetch"), "Forex snapshot"))
-      .toContain("provider CORS");
+      .toContain("TradeSight market-data API");
   });
 
   it("preserves explicit provider and HTTP errors", () => {
