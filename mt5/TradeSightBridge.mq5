@@ -15,6 +15,10 @@ input int MaxPositionRecords = 50;
 input int ClosedHistoryDays = 30;
 input int MaxClosedTradeRecords = 50;
 
+// Transient telemetry failures use exponential backoff to avoid hammering the API.
+int g_heartbeatFailureCount=0;
+datetime g_nextHeartbeatAttempt=0;
+
 string JsonEscape(string value)
 {
    StringReplace(value, "\\", "\\\\");
@@ -143,6 +147,11 @@ void SendHeartbeat(long login,string server,string company,string currency,long 
    if(StringLen(DeviceToken)<40 || StringLen(BridgeApiUrl)<12)
    { Print("TradeSight Bridge: remote telemetry enabled but URL/token is missing."); return; }
 
+   // RefreshSeconds still controls the timer; this gate slows network retries
+   // after transient 429/503/WebRequest failures without stopping chart updates.
+   if(g_nextHeartbeatAttempt>0 && TimeLocal()<g_nextHeartbeatAttempt)
+      return;
+
    string body="{";
    body+="\"broker\":\""+JsonEscape(company)+"\",";
    body+="\"server\":\""+JsonEscape(server)+"\",";
@@ -171,8 +180,33 @@ void SendHeartbeat(long login,string server,string company,string currency,long 
    string headers="Content-Type: application/json\r\nAuthorization: Bearer "+DeviceToken+"\r\n";
    ResetLastError();
    int status=WebRequest("POST",BridgeApiUrl,headers,8000,data,response,response_headers);
-   if(status==200) Print("TradeSight Bridge: read-only telemetry accepted.");
-   else Print("TradeSight Bridge: telemetry failed. HTTP=",status," error=",GetLastError(),
-              ". Check MT5 WebRequest URL allow-list and connection.");
+   int terminalError=GetLastError();
+
+   if(status==200)
+   {
+      g_heartbeatFailureCount=0;
+      g_nextHeartbeatAttempt=0;
+      Print("TradeSight Bridge: read-only telemetry accepted.");
+      return;
+   }
+
+   g_heartbeatFailureCount++;
+   int exponent=MathMin(g_heartbeatFailureCount-1,4);
+   int retrySeconds=(int)MathMin(300.0,30.0*MathPow(2.0,exponent));
+   if(status!=429 && status!=503 && status!=-1 && !(status==1003 && terminalError==5203))
+      retrySeconds=(int)MathMin(300.0,60.0*MathPow(2.0,MathMin(exponent,3)));
+
+   g_nextHeartbeatAttempt=TimeLocal()+retrySeconds;
+
+   string responseBody=CharArrayToString(response,0,-1,CP_UTF8);
+   StringReplace(responseBody,"\\r"," ");
+   StringReplace(responseBody,"\\n"," ");
+   if(StringLen(responseBody)>320)
+      responseBody=StringSubstr(responseBody,0,320);
+
+   Print("TradeSight Bridge: telemetry failed. HTTP=",status,
+         " terminal_error=",terminalError,
+         " retry_in_seconds=",retrySeconds,
+         " response_body=",responseBody);
 }
 //+------------------------------------------------------------------+
