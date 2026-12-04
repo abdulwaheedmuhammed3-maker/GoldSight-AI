@@ -1917,7 +1917,7 @@ def test_biquote_market_supports_xauusd_with_real_closed_candles(monkeypatch):
     from app import market
 
     now = datetime.now(timezone.utc)
-    first = now - timedelta(minutes=15 * 50)
+    first = now - timedelta(minutes=15 * 45)
     bars = []
     for index in range(45):
         stamp = first + timedelta(minutes=15 * index)
