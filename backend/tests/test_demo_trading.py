@@ -288,7 +288,7 @@ def test_demo_staged_tp_management_requires_four_target_setup():
     assert 'realized_events.append(("TP4"' in code
     assert 'realized_events.append(("TP3"' in code
     assert 'float(trade["entry"]) if tp1_done' in code
-    assert "TP and SL are touched in the same candle" in code
+    assert "When a completed candle touches both SL and a target" in code
 
 
 def test_demo_new_entries_require_four_correctly_ordered_targets():
@@ -300,6 +300,18 @@ def test_demo_new_entries_require_four_correctly_ordered_targets():
     assert not _valid_four_targets("BUY", 100, 95, [105, 115, 110, 120])
     assert not _valid_four_targets("SELL", 100, 105, [95, 90, 92, 80])
 
+
+
+def test_demo_trade_event_ledger_and_daily_realized_pnl_are_exposed():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    assert "CREATE TABLE IF NOT EXISTS goldsight_demo_trade_events" in code
+    assert "today_realized_pnl" in code
+    assert 'ZoneInfo("Africa/Lagos")' in code
+    assert 'trade["tp_events"] = events_by_trade.get(int(trade["id"]), [])' in code
+    assert 'realized_events.append(("TP4"' in code
 
 def test_demo_staged_tp_columns_are_added_safely_for_existing_accounts():
     from pathlib import Path
