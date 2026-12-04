@@ -2325,7 +2325,7 @@ def analyze(
         f"Supply/demand alignment filter passed: matching {zone_context['side'].lower()} "
         f"zone strength {zone['strength_score']}/100 at {zone_context['distance_atr']:.2f} ATR."
     )
-    if not _validate_risk_levels(side, price, sl, risk, [tp1, tp2, tp3]):
+    if not _validate_risk_levels(side, price, sl, risk, [tp1, tp2, tp3, tp4]):
         return no_setup("Stop-loss or take-profit levels failed risk/reward validation.")
     if not _validate_spread_risk(risk, spread):
         return no_setup("Spread is invalid or too large relative to the proposed stop distance; no trade.")
