@@ -104,8 +104,10 @@ def test_liquidity_delivery_never_uses_an_old_or_missing_quote():
         quote=quote, now=now,
     )
 
-    assert result["status"] == "WAITING_FOR_DATA"
-    assert "stale" in result["pending_conditions"][0].lower()
+    assert result["price_basis"] == "LAST_COMPLETED_5M_CLOSE"
+    assert result["quote_status"] == "STALE_OR_OFFLINE"
+    assert result["reference_price"] == pytest.approx(frames["5m"][-1]["close"])
+    assert result["timeframe_alignment"]["1w"]["trend"] != "UNKNOWN"
 
 
 @pytest.mark.parametrize("symbol", [
