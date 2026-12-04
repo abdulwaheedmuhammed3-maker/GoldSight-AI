@@ -510,7 +510,7 @@ export class DemoTradingEngine {
               ? executablePrice >= target.price
               : executablePrice <= target.price;
             if (!hit) break;
-            const fraction = Math.min(0.25, remainingFraction);
+            const fraction = Math.min(target.key === "TP1" ? 0.5 : target.key === "TP2" ? 0.25 : 0.125, remainingFraction);
             const profit = position.riskAmount * fraction * target.rewardR;
             realizedPnl += profit;
             balance += profit;
