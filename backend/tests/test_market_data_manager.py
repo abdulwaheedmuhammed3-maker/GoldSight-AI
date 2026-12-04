@@ -168,3 +168,9 @@ def test_invalid_live_quote_retains_snapshot_for_offline_display(monkeypatch):
     assert result["bid"] == quote["bid"]
     assert result["updated_at"] == stamp
     assert "ask below bid" in result["detail"]
+
+def test_quote_tracker_interval_matches_scanner_cadence():
+    # Quote sampling should not run twice as fast as the 30-second scanner.
+    # Keep at least two tracker cycles inside the 60-second freshness window.
+    assert manager.POLL_SECONDS == 30
+    assert manager.STALE_AFTER_SECONDS >= manager.POLL_SECONDS * 2
