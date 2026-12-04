@@ -553,10 +553,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
                 <div className="signal-scan-detail">{record.status === "SIGNAL" ? record.signalId : ""}</div>
                 <span className="signal-scan-count">
                   {!isMarketSessionOpen(record.instrumentId, clock) || record.status === "MARKET_CLOSED"
-                    ? record.scanCount + " scans"
-                    : record.status === "WAITING_FOR_TICK"
-                      ? record.scanCount + " scans"
-                      : record.scanCount + " scans · " + record.generatedCount + " new"}
+}
                 </span>
               </div>
             ))}
