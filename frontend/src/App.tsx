@@ -372,9 +372,12 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
   return <div className="chart" ref={host} aria-label="Candlestick chart" />
 }
 
-function trendDirectionLabel(value: unknown): 'BULLISH' | 'BEARISH' | 'RANGE' {
+function trendDirectionLabel(value: unknown): 'BULLISH' | 'BEARISH' | 'RANGE' | '—' {
   const trend = String(value ?? '').trim().toUpperCase()
-  return trend === 'BULLISH' || trend === 'BEARISH' ? trend : 'RANGE'
+  if (trend === 'BULLISH' || trend === 'BEARISH' || trend === 'RANGE' || trend === 'RANGING') {
+    return trend === 'RANGING' ? 'RANGE' : trend
+  }
+  return '—'
 }
 
 function trendToneClass(value: unknown): 'bullish' | 'bearish' | 'neutral' {
