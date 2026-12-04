@@ -27,12 +27,16 @@ function MacroLine({
   const firstLabel=values[0]?.label || String(values[0]?.year ?? '—')
   const lastPoint=values[values.length-1]
   const lastLabel=lastPoint?.label || String(lastPoint?.year ?? '—')
-  const latest=typeof latestValue==='number'&&Number.isFinite(latestValue)?latestValue:lastPoint?.value
+  const latest=latestValue !== undefined
+    ? (typeof latestValue==='number'&&Number.isFinite(latestValue)?latestValue:null)
+    : lastPoint?.value
   const dateLabel=latestDate || lastPoint?.observation_date || lastPoint?.label || 'Date unavailable'
   return <article className="ng-macro-chart">
     <div className="ng-macro-chart-head">
       <b>{title}</b><small>{unit}</small>
-      {typeof latest==='number' && <div className="ng-macro-latest"><strong>{unit.includes('%')?fmt(latest)+'%':fmt(latest)}</strong><span>{dateLabel}</span></div>}
+      {typeof latest==='number'
+        ? <div className="ng-macro-latest"><strong>{unit.includes('%')?fmt(latest)+'%': '₦'+fmt(latest)}</strong><span>{latestValue !== undefined ? 'Official CBN NFEM · '+dateLabel : dateLabel}</span></div>
+        : latestValue !== undefined ? <div className="ng-macro-latest unavailable"><strong>Latest official CBN NFEM rate unavailable</strong><span>Waiting for a valid CBN publication</span></div> : null}
     </div>
     {values.length>1?<>
       <svg viewBox="0 0 360 158" role="img" aria-label={title+' with dated values and vertical scale'} preserveAspectRatio="none">
