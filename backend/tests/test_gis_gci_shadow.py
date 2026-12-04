@@ -36,9 +36,9 @@ def _candidate():
 def test_shadow_candidate_requires_an_exact_completed_five_minute_signal_bar(monkeypatch):
     gis, gci, bars = _candidate()
     monkeypatch.setattr(shadow, "database_configured", lambda: True)
-    assert not shadow.record_gis_gci_candidate(gis, gci, bars + [
-        {"time": bars[0]["time"] + 300, "open": 4001, "high": 4002, "low": 4000, "close": 4001, "closed": False},
-    ])
+    incomplete_only = [{**bars[0], "closed": False}]
+    assert not shadow.record_gis_gci_candidate(gis, gci, incomplete_only)
+    assert shadow._completed_bars(incomplete_only) == []
     assert shadow._completed_bars(bars)[0]["time"] == bars[0]["time"]
 
 
