@@ -831,6 +831,9 @@ def _siftingio_json(path: str, params: dict[str, str] | None = None) -> Any:
 
 
 SIFTINGIO_MAX_HISTORY_PAGES = 8
+# The GCI validation needs 52 initial weeks plus a 13-week forward window.
+SIFTINGIO_WEEKLY_HISTORY_LOOKBACK_DAYS = 1600
+SIFTINGIO_WEEKLY_HISTORY_MAX_PAGES = 16
 
 def _siftingio_history_pages(params: dict[str, str], max_pages: int = SIFTINGIO_MAX_HISTORY_PAGES):
     """Fetch a bounded number of SiftingIO cursor pages without changing the query window."""
@@ -924,7 +927,7 @@ def _siftingio_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
     if timeframe == "1w":
         now = datetime.now(timezone.utc)
         source_limit = 2000
-        start = now - timedelta(days=420)
+        start = now - timedelta(days=SIFTINGIO_WEEKLY_HISTORY_LOOKBACK_DAYS)
         params = {
             "start": start.isoformat().replace("+00:00", "Z"),
             "end": now.isoformat().replace("+00:00", "Z"),
@@ -932,7 +935,9 @@ def _siftingio_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
             "limit": str(source_limit),
             "order": "desc",
         }
-        rows, history_meta, history_pages_fetched = _siftingio_history_pages(params)
+        rows, history_meta, history_pages_fetched = _siftingio_history_pages(
+            params, max_pages=SIFTINGIO_WEEKLY_HISTORY_MAX_PAGES,
+        )
         hourly: list[dict[str, Any]] = []
         for row in rows:
             if not isinstance(row, dict):
@@ -982,6 +987,10 @@ def _siftingio_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
                 "source": "SiftingIO real hourly candles aggregated to completed UTC weeks",
             })
         weekly = normalize_candles(weekly)
+        weekly_gaps_days = [
+            (int(right['time']) - int(left['time'])) / 86400.0
+            for left, right in zip(weekly, weekly[1:])
+        ]
         if not weekly:
             raise MarketUnavailable("SiftingIO returned no completed weekly XAUUSD candles to chart.")
 
@@ -996,10 +1005,20 @@ def _siftingio_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
             "timeframe": "1w",
             "history_diagnostics": {
                 "requested_interval": "1h",
+                "requested_lookback_days": SIFTINGIO_WEEKLY_HISTORY_LOOKBACK_DAYS,
+                "max_history_pages": SIFTINGIO_WEEKLY_HISTORY_MAX_PAGES,
                 "history_pages_fetched": history_pages_fetched,
+                "history_truncated": bool(history_meta.get("next_cursor")),
                 "hourly_rows_fetched": len(rows),
                 "valid_hourly_candles": len(hourly),
                 "completed_weekly_candles": len(weekly),
+                "first_completed_week": int(weekly[0]["time"]),
+                "last_completed_week": int(weekly[-1]["time"]),
+                "weeks_covered": int(round(
+                    (int(weekly[-1]["time"]) - int(weekly[0]["time"])) / 604800
+                )) + 1,
+                "gaps_over_10_days": sum(1 for gap in weekly_gaps_days if gap > 10),
+                "max_weekly_gap_days": round(max(weekly_gaps_days), 2) if weekly_gaps_days else None,
                 "weekly_aggregation": "UTC Monday 00:00 to following Monday 00:00",
                 "provider_as_of": history_meta.get("as_of"),
             },
