@@ -8,7 +8,7 @@ calculated using only data available at that point in time.
 from __future__ import annotations
 
 from math import cos, exp, isfinite, pi
-from statistics import median, stdev
+from statistics import mean, median, stdev
 from typing import Any
 
 
@@ -18,6 +18,7 @@ MIN_CYCLE_WEEKS = 17
 MAX_CYCLE_WEEKS = 39
 PIVOT_LEFT = 2
 PIVOT_RIGHT = 2
+WEEK_SECONDS = 7 * 24 * 60 * 60
 
 
 def _valid_weekly_candles(candles: list[dict[str, Any]]) -> list[dict[str, float | int]]:
@@ -69,8 +70,9 @@ def _confirmed_cycle_lows(bars: list[dict[str, Any]]) -> list[int]:
 def _estimate_cycle_weeks(bars: list[dict[str, Any]]) -> tuple[int, list[int], str]:
     pivots = _confirmed_cycle_lows(bars)
     intervals = [
-        right - left for left, right in zip(pivots, pivots[1:])
-        if MIN_CYCLE_WEEKS <= right - left <= MAX_CYCLE_WEEKS
+        (int(bars[right]["time"]) - int(bars[left]["time"])) / WEEK_SECONDS
+        for left, right in zip(pivots, pivots[1:])
+        if MIN_CYCLE_WEEKS <= (int(bars[right]["time"]) - int(bars[left]["time"])) / WEEK_SECONDS <= MAX_CYCLE_WEEKS
     ]
     if len(intervals) >= 3:
         return int(round(median(intervals[-4:]))), pivots, "HIGH"
@@ -163,7 +165,10 @@ def _calculate_snapshot(bars: list[dict[str, Any]]) -> dict[str, Any]:
     regime, moving_averages = _trend_regime(closes)
     cycle_weeks, pivots, cycle_confidence = _estimate_cycle_weeks(bars)
     last_pivot = pivots[-1] if pivots else None
-    weeks_since_low = len(bars) - 1 - last_pivot if last_pivot is not None else None
+    weeks_since_low = (
+        max(0, (int(bars[-1]["time"]) - int(bars[last_pivot]["time"])) // WEEK_SECONDS)
+        if last_pivot is not None else None
+    )
 
     range_bars = bars[-cycle_weeks:]
     range_low = min(float(bar["low"]) for bar in range_bars)
@@ -193,11 +198,16 @@ def _calculate_snapshot(bars: list[dict[str, Any]]) -> dict[str, Any]:
         phase_position = None
         cycle_status = "UNCONFIRMED"
     else:
-        phase_position = min(1.0, max(0.0, weeks_since_low / cycle_weeks))
-        # A smooth full-cycle oscillator: low at a confirmed trough, high
-        # halfway through the cycle, and low again near the next expected trough.
-        cycle_phase_score = 225.0 * (1.0 - cos(2.0 * pi * phase_position))
         cycle_status = "EXTENDED" if weeks_since_low > cycle_weeks * 1.20 else "IN_CYCLE"
+        if cycle_status == "EXTENDED":
+            # Do not wrap an overdue cycle back to an artificial bottom reading.
+            # Neutralize the phase component until a new trough is confirmed.
+            phase_position = None
+            cycle_phase_score = 225.0
+        else:
+            phase_position = min(1.0, max(0.0, weeks_since_low / cycle_weeks))
+            # Smooth full-cycle oscillator: trough -> mid-cycle peak -> next trough.
+            cycle_phase_score = 225.0 * (1.0 - cos(2.0 * pi * phase_position))
 
     score = round(min(450.0, max(0.0,
         0.50 * (450.0 * range_position)
@@ -205,10 +215,14 @@ def _calculate_snapshot(bars: list[dict[str, Any]]) -> dict[str, Any]:
         + 0.20 * cycle_phase_score
     )), 1)
     band, band_range = _band(score)
-    if len([right - left for left, right in zip(pivots, pivots[1:])
-            if MIN_CYCLE_WEEKS <= right - left <= MAX_CYCLE_WEEKS]) >= 3 and len(bars) >= 104:
+    valid_cycle_intervals = [
+        (int(bars[right]["time"]) - int(bars[left]["time"])) / WEEK_SECONDS
+        for left, right in zip(pivots, pivots[1:])
+        if MIN_CYCLE_WEEKS <= (int(bars[right]["time"]) - int(bars[left]["time"])) / WEEK_SECONDS <= MAX_CYCLE_WEEKS
+    ]
+    if len(valid_cycle_intervals) >= 3 and len(bars) >= 104:
         confidence = "HIGH"
-    elif len(bars) >= 78 and len(pivots) >= 2:
+    elif len(valid_cycle_intervals) >= 1 and len(bars) >= 78:
         confidence = "MEDIUM"
     else:
         confidence = "LOW"
@@ -248,6 +262,186 @@ def _calculate_snapshot(bars: list[dict[str, Any]]) -> dict[str, Any]:
         "trade_signal": False,
     }
 
+
+
+def _summarize_validation_rows(rows: list[dict[str, Any]], direction: str) -> dict[str, Any]:
+    if not rows:
+        return {
+            "samples": 0, "direction": direction, "directional_hit_rate_pct": None,
+            "mean_directional_return_pct": None, "median_directional_return_pct": None,
+            "median_max_favourable_excursion_pct": None,
+            "median_max_adverse_excursion_pct": None,
+        }
+    sign = 1.0 if direction == "LONG" else -1.0
+    directional_returns = [sign * float(row["forward_return_pct"]) for row in rows]
+    favourable_excursions = [float(row["max_favourable_excursion_pct"]) for row in rows]
+    adverse_excursions = [float(row["max_adverse_excursion_pct"]) for row in rows]
+    return {
+        "samples": len(rows),
+        "direction": direction,
+        "directional_hit_rate_pct": round(100.0 * sum(value > 0 for value in directional_returns) / len(rows), 1),
+        "mean_directional_return_pct": round(mean(directional_returns), 3),
+        "median_directional_return_pct": round(median(directional_returns), 3),
+        "median_max_favourable_excursion_pct": round(median(favourable_excursions), 3),
+        "median_max_adverse_excursion_pct": round(median(adverse_excursions), 3),
+        "regime_counts": {
+            regime: sum(1 for row in rows if row["regime"] == regime)
+            for regime in ("BULL", "BEAR", "TRANSITION")
+        },
+    }
+
+
+def validate_gold_cycle_index(
+    candles: list[dict[str, Any]],
+    *,
+    symbol: str = "XAUUSD",
+    forward_weeks: int = 13,
+    max_evaluations: int = 156,
+) -> dict[str, Any]:
+    """Walk-forward descriptive validation of GCI extremes.
+
+    Each score is calculated from the weekly history available on that date.
+    Only subsequent weekly bars are used to measure the outcome. This is not
+    a trade simulation and excludes spread, slippage, entries and execution.
+    """
+    normalized = _valid_weekly_candles(candles)
+    if symbol.upper() != "XAUUSD":
+        return {"status": "UNSUPPORTED_SYMBOL", "symbol": symbol.upper(), "research_only": True}
+    if isinstance(forward_weeks, bool) or not isinstance(forward_weeks, int) or not 4 <= forward_weeks <= 26:
+        raise ValueError("forward_weeks must be an integer between 4 and 26.")
+    if isinstance(max_evaluations, bool) or not isinstance(max_evaluations, int) or not 12 <= max_evaluations <= 520:
+        raise ValueError("max_evaluations must be an integer between 12 and 520.")
+
+    minimum = MIN_HISTORY_WEEKS + forward_weeks
+    if len(normalized) < minimum:
+        return {
+            "status": "INSUFFICIENT_HISTORY",
+            "symbol": "XAUUSD",
+            "forward_weeks": forward_weeks,
+            "history_weeks": len(normalized),
+            "minimum_weeks_required": minimum,
+            "research_only": True,
+            "trade_signal": False,
+            "reason": f"At least {minimum} completed weekly bars are required for a {forward_weeks}-week forward test.",
+        }
+
+    first_index = max(MIN_HISTORY_WEEKS - 1, len(normalized) - max_evaluations - forward_weeks)
+    evaluated: list[dict[str, Any]] = []
+    for index in range(first_index, len(normalized) - forward_weeks):
+        prefix = normalized[:index + 1]
+        snapshot = _calculate_snapshot(prefix)
+        if snapshot.get("status") != "READY":
+            continue
+        future = normalized[index + 1:index + 1 + forward_weeks]
+        if len(future) != forward_weeks:
+            continue
+        entry = float(prefix[-1]["close"])
+        future_close = float(future[-1]["close"])
+        future_high = max(float(bar["high"]) for bar in future)
+        future_low = min(float(bar["low"]) for bar in future)
+        forward_return = (future_close / entry - 1.0) * 100.0
+        score = float(snapshot["score"])
+        direction = "LONG" if score <= 99 else "SHORT" if score >= 350 else "NONE"
+        if direction == "LONG":
+            mfe = (future_high / entry - 1.0) * 100.0
+            mae = (future_low / entry - 1.0) * 100.0
+        elif direction == "SHORT":
+            mfe = (1.0 - future_low / entry) * 100.0
+            mae = (1.0 - future_high / entry) * 100.0
+        else:
+            mfe = mae = 0.0
+        evaluated.append({
+            "time": int(prefix[-1]["time"]),
+            "score": score,
+            "band": snapshot["band"],
+            "regime": snapshot["regime"],
+            "direction": direction,
+            "forward_return_pct": forward_return,
+            "max_favourable_excursion_pct": mfe,
+            "max_adverse_excursion_pct": mae,
+        })
+
+    if not evaluated:
+        return {
+            "status": "NO_EVALUATIONS",
+            "symbol": "XAUUSD",
+            "forward_weeks": forward_weeks,
+            "history_weeks": len(normalized),
+            "research_only": True,
+            "trade_signal": False,
+        }
+
+    bottoming = [row for row in evaluated if row["direction"] == "LONG"]
+    topping = [row for row in evaluated if row["direction"] == "SHORT"]
+    neutral = [row for row in evaluated if row["direction"] == "NONE"]
+    split = max(1, int(len(evaluated) * 0.70))
+    holdout = evaluated[split:]
+    holdout_bottom = [row for row in holdout if row["direction"] == "LONG"]
+    holdout_top = [row for row in holdout if row["direction"] == "SHORT"]
+    baseline = {
+        "samples": len(evaluated),
+        "positive_forward_return_rate_pct": round(100.0 * sum(row["forward_return_pct"] > 0 for row in evaluated) / len(evaluated), 1),
+        "negative_forward_return_rate_pct": round(100.0 * sum(row["forward_return_pct"] < 0 for row in evaluated) / len(evaluated), 1),
+        "mean_forward_return_pct": round(mean(row["forward_return_pct"] for row in evaluated), 3),
+        "median_forward_return_pct": round(median(row["forward_return_pct"] for row in evaluated), 3),
+    }
+    gap_days = [
+        (int(right["time"]) - int(left["time"])) / 86400.0
+        for left, right in zip(normalized, normalized[1:])
+    ]
+    gaps_over_10_days = sum(gap > 10.0 for gap in gap_days)
+    sample_confidence = "LOW" if len(holdout_bottom) < 10 or len(holdout_top) < 10 else "MEDIUM" if len(holdout_bottom) < 30 or len(holdout_top) < 30 else "HIGH"
+
+    def by_band(rows: list[dict[str, Any]], direction: str) -> dict[str, Any]:
+        return {
+            band: _summarize_validation_rows([row for row in rows if row["band"] == band], direction)
+            for band in ("MAXIMUM BOTTOMING", "MINIMUM BOTTOMING", "MINIMUM TOPPING", "MAXIMUM TOPPING")
+        }
+
+    return {
+        "status": "READY",
+        "symbol": "XAUUSD",
+        "timeframe": "1w",
+        "forward_weeks": forward_weeks,
+        "history_weeks": len(normalized),
+        "evaluations": len(evaluated),
+        "period": {
+            "first_evaluated_at": evaluated[0]["time"],
+            "last_evaluated_at": evaluated[-1]["time"],
+            "holdout_start_at": holdout[0]["time"] if holdout else None,
+            "holdout_samples": len(holdout),
+            "holdout_method": "Chronological final 30%; thresholds and weights were not fitted on the holdout.",
+        },
+        "baseline": baseline,
+        "bottoming": {
+            **_summarize_validation_rows(bottoming, "LONG"),
+            "by_band": by_band(bottoming, "LONG"),
+        },
+        "topping": {
+            **_summarize_validation_rows(topping, "SHORT"),
+            "by_band": by_band(topping, "SHORT"),
+        },
+        "holdout": {
+            "bottoming": _summarize_validation_rows(holdout_bottom, "LONG"),
+            "topping": _summarize_validation_rows(holdout_top, "SHORT"),
+        },
+        "neutral_samples": len(neutral),
+        "data_quality": {
+            "unique_weekly_bars": len(normalized),
+            "gaps_over_10_days": gaps_over_10_days,
+            "max_observed_gap_days": round(max(gap_days), 2) if gap_days else None,
+        },
+        "confidence": sample_confidence,
+        "caveats": [
+            "This is a descriptive forward-return study, not a trade backtest.",
+            "No spread, commission, slippage, entry trigger, stop-loss or target execution is simulated.",
+            "Scores use only information available on each evaluation date; future bars are used only for outcome measurement.",
+            "Low and high bands are tested as cycle-context observations, not automatic buy or sell instructions.",
+            "Small holdout samples have low statistical reliability.",
+        ],
+        "research_only": True,
+        "trade_signal": False,
+    }
 
 def calculate_gold_cycle_index(
     candles: list[dict[str, Any]],
