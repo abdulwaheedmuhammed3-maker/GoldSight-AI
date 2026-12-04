@@ -1871,7 +1871,8 @@ export default function App() {
       return next
     })
   }, [symbol, liveLiquidityDelivery, liquidityDeliverySnapshots])
-  const liveLiquidityReference = current?.symbol === symbol && current?.liquidity_delivery?.symbol === symbol
+  const liveLiquidityReference = current?.status === 'LIVE'
+    && current?.symbol === symbol && current?.liquidity_delivery?.symbol === symbol
     && Number.isFinite(current?.liquidity_delivery?.reference_price)
     ? { price: Number(current.liquidity_delivery.reference_price), price_basis: current.liquidity_delivery.price_basis || 'UNKNOWN', analysis_time: current.liquidity_delivery.analysis_time || '' }
     : null
@@ -2556,7 +2557,7 @@ export default function App() {
       <div className="liquidity-delivery-reference">
         <small>RESEARCH REFERENCE PRICE</small>
         <b>{fmt(displayedLiquidityReference?.price, digits)}</b>
-        <span>{displayedLiquidityReference?.price_basis === 'LAST_COMPLETED_5M_CLOSE' ? 'Last completed 5M close · research only' : displayedLiquidityReference?.price_basis === 'LIVE_QUOTE' ? 'Current verified quote' : 'Waiting for a valid completed 5M candle'}</span>
+        <span>{liveLiquidityReference ? (liveLiquidityReference.price_basis === 'LAST_COMPLETED_5M_CLOSE' ? 'Last completed 5M close · research only' : 'Current verified quote') : displayedLiquidityReference ? 'Retained reference · not a current quote' : 'Waiting for a valid completed 5M candle'}</span>
       </div>
       <div className="liquidity-delivery-alignment">
         {(['1w','4h','1h','15m','5m'] as const).map(tf => {
