@@ -263,7 +263,7 @@ export default function StockPortfolio() {
       <div>
         <small>OFFICIAL CBN / NFEM · USD/NGN</small>
         <strong>{typeof fx?.ngn_per_usd === 'number' ? '₦'+Number(fx.ngn_per_usd).toLocaleString('en-NG',{minimumFractionDigits:2,maximumFractionDigits:4}) : '—'}</strong>
-        <span>{fx?.date ? `${nigeriaData?.cache_fallback ? 'Last saved CBN NFEM fixing' : 'CBN NFEM publication'} · ${fx.date} · Volume-weighted average` : '—'}</span>
+        <span>{fx?.date ? `CBN NFEM fixing · ${fx.date} · Volume-weighted average` : '—'}</span>
       </div>
       <b>🇳🇬 NIGERIAN NAIRA<br/><small>NGN</small></b>
     </div>
