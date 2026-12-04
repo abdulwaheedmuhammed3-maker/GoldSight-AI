@@ -467,8 +467,11 @@ def analyze_liquidity_delivery(
             if directionally_valid and (not raw_targets or abs(target - raw_targets[-1]) > max(abs(entry) * 1e-8, 1e-9)):
                 raw_targets.append(target)
     raw_targets.sort(reverse=direction == "SELL")
-    if len(raw_targets) < 2:
-        return _watching("The mapped DOL pools do not provide at least two distinct forward targets.", base=result)
+    if len(raw_targets) < MAX_TARGETS:
+        return _watching(
+            f"The mapped DOL pools do not provide {MAX_TARGETS} distinct forward targets yet.",
+            base=result,
+        )
 
     reward_distances = [
         (target - entry) if direction == "BUY" else (entry - target)
