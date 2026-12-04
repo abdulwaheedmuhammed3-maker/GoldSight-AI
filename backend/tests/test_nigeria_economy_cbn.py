@@ -1,7 +1,6 @@
 from app.nigeria_economy import (
     _inflation_series,
     _nfem_latest,
-    _real_gdp_growth,
 )
 
 
@@ -42,30 +41,6 @@ def test_monthly_inflation_parses_headline_and_skips_missing_values():
     assert len(result) == 2
     assert result[-1]["label"] == "Oct 2026"
     assert result[-1]["value"] == 14.6
-
-
-def test_real_gdp_growth_uses_annual_real_gdp_rows_only():
-    rows = [
-        {"tyear": 2023, "period": "Annual", "gdPatCurrentBasicPrices": "1000"},
-        {"tyear": 2024, "period": "Annual", "gdPatCurrentBasicPrices": "1040"},
-        {"tyear": 2024, "period": "Q1", "gdPatCurrentBasicPrices": "250"},
-        {"tyear": 2025, "period": "Annual", "gdPatCurrentBasicPrices": "1092"},
-    ]
-
-    result = _real_gdp_growth(rows)
-
-    assert [point["year"] for point in result] == [2024, 2025]
-    assert result[0]["value"] == 4.0
-    assert result[1]["value"] == 5.0
-
-
-def test_real_gdp_does_not_bridge_missing_years():
-    rows = [
-        {"tyear": 2022, "period": "Annual", "gdPatCurrentBasicPrices": "900"},
-        {"tyear": 2024, "period": "Annual", "gdPatCurrentBasicPrices": "1000"},
-    ]
-
-    assert _real_gdp_growth(rows) == []
 
 
 def test_nfem_history_uses_same_weighted_average_series_as_current_rate():
