@@ -29,12 +29,14 @@ export default function TradeSetupChart({
     { label: "TP1", price: signal.takeProfits.tp1, color: "#41bb93" },
     { label: "TP2", price: signal.takeProfits.tp2, color: "#32a9a0" },
     { label: "TP3", price: signal.takeProfits.tp3, color: "#218c79" },
+    { label: "TP4", price: signal.takeProfits.tp4, color: "#16715f" },
   ], [
     entryPrice,
     signal.stopLoss,
     signal.takeProfits.tp1,
     signal.takeProfits.tp2,
     signal.takeProfits.tp3,
+    signal.takeProfits.tp4,
   ]);
 
   useEffect(() => {
