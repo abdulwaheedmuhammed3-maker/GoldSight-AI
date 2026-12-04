@@ -11,8 +11,8 @@ const metric = (value: number) => Number.isFinite(value) ? value.toLocaleString(
 export default function SetupPerformance() {
   const [data, setData] = useState<PerformanceResponse | null>(() => readDataCache<PerformanceResponse | null>('goldsight-setup-performance-cache-v1',null))
   const [loading, setLoading] = useState(() => !readDataCache<PerformanceResponse | null>('goldsight-setup-performance-cache-v1',null))
-  const [error, setError] = useState('')
-  const [updatedAt, setUpdatedAt] = useState<string | null>(() => readDataCache<string | null>('goldsight-setup-performance-updated-v1',null))
+  const [, setError] = useState('')
+  const [, setUpdatedAt] = useState<string | null>(() => readDataCache<string | null>('goldsight-setup-performance-updated-v1',null))
   const [symbolFilter, setSymbolFilter] = useState('ALL')
   const [timeframeFilter, setTimeframeFilter] = useState('ALL')
 
@@ -62,9 +62,8 @@ export default function SetupPerformance() {
   }, [data, filtered, symbolFilter, timeframeFilter])
 
   return <section className="panel" aria-live="polite">
-    <div className="panel-head"><div><p className="eyebrow">RECORDED SETUPS · LAST 200 RECORDS MAX</p><h2>Setup performance</h2>{updatedAt ? <p className="muted" style={{fontSize:12}}>Updated {new Date(updatedAt).toLocaleTimeString('en-NG', {timeZone:'Africa/Lagos',hour:'2-digit',minute:'2-digit',second:'2-digit'})} WAT</p> : null}</div><div style={{display:'flex',alignItems:'center',gap:8}}><span className="signal-badge">{loading ? (data ? 'REFRESHING' : 'LOADING') : error ? 'ERROR' : 'TRACKED'}</span><button type="button" onClick={() => void load()} disabled={loading} aria-label="Refresh setup performance">{loading ? 'Refreshing…' : 'Refresh'}</button></div></div>
-    {loading && !data ? <p className="muted">Loading recorded outcomes…</p> : error && !data ? <p role="alert" className="muted">{error}</p> : data ? <>
-      {error ? <p role="status" className="muted">Refresh failed: {error}. Showing the last successfully loaded results.</p> : null}
+    <div className="panel-head"><div><p className="eyebrow">RECORDED SETUPS</p><h2>Setup performance</h2></div><div style={{display:'flex',alignItems:'center',gap:8}}><button type="button" onClick={() => void load()} disabled={loading} aria-label="Refresh setup performance">{loading ? 'Refreshing…' : 'Refresh'}</button></div></div>
+    {loading && !data ? <p className="muted">Loading recorded outcomes…</p> : !data ? <div className="history-empty">No setup performance records available.</div> : data ? <>
       <div style={{display:'flex',flexWrap:'wrap',gap:10,marginBottom:16}}>
         <label>Market <select value={symbolFilter} onChange={event => setSymbolFilter(event.target.value)}>{symbols.map(value => <option key={value} value={value}>{value === 'ALL' ? 'All markets' : value}</option>)}</select></label>
         <label>Timeframe <select value={timeframeFilter} onChange={event => setTimeframeFilter(event.target.value)}>{timeframes.map(value => <option key={value} value={value}>{value === 'ALL' ? 'All timeframes' : value}</option>)}</select></label>
@@ -76,7 +75,7 @@ export default function SetupPerformance() {
         <div><p className="eyebrow">VOID</p><strong style={{fontSize:24}}>{metric(summary.void)}</strong></div>
       </div>
       {filtered.length ? <div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse'}}><thead><tr><th align="left">Market</th><th align="left">TF</th><th align="right">Win rate</th><th align="right">Resolved</th><th align="right">W / L</th></tr></thead><tbody>{filtered.map(row => <tr key={row.symbol + row.timeframe}><td>{row.symbol}</td><td>{row.timeframe}</td><td align="right">{row.win_rate_pct.toFixed(2)}%</td><td align="right">{metric(row.resolved)}</td><td align="right">{row.wins} / {row.losses}</td></tr>)}</tbody></table></div> : <p className="muted">No resolved setup outcomes match these filters.</p>}
-      {summary.resolved < 30 ? <p role="note" className="muted" style={{fontSize:12,marginTop:12}}>Small sample: only {metric(summary.resolved)} resolved outcomes in this selection. Treat the win rate as preliminary; more observations are needed before drawing conclusions.</p> : <p role="note" className="muted" style={{fontSize:12,marginTop:12}}>Sample size: {metric(summary.resolved)} resolved outcomes in this selection. Win rate is descriptive and may change as more setups resolve.</p>}\n      <p className="muted" style={{fontSize:12,marginTop:12}}>Scanned {metric(data.records_scanned)} records. {data.scope} {data.method} Stats are tracked outcome labels—not a forecast or verified profitability; execution costs are excluded.</p>
+
     </> : null}
   </section>
 }

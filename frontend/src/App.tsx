@@ -247,15 +247,6 @@ const newestVerifiedQuote = (...candidates: Array<CachedQuote | null | undefined
   )
 }
 
-const newestProviderTimestamp = (...values: Array<string | null | undefined>): string | null => {
-  const valid = values.filter((value): value is string =>
-    typeof value === 'string' && Number.isFinite(Date.parse(value))
-  )
-  if (!valid.length) return null
-  return valid.reduce((latest, value) =>
-    Date.parse(value) > Date.parse(latest) ? value : latest
-  )
-}
 const getLastValidSpread = (marketSymbol: Symbol, ...candidates: unknown[]): number | null => {
   const valid = candidates.find((value): value is number =>
     typeof value === 'number' && Number.isFinite(value) && value >= 0
@@ -359,7 +350,7 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
       lineWidth: 1,
       lineStyle: 2,
       axisLabelVisible: true,
-      title: livePriceState === 'LIVE' ? 'PRICE' : 'LAST PRICE',
+      title: 'PRICE',
     })
     return () => {
       if (livePriceLineRef.current) {
@@ -372,9 +363,12 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
   return <div className="chart" ref={host} aria-label="Candlestick chart" />
 }
 
-function trendDirectionLabel(value: unknown): 'BULLISH' | 'BEARISH' | 'RANGE' {
+function trendDirectionLabel(value: unknown): 'BULLISH' | 'BEARISH' | 'RANGE' | '—' {
   const trend = String(value ?? '').trim().toUpperCase()
-  return trend === 'BULLISH' || trend === 'BEARISH' ? trend : 'RANGE'
+  if (trend === 'BULLISH' || trend === 'BEARISH' || trend === 'RANGE' || trend === 'RANGING') {
+    return trend === 'RANGING' ? 'RANGE' : trend
+  }
+  return '—'
 }
 
 function trendToneClass(value: unknown): 'bullish' | 'bearish' | 'neutral' {
@@ -432,11 +426,11 @@ function PipCalculator({ symbol }: { symbol: Symbol }) {
       <label>Take-profit price<input inputMode="decimal" value={target} onChange={e => setTarget(e.target.value)} /></label>
       <label>Pip size<input inputMode="decimal" value={pipSize} onChange={e => setPipSize(e.target.value)} /><small>Confirm your broker's pip convention.</small></label>
     </div>
-    {result.error ? <div className="pip-error">{result.error}</div> : <div className="pip-results">
+    {!result.error ? <div className="pip-results">
       <article><span>STOP-LOSS DISTANCE</span><strong>{fmt(result.stopPips, 1)} pips</strong></article>
       <article><span>TAKE-PROFIT DISTANCE</span><strong>{fmt(result.targetPips, 1)} pips</strong></article>
       <article><span>RISK : REWARD</span><strong>1 : {fmt(result.rr, 2)}</strong></article>
-    </div>}
+    </div> : null}
     <p className="score-note">Price distance only · Check your broker pip size.</p>
   </section>}
 
@@ -456,7 +450,7 @@ function PositionSizer({ symbol }: { symbol: Symbol }) {
   const [marginPerLot, setMarginPerLot] = useState('398.52')
   const [result, setResult] = useState<any>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [, setError] = useState('')
 
   useEffect(() => {
     if (symbol === 'XAUUSD') { setEntry('4200'); setStop('4195'); setContractSize('100'); setVolumeStep('0.01'); setMinVolume('0.01'); setMarginPerLot('398.52'); setLeverage('200'); setMaxVolume('1000') }
@@ -506,7 +500,6 @@ function PositionSizer({ symbol }: { symbol: Symbol }) {
       <label>Maximum lot<input inputMode="decimal" value={maxVolume} onChange={e => setMaxVolume(e.target.value)} /></label>
       <label>Margin per 1.00 lot (USD)<input inputMode="decimal" value={marginPerLot} onChange={e => setMarginPerLot(e.target.value)} /><small>MT5 screenshot reference: {symbol === 'XAUUSD' ? '$398.52 buy / $398.48 sell' : '$234.54 buy / $234.36 sell'}. Indicative only; margin changes.</small></label>
     </div>    <button className="refresh" onClick={() => void calculate()} disabled={busy}>{busy ? 'Calculating…' : 'Calculate safe lot size'}</button>
-    {error && <div className="pip-error">{error}</div>}
     {result && <div className="pip-results">
       {result.status === 'OK' ? <>
         <article><span>RECOMMENDED LOT</span><strong>{result.recommended_lot}</strong></article>
@@ -515,9 +508,8 @@ function PositionSizer({ symbol }: { symbol: Symbol }) {
         <article><span>ESTIMATED MARGIN</span><strong>{money(result.estimated_margin)}</strong></article>
         <article><span>STOP DISTANCE</span><strong>{fmt(result.stop_distance, 2)}</strong></article>
         <article><span>UNUSED RISK</span><strong>{money(result.unused_risk)}</strong></article>
-      </> : <article><span>NO SAFE POSITION SIZE</span><strong>DO NOT FORCE THIS TRADE</strong><small>{result.note} Minimum-lot risk: {money(result.estimated_loss_at_minimum_lot)}.</small></article>}
+      </> : <article><span>RECOMMENDED LOT</span><strong>—</strong></article>}
     </div>}
-    <p className="score-note">Estimate only · Confirm broker values before trading.</p>
   </section>
 }
 
@@ -538,11 +530,7 @@ class StockSectionErrorBoundary extends Component<StockSectionErrorBoundaryProps
     console.error('[TradeSight] Stock Intelligence section failed to render', { country: this.props.country, error, componentStack: info.componentStack })
   }
   render() {
-    if (this.state.hasError) return <section className="panel history-panel ngx-panel" role="alert">
-      <div className="panel-head"><div><p className="eyebrow">GLOBAL EQUITIES · {this.props.country}</p><h2>Stock Intelligence temporarily unavailable</h2></div><span className="history-count">RECOVERABLE ERROR</span></div>
-      <p className="muted">The selected market caused this section to fail. TradeSight and the rest of the Market screen are still available.</p>
-      <button type="button" onClick={() => this.setState({ hasError: false })}>Retry Stock Intelligence</button>
-    </section>
+    if (this.state.hasError) return null
     return this.props.children
   }
 }
@@ -568,7 +556,7 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
  const seriesRef=useRef<any>(null)
  const hasInitialData=useRef(false)
  const [candles,setCandles]=useState<Candle[]>([])
- const [note,setNote]=useState('Loading full market chart…')
+ const [,setNote]=useState('Loading full market chart…')
  const [chartTf,setChartTf]=useState<TF>(setup.tf)
  const [busy,setBusy]=useState(false)
  const zoomChart=(direction:number)=>{
@@ -681,10 +669,8 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
      <button type="button" onClick={()=>zoomChart(-1)} disabled={!candles.length} aria-label="Zoom out">－</button>
      <button type="button" onClick={resetChartToLive} disabled={!candles.length}>Reset to latest</button>
    </div>
-   <div className="setup-chart-canvas setup-chart-host-wrap"><div ref={host} className="setup-chart-host"/> {!candles.length&&<div className="setup-chart-empty setup-chart-overlay">{busy?'Loading full market chart…':note}</div>}</div>
-   <p className="score-note">{note} Original saved levels are shown, not new recommendations.</p>
+   <div className="setup-chart-canvas setup-chart-host-wrap"><div ref={host} className="setup-chart-host"/> {!candles.length&&<div className="setup-chart-empty setup-chart-overlay">{busy?'Loading full market chart…':'—'}</div>}</div>
    <div className="setup-chart-levels"><article><small>ENTRY</small><b>{fmt(setup.entry, priceDigitsFor(setup.symbol))}</b></article><article className="sl-level"><small>STOP LOSS</small><b>{fmt(setup.stop_loss, priceDigitsFor(setup.symbol))}</b></article>{(setup.take_profits||[]).map((value:number,index:number)=><article className="tp-level" key={index}><small>TP{index+1}</small><b>{fmt(value, priceDigitsFor(setup.symbol))}</b></article>)}</div>
-   <p className="score-note">Recorded status: {setup.status||'DETECTED'}{setup.outcomePrice!=null?' · Exit: '+fmt(setup.outcomePrice, priceDigitsFor(setup.symbol)):''}</p>
  </section></div>
 }
 
@@ -766,7 +752,7 @@ export default function App() {
     }
   }
 
-  const [pageActive, setPageActive] = useState(() => document.visibilityState === 'visible')
+  const [, setPageActive] = useState(() => document.visibilityState === 'visible')
   useEffect(() => {
     const syncPageActivity = () => setPageActive(document.visibilityState === 'visible')
     document.addEventListener('visibilitychange', syncPageActivity)
@@ -884,7 +870,7 @@ export default function App() {
   const [historySyncBusy, setHistorySyncBusy] = useState(false)
   const [selectedHistoryKey, setSelectedHistoryKey] = useState<string | null>(null)
   const [selectedSetup, setSelectedSetup] = useState<any>(null)
-  const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
+  const [, setHistoryStatus] = useState('Connecting to server history…')
   const [showAllHistory, setShowAllHistory] = useState(false)
   const [historyFilter, setHistoryFilter] = useState<'ALL'|'ACTIVE'|'VOID'|'SL_HIT'|'TP_HIT'>('ALL')
   const [overlayEnabled, setOverlayEnabled] = useState(false)
@@ -908,10 +894,10 @@ export default function App() {
   })
   const [newsTranslations, setNewsTranslations] = useState<Record<string, NewsTranslation>>(() => readAppCache<Record<string, NewsTranslation>>('goldsight-news-translations-v1', {}))
   const [newsTranslationBusy, setNewsTranslationBusy] = useState<Record<string, boolean>>({})
-  const [newsTranslationErrors, setNewsTranslationErrors] = useState<Record<string, string>>({})
+  const [, setNewsTranslationErrors] = useState<Record<string, string>>({})
   const [africaFeedHealth, setAfricaFeedHealth] = useState<Record<string, AfricaFeedHealth>>(() => readAppCache<Record<string, AfricaFeedHealth>>('goldsight-africa-feed-health-v1', {}))
   const [africaFeedCoverage, setAfricaFeedCoverage] = useState<{ country_count: number; covered_country_count: number; coverage_gap_country_codes: string[] } | null>(() => readAppCache<{ country_count: number; covered_country_count: number; coverage_gap_country_codes: string[] } | null>('goldsight-africa-feed-coverage-v1', null))
-  const [fundamentalStatus, setFundamentalStatus] = useState(() => fundamentalItems.length ? `Showing ${fundamentalItems.length} saved headlines while source feeds refresh.` : 'Loading verified source feeds…')
+  const [, setFundamentalStatus] = useState(() => fundamentalItems.length ? `Showing ${fundamentalItems.length} saved headlines while source feeds refresh.` : 'Loading verified source feeds…')
   const [fundamentalRefreshing, setFundamentalRefreshing] = useState(false)
   const opportunityRequestInFlight = useRef(false)
   const fundamentalRequestInFlight = useRef(false)
@@ -945,9 +931,9 @@ export default function App() {
     return matchesCountry ? { ...saved, country: stockCountry, status: 'OFFLINE', note: 'Showing the last saved market snapshot while fresh data loads.' } : null
   })
   const [, setNgxStatus] = useState(() => ngxData ? 'Showing saved market data while fresh data loads…' : 'Loading NGX market data…')
-  const [updatedAt, setUpdatedAt] = useState<string | null>(null)
+  const [, setUpdatedAt] = useState<string | null>(null)
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
-  const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
+  const [, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
   const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
   // Keep the MT5 bearer token only in app memory so Home can refresh status across tabs.
@@ -957,7 +943,7 @@ export default function App() {
   const marketLoadInFlight = useRef<Partial<Record<Symbol, boolean>>>({})
   const homeMarketsRefreshRef = useRef<(() => Promise<void>) | null>(null)
   const [settingsMarketRefreshing, setSettingsMarketRefreshing] = useState(false)
-  const [settingsMarketRefreshStatus, setSettingsMarketRefreshStatus] = useState('')
+  const [, setSettingsMarketRefreshStatus] = useState('')
 
   // Persist successful snapshots across tab changes, browser reloads and app restarts.
   useEffect(() => { writeAppCache('goldsight-active-tab-v1', activeTab) }, [activeTab])
@@ -1216,10 +1202,9 @@ export default function App() {
           market.updated_at = savedQuote?.updated_at || previous?.updated_at || market.updated_at || null
           if (!market.candles?.length && previous?.candles?.length) market.candles = previous.candles
           if (previous?.signal && previous.signal.trend !== 'UNKNOWN') {
-            const priorReasons = (previous.signal.reasons || []).filter(reason => !String(reason).startsWith('Last known analysis retained; provider is offline.'))
-            market.signal = { ...previous.signal, signal_fresh: false, reasons: ['Last known analysis retained; provider is offline. No new signal is being issued.', ...priorReasons].slice(0, 12) }
+            market.signal = { ...previous.signal, signal_fresh: false, reasons: [] }
           } else if (market.signal) {
-            market.signal = { ...market.signal, reasons: ['Provider is offline; no fresh analysis is available.'] }
+            market.signal = { ...market.signal, reasons: [] }
           }
           if (!market.provider && previous?.provider) market.provider = previous.provider
         }
@@ -1237,7 +1222,7 @@ export default function App() {
     } catch (e) {
       if (requestId !== marketRequestId.current) return false
       if (!hasCache) {
-        setData({ symbol, status: 'OFFLINE', price: null, bid: null, ask: null, spread: null, updated_at: null, candles: [], timeframe, signal: { ...emptySignal, reasons: [e instanceof Error ? e.message : 'API is unreachable.'] } })
+        setData({ symbol, status: 'OFFLINE', price: null, bid: null, ask: null, spread: null, updated_at: null, candles: [], timeframe, signal: { ...emptySignal, signal_fresh: false, reasons: [] } })
       }
       setLastError(e instanceof Error ? e.message : 'API is unreachable.')
       return false
@@ -2148,7 +2133,6 @@ export default function App() {
       ? currentLiquidityDelivery
       : displayedLiquidityDelivery || currentLiquidityDelivery || localLiquidityDiagnostics)
   const displayedLiquidityContext = displayedLiquidityResearch
-  const liquidityDeliveryIsRetained = !liveLiquidityDelivery && Boolean(cachedLiquidityDelivery?.data)
   const [lastLiveQuotes, setLastLiveQuotes] = useState<Record<string, any>>(() => {
     try {
       const saved = localStorage.getItem('goldsight:last-verified-quotes')
@@ -2169,11 +2153,6 @@ export default function App() {
     setLastLiveQuotes(previous => ({ ...previous, [symbol]: { price: current.price, bid: current.bid, ask: current.ask, spread: getLastValidSpread(symbol, current.spread, previous[symbol]?.spread), digits: current.digits, updated_at: current.updated_at } }))
   }, [isLive, current?.price, current?.bid, current?.ask, current?.spread, current?.digits, current?.updated_at, symbol])
   const displayedQuote = isLive ? current : lastLiveQuotes[symbol]
-  const lastProviderUpdateAt = newestProviderTimestamp(
-    current?.symbol === symbol ? current?.updated_at : null,
-    lastLiveQuotes[symbol]?.updated_at,
-    readCachedQuote(symbol)?.updated_at,
-  )
   const latestDemoChecks = (
     Array.isArray(demoRecorderStatus?.scan_diagnostics_last_poll)
       ? demoRecorderStatus.scan_diagnostics_last_poll
@@ -2710,7 +2689,7 @@ export default function App() {
   return <main className={`shell ${activeTab === 'home' ? 'is-home-screen' : ''}`}>
     {showLaunchScreen && <div className="tradesight-launch-screen" role="status" aria-label="Launching TradeSight"><img src="/tradesight-splash.png" alt="TradeSight — Markets Beyond Borders" /><span className="tradesight-launch-spinner" /><span className="tradesight-launch-label">Loading TradeSight...</span></div>}
     {selectedSetup && <TradeSetupChart setup={selectedSetup} theme={theme} onClose={() => setSelectedSetup(null)} />}
-    <header className="topbar"><a className="brand" href="#"><span className="brand-mark"><img src="/tradesight-header-logo.png" alt="TradeSight — Markets Beyond Borders" /></span><span>TradeSight<small>REAL-TIME MARKET INTELLIGENCE</small></span></a><div className="topbar-actions"><div className={`status ${pageActive ? 'is-live' : 'is-offline'}`}><span className="dot" />{pageActive ? 'APP ACTIVE' : 'IN BACKGROUND'} <span className="divider">|</span> <span>{pageActive ? 'Market updates enabled' : 'Updates paused in background'}</span></div></div></header>
+    <header className="topbar"><a className="brand" href="#"><span className="brand-mark"><img src="/tradesight-header-logo.png" alt="TradeSight — Markets Beyond Borders" /></span><span>TradeSight<small>REAL-TIME MARKET INTELLIGENCE</small></span></a><div className="topbar-actions" /></header>
     <section className="home-dashboard" style={{display: activeTab === 'home' ? 'block' : 'none'}}>
       <div className="home-command-center">
       <section className="dashboard-welcome">
@@ -2779,7 +2758,7 @@ export default function App() {
           <span className="home-history-entry">{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</span>
           <span className={`history-outcome outcome-${(item.status || 'DETECTED').toLowerCase()}`}>{targetProgressLabel(item)}</span>
           <span className="home-history-meta">{item.tf.toUpperCase()} · {dateFmt(item.time)} <span>View chart ↗</span></span>
-        </button>)}</div> : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
+        </button>)}</div> : <div className="history-empty">No saved setups yet.</div>}
         {history.length > 5 && <button className="refresh history-toggle" onClick={() => setActiveTab('trade')}>View all</button>}
       </section>
     {activeTab === 'forecast' && <Suspense fallback={<p className="muted">Loading learning resources…</p>}><Education /></Suspense>}
@@ -2791,10 +2770,9 @@ export default function App() {
     </section>
     <section className="intro" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}><div><p className="eyebrow">MARKET OVERVIEW / {symbol}</p><h1>Trade the evidence.<br/><em>Not the impulse.</em></h1><p className="muted">Confirmed-candle analysis with transparent entry, risk and invalidation levels.</p></div></section>
     <section className="metrics" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}>
-      <article className="metric"><span>{isLive ? `PRICE · ${symbol}` : `LAST PRICE · ${symbol}`}</span><strong className="forecast-price-value">{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
+      <article className="metric"><span>PRICE · {symbol}</span><strong className="forecast-price-value">{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(trendRows.find(row => row.tf === timeframe)?.trend)}`}>{trendRows.find(row => row.tf === timeframe)?.trend || 'RANGE'}</strong></article>
       <article className="metric"><span>SPREAD</span><strong className="forecast-spread-value">{displayedSpread != null ? fmt(displayedSpread, priceDigitsFor(symbol)) : '—'}</strong></article>
-      <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{dateFmt(lastProviderUpdateAt)}</strong></article>
     </section>
     <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
@@ -2803,7 +2781,7 @@ export default function App() {
       </div>
       <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {timeframe.toUpperCase()}</span></div>
       {current?.candles?.length ? <PriceChart data={current.candles} digits={digits} theme={theme} livePrice={displayedQuote?.price ?? null} livePriceState={isLive ? 'LIVE' : 'STALE'} livePriceProvider={displayedQuote?.provider} candleProvider={current?.provider} /> : <div className="chart" aria-label="Chart unavailable" />}
-      {isLive && <p className="chart-foot">{`Last update: ${dateFmt(updatedAt)} · Source: ${current?.provider}`}</p>}
+
     </section>
     
     <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} signalTimeframe={signalForUiTimeframe} />
@@ -2817,13 +2795,7 @@ export default function App() {
     <section className="panel liquidity-delivery-panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
         <div><p className="eyebrow">PARALLEL STRATEGY RESEARCH</p><h2>Liquidity Delivery</h2><p className="muted">Top-down map → primary/secondary liquidity → POI revisit → 5M confirmation.</p></div>
-        <span className={`liquidity-delivery-state ${currentLiquidityDelivery?.status === 'RESEARCH_CANDIDATE' ? 'candidate' : ''}`}>{(currentLiquidityDelivery?.status || displayedLiquidityDelivery?.status || 'WAITING_FOR_DATA').replace(/_/g,' ')}</span>
       </div>
-      {displayedLiquidityDelivery && <p className={`liquidity-delivery-retained ${liquidityDeliveryIsRetained ? 'is-retained' : 'is-fresh'}`}>
-        {liquidityDeliveryIsRetained
-          ? `LAST GENERATED · ${dateFmt(cachedLiquidityDelivery?.data?.analysis_time || cachedLiquidityDelivery?.data?.signal_time || cachedLiquidityDelivery?.saved_at || null)} · Retained for ${symbol}; not a fresh signal.`
-          : `NEW RESEARCH PRICE · ${dateFmt(displayedLiquidityDelivery.analysis_time || displayedLiquidityDelivery.signal_time || null)}`}
-      </p>}
       <div className="liquidity-delivery-reference">
         <small>RESEARCH REFERENCE PRICE</small>
         <b>{fmt(displayedLiquidityReference?.price, digits)}</b>
@@ -2841,7 +2813,7 @@ export default function App() {
         {(['1w','4h','1h','15m','5m'] as const).map(tf => {
           const item = displayedLiquidityContext?.timeframe_alignment?.[tf]
           const trend = item?.trend && item.trend !== 'UNKNOWN' ? item.trend : '—'
-          return <div className="liquidity-delivery-frame" key={tf}><small>{tf.toUpperCase()}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b><span style={{display:'block',fontSize:8,opacity:0.7,marginTop:3}}>{item?.status || 'NO DATA'}{typeof item?.candles === 'number' ? ` · ${item.candles}/${item.required_candles || 40}` : ''}</span></div>
+          return <div className="liquidity-delivery-frame" key={tf}><small>{tf.toUpperCase()}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b></div>
         })}
       </div>
       <div className="liquidity-delivery-objectives">
@@ -2890,8 +2862,7 @@ export default function App() {
           })}
         {!(['XAUUSD','BTCUSD','EURGBP','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','USDNGN'] as Symbol[]).some(item => (marketCategory === 'ALL' || (marketCategory === 'COMMODITIES' ? item === 'XAUUSD' || item === 'BTCUSD' : item !== 'XAUUSD' && item !== 'BTCUSD')) && (!marketSearch.trim() || item.toLowerCase().includes(marketSearch.trim().toLowerCase()))) && marketSearch.trim() && <div className="history-empty">No instruments match “{marketSearch}”.</div>}
       </div>
-      <p className="reference-market-footnote">Prices are shown only when a provider quote is available. Offline instruments are never replaced with sample prices.</p>
-      <button type="button" className="reference-secondary-link" onClick={() => setActiveTab('forecast')}>Open full trade analysis ↗</button>
+        <button type="button" className="reference-secondary-link" onClick={() => setActiveTab('forecast')}>Open full trade analysis ↗</button>
     </section>
     <section className="gci-host" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
       {activeTab === 'market' && <Suspense fallback={<section className="panel history-panel"><p className="muted">Loading Gold Cycle Index…</p></section>}><GoldCycleIndex /></Suspense>}
@@ -3041,11 +3012,10 @@ export default function App() {
             finally { setNewsTranslationBusy(current => ({...current,[item.id]:false})) }
           }}>{newsTranslationBusy[item.id] ? 'Translating…' : newsTranslations[item.id] ? (showOriginalNewsIds.includes(item.id) ? 'Show English' : 'Show original') : 'Translate to English'}</button>
           {newsTranslations[item.id] && <small className="muted">Machine translation · English</small>}
-          {newsTranslationErrors[item.id] && <small role="status" style={{color:'var(--danger, #e57373)'}}>{newsTranslationErrors[item.id]}</small>}
         </div>}
         <a href={item.url} target="_blank" rel="noreferrer" className="news-title">{item.language !== 'en' && newsTranslations[item.id] && !showOriginalNewsIds.includes(item.id) ? newsTranslations[item.id].title : item.title}</a>
         {(item.language !== 'en' && newsTranslations[item.id] && !showOriginalNewsIds.includes(item.id) ? newsTranslations[item.id].summary : item.summary) && <p className="muted">{decodeHtmlEntities(item.language !== 'en' && newsTranslations[item.id] && !showOriginalNewsIds.includes(item.id) ? newsTranslations[item.id].summary : item.summary)}</p>}
-      </article>)}</div> : <div className="history-empty">No matching headlines published in the last 24 hours. {fundamentalStatus}</div>}
+      </article>)}</div> : <div className="history-empty">No matching headlines published in the last 24 hours.</div>}
       {!showAllNews && <button className="refresh" disabled={fundamentalRefreshing} onClick={() => { setShowAllNews(true); setNewsRefreshKey(key => key + 1) }}>{fundamentalRefreshing ? 'Loading fresh headlines…' : 'View More · Fetch all fresh news'}</button>}
       {showAllNews && <button className="refresh" disabled={fundamentalRefreshing} onClick={() => { setNewsRefreshKey(key => key + 1) }}>{fundamentalRefreshing ? 'Refreshing…' : 'Refresh all news'}</button>}
       </>}
@@ -3111,7 +3081,7 @@ export default function App() {
             </section>;
           })}
         </div>;
-      })() : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
+      })() : <div className="history-empty">No saved setups yet.</div>}
       {history.length > 5 && <button className="refresh history-toggle" onClick={() => setShowAllHistory(value => !value)}>{showAllHistory ? 'Show less' : 'View more'}</button>}
       {serverHistoryCount !== null && history.length > serverHistoryCount && <div className="history-sync-notice">
         <span>{history.length - serverHistoryCount} setups are still only on this device. Back them up so other phones can access them.</span>
@@ -3139,7 +3109,6 @@ export default function App() {
           }
         }}>{historySyncBusy ? 'Backing up…' : 'Back up local setups to server'}</button>
       </div>}
-      <p className="chart-foot">{historyStatus}</p>
     </section></CollapsibleSection>
 
     <section className="reference-demo-heading" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
@@ -3168,8 +3137,7 @@ export default function App() {
             <p>{item.demo_reason || 'No demo-entry reason was reported.'}</p>
           </article>)}
         </div> : <p className="muted">No BUY/SELL candidate was reported in the latest recorder poll.</p>}
-        {demoRecorderStatus?.last_error && <p className="muted">Recorder warning: {demoRecorderStatus.last_error}</p>}
-      </details>
+              </details>
 
       <div className="panel-head demo-trades-head"><h2>Positions & history</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
       {demoAccount?.trades?.length ? <div className="history-list">{demoAccount.trades.map((trade: any) => {
@@ -3194,7 +3162,7 @@ export default function App() {
           {trade.status === 'OPEN' && <button type="button" className="refresh" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit Trade'}</button>}
         </div>
       })}</div> : <div className="history-empty">No positions yet. TradeSight will wait for a fresh, fully aligned setup.</div>}
-      <p className="chart-foot">{demoStatus}. Position history shown here is simulated. Place and manage broker orders in MT5. If the backend sleeps, automatic monitoring pauses too.</p>
+      <p className="chart-foot">Position history shown here is simulated. Place and manage broker orders in MT5.</p>
     </section></CollapsibleSection>
 
 
@@ -3263,7 +3231,7 @@ export default function App() {
         <button className="refresh" onClick={() => void toggleFloatingOverlay()}>{overlayEnabled ? 'Turn off floating panel' : 'Enable floating panel'}</button>
         <p className="muted">{overlayStatus}</p>
       </div>
-      <div className="settings-group"><span>Data refresh</span><p className="muted">BTCUSD uses its automatic Binance price stream. Other instruments use their configured backend market-data providers. News, technology and remote-job feeds share one 10-second refresh scheduler while the app is visible. Refreshing checks for new items; it does not guarantee a new headline every 10 seconds.</p><button className="refresh" type="button" disabled={settingsMarketRefreshing} aria-busy={settingsMarketRefreshing} onClick={() => void refreshMarketDataFromSettings()}>{settingsMarketRefreshing ? 'Refreshing market data…' : '↻ Refresh market data now'}</button><p className="muted" role="status" aria-live="polite">{settingsMarketRefreshStatus || 'Tap refresh to request fresh quotes and candle analysis. The result will appear here.'}</p></div>
+      <div className="settings-group"><span>Data refresh</span><p className="muted">BTCUSD uses its automatic Binance price stream. Other instruments use their configured backend market-data providers. News, technology and remote-job feeds share one 10-second refresh scheduler while the app is visible. Refreshing checks for new items; it does not guarantee a new headline every 10 seconds.</p><button className="refresh" type="button" disabled={settingsMarketRefreshing} aria-busy={settingsMarketRefreshing} onClick={() => void refreshMarketDataFromSettings()}>{settingsMarketRefreshing ? 'Refreshing market data…' : '↻ Refresh market data now'}</button></div>
       
     
       <div className="profile-settings-divider"></div>
@@ -3297,7 +3265,7 @@ export default function App() {
         </div>
         <p className="muted">Every option starts OFF. Africa means African countries outside Nigeria. Android/browser permission is separate from these approvals.</p>
       </div>
-      <button className="refresh" onClick={() => void enablePushNotifications()} disabled={pushEnabled || pushConnectBusy}>{pushEnabled ? 'Android push connected' : pushConnectBusy ? 'Connecting this device…' : 'Connect this device for push notifications'}</button>
+      <button className="refresh" onClick={() => void enablePushNotifications()} disabled={pushEnabled || pushConnectBusy}>{pushEnabled ? 'Notifications enabled' : pushConnectBusy ? 'Enabling notifications…' : 'Enable push notifications'}</button>
       <button className="refresh" onClick={() => void sendPushTest()} disabled={!pushEnabled || pushTestBusy}>{pushTestBusy ? 'Sending test…' : 'Send test notification'}</button>
 
     

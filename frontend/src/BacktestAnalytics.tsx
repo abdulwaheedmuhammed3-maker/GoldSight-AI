@@ -38,8 +38,8 @@ export default function BacktestAnalytics() {
   const [result, setResult] = useState<BacktestResult | null>(() => readDataCache<BacktestResult | null>(backtestKey,null))
   const [selectedTrade, setSelectedTrade] = useState<TradeDetail | null>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [status, setStatus] = useState('Run a backtest to load verified provider candle history.')
+  const [, setError] = useState('')
+  const [, setStatus] = useState('Run a backtest to load verified provider candle history.')
   const curve = useMemo(() => result?.equity_curve || [], [result])
   useEffect(() => { setResult(readDataCache<BacktestResult | null>(backtestKey,null)) },[backtestKey])
   useEffect(() => {
@@ -74,8 +74,6 @@ export default function BacktestAnalytics() {
       <label>Slippage per side (price)<input type="number" min="0" step="0.01" value={slippage} onChange={e => setSlippage(e.target.value)} /></label>
     </div>
     <button className="refresh" type="button" onClick={() => void run()} disabled={busy}>{busy ? 'Running backtest…' : 'Run backtest'}</button>
-    <p className="chart-foot" role="status">{status}</p>
-    {error && <div className="pip-error" role="alert">{error}</div>}
     {result && <><div className="metrics demo-metrics">
       <article className="metric"><span>NET RESULT</span><strong className={result.net_r_total >= 0 ? 'green' : 'red'}>{number(result.net_r_total)} R</strong><small>{result.trades} completed trades</small></article>
       <article className="metric"><span>WIN RATE</span><strong>{number(result.win_rate_pct)}%</strong><small>{result.wins} wins · {result.losses} losses · {result.breakeven} BE</small></article>
@@ -94,7 +92,6 @@ export default function BacktestAnalytics() {
     {result.trade_details?.length ? <div className="history-list">{[...result.trade_details].reverse().map((trade, index) => <button type="button" className="history-row history-row-button" key={trade.trade_index ?? index} onClick={() => setSelectedTrade(trade)}><span className={trade.side.toLowerCase()}>{trade.side}</span><b>{trade.trade_index ?? index + 1}</b><span className={trade.net_r >= 0 ? 'green' : 'red'}>{number(trade.net_r)} R</span><span>{trade.exit_reason || 'EXIT'}</span><time>{timeLabel(trade.exit_time)}</time></button>)}</div> : <div className="history-empty">No trades in this backtest sample.</div>}
     {selectedTrade && <div className="history-detail"><div className="history-levels"><article><span>ENTRY</span><strong>{number(selectedTrade.entry, 4)}</strong></article><article><span>EXIT</span><strong>{number(selectedTrade.exit, 4)}</strong></article><article><span>STOP LOSS</span><strong>{number(selectedTrade.stop_loss, 4)}</strong></article><article><span>TARGET</span><strong>{number(selectedTrade.target, 4)}</strong></article><article><span>NET RESULT</span><strong className={selectedTrade.net_r >= 0 ? 'green' : 'red'}>{number(selectedTrade.net_r)} R</strong></article></div><p className="chart-foot">{selectedTrade.side} · {timeLabel(selectedTrade.entry_time)} to {timeLabel(selectedTrade.exit_time)} · {selectedTrade.exit_reason || 'Exit recorded'}</p><button type="button" className="refresh" onClick={() => setSelectedTrade(null)}>Close trade details</button></div>}
     <CostSensitivityPanel symbol={symbol} timeframe={timeframe} targetR={targetR} maxHold={maxHold} limit={limit} commission={commission} slippage={slippage} />
-    <details style={{marginTop:12}}><summary>Backtest methodology and assumptions</summary><p>Sample: {timeLabel(result.sample_start)} — {timeLabel(result.sample_end)}. This uses the provider history available for the selected test window.</p>{result.sample_size_warning ? <p>{result.sample_size_warning}</p> : null}<p>{result.spread_cost}</p><ul>{(result.limitations || []).map((item,index) => <li key={index}>{item}</li>)}</ul></details>
     </>}
   </section>
 }

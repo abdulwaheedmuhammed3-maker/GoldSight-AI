@@ -5,7 +5,7 @@ import type { DemoAccountSnapshot } from "../domain/trades/demo-trading";
 export default function DemoExecutionSettings() {
   const [snapshot, setSnapshot] = useState<DemoAccountSnapshot>(() => demoTradingEngine.getSnapshot());
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [, setMessage] = useState("");
   useEffect(() => demoTradingEngine.subscribe(setSnapshot), []);
   const enabled = snapshot.account?.autoTrading ?? false;
   return (
@@ -27,7 +27,6 @@ export default function DemoExecutionSettings() {
           }}>{busy ? "Saving…" : enabled ? "Turn Auto Trade Off" : "Turn Auto Trade On"}</button>
       </div>
       {!snapshot.account ? <p>Create your demo account below Setup History in the Signals section to configure automatic execution.</p> : null}
-      {message ? <p role="status">{message}</p> : null}
       <p className="muted">This setting affects demo trading only. It never places orders with your broker.</p>
     </section>
   );

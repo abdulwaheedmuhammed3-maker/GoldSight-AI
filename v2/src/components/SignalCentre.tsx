@@ -121,7 +121,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
     stopReason: null,
   });
   const [monitorBusy, setMonitorBusy] = useState(false);
-  const [monitorMessage, setMonitorMessage] = useState<string | null>(null);
+  const [, setMonitorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visibleInstrumentSymbols.includes(instrumentId)) {
@@ -375,7 +375,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
               <div className="signal-timeframe-heading">
                 <strong>{timeframe.toUpperCase()} candidate</strong>
                 <span className={"signal-scan-status " + (marketOpen && displayedSignal ? "has-signal" : "no-signal")}>
-                  {!marketOpen ? "MARKET CLOSED" : registeredSetup ? "ACTIVE · LEVELS LOCKED" : displayedSignal ? "SETUP VALIDATED" : "NO SETUP"}
+                  {!marketOpen ? "NO SETUP" : registeredSetup ? "ACTIVE" : displayedSignal ? "SETUP" : "NO SETUP"}
                 </span>
               </div>
               {!marketOpen ? (
@@ -433,8 +433,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
                       type="button"
                       className="primary-btn signal-take-trade"
                       disabled={!demoAccountSnapshot.account}
-                      title={!demoAccountSnapshot.account ? "Create your demo account below the setups first." : undefined}
-                      onClick={() => void demoTradingEngine.takeTrade(signal).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "Could not open this demo trade."))}
+                      onClick={() => void demoTradingEngine.takeTrade(signal).catch((error: unknown) => console.error("[TradeSight] Demo trade action failed", error))}
                     >Take This Trade</button>
                   )}
                   {selected && selectedActiveSetupId === signal.id ? (
@@ -489,13 +488,6 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         >
           {monitorBusy ? "Please wait…" : nativeMonitor.running ? "Stop background monitoring" : "Start background monitoring"}
         </button>
-        {!isNativeMarketMonitorAvailable() ? (
-          <p className="monitor-note">This control is available in the Android APK, not the browser/PWA preview.</p>
-        ) : (
-          <p className="monitor-note">Android limits data-sync foreground sessions to six hours per 24 hours on Android 15+. This service keeps the app process important and holds a partial wake lock; the JavaScript feed and outcome engine still need real-device screen-off testing. Force-stop, battery policy or network loss can interrupt monitoring. It is not a 24/7 guarantee.</p>
-        )}
-        {nativeMonitor.stopReason ? <p className="monitor-note">{nativeMonitor.stopReason}</p> : null}
-        {monitorMessage ? <p className="monitor-message" role="status">{monitorMessage}</p> : null}
       </div>
 
       <div className="outcome-history">
@@ -560,10 +552,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
                 <div className="signal-scan-detail">{record.status === "SIGNAL" ? record.signalId : ""}</div>
                 <span className="signal-scan-count">
                   {!isMarketSessionOpen(record.instrumentId, clock) || record.status === "MARKET_CLOSED"
-                    ? record.scanCount + " scans"
-                    : record.status === "WAITING_FOR_TICK"
-                      ? record.scanCount + " scans"
-                      : record.scanCount + " scans · " + record.generatedCount + " new"}
+}
                 </span>
               </div>
             ))}

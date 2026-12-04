@@ -2639,3 +2639,34 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
 .stock-fundamental-grid b{display:block;color:var(--text-primary,#193b34);font-size:14px;overflow-wrap:anywhere}
 .stock-dividend-next,.stock-fundamental-status{font-size:12px;line-height:1.55;color:var(--text-secondary,#718079);margin:8px 0}
 @media(min-width:620px){.stock-fundamental-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+/* Quiet UI policy: technical feed/connection diagnostics stay internal. */
+.pip-error,
+.bridge-error,
+.bridge-state,
+.bridge-last-seen,
+.offline-notice,
+.quote-live,
+.quote-offline,
+.demo-diagnostics,
+.gci-status-row,
+.gci-validation-caveats,
+.gci-validation-meta,
+.gci-validation-note,
+.gci-footnote,
+.gci-provisional,
+.liquidity-delivery-state,
+.liquidity-delivery-retained,
+.workspace-notice,
+.chart-offline,
+.status.is-live,
+.status.is-offline {
+  display: none !important;
+}
+.liquidity-delivery-reference > span {
+  display: none !important;
+}
+
+.bridge-safety-note {
+  display: none !important;
+}

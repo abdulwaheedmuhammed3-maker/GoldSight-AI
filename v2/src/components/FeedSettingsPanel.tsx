@@ -61,7 +61,6 @@ function FeedInstrumentStatus({ symbol }: { symbol: FeedSymbol }) {
       <div>
         <strong>{symbol}</strong>
         <span>{quote ? formatPrice(quote.price, quote.digits) : "—"}</span>
-        {quote ? <small>{quote.provider} · {new Date(quote.sourceTimeMs).toLocaleTimeString()}</small> : null}
       </div>
     </div>
   );
@@ -71,7 +70,7 @@ export default function FeedSettingsPanel() {
   const [apiKey, setApiKey] = useState("");
   const [selectedSymbols, setSelectedSymbols] = useState<FeedSymbol[]>(initialSelectedSymbols);
   const [appliedSymbols, setAppliedSymbols] = useState<FeedSymbol[]>(initialAppliedSymbols);
-  const [message, setMessage] = useState<string | null>(null);
+  const [, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [rememberKey, setRememberKey] = useState(true);
   const [hasSavedCredential, setHasSavedCredential] = useState(false);
@@ -293,7 +292,6 @@ export default function FeedSettingsPanel() {
         Disconnect SiftingIO feeds
       </button>
 
-      {message ? <div className="feed-message" role="status">{message}</div> : null}
 
       <div className="feed-connected-list">
         {FEED_SYMBOLS

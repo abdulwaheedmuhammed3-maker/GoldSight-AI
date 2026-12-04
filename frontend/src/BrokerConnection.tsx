@@ -50,14 +50,6 @@ function tradeTime(value?: number) {
   return new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value * 1000))
 }
 
-function dateLabel(value?: string | null) {
-  if (!value) return 'No heartbeat received yet'
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? 'Unknown' : new Intl.DateTimeFormat('en-NG', {
-    timeZone: 'Africa/Lagos', dateStyle: 'medium', timeStyle: 'short',
-  }).format(date) + ' WAT'
-}
-
 type BrokerConnectionProps = {
   authToken?: string
   onAuthenticated?: (token: string, status: BridgeStatus) => void
@@ -71,9 +63,9 @@ export default function BrokerConnection({ authToken = '', onAuthenticated, onDi
     return saved ? { ...saved, status:'CACHED', cached:true } : null
   })
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [, setError] = useState('')
   const [showToken, setShowToken] = useState(false)
-  const [lastChecked, setLastChecked] = useState<Date | null>(null)
+  const [, setLastChecked] = useState<Date | null>(null)
 
   const connect = async () => {
     const clean = token.trim()
@@ -123,13 +115,10 @@ export default function BrokerConnection({ authToken = '', onAuthenticated, onDi
     return () => window.clearInterval(timer)
   }, [])
   const snapshot = status?.snapshot
-  const heartbeatTime = status?.last_seen_at || snapshot?.received_at || null
-  const recent = !status?.cached && heartbeatTime ? Date.now() - new Date(heartbeatTime).getTime() < 90000 : false
 
   return <section className="panel broker-connection-panel">
     <div className="panel-head">
       <div><p className="eyebrow">MT5 COMPANION</p><h2>Broker connection</h2><p className="muted">Read-only terminal monitoring. No trade execution.</p></div>
-      <span className={status ? (recent && snapshot?.connected ? 'bridge-state online' : 'bridge-state waiting') : 'bridge-state offline'}>{status?.cached ? 'LAST SAVED · OFFLINE' : status ? (recent && snapshot?.connected ? 'CONNECTED' : 'PAIRED') : 'NOT PAIRED'}</span>
     </div>
 
     {!status ? <>
@@ -143,7 +132,6 @@ export default function BrokerConnection({ authToken = '', onAuthenticated, onDi
         <button type="button" onClick={() => setShowToken(value => !value)}>{showToken ? 'Hide' : 'Show'}</button>
       </div>
       <button type="button" className="bridge-primary" disabled={busy || !token.trim()} onClick={() => void connect()}>{busy ? 'Checking token…' : 'Connect terminal'}</button>
-      {error && <p className="bridge-error" role="alert">{error}</p>}
       <ol className="bridge-steps">
         <li>Configure <code>MT5_BRIDGE_ADMIN_KEY</code> on the backend and ensure persistent PostgreSQL is available.</li>
         <li>Use the administrator pairing command in <code>mt5/README.md</code> to create a device token.</li>
@@ -152,7 +140,6 @@ export default function BrokerConnection({ authToken = '', onAuthenticated, onDi
     </> : <>
       <div className="bridge-summary">
         <div><span>MT5 TERMINAL</span><strong>{snapshot?.terminal || '—'} {snapshot?.terminal_build ? '· ' + snapshot.terminal_build : ''}</strong></div>
-        <div><span>TERMINAL CONNECTION</span><strong className={snapshot?.connected ? 'bridge-good' : 'bridge-bad'}>{snapshot ? (snapshot.connected ? 'Connected' : 'Disconnected') : 'No heartbeat yet'}</strong></div>
         <div><span>OPEN POSITIONS</span><strong>{snapshot?.open_positions ?? '—'}</strong></div>
         <div><span>FLOATING P/L</span><strong className={(snapshot?.position_items || []).reduce((sum, item) => sum + (item.profit || 0) + (item.swap || 0), 0) >= 0 ? 'bridge-good' : 'bridge-bad'}>{money((snapshot?.position_items || []).reduce((sum, item) => sum + (item.profit || 0) + (item.swap || 0), 0), snapshot?.account_currency)}</strong></div>
         {snapshot?.balance != null && <div><span>BALANCE</span><strong>{money(snapshot.balance, snapshot.account_currency)}</strong></div>}
@@ -183,9 +170,7 @@ export default function BrokerConnection({ authToken = '', onAuthenticated, onDi
             </div>
           </article>)}</div>}
       </details>
-      <p className="bridge-last-seen">Last heartbeat: {dateLabel(heartbeatTime)}<br />Status checked: {lastChecked ? dateLabel(lastChecked.toISOString()) : '—'} · Auto-refresh every 30 seconds</p>
       {status.cached && <>
-        <p className="muted">Re-enter the device token to refresh this saved status. For security, the token is kept only in memory and is never saved.</p>
         <label className="bridge-token-label" htmlFor="bridge-device-token">Device token</label>
         <div className="bridge-token-row">
           <input id="bridge-device-token" type={showToken ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={token} onChange={event => { setToken(event.target.value); setError('') }} placeholder="Paste your paired MT5 device token" />
@@ -193,10 +178,8 @@ export default function BrokerConnection({ authToken = '', onAuthenticated, onDi
         </div>
       </>}
       <button type="button" className="bridge-secondary" onClick={() => void connect()} disabled={busy || token.trim().length < 40}>{busy ? 'Refreshing…' : 'Refresh connection status'}</button>
-      {error && <p className="bridge-error" role="alert">{error}</p>}
       <button type="button" className="bridge-secondary danger" onClick={disconnect}>Disconnect this screen</button>
       <p className="score-note">Disconnecting removes the token from this screen only. To revoke the terminal's access, use the administrator revoke command in the MT5 README.</p>
     </>}
-    <div className="bridge-safety-note"><b>Safety status</b><span>Read-only telemetry · No broker password collected · Remote orders disabled</span></div>
   </section>
 }
