@@ -1999,6 +1999,9 @@ export default function App() {
   const demoPnlAvailable = demoMarks.every((mark: any) => typeof mark.pnl === 'number' && Number.isFinite(mark.pnl))
   const demoUnrealizedPnl = demoMarks.reduce((total: number, mark: any) => total + (mark.pnl ?? 0), 0)
   const demoEquity = Number(demoAccount?.balance ?? 300000) + demoUnrealizedPnl
+  const demoTotalPnl = demoPnlAvailable
+    ? demoEquity - Number(demoAccount?.starting_balance ?? 300000)
+    : null
   const current = data?.symbol === symbol && data?.timeframe === timeframe ? data : allTf[timeframe] ?? data
   const isLive = current?.status === 'LIVE' && current.price != null
   // Liquidity Delivery is symbol-wide batch research. Always read it from
@@ -3147,11 +3150,12 @@ export default function App() {
     <CollapsibleSection title="Trading account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div></div>
       
-      <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Starting balance ₦300,000 · Realized P/L: ₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</small></div>
+      <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Starting balance ₦300,000 · All-time realized P/L: ₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</small></div>
       <div className="metrics demo-metrics">
         <article className="metric"><span>FLOATING P/L</span><strong className={demoUnrealizedPnl >= 0 ? 'green' : 'red'}>{demoPnlAvailable ? `₦${fmt(demoUnrealizedPnl, 2)}` : '—'}</strong><small>{demoPnlAvailable ? 'Open positions · current prices' : 'Waiting for prices'}</small></article>
         <article className="metric"><span>ACCOUNT EQUITY</span><strong>{demoPnlAvailable ? `₦${fmt(demoEquity, 2)}` : '—'}</strong><small>Balance + floating P/L</small></article>
-        <article className="metric"><span>REALIZED P/L</span><strong className={(demoAccount?.realized_pnl ?? 0) >= 0 ? 'green' : 'red'}>₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</strong><small>Closed positions</small></article>
+        <article className="metric"><span>TODAY'S REALIZED P/L</span><strong className={(demoAccount?.today_realized_pnl ?? 0) >= 0 ? 'green' : 'red'}>₦{fmt(demoAccount?.today_realized_pnl ?? 0, 2)}</strong><small>TP and SL exits booked today</small></article>
+        <article className="metric"><span>TOTAL P/L</span><strong className={demoTotalPnl == null ? '' : demoTotalPnl >= 0 ? 'green' : 'red'}>{demoTotalPnl == null ? '—' : `₦${fmt(demoTotalPnl, 2)}`}</strong><small>{demoPnlAvailable ? 'Current equity − starting balance' : 'Waiting for current position prices'}</small></article>
       </div>
       <div className="metrics demo-metrics">
         <article className="metric"><span>OPEN POSITIONS</span><strong>{demoAccount?.open_count ?? 0} / 3</strong></article>
@@ -3181,7 +3185,13 @@ export default function App() {
           <span>{trade.timeframe.toUpperCase()}</span>
           <span>{fmt(trade.entry, priceDigitsFor(trade.symbol))}</span>
           <span className={trade.status === 'OPEN' ? 'history-count' : (trade.pnl >= 0 ? 'buy' : 'sell')}>{pnlLabel}</span>
-          {trade.status === 'OPEN' && <small className="demo-quote-detail">Lot: {trade.lot_size ?? 'legacy R-based'} · Margin: {trade.estimated_margin == null ? '—' : `₦${fmt(trade.estimated_margin, 2)}`} · Mark: {mark?.price == null ? '—' : fmt(mark.price, priceDigitsFor(trade.symbol))} · SL {fmt(trade.stop_loss, priceDigitsFor(trade.symbol))} · TP1 {fmt(trade.take_profit, priceDigitsFor(trade.symbol))}</small>}
+          {trade.tp_events?.length > 0 && <small className="demo-quote-detail demo-tp-events">
+            {trade.tp_events.map((event: any, eventIndex: number) => {
+              const label = /^TP[1-4]$/.test(String(event.event_type)) ? `${event.event_type} HIT` : event.event_type === 'SL' ? 'STOP LOSS HIT' : event.event_type === 'MANUAL' ? 'MANUAL EXIT' : String(event.event_type)
+              return <span key={`${trade.id}-event-${eventIndex}`}>{label} · ₦{fmt(event.pnl, 2)} · {event.price == null ? '—' : fmt(event.price, priceDigitsFor(trade.symbol))}</span>
+            })}
+          </small>}
+          {trade.status === 'OPEN' && <small className="demo-quote-detail">Remaining lot: {trade.lot_size ?? 'legacy R-based'} · Margin: {trade.estimated_margin == null ? '—' : `₦${fmt(trade.estimated_margin, 2)}`} · Mark: {mark?.price == null ? '—' : fmt(mark.price, priceDigitsFor(trade.symbol))} · SL {fmt(trade.stop_loss, priceDigitsFor(trade.symbol))} · TP1 {fmt(trade.take_profit, priceDigitsFor(trade.symbol))}</small>}
           <time>{dateFmt(trade.opened_at)}</time>
           {trade.status === 'OPEN' && <button type="button" className="refresh" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit Trade'}</button>}
         </div>
