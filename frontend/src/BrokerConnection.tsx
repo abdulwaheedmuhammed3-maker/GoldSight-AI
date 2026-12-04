@@ -50,14 +50,6 @@ function tradeTime(value?: number) {
   return new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value * 1000))
 }
 
-function dateLabel(value?: string | null) {
-  if (!value) return 'No heartbeat received yet'
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? 'Unknown' : new Intl.DateTimeFormat('en-NG', {
-    timeZone: 'Africa/Lagos', dateStyle: 'medium', timeStyle: 'short',
-  }).format(date) + ' WAT'
-}
-
 type BrokerConnectionProps = {
   authToken?: string
   onAuthenticated?: (token: string, status: BridgeStatus) => void
