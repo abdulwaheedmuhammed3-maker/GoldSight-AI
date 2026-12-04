@@ -132,6 +132,38 @@ def initialize_history_store() -> None:
             )
         """)
         conn.execute("ALTER TABLE goldsight_notifications ADD COLUMN IF NOT EXISTS push_sent_at TIMESTAMPTZ")
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS tradesight_gis_gci_shadow (
+                id BIGSERIAL PRIMARY KEY,
+                candidate_key TEXT NOT NULL UNIQUE,
+                symbol TEXT NOT NULL,
+                side TEXT NOT NULL CHECK (side IN ('BUY', 'SELL')),
+                signal_time TIMESTAMPTZ NOT NULL,
+                detected_at TIMESTAMPTZ NOT NULL,
+                entry DOUBLE PRECISION NOT NULL,
+                stop_loss DOUBLE PRECISION NOT NULL,
+                take_profits JSONB NOT NULL,
+                rr JSONB,
+                gci_score DOUBLE PRECISION,
+                gci_band TEXT,
+                gci_regime TEXT,
+                gci_status TEXT,
+                weekly_as_of TIMESTAMPTZ,
+                price_basis TEXT,
+                quote_status TEXT,
+                targets_hit JSONB NOT NULL DEFAULT '[]'::jsonb,
+                status TEXT NOT NULL DEFAULT 'OPEN',
+                outcome_at TIMESTAMPTZ,
+                outcome_price DOUBLE PRECISION,
+                bars_observed INTEGER NOT NULL DEFAULT 0,
+                last_processed_candle TIMESTAMPTZ,
+                ambiguous_same_candle BOOLEAN NOT NULL DEFAULT FALSE,
+                max_favourable_excursion_r DOUBLE PRECISION,
+                max_adverse_excursion_r DOUBLE PRECISION,
+                updated_at TIMESTAMPTZ NOT NULL
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS tradesight_gis_gci_shadow_status_idx ON tradesight_gis_gci_shadow (symbol, status, detected_at DESC)")
         conn.commit()
 
 

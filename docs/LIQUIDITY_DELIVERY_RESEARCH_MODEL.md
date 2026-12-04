@@ -76,3 +76,20 @@ It is not copied into the active `signal` payload. It is excluded from setup rec
 5. Forward-paper test both models side by side. Keep the model research-only until the results and false-positive cases have been reviewed.
 
 Passing unit tests verifies software behavior, not profitability.
+
+
+## GIS/GCI prospective comparison
+
+TradeSight now keeps a separate `tradesight_gis_gci_shadow` research table. It records only XAUUSD `RESEARCH_CANDIDATE` outputs from the completed 5M workflow, the contemporaneous GCI score/band/regime, and the price basis used by the GIS candidate. It does not write to normal Setup History and cannot create a notification, signal or demo order.
+
+The shadow evaluator advances candidates using subsequent completed 5M candles. It records TP1–TP4 progression and stop outcomes. A candle touching a new target and the stop in the same OHLC bar is marked ambiguous; the uncertain target is not counted. A long intraday data gap is censored as `DATA_GAP`; open and censored observations are excluded from resolved comparisons.
+
+The report compares:
+- the matched GIS baseline (same candidates with a valid GCI reading),
+- candidates whose GCI weekly regime agrees with the GIS side,
+- candidates whose provisional GCI extreme band agrees with the GIS side,
+- and the same cohorts restricted to GIS candidates priced from a live quote.
+
+TP1-before-stop percentages are path statistics, not trade win rates or net returns. Partial-position sizing, spread, fees, slippage and broker execution are not simulated. The provisional GCI bands remain exploratory. No cohort is used to filter or alter TradeSight's live signals.
+
+This is prospective because historic GIS candidates were never persisted. The comparison starts when the shadow recorder is deployed and enough new candidates reach a resolved outcome.

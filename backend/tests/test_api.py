@@ -67,6 +67,26 @@ def test_gold_cycle_endpoint_uses_completed_weekly_xauusd_data(monkeypatch) -> N
 
 
 
+def test_gis_gci_shadow_report_endpoint_is_separate_from_trade_history(monkeypatch) -> None:
+    from app import main as main_module
+    from app.main import app
+    from fastapi.testclient import TestClient
+
+    expected = {
+        "status": "COLLECTING",
+        "records": 0,
+        "matched_gci_records": 0,
+    }
+    monkeypatch.setattr(main_module, "database_configured", lambda: True)
+    monkeypatch.setattr(
+        "app.gis_gci_shadow.get_gis_gci_shadow_summary",
+        lambda: expected,
+    )
+    response = TestClient(app).get("/api/v1/research/gis-gci/xauusd")
+    assert response.status_code == 200
+    assert response.json() == expected
+
+
 def test_batch_timeframe_context_requires_three_correlated_timeframes() -> None:
     from app.main import _apply_batch_timeframe_context
 

@@ -29,6 +29,29 @@ type GciValidation = {
   reason?:string
   caveats?:string[]
 }
+type ShadowCohort = {
+  candidate_count:number
+  resolved_count:number
+  open_count:number
+  ambiguous_count:number
+  data_gap_count:number
+  tp1_before_stop_pct:number|null
+  sl_before_tp1_pct:number|null
+  tp4_completed_pct:number|null
+  mean_highest_tp_reached:number|null
+}
+type ShadowData = {
+  status:string
+  reason?:string
+  records?:number
+  matched_gci_records?:number
+  live_quote_matched_records?:number
+  gis_all?:ShadowCohort
+  live_quote_matched_baseline?:ShadowCohort
+  live_quote_regime_aligned?:ShadowCohort
+  live_quote_cycle_aligned?:ShadowCohort
+  caveats?:string[]
+}
 type GciData = {
   status:string
   score:number|null
@@ -114,6 +137,20 @@ export default function GoldCycleIndex() {
   })
   const [loading,setLoading] = useState(false)
   const [message,setMessage] = useState('Loading completed weekly gold candles…')
+  const [shadow,setShadow] = useState<ShadowData|null>(null)
+  const [shadowMessage,setShadowMessage] = useState('Loading GIS/GCI shadow study…')
+
+  const refreshShadow = useCallback(async () => {
+    try {
+      const response = await fetch(API+'/api/v1/research/gis-gci/xauusd',{cache:'no-store'})
+      const json = await response.json()
+      if (!response.ok) throw new Error(json.detail || `Shadow report returned HTTP ${response.status}`)
+      setShadow(json)
+      setShadowMessage(json.reason || '')
+    } catch (error) {
+      setShadowMessage(error instanceof Error ? error.message : 'Shadow study is not available.')
+    }
+  },[])
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -176,6 +213,31 @@ export default function GoldCycleIndex() {
       document.removeEventListener('visibilitychange',onFocus)
     }
   },[refresh])
+
+  useEffect(() => {
+    let active = true
+    let timer: number | undefined
+    const run = async () => {
+      if (!active) return
+      await refreshShadow()
+      if (active) timer = window.setTimeout(run,5*60*1000)
+    }
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') {
+        if (timer !== undefined) window.clearTimeout(timer)
+        void run()
+      }
+    }
+    void run()
+    window.addEventListener('focus',onFocus)
+    document.addEventListener('visibilitychange',onFocus)
+    return () => {
+      active = false
+      if (timer !== undefined) window.clearTimeout(timer)
+      window.removeEventListener('focus',onFocus)
+      document.removeEventListener('visibilitychange',onFocus)
+    }
+  },[refreshShadow])
 
   const ready = data?.score != null && Number.isFinite(data.score)
   const score = ready ? Math.min(450,Math.max(0,Number(data?.score))) : null
@@ -282,6 +344,33 @@ export default function GoldCycleIndex() {
       <p>{data?.reason || message}</p>
       <small>TradeSight will not invent cycle readings or use incomplete weekly candles.</small>
     </div>}
+
+    <section className="gci-validation gci-shadow-study">
+      <div className="gci-subhead">
+        <b>GIS vs GCI · Forward shadow study</b>
+        <small>{shadow?.status === 'READY' ? 'Collecting comparison data' : shadow?.status || 'Loading'}</small>
+      </div>
+      <p className="gci-validation-note">
+        This records future, confirmed 5M GIS research candidates with the GCI reading available at that time. It does not alter live setups, alerts or demo trades.
+      </p>
+      {shadow?.status === 'UNAVAILABLE' ? <div className="gci-empty">
+        {shadow.reason || shadowMessage || 'Persistent research storage is not available.'}
+      </div> : <>
+        <div className="gci-validation-grid">
+          <div><small>GIS BASELINE · LIVE QUOTE</small><b>{shadow?.live_quote_matched_baseline?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_matched_baseline?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
+          <div><small>GCI REGIME-ALIGNED</small><b>{shadow?.live_quote_regime_aligned?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_regime_aligned?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
+          <div><small>GCI CYCLE-ALIGNED</small><b>{shadow?.live_quote_cycle_aligned?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_cycle_aligned?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
+          <div><small>OBSERVATIONS</small><b>{shadow?.gis_all?.candidate_count ?? shadow?.records ?? 0}</b><span>{shadow?.matched_gci_records ?? 0} have a valid GCI score</span></div>
+        </div>
+        <div className="gci-validation-meta">
+          Live-quote GIS baseline: {shadow?.live_quote_matched_baseline?.candidate_count ?? 0} candidates · {shadow?.live_quote_matched_baseline?.open_count ?? 0} open · {shadow?.live_quote_matched_baseline?.ambiguous_count ?? 0} ambiguous · {shadow?.live_quote_matched_baseline?.data_gap_count ?? 0} data gaps
+        </div>
+        <div className="gci-validation-meta">
+          TP1 is not a trade win rate. Same-candle TP/SL collisions and data gaps are excluded from resolved comparisons. The sample starts prospectively after this version is deployed.
+        </div>
+      </>}
+      {shadowMessage && shadow?.status !== 'UNAVAILABLE' && shadow?.status !== 'READY' && <p className="gci-footnote">{shadowMessage}</p>}
+    </section>
 
     <p className="gci-footnote">{message}</p>
   </section>
