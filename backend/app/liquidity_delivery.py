@@ -349,7 +349,9 @@ def analyze_liquidity_delivery(
     if missing:
         result["timeframe_alignment"] = {
             tf: {
-                "trend": "UNKNOWN",
+                "trend": _structure(frames[tf])["bias"]
+                if str(timeframe_statuses.get(tf) or "OFFLINE").upper() == "LIVE"
+                and len(frames[tf]) >= MIN_CANDLES else "UNKNOWN",
                 "status": str(timeframe_statuses.get(tf) or "OFFLINE").upper()
                 if len(frames[tf]) >= MIN_CANDLES else "INSUFFICIENT",
             }
