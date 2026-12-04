@@ -340,7 +340,7 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
             hit_indices = set(int(v) for v in (row.get("targets_hit") or []))
             reached_target = row.get("reached_target")
             final_status = final_price = final_stamp = None
-            # A TP1/TP2 status already persisted its target timestamp and
+            # A TP progress status already persisted its target timestamp and
             # price. Seed these values when re-evaluating later candles so a
             # subsequent SL does not overwrite the outcome time with the stop
             # candle (the TP remains the recorded highest target outcome).
@@ -398,9 +398,9 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                     if max(hit_indices) > previous_highest:
                         highest_tp_stamp = stamp
                 if candle_status:
-                    # TP1/TP2 are progress states, not terminal states: continue
+                    # TP1–TP3 are progress states for four-target setups: continue
                     # through later completed candles so the recorded outcome can
-                    # advance to TP2/TP3. A stop or final target ends progression.
+                    # advance through TP4. A stop or final target ends progression.
                     if candle_status == "SL_HIT" or (targets and reached_target >= len(targets)):
                         final_status, final_price, final_stamp = _preserve_tp_outcome_after_stop(
                             candle_status, candle_price, stamp, hit_indices, targets, highest_tp_stamp
@@ -414,12 +414,12 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                        SET status=%s, outcome_at=%s, outcome_price=%s,
                            entered_at=COALESCE(entered_at,%s), reached_target=%s,
                            targets_hit=%s::jsonb
-                       WHERE id=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT')""",
+                       WHERE id=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')""",
                     (final_status, final_stamp, final_price, entered_at, reached_target, targets_json, row["id"]),
                 )
                 updated += 1
             elif entered_at is not None or hit_indices:
-                if row["status"] in {"TP1_HIT", "TP2_HIT"}:
+                if row["status"] in {"TP1_HIT", "TP2_HIT", "TP3_HIT"}:
                     # If this refresh lacks enough candle history to re-evaluate,
                     # retain the last known TP progress rather than reverting it.
                     conn.execute(
