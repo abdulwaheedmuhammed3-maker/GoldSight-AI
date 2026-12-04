@@ -2721,10 +2721,7 @@ export default function App() {
       <section className="dashboard-account-card" aria-label="MT5 account summary">
         <div className="dashboard-account-top">
           <div><span>MT5 ACCOUNT</span><small>{mt5Account ? `${mt5Account.broker || 'MetaTrader 5'} · ${mt5Account.account_currency || 'account'}${mt5Account.account_login ? ` · ••••${String(mt5Account.account_login).slice(-4)}` : ''}` : mt5DevicePaired ? `${mt5BridgeStatus?.device_name || 'MT5 device'} · Paired` : 'Read-only account connection'}</small></div>
-          <div className="dashboard-account-health">
-            <span className={`dashboard-account-status ${mt5AccountFresh ? 'is-live' : 'is-stale'}`}>{mt5AccountFresh ? 'LIVE MT5 DATA' : 'STALE SNAPSHOT · NOT LIVE'}</span>
-            <small className="dashboard-account-sync">Last heartbeat: {dateFmt(mt5Heartbeat)}</small>
-          </div>
+
         </div>
         <strong className="dashboard-balance">{mt5Account?.balance != null ? accountMoneyFmt(mt5Account.balance) : '—'}</strong>
         <div className="dashboard-account-bottom">
@@ -2733,7 +2730,7 @@ export default function App() {
           <span>Open positions <b>{mt5Account?.open_positions ?? '—'}</b></span>
           <span>Open P/L <b className={mt5OpenPnl == null ? '' : mt5OpenPnl >= 0 ? 'positive' : 'negative'}>{mt5OpenPnl == null ? '—' : accountMoneyFmt(mt5OpenPnl)}</b></span>
         </div>
-        {!mt5AccountFresh && <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>{mt5DevicePaired ? mt5Account ? 'Reconnect MT5' : 'View MT5 connection' : 'Connect MT5'}</button>}
+        {!mt5AccountFresh && <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>{mt5DevicePaired ? mt5Account ? 'Review MT5 connection' : 'View MT5 connection' : 'Connect MT5'}</button>}
       </section>
       </div>
       <section className="dashboard-quick-actions" aria-label="Quick access">
