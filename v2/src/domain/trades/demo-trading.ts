@@ -498,11 +498,12 @@ export class DemoTradingEngine {
           closedAtMs = quote.sourceTimeMs;
           balanceChanged = true;
         } else {
+          const legacyThreeTarget = !Number.isFinite(position.takeProfits.tp4);
           const targets = [
             { key: "TP1" as const, price: position.takeProfits.tp1, rewardR: 1 },
             { key: "TP2" as const, price: position.takeProfits.tp2, rewardR: 2 },
             { key: "TP3" as const, price: position.takeProfits.tp3, rewardR: 3 },
-            { key: "TP4" as const, price: position.takeProfits.tp4, rewardR: 4 },
+            ...(!legacyThreeTarget ? [{ key: "TP4" as const, price: position.takeProfits.tp4, rewardR: 4 }] : []),
           ];
           for (const target of targets) {
             if (reachedTargets.includes(target.key)) continue;
@@ -510,17 +511,23 @@ export class DemoTradingEngine {
               ? executablePrice >= target.price
               : executablePrice <= target.price;
             if (!hit) break;
-            const fraction = Math.min(target.key === "TP1" ? 0.5 : target.key === "TP2" ? 0.25 : 0.125, remainingFraction);
+            const fraction = Math.min(
+              legacyThreeTarget ? 1 / 3 : target.key === "TP1" ? 0.5 : target.key === "TP2" ? 0.25 : 0.125,
+              remainingFraction,
+            );
             const profit = position.riskAmount * fraction * target.rewardR;
             realizedPnl += profit;
             balance += profit;
             remainingFraction = Math.max(0, remainingFraction - fraction);
             reachedTargets.push(target.key);
             balanceChanged = true;
-            if (target.key === "TP4" || remainingFraction <= 1e-8) {
+            if (
+              target.key === (legacyThreeTarget ? "TP3" : "TP4") ||
+              remainingFraction <= 1e-8
+            ) {
               remainingFraction = 0;
               status = "CLOSED";
-              closeReason = "TP4";
+              closeReason = legacyThreeTarget ? "TP3" : "TP4";
               exitPrice = target.price;
               closedAtMs = quote.sourceTimeMs;
               break;
