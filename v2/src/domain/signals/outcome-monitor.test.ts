@@ -19,7 +19,7 @@ function makeSignal(overrides: Partial<TradingSignal> = {}): TradingSignal {
     entryZone: { low: 99.5, high: 100.5 },
     stopLoss: 98,
     takeProfits: { tp1: 102, tp2: 104, tp3: 106, tp4: 108 },
-    riskReward: { tp1: 1, tp2: 2, tp3: 3 },
+    riskReward: { tp1: 1, tp2: 2, tp3: 3, tp4: 4 },
     invalidationPrice: 98,
     confidence: 75,
     structure: "BOS",
