@@ -446,6 +446,13 @@ def analyze_liquidity_delivery(
     # 1W sets directional intent. If it is unavailable, retain all the
     # timeframe readings and reference price, but do not guess a direction.
     weekly = trends["1w"]
+    if "1w" in missing:
+        result["status"] = "WAITING_FOR_DATA"
+        result["context_only"] = True
+        result["pending_conditions"].append(
+            "Fresh completed 1W data is required before its directional bias can be used."
+        )
+        return result
     if weekly not in {"BULLISH", "BEARISH"}:
         result["status"] = "WAITING_FOR_DATA" if "1w" in missing else "WATCHING"
         result["context_only"] = True
