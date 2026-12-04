@@ -466,6 +466,9 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                     )
                 updated += 1
         if outcome_events:
+            # If entry and a target/stop are touched in the same candle, notify
+            # activation first; TP/SL milestones remain separate follow-up events.
+            outcome_events.sort(key=lambda event: 0 if event.get("event_type") == "ACTIVE" else 1)
             from app.push_notifications import queue_trade_outcome_notification
             for event in outcome_events:
                 queue_trade_outcome_notification(conn, event)
