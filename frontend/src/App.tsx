@@ -2819,12 +2819,11 @@ export default function App() {
         <div><p className="eyebrow">PARALLEL STRATEGY RESEARCH</p><h2>Liquidity Delivery</h2><p className="muted">Top-down map → primary/secondary liquidity → POI revisit → 5M confirmation.</p></div>
         <span className={`liquidity-delivery-state ${currentLiquidityDelivery?.status === 'RESEARCH_CANDIDATE' ? 'candidate' : ''}`}>{(currentLiquidityDelivery?.status || displayedLiquidityDelivery?.status || 'WAITING_FOR_DATA').replace(/_/g,' ')}</span>
       </div>
-      <p className="liquidity-delivery-note">Research-only reconstruction from the supplied charts. It does not replace the active SMC signal, enter Setup History, send alerts or trade the demo account.</p>
-      {displayedLiquidityDelivery ? <p className={`liquidity-delivery-retained ${liquidityDeliveryIsRetained ? 'is-retained' : 'is-fresh'}`}>
+      {displayedLiquidityDelivery && <p className={`liquidity-delivery-retained ${liquidityDeliveryIsRetained ? 'is-retained' : 'is-fresh'}`}>
         {liquidityDeliveryIsRetained
           ? `LAST GENERATED · ${dateFmt(cachedLiquidityDelivery?.data?.analysis_time || cachedLiquidityDelivery?.data?.signal_time || cachedLiquidityDelivery?.saved_at || null)} · Retained for ${symbol}; not a fresh signal.`
           : `NEW RESEARCH PRICE · ${dateFmt(displayedLiquidityDelivery.analysis_time || displayedLiquidityDelivery.signal_time || null)}`}
-      </p> : <p className="liquidity-delivery-retained is-empty">{displayedLiquidityResearch?.primary_dol || displayedLiquidityResearch?.poi ? 'Partial structural map available. Waiting for every required timeframe and the completed 5M confirmation before a full research price can be generated.' : `No complete four-target research price has been generated for ${symbol} yet.`}</p>}
+      </p>}
       <div className="liquidity-delivery-reference">
         <small>RESEARCH REFERENCE PRICE</small>
         <b>{fmt(displayedLiquidityReference?.price, digits)}</b>
@@ -2865,12 +2864,7 @@ export default function App() {
         <div><small>INVALIDATION / SL</small><b>{fmt(displayedLiquidityDelivery?.stop_loss,digits)}</b></div>
         {displayedLiquidityDelivery?.take_profits.map((target,index) => <div key={index}><small>TP{index+1} · {displayedLiquidityDelivery?.rr?.[index] ?? '—'}R</small><b>{fmt(target,digits)}</b></div>)}
       </div>}
-      <details className="liquidity-delivery-details">
-        <summary>Analysis reasoning and waiting conditions</summary>
-        {(displayedLiquidityResearch?.reasons || []).map((reason,index) => <p key={index}>• {reason}</p>)}
-        {(currentLiquidityDelivery?.pending_conditions || []).map((reason,index) => <p key={index}>• {reason}</p>)}
-        <p className="muted">{displayedLiquidityResearch?.method_note}</p>
-      </details>
+
     </section>
     <section className="reference-markets-screen" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
       <div className="reference-screen-heading"><div><p className="eyebrow">MARKET WATCH</p><h1>Markets</h1><p>Track your favourite instruments in real time.</p></div><button type="button" className="reference-icon-button" aria-label="Refresh market prices" onClick={() => { void load(true); void homeMarketsRefreshRef.current?.() }}>↻</button></div>
