@@ -5,7 +5,7 @@ import type { DemoAccountSnapshot } from "../domain/trades/demo-trading";
 export default function DemoExecutionSettings() {
   const [snapshot, setSnapshot] = useState<DemoAccountSnapshot>(() => demoTradingEngine.getSnapshot());
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
+  const [, setMessage] = useState("");
   useEffect(() => demoTradingEngine.subscribe(setSnapshot), []);
   const enabled = snapshot.account?.autoTrading ?? false;
   return (
