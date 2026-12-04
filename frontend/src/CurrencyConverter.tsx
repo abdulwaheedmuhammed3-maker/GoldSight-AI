@@ -115,7 +115,6 @@ export default function CurrencyConverter() {
   const safeRate = typeof rate === 'number' && Number.isFinite(rate) ? rate : null
   const numericAmount = Number(amount)
   const converted = Number.isFinite(numericAmount) && numericAmount >= 0 && safeRate !== null ? numericAmount * safeRate : null
-  const updated = data?.provider_updated_at ? new Date(data.provider_updated_at).toLocaleString() : '—'
   const choices = currencies.length ? currencies : ['USD','EUR','GBP','NGN']
   const fromInfo = countryInfo(base)
   const toInfo = countryInfo(target)
