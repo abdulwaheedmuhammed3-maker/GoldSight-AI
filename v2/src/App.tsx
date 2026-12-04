@@ -96,7 +96,7 @@ function AppIcon({ name, className }: { name: AppIconName; className?: string })
 
 const pageDescriptions: Record<string, string> = {
   overview: "Market prices, clear setups and one focused trading workspace.",
-  markets: "Track your selected instruments, plus Gold and Bitcoin, without losing the last accepted quote.",
+  markets: "Track your selected instruments, plus Gold and Bitcoin in one market view.",
   signals: "Multi-timeframe analysis, setup reasoning and TP/SL outcome monitoring.",
   portfolio: "Review performance from your completed trades, measured in risk multiples.",
   news: "A sourced market news feed is planned for the next build stage.",
