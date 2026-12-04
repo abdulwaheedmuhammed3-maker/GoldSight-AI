@@ -1146,6 +1146,7 @@ table{width:100%;border-collapse:collapse}
 .gci-score small{font-size:15px;font-weight:500;color:var(--muted,#94a3a1);letter-spacing:0}
 .gci-band{margin-top:7px;font-size:13px;font-weight:800;letter-spacing:.04em}
 .gci-band span{font-weight:500;color:var(--muted,#94a3a1)}
+.gci-provisional{display:block;margin-top:5px;color:var(--muted,#94a3a1);font-size:9px;letter-spacing:.03em}
 .gci-regime{display:flex;flex-direction:column;align-items:flex-end;gap:5px;padding-bottom:4px}
 .gci-regime small,.gci-facts small{font-size:9px;letter-spacing:.09em;color:var(--muted,#94a3a1)}
 .gci-regime b{font-size:15px;letter-spacing:.05em}
