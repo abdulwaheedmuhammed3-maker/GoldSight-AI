@@ -2615,3 +2615,17 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
 .liquidity-delivery-details summary{cursor:pointer;color:var(--text)}
 .liquidity-delivery-details p{margin:8px 0}
 @media(max-width:420px){.liquidity-delivery-alignment{gap:4px}.liquidity-delivery-frame{padding:8px 5px}.liquidity-delivery-frame b{font-size:.64rem}.liquidity-delivery-objectives,.liquidity-delivery-levels{grid-template-columns:1fr}}
+
+/* Real company logo in stock research cards; the monogram remains visible if lookup fails. */
+.stock-brand-logo{
+  position:relative;flex:0 0 64px;width:64px;height:64px;min-width:64px;
+  display:grid;place-items:center;overflow:hidden;border-radius:14px;
+  background:#0b1724;border:1px solid rgba(39,214,160,.35);
+  color:#65e0b8;font-size:22px;font-weight:800;
+}
+.stock-brand-logo>span{display:grid;place-items:center;width:100%;height:100%}
+.stock-brand-logo>img{
+  position:absolute;inset:0;width:100%;height:100%;object-fit:contain;
+  padding:7px;background:#fff;border-radius:13px;
+}
+@media(max-width:480px){.stock-brand-logo{flex-basis:58px;width:58px;height:58px;min-width:58px}}
