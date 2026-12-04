@@ -4,7 +4,6 @@ import {
   SIFTING_IO_FOREX_SYMBOLS,
 } from "../domain/market-data/instrument-catalog";
 import type { VisibleInstrumentSymbol } from "../domain/market-data/feed-preferences";
-import { getMarketSessionStatus } from "../domain/market-data/market-session";
 import { marketEngine } from "../domain/market-data/runtime";
 import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
 import { useCanonicalQuote } from "../hooks/use-market-data";
@@ -37,7 +36,6 @@ export default function MarketChartPanel({
     (COMMODITY_SYMBOLS as readonly string[]).includes(symbol),
   );
   const [instrumentId, setInstrumentId] = useState<ChartInstrument>("BTCUSD");
-  const [clock, setClock] = useState(() => Date.now());
   const providerId = instrumentId === "BTCUSD" ? "Binance Spot" : "SiftingIO Market Data";
   const quote = useCanonicalQuote(instrumentId);
   const [, setHistoryError] = useState<string | null>(null);
@@ -47,11 +45,6 @@ export default function MarketChartPanel({
       setInstrumentId("XAUUSD");
     }
   }, [instrumentId, visibleInstrumentSymbols]);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setClock(Date.now()), 15_000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   useEffect(() => {
     let active = true;
@@ -68,9 +61,6 @@ export default function MarketChartPanel({
   }, [instrumentId, providerId, timeframe]);
 
   const price = quote.quote;
-  const session = getMarketSessionStatus(instrumentId, clock);
-  const marketClosed = !session.isOpen;
-
   return (
     <article className="surface chart-panel">
       <div className="surface-heading">
@@ -83,12 +73,8 @@ export default function MarketChartPanel({
 
       <div className="chart-price-strip">
         <div>
-          <span className="chart-price-label">{marketClosed ? "LAST ACCEPTED PRICE" : "CURRENT PRICE"} · {price?.priceBasis.toUpperCase() ?? "WAITING"}</span>
+          <span className="chart-price-label">PRICE</span>
           <strong>{price ? formatPrice(price.price, price.digits) : "—"}</strong>
-        </div>
-        <div className="chart-price-meta">
-          <span>{price ? "Source time " + new Date(price.sourceTimeMs).toLocaleTimeString() : "—"}</span>
-          <span>{price ? price.provider : "—"}</span>
         </div>
       </div>
 
