@@ -355,7 +355,7 @@ def initialize_demo_store() -> None:
         # Preserve today's/all-time reporting for trades closed before event logging shipped.
         conn.execute("""
           INSERT INTO goldsight_demo_trade_events (trade_id,event_type,price,pnl,occurred_at)
-          SELECT t.id, COALESCE(NULLIF(t.close_reason,''),'CLOSED'), t.exit_price,
+          SELECT t.id, 'HISTORICAL_CLOSE', t.exit_price,
                  COALESCE(t.pnl,0), t.closed_at
           FROM goldsight_demo_trades t
           WHERE t.status='CLOSED' AND t.closed_at IS NOT NULL
@@ -1312,7 +1312,7 @@ def get_demo_account() -> dict[str, Any]:
         trade_events = conn.execute(
             """SELECT trade_id,event_type,price,volume_closed,pnl,occurred_at
                FROM goldsight_demo_trade_events
-               WHERE trade_id = ANY(%s)
+               WHERE trade_id = ANY(%s) AND event_type <> 'HISTORICAL_CLOSE'
                ORDER BY occurred_at,id""",
             (trade_ids,),
         ).fetchall() if trade_ids else []
