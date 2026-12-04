@@ -618,7 +618,8 @@ button { cursor: pointer; }
 .signal-side { padding: 7px 11px; border-radius: 99px; font: 800 8px Manrope,sans-serif; letter-spacing: .6px; }
 .signal-side-buy { color: #237e68; background: #e8f7f0; }
 .signal-side-sell { color: #b75e68; background: #fff0f1; }
-.signal-entry-row,.signal-target-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin-top: 13px; }
+.signal-entry-row { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; margin-top: 13px; }
+.signal-target-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 7px; margin-top: 13px; }
 .signal-entry-row > div,.signal-target-grid > div { display: grid; gap: 4px; }
 .signal-entry-row small,.signal-target-grid small { color: #8d95aa; font-size: 7px; font-weight: 800; letter-spacing: .4px; }
 .signal-entry-row b,.signal-target-grid b { color: #303653; font: 800 12px Manrope,sans-serif; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
