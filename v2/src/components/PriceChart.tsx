@@ -178,7 +178,7 @@ export default function PriceChart({
         <div className="chart-loading">
           <span className="chart-loader" />
           <strong>Loading verified candle history</strong>
-          <p>Last price remains available above while chart history loads.</p>
+          <p>Chart loading…</p>
         </div>
       ) : null}
       <div ref={containerRef} className={"price-chart " + (candles.length === 0 ? "chart-muted" : "")} />
