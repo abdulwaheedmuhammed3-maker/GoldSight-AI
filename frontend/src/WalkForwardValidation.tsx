@@ -71,7 +71,7 @@ export default function WalkForwardValidation() {
       </div>
       <div className="panel" style={{padding:14,marginTop:12}}>
         <p className="eyebrow">ROBUSTNESS ASSESSMENT</p><h3>{result.robustness_verdict}</h3>
-        <p className="chart-foot">Split: {Math.round(result.train_fraction * 100)}% train / {Math.round((1-result.train_fraction) * 100)}% OOS · ${result.split_time ? new Date(result.split_time * 1000).toISOString() : 'split time unavailable'}</p>
+        <p className="chart-foot">Split: {Math.round(result.train_fraction * 100)}% train / {Math.round((1-result.train_fraction) * 100)}% OOS · ${result.split_time ? new Date(result.split_time * 1000).toISOString() : '—'}</p>
       </div>
     </>}
   </section>
