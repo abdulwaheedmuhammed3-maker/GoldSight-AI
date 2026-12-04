@@ -57,6 +57,10 @@ def test_gold_cycle_endpoint_uses_completed_weekly_xauusd_data(monkeypatch) -> N
     assert payload["research_only"] is True
     assert payload["trade_signal"] is False
     assert 0 <= payload["score"] <= 450
+    assert payload["validation"]["status"] == "READY"
+    assert payload["validation"]["forward_weeks"] == 13
+    assert payload["validation"]["research_only"] is True
+    assert payload["validation"]["trade_signal"] is False
 
 
 
