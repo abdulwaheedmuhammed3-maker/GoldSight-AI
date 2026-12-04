@@ -1,6 +1,7 @@
 """Multi-country equity screener. Indicative Yahoo chart data; no orders."""
 from __future__ import annotations
 import json,re,time,os,math,urllib.parse,urllib.request,urllib.error,html
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime,timezone
 UNIVERSE={
 "NG":{"name":"Nigeria · NGX","flag":"🇳🇬","currency":"NGN","benchmark":"^NGSEINDX","benchmark_name":"NGX All-Share Index","symbols":{"GTCO.NG":"GTCO","ZENITHBANK.NG":"Zenith Bank","UBA.NG":"UBA","DANGCEM.NG":"Dangote Cement","MTNN.NG":"MTN Nigeria","SEPLAT.NG":"Seplat Energy","PRESCO.NG":"Presco"}},
@@ -159,15 +160,29 @@ def _get_fmp_research(ticker):
  return result["fundamentals"],result["next_dividend"],result["research_status"]
 
 def _chart(ticker):
- url="https://query1.finance.yahoo.com/v8/finance/chart/"+urllib.parse.quote(ticker,safe="")+"?range=6mo&interval=1d"
- req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 TradeSight/1.0","Accept":"application/json"})
- with urllib.request.urlopen(req,timeout=8) as r: raw=json.loads(r.read(1200000).decode())
+ """Fetch six months of daily bars; query2 is a fallback for Yahoo edge/rate failures."""
+ encoded=urllib.parse.quote(ticker,safe="")
+ errors=[]
+ raw=None
+ for host in ("query1.finance.yahoo.com","query2.finance.yahoo.com"):
+  url=f"https://{host}/v8/finance/chart/{encoded}?range=6mo&interval=1d"
+  req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 TradeSight/1.0","Accept":"application/json"})
+  try:
+   with urllib.request.urlopen(req,timeout=7) as response:
+    candidate=json.loads(response.read(1200000).decode())
+   if candidate.get("chart",{}).get("result"):
+    raw=candidate
+    break
+   errors.append(f"{host}: no chart result")
+  except Exception as exc:
+   errors.append(f"{host}: {str(exc)[:100]}")
+ if raw is None:
+  raise ValueError("Yahoo Finance history unavailable ("+"; ".join(errors)+")")
  items=raw.get("chart",{}).get("result") or []
- if not items: raise ValueError("No price history returned")
  x=items[0]; q=x.get("indicators",{}).get("quote",[{}])[0]
- valid=[(int(t),float(c)) for t,c in zip(x.get("timestamp") or [],q.get("close") or []) if t and isinstance(c,(int,float))]
+ valid=[(int(t),float(c)) for t,c in zip(x.get("timestamp") or [],q.get("close") or []) if t and isinstance(c,(int,float)) and math.isfinite(float(c))]
  if len(valid)<55: raise ValueError("Insufficient daily history (need 55 sessions)")
- closes=[v for _,v in valid]; volumes=[v for v in (q.get("volume") or []) if isinstance(v,(int,float))]
+ closes=[v for _,v in valid]; volumes=[v for v in (q.get("volume") or []) if isinstance(v,(int,float)) and math.isfinite(float(v))]
  last=closes[-1]; s20=sum(closes[-20:])/20; s50=sum(closes[-50:])/50
  diffs=[closes[i]-closes[i-1] for i in range(1,len(closes))][-14:]
  gains=sum(max(v,0) for v in diffs)/14; losses=sum(max(-v,0) for v in diffs)/14
@@ -189,33 +204,54 @@ def _jse_all_share():
  if last<=0 or previous<=0: raise ValueError("Invalid JSE J203 quote")
  asof=re.search(r"Latest Intra-Day Data As at\s+([^*]+)",text,re.I)
  return {"name":"FTSE/JSE All Share","symbol":"J203","value":last,"change1d_pct":round((last/previous-1)*100,2),"as_of":asof.group(1).strip() if asof else datetime.now(timezone.utc).isoformat(),"status":"DELAYED","source":"ShareData · JSE delayed quote"}
+def _research_stock_row(ticker, name):
+ """Build one company row without allowing its failure to abort other tickers."""
+ q=_chart(ticker)
+ fundamentals,next_dividend,research_status=_get_fmp_research(ticker)
+ candidate=q["fresh"] and q["trend"]=="BULLISH" and q["technical_score"]>=70
+ q.update({"ticker":ticker,"name":name,"signal":"TECHNICAL WATCH" if candidate else "WAIT / AVOID","holding_horizon":"2–20 trading sessions; review daily" if candidate else "Not assigned","entry":None,"stop_loss":None,"take_profit":None,"fundamentals":fundamentals,"fundamental_status":research_status.get("fundamentals","NOT_CONFIGURED"),"research_coverage":research_coverage(fundamentals,research_status.get("fundamentals")),"fundamentals_updated_at":fundamentals.get("updated_at"),"next_dividend":next_dividend,"dividend_status":research_status.get("dividends","NOT_CONFIGURED"),"reason":"Technical screening only. Company ratios and dividend dates are separate research inputs, not a BUY signal. Verify filings, valuation, exchange liquidity, and a risk-defined entry."})
+ return q
+
+
+def _research_benchmark(country, market):
+ if country=="ZA":
+  try:
+   b=_chart(market["benchmark"])
+   return {"name":market["benchmark_name"],"symbol":market["benchmark"],"value":b["price"],"change1d_pct":b["change1d_pct"],"as_of":b["as_of"],"status":"LIVE" if b["fresh"] else "STALE","source":"Yahoo Finance"}
+  except Exception:
+   return _jse_all_share()
+ b=_chart(market["benchmark"])
+ return {"name":market["benchmark_name"],"symbol":market["benchmark"],"value":b["price"],"change1d_pct":b["change1d_pct"],"as_of":b["as_of"],"status":"LIVE" if b["fresh"] else "STALE","source":"Yahoo Finance"}
+
+
 def get_stock_intelligence(country="NG",refresh=False):
  country=country.upper()
  if country not in UNIVERSE: raise ValueError("Supported markets: NG, US, GB, CA, ZA, IN, DE, AU")
  now=time.time()
  if not refresh and country in CACHE and now-CACHE[country][0]<900: return CACHE[country][1]
- market=UNIVERSE[country]; rows=[]; errors=[]
- for ticker,name in market["symbols"].items():
-  try:
-   q=_chart(ticker)
-   fundamentals,next_dividend,research_status=_get_fmp_research(ticker)
-   candidate=q["fresh"] and q["trend"]=="BULLISH" and q["technical_score"]>=70
-   q.update({"ticker":ticker,"name":name,"signal":"TECHNICAL WATCH" if candidate else "WAIT / AVOID","holding_horizon":"2–20 trading sessions; review daily" if candidate else "Not assigned","entry":None,"stop_loss":None,"take_profit":None,"fundamentals":fundamentals,"fundamental_status":research_status.get("fundamentals","NOT_CONFIGURED"),"research_coverage":research_coverage(fundamentals,research_status.get("fundamentals")),"fundamentals_updated_at":fundamentals.get("updated_at"),"next_dividend":next_dividend,"dividend_status":research_status.get("dividends","NOT_CONFIGURED"),"reason":"Technical screening only. Company ratios and dividend dates are separate research inputs, not a BUY signal. Verify filings, valuation, exchange liquidity, and a risk-defined entry."})
-   rows.append(q)
-  except Exception as e: errors.append({"ticker":ticker,"error":str(e)[:140]})
+ market=UNIVERSE[country]
+ rows_by_ticker={}
+ errors=[]
  benchmark=None
- try:
-  if country=="ZA":
+ # Each tracked company and the benchmark are fetched independently in parallel.
+ # A failed ticker is recorded without blocking successful companies from rendering.
+ symbols=list(market["symbols"].items())
+ with ThreadPoolExecutor(max_workers=min(8,len(symbols)+1)) as executor:
+  futures={executor.submit(_research_stock_row,ticker,name):("stock",ticker) for ticker,name in symbols}
+  benchmark_future=executor.submit(_research_benchmark,country,market)
+  futures[benchmark_future]=("benchmark",market["benchmark"])
+  for future in as_completed(futures):
+   kind, identity=futures[future]
    try:
-    b=_chart(market["benchmark"])
-    benchmark={"name":market["benchmark_name"],"symbol":market["benchmark"],"value":b["price"],"change1d_pct":b["change1d_pct"],"as_of":b["as_of"],"status":"LIVE" if b["fresh"] else "STALE","source":"Yahoo Finance"}
-   except Exception:
-    benchmark=_jse_all_share()
-  else:
-   b=_chart(market["benchmark"])
-   benchmark={"name":market["benchmark_name"],"symbol":market["benchmark"],"value":b["price"],"change1d_pct":b["change1d_pct"],"as_of":b["as_of"],"status":"LIVE" if b["fresh"] else "STALE","source":"Yahoo Finance"}
- except Exception as e:
-  errors.append({"ticker":market["benchmark"],"error":("Benchmark: "+str(e))[:140]})
+    result=future.result()
+    if kind=="stock":
+     rows_by_ticker[identity]=result
+    else:
+     benchmark=result
+   except Exception as exc:
+    label=identity if kind=="stock" else f"Benchmark: {identity}"
+    errors.append({"ticker":label,"error":str(exc)[:180]})
+ rows=[rows_by_ticker[ticker] for ticker,_ in symbols if ticker in rows_by_ticker]
  advances=sum(1 for row in rows if (row.get("change20_pct") or 0)>0)
  declines=sum(1 for row in rows if (row.get("change20_pct") or 0)<0)
  unchanged=max(0,len(rows)-advances-declines)
@@ -229,4 +265,5 @@ def get_stock_intelligence(country="NG",refresh=False):
  data_status=_coverage_status(requested,rows,benchmark)
  overview={"benchmark":benchmark,"market_cap":market_cap,"market_cap_currency":market_cap_currency,"market_cap_as_of":market_cap_snapshot.get("as_of") if market_cap_snapshot else None,"market_cap_source":market_cap_snapshot.get("source") if market_cap_snapshot else None,"market_cap_exchanges":market_cap_snapshot.get("exchanges") if market_cap_snapshot else None,"market_cap_unit":"full units in the tagged currency","advancers":advances if rows else None,"decliners":declines if rows else None,"unchanged":unchanged if rows else None,"breadth_basis":"Tracked watchlist · 20-session change","volume":total_volume if volume_count else None,"volume_basis":f"Tracked constituents only · {volume_count}/{len(rows)} reported" if rows else None,"market_cap_status":"SNAPSHOT" if market_cap is not None else "UNAVAILABLE"}
  data={"status":data_status,"country":country,"market":market["name"],"flag":market["flag"],"currency":market["currency"],"overview":overview,"provider":"Yahoo Finance daily chart history · indicative/delayed, not an exchange execution feed","research_data":{"fundamentals_provider":"Financial Modeling Prep","fundamentals_status":"AVAILABLE" if any(row.get("fundamental_status")=="AVAILABLE" for row in rows) else "NOT_CONFIGURED" if not os.getenv("FMP_API_KEY","").strip() else "PARTIAL","dividend_status":"AVAILABLE" if any(row.get("dividend_status")=="AVAILABLE" for row in rows) else "NOT_CONFIGURED" if not os.getenv("FMP_API_KEY","").strip() else "PARTIAL"},"updated_at":datetime.now(timezone.utc).isoformat(),"watchlist":rows,"errors":errors,"coverage":{"requested":requested,"returned":returned,"fresh":sum(1 for row in rows if row.get("fresh") is True),"benchmark_status":benchmark.get("status") if benchmark else "OFFLINE","watchlist_complete":watchlist_complete},"capital_range":"₦100,000–₦500,000 (configured user research range; position sizes require broker fees and liquidity)","approach":"Technical screening only; not a buy recommendation.","note":"Indicative delayed data · research only · no broker orders."}
- CACHE[country]=(now,data); return data
+ CACHE[country]=(now,data)
+ return data
