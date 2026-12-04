@@ -74,7 +74,7 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
   }
   const createWorkspace = () => {
     const name = newName.trim()
-    if (!name) { setNotice('Enter a workspace name first.'); return }
+    if (!name) return
     const workspace: Workspace = {
       id: crypto.randomUUID(), name, broker: 'Not connected', accountType: 'Demo',
       symbols: ['XAUUSD'], createdAt: new Date().toISOString(),
@@ -85,7 +85,7 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
     setNotice('Workspace created on this device.')
   }
   const deleteWorkspace = () => {
-    if (workspaces.length === 1) { setNotice('Keep at least one workspace.'); return }
+    if (workspaces.length === 1) return
     if (!window.confirm(`Delete "${active.name}" from this device? Its local workspace preferences will be lost.`)) return
     const remaining = workspaces.filter(item => item.id !== active.id)
     setWorkspaces(remaining)
@@ -97,10 +97,7 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
     updateActive({ symbols: selected ? active.symbols.filter(item => item !== symbol) : [...active.symbols, symbol] })
   }
   const saveDemoRisk = async () => {
-    if (!Number.isFinite(riskDraft) || riskDraft < 0.25 || riskDraft > 5) {
-      setNotice('Choose a demo risk between 0.25% and 5%.')
-      return
-    }
+    if (!Number.isFinite(riskDraft) || riskDraft < 0.25 || riskDraft > 5) return
     setRiskSaving(true)
     setNotice('')
     try {
@@ -108,7 +105,8 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
       setRiskDirty(false)
       setNotice(`Demo account risk updated to ${riskDraft.toFixed(2).replace(/0+$/,'').replace(/\.$/,'')}% per trade.`)
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Could not update demo account risk.')
+      console.error('[TradeSight] Demo risk update failed.', error)
+      setNotice('')
     } finally {
       setRiskSaving(false)
     }
