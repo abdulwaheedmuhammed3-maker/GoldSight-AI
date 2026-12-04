@@ -247,15 +247,6 @@ const newestVerifiedQuote = (...candidates: Array<CachedQuote | null | undefined
   )
 }
 
-const newestProviderTimestamp = (...values: Array<string | null | undefined>): string | null => {
-  const valid = values.filter((value): value is string =>
-    typeof value === 'string' && Number.isFinite(Date.parse(value))
-  )
-  if (!valid.length) return null
-  return valid.reduce((latest, value) =>
-    Date.parse(value) > Date.parse(latest) ? value : latest
-  )
-}
 const getLastValidSpread = (marketSymbol: Symbol, ...candidates: unknown[]): number | null => {
   const valid = candidates.find((value): value is number =>
     typeof value === 'number' && Number.isFinite(value) && value >= 0
