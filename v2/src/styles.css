@@ -1464,3 +1464,10 @@ button { cursor: pointer; }
 .chart-error {
   display: none !important;
 }
+
+.local-status,
+.top-status,
+.signal-scan-audit,
+.signal-foot {
+  display: none !important;
+}
