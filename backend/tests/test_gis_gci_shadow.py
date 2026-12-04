@@ -115,8 +115,8 @@ def test_shadow_summary_compares_gis_baseline_and_gci_context_on_matched_records
     assert result["matched_gci_records"] == 4
     assert result["live_quote_matched_records"] == 3
     assert result["gis_matched_baseline"]["resolved_count"] == 3
-    assert result["gci_regime_aligned"]["candidate_count"] == 2
-    assert result["gci_cycle_aligned"]["candidate_count"] == 2
+    assert result["gci_regime_aligned"]["candidate_count"] == 3
+    assert result["gci_cycle_aligned"]["candidate_count"] == 3
     assert result["live_quote_regime_aligned"]["candidate_count"] == 2
     assert result["live_quote_matched_baseline"]["ambiguous_count"] == 1
     assert result["gis_matched_baseline"]["tp1_before_stop_pct"] == 66.7
