@@ -5,6 +5,30 @@ const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onre
 const CACHE_KEY = 'tradesight-gold-cycle-index-xauusd-v1'
 
 type GciPoint = { time:number; score:number; regime:string; band:string }
+type ValidationStats = {
+  samples:number
+  direction:string
+  directional_hit_rate_pct:number|null
+  mean_directional_return_pct:number|null
+  median_directional_return_pct:number|null
+  median_max_favourable_excursion_pct:number|null
+  median_max_adverse_excursion_pct:number|null
+}
+type GciValidation = {
+  status:string
+  forward_weeks:number
+  evaluations?:number
+  history_weeks?:number
+  confidence?:string
+  period?:{first_evaluated_at:number;last_evaluated_at:number;holdout_start_at:number|null;holdout_samples:number;holdout_method:string}
+  baseline?:{samples:number;positive_forward_return_rate_pct:number;negative_forward_return_rate_pct:number;mean_forward_return_pct:number;median_forward_return_pct:number}
+  bottoming?:ValidationStats
+  topping?:ValidationStats
+  holdout?:{bottoming:ValidationStats;topping:ValidationStats}
+  neutral_samples?:number
+  reason?:string
+  caveats?:string[]
+}
 type GciData = {
   status:string
   score:number|null
@@ -50,6 +74,7 @@ type GciData = {
   research_only?:boolean
   trade_signal?:boolean
   reason?:string
+  validation?:GciValidation
 }
 
 const bands = [
@@ -192,6 +217,32 @@ export default function GoldCycleIndex() {
         </div>
       </div>}
 
+      {data?.validation?.status === 'READY' && <section className="gci-validation">
+        <div className="gci-subhead">
+          <b>Historical forward validation</b>
+          <small>{data.validation.forward_weeks} weekly bars · chronological holdout</small>
+        </div>
+        <p className="gci-validation-note">This measures what price did after each historical GCI reading. It is not a trade win rate or an execution backtest.</p>
+        <div className="gci-validation-grid">
+          <div><small>ALL-WEEK BASELINE</small><b>{data.validation.baseline?.positive_forward_return_rate_pct?.toFixed(1) ?? '—'}% up</b><span>{data.validation.baseline?.samples ?? 0} observations</span></div>
+          <div><small>BOTTOMING READINGS</small><b>{data.validation.bottoming?.directional_hit_rate_pct?.toFixed(1) ?? '—'}%</b><span>{data.validation.bottoming?.samples ?? 0} observations · positive forward return</span></div>
+          <div><small>TOPPING READINGS</small><b>{data.validation.topping?.directional_hit_rate_pct?.toFixed(1) ?? '—'}%</b><span>{data.validation.topping?.samples ?? 0} observations · negative forward return</span></div>
+          <div><small>HOLDOUT COVERAGE</small><b>{data.validation.period?.holdout_samples ?? 0} points</b><span>Last 30% of the timeline</span></div>
+        </div>
+        <div className="gci-validation-subgrid">
+          <div><b>Bottoming · holdout</b><span>{data.validation.holdout?.bottoming.samples ?? 0} cases · {data.validation.holdout?.bottoming.directional_hit_rate_pct?.toFixed(1) ?? '—'}% positive</span></div>
+          <div><b>Topping · holdout</b><span>{data.validation.holdout?.topping.samples ?? 0} cases · {data.validation.holdout?.topping.directional_hit_rate_pct?.toFixed(1) ?? '—'}% negative</span></div>
+        </div>
+        <div className="gci-validation-meta">Validation confidence: {data.validation.confidence || 'LOW'} · Evaluations: {data.validation.evaluations || 0} · Baseline return: {data.validation.baseline?.mean_forward_return_pct?.toFixed(2) ?? '—'}%</div>
+        <details className="gci-validation-caveats">
+          <summary>Validation limitations</summary>
+          {(data.validation.caveats || []).map((caveat,index) => <p key={index}>{caveat}</p>)}
+        </details>
+      </section>}
+      {data?.validation?.status === 'INSUFFICIENT_HISTORY' && <div className="gci-empty gci-validation-empty">
+        <b>Historical validation needs more weekly candles</b>
+        <p>{data.validation.reason || 'The feed does not yet contain enough completed weekly bars for the selected forward horizon.'}</p>
+      </div>}
       <details className="gci-method">
         <summary>Calculation and interpretation</summary>
         <p>{data?.method?.description}</p>
