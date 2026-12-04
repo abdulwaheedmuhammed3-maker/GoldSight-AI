@@ -162,13 +162,14 @@ export default function PriceChart({
     // Never plot a cached price from another provider on this feed's candles.
     if (!quote.quote || quote.quote.provider !== providerId) return;
     const displayFreshness = getQuoteDisplayFreshness(quote);
+    if (displayFreshness !== "LIVE") return;
     quotePriceLineRef.current = series.createPriceLine({
       price: quote.quote.price,
-      color: displayFreshness === "LIVE" ? "#655ee0" : "#a3a9bc",
+      color: "#655ee0",
       lineWidth: 1,
       lineStyle: 2,
       axisLabelVisible: true,
-      title: displayFreshness === "LIVE" ? "PRICE" : "LAST PRICE",
+      title: "PRICE",
     });
   }, [quote.quote?.price, quote.quote?.provider, quote.quote?.transport, quote.quoteAgeMs, quote.freshness, providerId, candles]);
 
@@ -182,10 +183,6 @@ export default function PriceChart({
         </div>
       ) : null}
       <div ref={containerRef} className={"price-chart " + (candles.length === 0 ? "chart-muted" : "")} />
-      <div className="chart-source-note">
-        <span>ONE CANONICAL QUOTE</span>
-        <span>{quote.quote ? "SOURCE TIME " + new Date(quote.quote.sourceTimeMs).toLocaleTimeString() : "WAITING FOR FIRST QUOTE"}</span>
-      </div>
     </div>
   );
 }
