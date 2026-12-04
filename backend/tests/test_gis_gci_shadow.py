@@ -130,3 +130,95 @@ def test_shadow_candidate_rejects_unconfirmed_or_non_gis_records(monkeypatch):
     gis["status"] = "RESEARCH_CANDIDATE"
     gis["execution_enabled"] = True
     assert not shadow.record_gis_gci_candidate(gis, gci, bars)
+
+
+
+class _ShadowMemoryDB:
+    def __init__(self, signal_time):
+        self.row = (
+            1, "BUY", signal_time, 4000.0, 3990.0,
+            [4010.0, 4020.0, 4030.0, 4040.0], [],
+            "OPEN", signal_time, 0, None, None,
+        )
+
+    def connection(self):
+        return _ShadowMemoryConnection(self)
+
+
+class _ShadowMemoryConnection:
+    def __init__(self, db):
+        self.db = db
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def execute(self, sql, params=None):
+        if "SELECT id, side, signal_time" in sql:
+            return _ShadowMemoryResult([self.db.row])
+        if "UPDATE tradesight_gis_gci_shadow" in sql:
+            (
+                targets_hit, status, outcome_at, outcome_price, bars_observed,
+                last_processed, ambiguous, mfe, mae, updated_at, row_id,
+            ) = params
+            import json
+            self.db.row = (
+                row_id, "BUY", self.db.row[2], 4000.0, 3990.0,
+                [4010.0, 4020.0, 4030.0, 4040.0], json.loads(targets_hit),
+                status, last_processed, bars_observed, mfe, mae,
+            )
+            return _ShadowMemoryResult([])
+        raise AssertionError(f"Unexpected SQL: {sql}")
+
+    def commit(self):
+        pass
+
+
+class _ShadowMemoryResult:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchall(self):
+        return self.rows
+
+
+def test_shadow_outcome_records_target_then_later_stop(monkeypatch):
+    signal_time = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    db = _ShadowMemoryDB(signal_time)
+    monkeypatch.setattr(shadow, "database_configured", lambda: True)
+    monkeypatch.setattr(shadow, "_get_pool", lambda: db)
+
+    first = int(signal_time.timestamp()) + 300
+    result_one = shadow.refresh_gis_gci_shadow_outcomes([
+        {"time": first, "open": 4000, "high": 4012, "low": 3995, "close": 4010},
+    ])
+    assert result_one["updated"] == 1
+    assert db.row[6] == [1]
+    assert db.row[7] == "OPEN"
+
+    second = first + 300
+    result_two = shadow.refresh_gis_gci_shadow_outcomes([
+        {"time": second, "open": 4000, "high": 4005, "low": 3989, "close": 3992},
+    ])
+    assert result_two["resolved"] == 1
+    assert db.row[6] == [1]
+    assert db.row[7] == "SL_AFTER_TP1"
+
+
+def test_shadow_outcome_censors_same_candle_tp_and_sl_collision(monkeypatch):
+    signal_time = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    db = _ShadowMemoryDB(signal_time)
+    monkeypatch.setattr(shadow, "database_configured", lambda: True)
+    monkeypatch.setattr(shadow, "_get_pool", lambda: db)
+
+    result = shadow.refresh_gis_gci_shadow_outcomes([
+        {
+            "time": int(signal_time.timestamp()) + 300,
+            "open": 4000, "high": 4012, "low": 3988, "close": 4002,
+        },
+    ])
+    assert result["resolved"] == 0
+    assert db.row[6] == []
+    assert db.row[7] == "AMBIGUOUS_SAME_CANDLE"
