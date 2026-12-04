@@ -266,7 +266,7 @@ export default function App() {
               </section>
               <section className="bottom-grid">
                 <article className="surface feature-card feature-blue">
-                  <span className="feature-icon">◷</span><div><span className="card-kicker">MARKET DATA</span><h3>Last-known-good prices</h3><p>Refreshes never clear a valid quote. Previously saved data remains visible with its original timestamp.</p></div>
+                  <span className="feature-icon">◷</span><div><span className="card-kicker">MARKET DATA</span><h3>Verified market prices</h3><p>TradeSight only uses validated market data when confirming new setups.</p></div>
                 </article>
                 <article className="surface feature-card feature-mint">
                   <span className="feature-icon">♧</span><div><span className="card-kicker">NOTIFICATIONS</span><h3>TP1, TP2, TP3, TP4 and stop-loss alerts</h3><p>Get a separate notification whenever a tracked signal reaches TP1, TP2, TP3, TP4 or Stop Loss.</p></div>
