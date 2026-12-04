@@ -189,6 +189,5 @@ export default function BrokerConnection({ authToken = '', onAuthenticated, onDi
       <button type="button" className="bridge-secondary danger" onClick={disconnect}>Disconnect this screen</button>
       <p className="score-note">Disconnecting removes the token from this screen only. To revoke the terminal's access, use the administrator revoke command in the MT5 README.</p>
     </>}
-    <div className="bridge-safety-note"><b>Safety status</b><span>Read-only telemetry · No broker password collected · Remote orders disabled</span></div>
   </section>
 }
