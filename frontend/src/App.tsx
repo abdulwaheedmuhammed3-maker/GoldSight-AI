@@ -991,7 +991,11 @@ export default function App() {
 
       // The batch response carries market/provider status; avoid an extra health request.
       const response = await fetch(`${API}/api/v1/market/${symbol}/batch`, { cache: 'no-store' })
-      const batch = await response.json() as { timeframes?: Record<TF, Market>; provider_errors?: Record<string, string> }
+      const batch = await response.json() as {
+        timeframes?: Record<TF, Market>;
+        provider_errors?: Record<string, string>;
+        liquidity_delivery?: LiquidityDeliveryResearch;
+      }
       if (!response.ok && response.status !== 503) throw new Error((batch as any)?.detail || `API error ${response.status}`)
       // Once the slower candle batch arrives, settle the quote refresh before merging prices.
       const refreshedQuote = await quoteRefresh
@@ -1026,6 +1030,14 @@ export default function App() {
         } as Market
       }
       const weeklyContext = next['1w']
+      // Liquidity Delivery is a batch-level result, not a per-timeframe API field.
+      // Attach the same symbol-scoped research payload to every timeframe snapshot
+      // so the selected chart timeframe can render its alignment and reference price.
+      if (batch.liquidity_delivery?.symbol === symbol) {
+        for (const tf of Object.keys(next) as TF[]) {
+          next[tf] = { ...next[tf], liquidity_delivery: batch.liquidity_delivery }
+        }
+      }
       if (weeklyContext?.candles?.length) {
         try {
           window.localStorage.setItem(chartCacheKey(symbol, '1w'), JSON.stringify({

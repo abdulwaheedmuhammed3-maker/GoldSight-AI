@@ -92,6 +92,8 @@ def test_liquidity_delivery_requires_fresh_complete_five_timeframe_context():
     assert result["execution_enabled"] is False
     assert result["timeframe_alignment"]["1w"]["trend"] != "UNKNOWN"
     assert result["timeframe_alignment"]["1w"]["status"] == "STALE"
+    assert result["reference_price"] == pytest.approx(quote["price"])
+    assert result["price_basis"] == "LIVE_QUOTE"
     assert any("1W" in reason for reason in result["pending_conditions"])
 
 
@@ -100,12 +102,15 @@ def test_liquidity_delivery_never_uses_an_old_or_missing_quote():
     frames, quote = _candidate_inputs(now)
     quote["updated_at"] = (now - timedelta(minutes=2)).isoformat()
 
+    statuses = {tf: "LIVE" for tf in frames}
+    statuses["1w"] = "STALE"
     result = analyze_liquidity_delivery(
         symbol="BTCUSD", candles_by_timeframe=frames,
-        timeframe_statuses={tf: "LIVE" for tf in frames},
+        timeframe_statuses=statuses,
         quote=quote, now=now,
     )
 
+    assert result["status"] == "WAITING_FOR_DATA"
     assert result["price_basis"] == "LAST_COMPLETED_5M_CLOSE"
     assert result["quote_status"] == "STALE_OR_OFFLINE"
     assert result["reference_price"] == pytest.approx(frames["5m"][-1]["close"])
