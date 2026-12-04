@@ -174,6 +174,31 @@ const readCachedQuote = (marketSymbol: Symbol): CachedQuote | null => {
     return saved && Number.isFinite(saved.price) ? saved : null
   } catch { return null }
 }
+
+const quoteTimestampMs = (quote: CachedQuote | null | undefined): number =>
+  typeof quote?.updated_at === 'string' ? Date.parse(quote.updated_at) : Number.NaN
+
+/** Keep the most recently provider-timestamped valid quote; never use browser receipt time as source time. */
+const newestVerifiedQuote = (...candidates: Array<CachedQuote | null | undefined>): CachedQuote | null => {
+  const valid = candidates.filter((quote): quote is CachedQuote =>
+    Boolean(quote && typeof quote.price === 'number' && Number.isFinite(quote.price) &&
+      quote.price > 0 && Number.isFinite(quoteTimestampMs(quote)))
+  )
+  if (!valid.length) return null
+  return valid.reduce((latest, quote) =>
+    quoteTimestampMs(quote) > quoteTimestampMs(latest) ? quote : latest
+  )
+}
+
+const newestProviderTimestamp = (...values: Array<string | null | undefined>): string | null => {
+  const valid = values.filter((value): value is string =>
+    typeof value === 'string' && Number.isFinite(Date.parse(value))
+  )
+  if (!valid.length) return null
+  return valid.reduce((latest, value) =>
+    Date.parse(value) > Date.parse(latest) ? value : latest
+  )
+}
 const getLastValidSpread = (marketSymbol: Symbol, ...candidates: unknown[]): number | null => {
   const valid = candidates.find((value): value is number =>
     typeof value === 'number' && Number.isFinite(value) && value >= 0
@@ -918,24 +943,55 @@ export default function App() {
     }
     if (initial && !hasCache) setLoading(true)
     try {
-      // Tick-only quote runs independently from the slower multi-timeframe analysis.
-      // Paint a fresh quote as soon as it arrives; cache it for offline fallback.
-      if (!isDirectFeedConfigured(symbol)) void fetch(`${API}/api/v1/quotes/${symbol}`, { cache: 'no-store' })
-        .then(async response => {
-          const quote = await response.json()
-          if (!response.ok || quote.status !== 'LIVE' || typeof quote.price !== 'number' || !Number.isFinite(quote.price)) return
-          if (requestId !== marketRequestId.current) return
-          const spread = getLastValidSpread(symbol, quote.spread)
-          const saved = { price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread, digits: quote.digits, updated_at: quote.updated_at || new Date().toISOString(), provider: quote.provider || null }
-          try { window.localStorage.setItem(quoteCacheKey(symbol), JSON.stringify(saved)) } catch {}
-          setData(current => current?.symbol === symbol ? { ...current, price: quote.price, bid: quote.bid ?? current.bid, ask: quote.ask ?? current.ask, spread: spread ?? current.spread, updated_at: saved.updated_at, quote_status: 'LIVE', provider: quote.provider || current.provider } : { symbol, status: 'OFFLINE', quote_status: 'LIVE', price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread, updated_at: saved.updated_at, timeframe, candles: [], signal: { ...emptySignal, reasons: ['Quote received; waiting for fresh candle analysis.'] }, provider: quote.provider || undefined })
-          setUpdatedAt(saved.updated_at)
-        })
-        .catch(() => {})
+      // Fetch the independent provider quote in parallel with the slower candle batch.
+      // Keep its promise so the batch cannot later overwrite a newer quote with an older cache.
+      const quoteRefresh: Promise<CachedQuote | null> = !isDirectFeedConfigured(symbol)
+        ? fetch(`${API}/api/v1/quotes/${symbol}`, { cache: 'no-store' })
+            .then(async response => {
+              const quote = await response.json()
+              const updatedAt = typeof quote.updated_at === 'string' ? quote.updated_at : null
+              const updatedAtMs = updatedAt ? Date.parse(updatedAt) : Number.NaN
+              const sourceAgeSeconds = Number.isFinite(updatedAtMs) ? (Date.now() - updatedAtMs) / 1000 : Number.POSITIVE_INFINITY
+              if (!response.ok || quote.status !== 'LIVE' ||
+                  typeof quote.price !== 'number' || !Number.isFinite(quote.price) || quote.price <= 0 ||
+                  !Number.isFinite(updatedAtMs) || sourceAgeSeconds < -5 || sourceAgeSeconds > 60) return null
+              if (requestId !== marketRequestId.current) return null
+
+              const incoming: CachedQuote = {
+                price: quote.price,
+                bid: typeof quote.bid === 'number' && Number.isFinite(quote.bid) ? quote.bid : null,
+                ask: typeof quote.ask === 'number' && Number.isFinite(quote.ask) ? quote.ask : null,
+                spread: getLastValidSpread(symbol, quote.spread),
+                digits: typeof quote.digits === 'number' ? quote.digits : undefined,
+                updated_at: updatedAt,
+                provider: typeof quote.provider === 'string' ? quote.provider : null,
+              }
+              const saved = newestVerifiedQuote(readCachedQuote(symbol), incoming) || incoming
+              try { window.localStorage.setItem(quoteCacheKey(symbol), JSON.stringify(saved)) } catch {}
+              setLastLiveQuotes(previous => ({
+                ...previous,
+                [symbol]: newestVerifiedQuote(previous[symbol] as CachedQuote | undefined, saved) || saved,
+              }))
+              setData(current => current?.symbol === symbol
+                ? { ...current, price: saved.price, bid: saved.bid ?? current.bid, ask: saved.ask ?? current.ask,
+                    spread: saved.spread ?? current.spread, updated_at: saved.updated_at,
+                    quote_status: 'LIVE', provider: saved.provider || current.provider }
+                : { symbol, status: 'OFFLINE', quote_status: 'LIVE', price: saved.price, bid: saved.bid,
+                    ask: saved.ask, spread: saved.spread, updated_at: saved.updated_at, timeframe,
+                    candles: [], signal: { ...emptySignal, reasons: ['Quote received; waiting for fresh candle analysis.'] },
+                    provider: saved.provider || undefined })
+              setUpdatedAt(saved.updated_at)
+              return saved
+            })
+            .catch(() => null)
+        : Promise.resolve(null)
+
       // The batch response carries market/provider status; avoid an extra health request.
       const response = await fetch(`${API}/api/v1/market/${symbol}/batch`, { cache: 'no-store' })
       const batch = await response.json() as { timeframes?: Record<TF, Market>; provider_errors?: Record<string, string> }
       if (!response.ok && response.status !== 503) throw new Error((batch as any)?.detail || `API error ${response.status}`)
+      // Once the slower candle batch arrives, settle the quote refresh before merging prices.
+      const refreshedQuote = await quoteRefresh
       if (requestId !== marketRequestId.current) return false
       const next = batch.timeframes as Record<TF, Market>
       if (!next || !tfs.every(tf => next[tf])) throw new Error('Batch market response is incomplete.')
@@ -998,12 +1054,14 @@ export default function App() {
       const directSnapshot = quoteStore.getSnapshot(symbol);
       const directQuote = directSnapshot.quote;
       const directFresh = Boolean(directQuote && directSnapshot.freshness === 'LIVE' && !isSnapshotQuote(directQuote));
-      const savedQuote = directFresh && directQuote
+      const directVerifiedQuote: CachedQuote | null = directFresh && directQuote
         ? { price: directQuote.price, bid: directQuote.bid, ask: directQuote.ask,
             spread: directQuote.bid != null && directQuote.ask != null ? directQuote.ask - directQuote.bid : null,
             digits: directQuote.digits, updated_at: new Date(directQuote.sourceTimeMs).toISOString(), provider: directQuote.provider }
-        : readCachedQuote(symbol);
-      // Prefer the canonical direct tick over slower backend quote polling.
+        : null;
+      // Compare provider timestamps across live, just-refreshed and persisted quotes.
+      // Response arrival order is not a reliable way to decide which quote is newer.
+      const savedQuote = newestVerifiedQuote(directVerifiedQuote, refreshedQuote, readCachedQuote(symbol));
       if (savedQuote && typeof savedQuote.price === 'number' && Number.isFinite(savedQuote.price)) {
         for (const tf of tfs) {
           if (next[tf].status === 'LIVE') {
@@ -1831,9 +1889,11 @@ export default function App() {
     setLastLiveQuotes(previous => ({ ...previous, [symbol]: { price: current.price, bid: current.bid, ask: current.ask, spread: getLastValidSpread(symbol, current.spread, previous[symbol]?.spread), digits: current.digits, updated_at: current.updated_at } }))
   }, [isLive, current?.price, current?.bid, current?.ask, current?.spread, current?.digits, current?.updated_at, symbol])
   const displayedQuote = isLive ? current : lastLiveQuotes[symbol]
-  const lastProviderUpdateAt = (
-    current?.symbol === symbol ? current?.updated_at : null
-  ) || lastLiveQuotes[symbol]?.updated_at || readCachedQuote(symbol)?.updated_at || null
+  const lastProviderUpdateAt = newestProviderTimestamp(
+    current?.symbol === symbol ? current?.updated_at : null,
+    lastLiveQuotes[symbol]?.updated_at,
+    readCachedQuote(symbol)?.updated_at,
+  )
   const latestDemoChecks = (
     Array.isArray(demoRecorderStatus?.scan_diagnostics_last_poll)
       ? demoRecorderStatus.scan_diagnostics_last_poll
