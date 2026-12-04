@@ -115,7 +115,7 @@ export default function CurrencyConverter() {
   const safeRate = typeof rate === 'number' && Number.isFinite(rate) ? rate : null
   const numericAmount = Number(amount)
   const converted = Number.isFinite(numericAmount) && numericAmount >= 0 && safeRate !== null ? numericAmount * safeRate : null
-  const updated = data?.provider_updated_at ? new Date(data.provider_updated_at).toLocaleString() : '—'
+  
   const choices = currencies.length ? currencies : ['USD','EUR','GBP','NGN']
   const fromInfo = countryInfo(base)
   const toInfo = countryInfo(target)
@@ -150,6 +150,6 @@ export default function CurrencyConverter() {
     </div>
     <div className="pip-direction"><button className="refresh" onClick={() => { setBase(target); setTarget(base) }}>⇄ Swap currencies</button><button className="refresh" onClick={() => { setData(null); setError(''); void fetch(API + '/api/v1/currencies/' + base, { cache: 'no-store' }).then(async r => { const json = await r.json(); if (!r.ok) throw new Error(json.detail || 'Refresh failed'); setData(json) }).catch(e => setError(e instanceof Error ? e.message : 'Could not refresh rates.')) }} disabled={busy}>↻ Refresh</button></div>
     {converted == null || safeRate === null ? <div className="pip-results"><article><span>CONVERTED AMOUNT</span><strong>—</strong></article><article><span>EXCHANGE RATE</span><strong>—</strong></article></div> : <div className="pip-results"><article><span>CONVERTED AMOUNT</span><strong>{money(converted, target)}</strong><small>{Number(amount).toLocaleString()} {base} × {safeRate.toLocaleString(undefined, { maximumFractionDigits: 8 })}</small></article><article><span>EXCHANGE RATE</span><strong>1 {base} = {safeRate.toLocaleString(undefined, { maximumFractionDigits: 8 })} {target}</strong><small>1 {target} = {(1 / safeRate).toLocaleString(undefined, { maximumFractionDigits: 8 })} {base}</small></article></div>}
-    <details className="rate-details"><summary>Rate source and basis</summary><p>{data?.currency_count ?? '—'} currencies · {data?.provider || 'Open Exchange Rate API'} · Updated {updated}. Reference rates refresh every 15 minutes.</p><p>Reference rates are not broker execution prices. Country and capital labels are representative mappings; some currencies are shared by multiple countries or territories.</p></details>
+    <details className="rate-details"><summary>Rate source and basis</summary><p>{data?.currency_count ?? '—'} currencies · {data?.provider || 'Open Exchange Rate API'}. Reference rates refresh every 15 minutes.</p><p>Reference rates are not broker execution prices. Country and capital labels are representative mappings; some currencies are shared by multiple countries or territories.</p></details>
   </section>
 }
