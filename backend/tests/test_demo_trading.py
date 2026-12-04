@@ -274,18 +274,31 @@ def test_setup_history_persists_setup_identity_into_notification_payload() -> No
     assert '"signal_key": signal.get("signal_key")' in notifications
 
 
-def test_demo_staged_tp_management_requires_strong_three_target_setup():
+def test_demo_staged_tp_management_requires_four_target_setup():
     from pathlib import Path
 
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
-    assert "bool(len(targets) >= 3)" in code
-    assert "staged_management" in code
-    assert "tp1_done" in code and "tp2_done" in code
+    assert "bool(trade.get(\"staged_management\")) and len(targets) >= 3" in code
+    assert "tp1_done" in code and "tp2_done" in code and "tp3_done" in code
     assert "original_lot * 0.50" in code
     assert "original_lot * 0.25" in code
+    assert "original_lot * 0.125" in code
+    assert 'targets[3]' in code
+    assert 'realized_events.append(("TP4"' in code
+    assert 'realized_events.append(("TP3"' in code
     assert 'float(trade["entry"]) if tp1_done' in code
-    assert "SL wins ties" in code
+    assert "TP and SL are touched in the same candle" in code
+
+
+def test_demo_new_entries_require_four_correctly_ordered_targets():
+    from app.demo_trading import _valid_four_targets
+
+    assert _valid_four_targets("BUY", 100, 95, [105, 110, 115, 120])
+    assert _valid_four_targets("SELL", 100, 105, [95, 90, 85, 80])
+    assert not _valid_four_targets("BUY", 100, 95, [105, 110, 115])
+    assert not _valid_four_targets("BUY", 100, 95, [105, 115, 110, 120])
+    assert not _valid_four_targets("SELL", 100, 105, [95, 90, 92, 80])
 
 
 def test_demo_staged_tp_columns_are_added_safely_for_existing_accounts():
