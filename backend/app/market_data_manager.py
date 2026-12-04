@@ -15,7 +15,10 @@ from app.market import MarketUnavailable, fetch_live_quote
 SUPPORTED_SYMBOLS = ("XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP")
 # Backward-compatible alias used by quote monitoring and market-data diagnostics.
 SYMBOLS = SUPPORTED_SYMBOLS
-POLL_SECONDS = 15
+# Align quote polling with the 30-second setup-recorder cadence. This halves
+# per-symbol REST polling versus the previous 15-second loop while preserving
+# a two-cycle freshness window; the validator still rejects quotes older than 60s.
+POLL_SECONDS = 30
 STALE_AFTER_SECONDS = 60
 
 _tasks: dict[str, asyncio.Task] = {}
