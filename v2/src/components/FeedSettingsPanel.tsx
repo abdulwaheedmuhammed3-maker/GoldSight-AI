@@ -18,7 +18,6 @@ import {
   readSiftingIoCredential,
   saveSiftingIoCredential,
 } from "../domain/market-data/secure-credentials";
-import { useInstrumentMarketState } from "../hooks/use-market-data";
 import {
   announceFeedSelectionChanged,
   FEED_SELECTION_STORAGE_KEY,
@@ -46,27 +45,6 @@ const initialAppliedSymbols = (): FeedSymbol[] =>
     FEED_SYMBOLS.some((item) => item.symbol === symbol),
   );
 
-function formatPrice(price: number, digits: number): string {
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(price);
-}
-
-function FeedInstrumentStatus({ symbol }: { symbol: FeedSymbol }) {
-  const state = useInstrumentMarketState(symbol);
-  const quote = state.quote.quote;
-  return (
-    <div className="feed-status-row">
-      <div>
-        <strong>{symbol}</strong>
-        <span>{quote ? formatPrice(quote.price, quote.digits) : "—"}</span>
-        {quote ? <small>{quote.provider} · {new Date(quote.sourceTimeMs).toLocaleTimeString()}</small> : null}
-      </div>
-    </div>
-  );
-}
-
 export default function FeedSettingsPanel() {
   const [apiKey, setApiKey] = useState("");
   const [selectedSymbols, setSelectedSymbols] = useState<FeedSymbol[]>(initialSelectedSymbols);
@@ -84,11 +62,7 @@ export default function FeedSettingsPanel() {
         if (active) setHasSavedCredential(Boolean(savedKey));
       })
       .catch((error: unknown) => {
-        if (active) setMessage(
-          error instanceof Error
-            ? "Saved SiftingIO key could not be read: " + error.message
-            : "Saved SiftingIO key could not be read.",
-        );
+        console.error("[TradeSight] Saved market-data credential could not be read.", error);
       });
     return () => { active = false; };
   }, []);
@@ -103,8 +77,8 @@ export default function FeedSettingsPanel() {
     try {
       localStorage.setItem(FEED_SELECTION_STORAGE_KEY, JSON.stringify(selectedSymbols));
       announceFeedSelectionChanged();
-    } catch {
-      setMessage("Instrument preferences could not be saved on this device.");
+    } catch (error) {
+      console.error("[TradeSight] Instrument preferences could not be saved.", error);
     }
   }, [selectedSymbols]);
 
@@ -113,12 +87,7 @@ export default function FeedSettingsPanel() {
       setSelectedSymbols((current) => current.filter((item) => item !== symbol));
       return;
     }
-    if (selectedSymbols.length >= MAX_FREE_LIVE_SUBSCRIPTIONS) {
-      setMessage(
-        "SiftingIO's free plan provides five shared WebSocket subscriptions across Forex and commodities. Remove one selected priority before adding another.",
-      );
-      return;
-    }
+    if (selectedSymbols.length >= MAX_FREE_LIVE_SUBSCRIPTIONS) return;
     setSelectedSymbols((current) => [...current, symbol]);
     setMessage(null);
   };
@@ -129,45 +98,30 @@ export default function FeedSettingsPanel() {
       try {
         key = (await readSiftingIoCredential())?.trim() ?? "";
       } catch (error) {
-        setMessage(error instanceof Error
-          ? "Saved SiftingIO key could not be read: " + error.message
-          : "Saved SiftingIO key could not be read.");
+        console.error("[TradeSight] Saved market-data credential could not be read.", error);
         return;
       }
     }
-    if (!key) {
-      setMessage("Enter your SiftingIO market-data API key, or save one on this Android device.");
-      return;
-    }
-    if (selectedSymbols.length > MAX_FREE_LIVE_SUBSCRIPTIONS) {
-      setMessage("Choose no more than five priorities in total on the SiftingIO free plan.");
-      return;
-    }
-    if (selectedSymbols.length === 0) {
-      setMessage("Select at least one instrument to connect.");
-      return;
-    }
+    if (!key) return;
+    if (selectedSymbols.length > MAX_FREE_LIVE_SUBSCRIPTIONS) return;
+    if (selectedSymbols.length === 0) return;
 
     setBusy(true);
-    let credentialNote = "";
     try {
       if (secureStorageAvailable) {
         try {
           if (rememberKey) {
             await saveSiftingIoCredential(key);
             setHasSavedCredential(true);
-            credentialNote = " The key is encrypted with Android Keystore and will reconnect automatically when you reopen TradeSight.";
           } else {
             await clearSiftingIoCredential();
             setHasSavedCredential(false);
-            credentialNote = " This key will be used for this app session only.";
           }
         } catch (storageError) {
-          credentialNote = " Secure saving failed, so this connection will last only until the app closes.";
+          console.error("[TradeSight] Device key could not be stored securely; the feed remains session-scoped.");
           console.warn("TradeSight could not persist the SiftingIO credential.", storageError);
         }
       } else {
-        credentialNote = " Browser/PWA mode keeps the key in memory only; secure Android key storage is available in the installed APK.";
       }
 
       connectSiftingIoFeeds(key, selectedSymbols);
@@ -181,10 +135,11 @@ export default function FeedSettingsPanel() {
       ).length;
       setMessage(
         "Feed connections started for " + streamingFx + " Forex and " + streamingCommodities +
-        " commodity selections." + credentialNote,
+        " commodity selections.",
       );
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not start the market-data feed.");
+      console.error("[TradeSight] Market-data feed connection failed.", error);
+      setMessage(null);
     } finally {
       setBusy(false);
     }
@@ -295,16 +250,6 @@ export default function FeedSettingsPanel() {
 
       {message ? <div className="feed-message" role="status">{message}</div> : null}
 
-      <div className="feed-connected-list">
-        {FEED_SYMBOLS
-          .filter(({ symbol }) => selectedSymbols.includes(symbol) || symbol === "XAUUSD")
-          .map(({ symbol }) => (
-            <FeedInstrumentStatus
-              key={symbol}
-              symbol={symbol}
-            />
-          ))}
-      </div>
 
       <details className="feed-security-details"><summary>Credential security details</summary>
 <strong>Free-tier and credential handling</strong>
