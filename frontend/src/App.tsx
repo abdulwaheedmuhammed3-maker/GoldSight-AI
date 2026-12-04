@@ -2431,7 +2431,7 @@ export default function App() {
     if (!Capacitor.isNativePlatform() || !overlayEnabled) return
     void TradeSightOverlay.update({
       symbol,
-      price: data?.price == null ? 'Price unavailable' : fmt(data.price, priceDigitsFor(symbol)),
+      price: data?.price == null ? '—' : fmt(data.price, priceDigitsFor(symbol)),
       signal: data?.signal?.status || 'NO SETUP',
     }).catch(error => setOverlayStatus(error instanceof Error ? error.message : 'Could not update floating panel.'))
   }, [overlayEnabled, symbol, data?.price, data?.signal?.status])
@@ -3109,7 +3109,7 @@ export default function App() {
       {demoAccount?.trades?.length ? <div className="history-list">{demoAccount.trades.map((trade: any) => {
         const mark = trade.status === 'OPEN' ? getDemoMark(trade) : null
         const pnlLabel = trade.status === 'OPEN'
-          ? mark?.pnl == null ? mark?.reason || 'WAITING FOR PRICE' : `₦${fmt(mark.pnl, 2)}`
+          ? mark?.pnl == null ? '—' : `₦${fmt(mark.pnl, 2)}`
           : `${trade.close_reason} · ₦${fmt(trade.pnl, 2)}`
         return <div className="history-row demo-row" key={trade.id}>
           <span className={trade.side.toLowerCase()}>{trade.side}</span>
