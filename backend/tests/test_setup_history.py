@@ -197,7 +197,7 @@ def test_all_targets_touched_records_final_target_and_complete_progression():
     from app.setup_history import _same_candle_outcome
 
     status, price, touched = _same_candle_outcome(
-        "BUY", low=3995.0, high=4035.0, stop=3990.0,
+        "BUY", low=3995.0, high=4045.0, stop=3990.0,
         targets=[4010.0, 4020.0, 4030.0, 4040.0],
     )
     assert status == "TP4_HIT"
