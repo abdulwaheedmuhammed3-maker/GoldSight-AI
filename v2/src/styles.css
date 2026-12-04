@@ -1445,3 +1445,22 @@ button { cursor: pointer; }
 :is(.bearish,.trend-bearish), .signal-trend-cell .trend-bearish { color: #c43e52 !important; }
 .theme-dark :is(.bullish,.trend-bullish), .theme-dark .signal-trend-cell .trend-bullish { color: #68dda8 !important; }
 .theme-dark :is(.bearish,.trend-bearish), .theme-dark .signal-trend-cell .trend-bearish { color: #ff94a3 !important; }
+
+/* Quiet UI policy: technical feed/connection diagnostics stay internal. */
+.pip-error,
+.bridge-error,
+.journal-error,
+.journal-message,
+.monitor-note,
+.monitor-message,
+.feed-message,
+.backup-error,
+.demo-message.error,
+.state-pill,
+.chart-state,
+.data-connection-pill,
+.signal-diagnostics-state,
+.signal-candle-health-state,
+.chart-error {
+  display: none !important;
+}
