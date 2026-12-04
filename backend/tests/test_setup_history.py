@@ -205,6 +205,46 @@ def test_all_targets_touched_records_final_target_and_complete_progression():
     assert touched == [0, 1, 2]
 
 
+def test_fourth_target_records_tp4_hit_and_full_progression():
+    from app.setup_history import _same_candle_outcome
+
+    status, price, touched = _same_candle_outcome(
+        "BUY", low=3995.0, high=4045.0, stop=3990.0,
+        targets=[4010.0, 4020.0, 4030.0, 4040.0],
+    )
+    assert status == "TP4_HIT"
+    assert price == 4040.0
+    assert touched == [0, 1, 2, 3]
+
+
+def test_prior_tp3_then_later_sl_keeps_tp3_outcome():
+    from app.setup_history import _preserve_tp_outcome_after_stop
+
+    stop_stamp = datetime(2026, 11, 5, 10, 0, tzinfo=timezone.utc)
+    tp_stamp = datetime(2026, 11, 5, 9, 45, tzinfo=timezone.utc)
+    assert _preserve_tp_outcome_after_stop(
+        "SL_HIT", 3990.0, stop_stamp, {0, 1, 2},
+        [4010.0, 4020.0, 4030.0, 4040.0], tp_stamp,
+    ) == ("TP3_HIT", 4030.0, tp_stamp)
+
+
+def test_tp4_outcome_notification_is_supported():
+    from app.push_notifications import _trade_outcome_notification_content
+
+    event = {
+        "setup_id": 88, "signal_key": "XAUUSD:1h:SELL:2026-12-04T10:00:00+00:00",
+        "symbol": "XAUUSD", "timeframe": "1h", "side": "SELL",
+        "event_type": "TP4", "entry": 4000.0, "stop_loss": 4010.0,
+        "target_price": 3960.0,
+    }
+    event_key, title, body, payload = _trade_outcome_notification_content(event)
+
+    assert event_key == "trade-outcome:88:TP4"
+    assert "TP4 HIT" in title
+    assert "reached TP4" in body
+    assert payload["event_type"] == "TP4"
+
+
 
 def test_prior_tp1_then_later_sl_keeps_tp1_outcome():
     from app.setup_history import _preserve_tp_outcome_after_stop
