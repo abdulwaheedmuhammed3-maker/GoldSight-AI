@@ -159,3 +159,19 @@ def test_quarterly_nbs_gdp_uses_q3_2026_not_annual_cbn_endpoint():
     assert points[-1]["value"] == 4.99
     assert points[-1]["source"] == "NBS Q3 2026 GDP report"
     assert [point["label"] for point in points] == ["Q4 2025", "Q1 2026", "Q2 2026", "Q3 2026"]
+
+
+def test_expired_nfem_snapshot_never_returns_old_api_rate_as_current():
+    from datetime import datetime, timezone
+    from app.nigeria_economy import _choose_latest_nfem
+
+    old_rows = [{
+        "rateDate": "December-31-2025",
+        "weightedAvgRate": "1366.17",
+    }]
+    result = _choose_latest_nfem(
+        old_rows,
+        now=datetime(2026, 12, 10, 12, 0, tzinfo=timezone.utc),
+    )
+
+    assert result is None
