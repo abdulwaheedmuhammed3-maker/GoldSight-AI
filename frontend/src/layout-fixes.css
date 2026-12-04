@@ -2629,3 +2629,13 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
   padding:7px;background:#fff;border-radius:13px;
 }
 @media(max-width:480px){.stock-brand-logo{flex-basis:58px;width:58px;height:58px;min-width:58px}}
+
+/* Compact fundamental metrics inside each stock research card. */
+.stock-fundamental-details{margin-top:12px;padding-top:10px;border-top:1px solid var(--border,#dbe5e1)}
+.stock-fundamental-details>summary{cursor:pointer;font-weight:700;color:var(--text-primary,#193b34);padding:5px 0}
+.stock-fundamental-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin:12px 0}
+.stock-fundamental-grid>div{min-width:0;padding:10px;border:1px solid var(--border,#dbe5e1);border-radius:10px;background:var(--surface-muted,rgba(20,80,63,.035))}
+.stock-fundamental-grid small{display:block;color:var(--text-secondary,#778780);font-size:10px;letter-spacing:.06em;margin-bottom:4px}
+.stock-fundamental-grid b{display:block;color:var(--text-primary,#193b34);font-size:14px;overflow-wrap:anywhere}
+.stock-dividend-next,.stock-fundamental-status{font-size:12px;line-height:1.55;color:var(--text-secondary,#718079);margin:8px 0}
+@media(min-width:620px){.stock-fundamental-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
