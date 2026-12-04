@@ -54,7 +54,7 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
   const [workspaces, setWorkspaces] = useState<Workspace[]>(readWorkspaces)
   const [activeId, setActiveId] = useState(() => safeGet('tradesight-active-workspace-v1') || 'personal')
   const [newName, setNewName] = useState('')
-  const [notice, setNotice] = useState('')
+  const [, setNotice] = useState('')
   const [riskDraft, setRiskDraft] = useState(demoRiskPct)
   const [riskDirty, setRiskDirty] = useState(false)
   const [riskSaving, setRiskSaving] = useState(false)
@@ -165,7 +165,6 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
     </section>
 
     <div className="workspace-footer">
-      <p className="workspace-notice" role="status">{notice}</p>
       <button type="button" className="workspace-delete" onClick={deleteWorkspace} disabled={workspaces.length === 1}>Delete active workspace</button>
     </div>
     <p className="workspace-storage-note"><span aria-hidden="true">ⓘ</span> Workspaces are currently stored on this device only. Cloud sync, login ownership, separate MT5 credentials, signals, notifications and trade histories are not connected yet.</p>
