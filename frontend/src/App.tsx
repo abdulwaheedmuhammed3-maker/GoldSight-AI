@@ -2771,6 +2771,21 @@ export default function App() {
         <div className="stock-numbers"><div><small>PRICE · {ngxData.currency}</small><b>{stock.price == null ? '—' : Number(stock.price).toLocaleString('en-US',{maximumFractionDigits:3})}</b></div><div><small>RSI · 14</small><b>{stock.rsi14 ?? '—'}</b></div><div><small>TECH SCORE</small><b>{stock.technical_score ?? '—'}/100</b></div></div>
         <div className="stock-verdict">{stock.signal || 'WAIT — INSUFFICIENT DATA'} · <span className={trendToneClass(stock.trend)}>{trendDirectionLabel(stock.trend)}</span></div>        <p className="score-note">{stock.reason}</p>
         <small className="score-note">{stock.fresh ? "Recent daily data" : "Saved daily data"} · {stock.history_bars} daily bars</small>
+        <details className="stock-fundamental-details">
+          <summary>Fundamentals, valuation & dividends</summary>
+          <div className="stock-fundamental-grid">
+            <div><small>P/E</small><b>{typeof stock.fundamentals?.pe_ratio === 'number' ? formatStockNumber(stock.fundamentals.pe_ratio) : '—'}</b></div>
+            <div><small>P/B</small><b>{typeof stock.fundamentals?.pb_ratio === 'number' ? formatStockNumber(stock.fundamentals.pb_ratio) : '—'}</b></div>
+            <div><small>EPS</small><b>{typeof stock.fundamentals?.eps === 'number' ? `${stock.fundamentals?.reported_currency || ngxData.currency || ''} ${formatStockNumber(stock.fundamentals.eps)}` : '—'}</b></div>
+            <div><small>ROE</small><b>{typeof stock.fundamentals?.roe === 'number' ? `${formatStockNumber(stock.fundamentals.roe)}%` : '—'}</b></div>
+            <div><small>NET MARGIN</small><b>{typeof stock.fundamentals?.profit_margin === 'number' ? `${formatStockNumber(stock.fundamentals.profit_margin)}%` : '—'}</b></div>
+            <div><small>DEBT / EQUITY</small><b>{typeof stock.fundamentals?.debt_equity === 'number' ? formatStockNumber(stock.fundamentals.debt_equity) : '—'}</b></div>
+            <div><small>DIVIDEND YIELD</small><b>{typeof stock.fundamentals?.dividend_yield === 'number' ? `${formatStockNumber(stock.fundamentals.dividend_yield)}%` : '—'}</b></div>
+            <div><small>DIVIDEND / SHARE</small><b>{typeof stock.fundamentals?.dividend_per_share === 'number' ? formatStockNumber(stock.fundamentals.dividend_per_share) : '—'}</b></div>
+          </div>
+          {stock.next_dividend ? <p className="stock-dividend-next"><b>Next ex-dividend:</b> {stock.next_dividend.ex_dividend_date || stock.next_dividend.date || '—'} · <b>Pay date:</b> {stock.next_dividend.pay_date || stock.next_dividend.payment_date || '—'} · <b>Amount:</b> {stock.next_dividend.dividend_per_share == null ? '—' : `${stock.next_dividend.currency || stock.fundamentals?.reported_currency || ngxData.currency || ''} ${formatStockNumber(stock.next_dividend.dividend_per_share)}`}</p> : <p className="stock-dividend-next">No verified upcoming dividend event is currently supplied.</p>}
+          {!stock.fundamentals || !Object.values(stock.fundamentals).some((value:any) => typeof value === 'number' && Number.isFinite(value)) ? <p className="stock-fundamental-status">{stock.fundamental_status === 'PLAN_REQUIRED' ? 'This NGX fundamentals feed requires a Kobo Terminal Starter plan or above.' : stock.fundamental_status === 'NOT_CONFIGURED' ? `Configure ${stockCountry === 'NG' ? 'NGX_KOBO_API_KEY' : 'FMP_API_KEY'} on the backend to load verified company ratios.` : stock.fundamental_status === 'RATE_LIMITED' ? 'The provider rate limit was reached. Cached data will be used when available.' : 'Verified company ratios are not currently available for this company.'}</p> : <small className="score-note">Source: {stock.fundamentals?.source || 'Provider'} · Period: {stock.fundamentals?.period || stock.fundamentals?.updated_at || stock.fundamentals_updated_at || 'Not supplied'}</small>}
+        </details>
         <details><summary>Screening details</summary><p>Holding horizon: {stock.holding_horizon || 'Not assigned'} · Entry, stop-loss and take-profit levels are not generated in this research view.</p></details>
       </article>)}</div> : <div className="ngx-empty" aria-hidden="true" />}
       <details><summary>Stock research details</summary><p>Research screening only. Market data may be delayed; this section is not a buy recommendation.</p></details>
