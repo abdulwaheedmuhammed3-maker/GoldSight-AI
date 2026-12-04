@@ -337,28 +337,31 @@ def analyze_liquidity_delivery(
             "POI revisit → lower-timeframe confirmation. This is not verified as the source trader's exact proprietary GIS rules."
         ),
     }
+    # Show each timeframe's available structural reading independently. A
+    # missing/stale sibling feed must not blank the readings that do exist.
+    missing: list[str] = []
+    alignment: dict[str, dict[str, str]] = {}
+    for tf in TIMEFRAMES:
+        feed_status = str(timeframe_statuses.get(tf) or "OFFLINE").upper()
+        enough_history = len(frames[tf]) >= MIN_CANDLES
+        trend = _structure(frames[tf])["bias"] if enough_history else "UNKNOWN"
+        context_status = feed_status if enough_history else "INSUFFICIENT"
+        alignment[tf] = {"trend": trend, "status": context_status}
+        if feed_status != "LIVE" or not enough_history:
+            missing.append(tf)
+    result["timeframe_alignment"] = alignment
+
     if not market_open:
         result["status"] = "MARKET_CLOSED"
-        result["pending_conditions"] = ["Market session is closed; wait for the next open session."]
+        result["context_only"] = True
+        result["pending_conditions"] = ["Market session is closed; structural readings are historical context only."]
         return result
-    missing = [
-        tf for tf in TIMEFRAMES
-        if str(timeframe_statuses.get(tf) or "OFFLINE").upper() != "LIVE"
-        or len(frames[tf]) < MIN_CANDLES
-    ]
+
     if missing:
-        result["timeframe_alignment"] = {
-            tf: {
-                "trend": _structure(frames[tf])["bias"]
-                if str(timeframe_statuses.get(tf) or "OFFLINE").upper() == "LIVE"
-                and len(frames[tf]) >= MIN_CANDLES else "UNKNOWN",
-                "status": str(timeframe_statuses.get(tf) or "OFFLINE").upper()
-                if len(frames[tf]) >= MIN_CANDLES else "INSUFFICIENT",
-            }
-            for tf in TIMEFRAMES
-        }
+        result["status"] = "WAITING_FOR_DATA"
+        result["context_only"] = True
         result["pending_conditions"] = [
-            f"Need fresh completed candles (minimum {MIN_CANDLES}) for: {', '.join(tf.upper() for tf in missing)}."
+            f"Delivery calculation paused until fresh completed candles (minimum {MIN_CANDLES}) are available for: {', '.join(tf.upper() for tf in missing)}."
         ]
         return result
 
