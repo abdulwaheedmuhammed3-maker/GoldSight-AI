@@ -147,9 +147,6 @@ VERIFIED_CBN_NFEM_2026_12_03 = {
     "source": CBN_EXCHANGE_RATES_URL,
     "source_url": CBN_EXCHANGE_RATES_URL,
     "kind": "official NFEM volume-weighted average",
-    "closing_rate": 1391.0,
-    "high": 1392.0,
-    "low": 1382.0,
 }
 
 
@@ -201,7 +198,7 @@ def _nfem_history(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     daily: list[tuple[datetime, float]] = []
     for row in rows:
         rate_date = _date(_value(row, "ratedate", "rateDate", "date", "period", "observationDate"))
-        weighted = _number(_value(row, "weightedAvgRate", "weightedAverageRate"))
+        weighted = _number(_value(row, "weightedAvgRate", "weightedAverageRate", "nfemRate", "nfem_rate", "NFEM Rate"))
         if rate_date and weighted is not None and weighted > 0:
             daily.append((rate_date, weighted))
     daily.sort(key=lambda item: item[0])
@@ -395,7 +392,7 @@ def get_nigeria_economy() -> dict[str, Any]:
         },
     }
     successful = sum(bool(item["series"]) for item in series.values())
-    status = "LIVE" if successful == len(series) and fx else "PARTIAL" if successful or fx else "OFFLINE"
+    status = "LIVE" if successful == len(series) and fx and not errors else "PARTIAL" if successful or fx else "OFFLINE"
 
     return {
         "status": status,
