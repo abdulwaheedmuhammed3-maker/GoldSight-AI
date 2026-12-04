@@ -137,7 +137,7 @@ function MacroLine({
       <b>{title}</b><small>{unit}</small>
       {typeof latest==='number'
         ? <div className="ng-macro-latest"><strong>{unit.includes('%')?fmt(latest)+'%': '₦'+fmt(latest)}</strong><span>{latestSource ? latestSource+' · ' : ''}{dateLabel}</span></div>
-        : latestValue !== undefined ? <div className="ng-macro-latest unavailable"><strong>Latest {title.toLowerCase()} unavailable</strong><span>Waiting for a verified official publication</span></div> : null}
+        : latestValue !== undefined ? <div className="ng-macro-latest"><strong>—</strong></div> : null}
     </div>
     {values.length>0?<>
       <svg viewBox="0 0 360 158" role="img" aria-label={title+' with dated values and vertical scale'} preserveAspectRatio="none">
