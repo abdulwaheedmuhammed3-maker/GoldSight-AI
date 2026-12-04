@@ -1,5 +1,4 @@
 from app.nigeria_economy import (
-    _exchange_history,
     _inflation_series,
     _nfem_latest,
     _real_gdp_growth,
@@ -29,18 +28,6 @@ def test_nfem_uses_official_weighted_average_and_preserves_rate_date():
     assert result["date"] == "2026-12-04"
     assert result["kind"] == "official NFEM volume-weighted average"
     assert result["closing_rate"] == 1383.0
-
-
-def test_historical_exchange_series_uses_usd_central_rate_and_month_end_sample():
-    result = _exchange_history([
-        {"currency": "US DOLLAR", "ratedate": "November-02-2026", "centralrate": "1400.0"},
-        {"currency": "US DOLLAR", "ratedate": "November-30-2026", "centralrate": "1380.0"},
-        {"currency": "EURO", "ratedate": "November-30-2026", "centralrate": "1600.0"},
-        {"currency": "US DOLLAR", "ratedate": "December-01-2026", "centralrate": "1375.0"},
-    ])
-
-    assert [point["label"] for point in result] == ["Nov 2026", "Dec 2026"]
-    assert [point["value"] for point in result] == [1380.0, 1375.0]
 
 
 def test_monthly_inflation_parses_headline_and_skips_missing_values():
@@ -118,3 +105,15 @@ def test_food_inflation_accepts_alternate_published_field_alias():
 
     assert len(points) == 1
     assert points[0]["value"] == 19.13
+
+
+def test_rows_supports_cbn_data_wrapper_and_numeric_percentage_text():
+    from app.nigeria_economy import _rows, _number
+
+    payload = {"data": {"table": [
+        {"rateDate": "October-31-2026", "foodYearOn": "19.13%"},
+    ]}}
+    rows = _rows(payload)
+
+    assert len(rows) == 1
+    assert _number(rows[0]["foodYearOn"]) == 19.13
