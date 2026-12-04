@@ -362,6 +362,12 @@ def analyze_liquidity_delivery(
 
     # Populate structural readings before checking the independent quote.
     # A quote outage must not erase valid context from completed candles.
+    structures = {tf: _structure(frames[tf]) for tf in TIMEFRAMES}
+    trends = {tf: structures[tf]["bias"] for tf in TIMEFRAMES}
+    result["timeframe_alignment"] = {
+        tf: {"trend": trends[tf], "status": str(timeframe_statuses.get(tf) or "OFFLINE").upper()}
+        for tf in TIMEFRAMES
+    }
 
     quote_ok, quote_reason = _quote_is_fresh(quote or {}, now)
     reference_price = (
