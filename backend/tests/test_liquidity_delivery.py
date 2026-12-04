@@ -182,3 +182,69 @@ def test_liquidity_delivery_stays_watching_without_a_matching_poi(monkeypatch):
     assert result["stop_loss"] is None
     assert result["take_profits"] == []
     assert any("POI" in item for item in result["pending_conditions"])
+
+
+def test_liquidity_delivery_keeps_higher_timeframe_map_when_5m_feed_is_missing(monkeypatch):
+    now = datetime.now(timezone.utc)
+    frames, quote = _candidate_inputs(now)
+    statuses = {tf: "LIVE" for tf in frames}
+    statuses["5m"] = "OFFLINE"
+
+    monkeypatch.setattr(
+        "app.liquidity_delivery.detect_supply_demand_zones",
+        lambda *args, **kwargs: {
+            "supply": [{
+                "lower": 103.7, "upper": 104.2, "midpoint": 103.95,
+                "strength_score": 80, "pivot_count": 3, "touch_count": 2,
+                "freshness": "FRESH", "zone_status": "ACTIVE", "invalidated": False,
+            }],
+            "demand": [],
+        },
+    )
+
+    result = analyze_liquidity_delivery(
+        symbol="XAUUSD", candles_by_timeframe=frames,
+        timeframe_statuses=statuses, quote=quote, now=now,
+    )
+
+    assert result["status"] == "WAITING_FOR_DATA"
+    assert result["reference_price"] == pytest.approx(quote["price"])
+    assert result["timeframe_alignment"]["1w"]["trend"] == "BEARISH"
+    assert result["timeframe_alignment"]["4h"]["trend"] == "BEARISH"
+    assert result["primary_dol"] is not None
+    assert result["secondary_dol"] is not None
+    assert result["poi"] is not None
+    assert result["confirmation"]["confirmed"] is False
+    assert "5m" in result["data_coverage"]["missing_timeframes"]
+
+
+def test_liquidity_delivery_uses_last_available_completed_close_when_5m_is_missing(monkeypatch):
+    now = datetime.now(timezone.utc)
+    frames, quote = _candidate_inputs(now)
+    frames["5m"] = []
+    quote["updated_at"] = (now - timedelta(minutes=3)).isoformat()
+    statuses = {tf: "LIVE" for tf in frames}
+    statuses["5m"] = "OFFLINE"
+
+    monkeypatch.setattr(
+        "app.liquidity_delivery.detect_supply_demand_zones",
+        lambda *args, **kwargs: {
+            "supply": [{
+                "lower": 103.7, "upper": 104.2, "midpoint": 103.95,
+                "strength_score": 80, "pivot_count": 3, "touch_count": 2,
+                "freshness": "FRESH", "zone_status": "ACTIVE", "invalidated": False,
+            }],
+            "demand": [],
+        },
+    )
+
+    result = analyze_liquidity_delivery(
+        symbol="XAUUSD", candles_by_timeframe=frames,
+        timeframe_statuses=statuses, quote=quote, now=now,
+    )
+
+    assert result["reference_price"] == pytest.approx(frames["15m"][-1]["close"])
+    assert result["reference_timeframe"] == "15m"
+    assert result["price_basis"] == "LAST_COMPLETED_15M_CLOSE"
+    assert result["status"] == "WAITING_FOR_DATA"
+    assert result["primary_dol"] is not None
