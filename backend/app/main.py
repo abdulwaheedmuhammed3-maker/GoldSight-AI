@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 from app.market import MarketUnavailable, analyze, fetch_market, no_setup, normalize_candles, completed_candles, calculate_trend, mt5_connection_status, siftingio_history_diagnostics
-from app.gold_cycle import calculate_gold_cycle_index
+from app.gold_cycle import calculate_gold_cycle_index, validate_gold_cycle_index
 from app.liquidity_delivery import analyze_liquidity_delivery
 from app.market_data_manager import start_market_data_manager, stop_market_data_manager, get_tracked_quote, SYMBOLS
 from app.forming_setups import evaluate_forming_candidate, update_forming_lifecycle
@@ -2065,6 +2065,12 @@ def xauusd_gold_cycle_index():
         )
         result["source_as_of"] = weekly.get("updated_at")
         result["source_status"] = weekly.get("status", "UNKNOWN")
+        result["validation"] = validate_gold_cycle_index(
+            candles,
+            symbol="XAUUSD",
+            forward_weeks=13,
+            max_evaluations=156,
+        )
         return result
     except MarketUnavailable as exc:
         raise HTTPException(
