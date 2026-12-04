@@ -131,7 +131,7 @@ function MacroLine({
   const latest=latestValue !== undefined
     ? (typeof latestValue==='number'&&Number.isFinite(latestValue)?latestValue:null)
     : lastPoint?.value
-  const dateLabel=latestDate || lastPoint?.observation_date || lastPoint?.label || 'Date unavailable'
+  const dateLabel=latestDate || lastPoint?.observation_date || lastPoint?.label || '—'
   return <article className="ng-macro-chart">
     <div className="ng-macro-chart-head">
       <b>{title}</b><small>{unit}</small>
@@ -275,6 +275,5 @@ export default function StockPortfolio() {
       <MacroLine title="Core inflation" unit="% year-on-year" points={indicators.core_inflation?.series || []} latestValue={nigeriaData?.latest?.core_inflation?.value ?? indicators.core_inflation?.series?.[indicators.core_inflation.series.length - 1]?.value ?? null} latestDate={nigeriaData?.latest?.core_inflation?.label || indicators.core_inflation?.series?.[indicators.core_inflation.series.length - 1]?.label || null} latestSource={nigeriaData?.latest?.core_inflation?.source || "CBN / NBS official CPI"} maxPoints={18}/>
     </div>
     <p className="score-note">Refresh schedule: CBN NFEM is checked every 30 minutes; CBN CPI is checked every 6 hours; GDP follows NBS quarterly releases. Each chart shows its actual reporting period, not the page refresh date. Official FX is not the parallel-market rate.</p>
-    <p className="score-note">Sources: CBN NFEM official volume-weighted average; NBS quarterly GDP reports; CBN/NBS monthly CPI publications. Last successful source checks and cached-data status are included in the API response.</p>
   </section>
 }
