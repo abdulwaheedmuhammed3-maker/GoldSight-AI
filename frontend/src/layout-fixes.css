@@ -2051,7 +2051,7 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
   color:#73e3b7;
 }
 :root[data-theme="dark"] .app-bottom-nav button.active:after{display:none}
-:root[data-theme="dark"] :is(.dashboard-live-pill,.signal-badge.buy,.history-outcome.outcome-active,.history-outcome.outcome-tp1_hit,.history-outcome.outcome-tp2_hit,.history-outcome.outcome-tp3_hit,.bridge-state.online){
+:root[data-theme="dark"] :is(.dashboard-live-pill,.signal-badge.buy,.history-outcome.outcome-active,.history-outcome.outcome-tp1_hit,.history-outcome.outcome-tp2_hit,.history-outcome.outcome-tp3_hit,.history-outcome.outcome-tp4_hit,.bridge-state.online){
   background:#123b2e;
   border-color:#286b51;
   color:#72e2b5;
@@ -2595,10 +2595,14 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
 .liquidity-delivery-state.candidate{color:#d3a83f;border-color:rgba(211,168,63,.55)}
 .liquidity-delivery-note{font-size:.82rem;line-height:1.5;color:var(--muted)}
 .liquidity-delivery-alignment{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+.liquidity-delivery-reference{display:flex;flex-direction:column;gap:5px;min-width:0;margin:10px 0;padding:12px;border:1px solid var(--line,rgba(130,150,140,.2));border-radius:12px;background:var(--surface-soft,rgba(120,140,130,.06))}
+.liquidity-delivery-reference small{font-size:.63rem;letter-spacing:.07em;color:var(--muted)}
+.liquidity-delivery-reference b{font-size:1rem;font-variant-numeric:tabular-nums;color:var(--text)}
+.liquidity-delivery-reference span{font-size:.7rem;color:var(--muted)}
 .liquidity-delivery-frame,.liquidity-delivery-objective,.liquidity-delivery-poi,.liquidity-delivery-confirmation,.liquidity-delivery-levels>div{min-width:0;padding:11px;border:1px solid var(--line,rgba(130,150,140,.2));border-radius:13px;background:var(--surface-soft,rgba(120,140,130,.06))}
 .liquidity-delivery-frame{display:flex;flex-direction:column;gap:6px}
 .liquidity-delivery-frame small,.liquidity-delivery-objective small,.liquidity-delivery-poi small,.liquidity-delivery-confirmation small,.liquidity-delivery-levels small{font-size:.63rem;letter-spacing:.07em;color:var(--muted)}
-.liquidity-delivery-frame b{font-size:.76rem;overflow-wrap:anywhere}
+.liquidity-delivery-frame b{font-size:clamp(.56rem,2.2vw,.76rem);line-height:1.2;white-space:nowrap;overflow-wrap:normal;letter-spacing:0}
 .liquidity-delivery-objectives{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
 .liquidity-delivery-objective,.liquidity-delivery-poi,.liquidity-delivery-confirmation{display:flex;flex-direction:column;gap:6px}
 .liquidity-delivery-objective>b,.liquidity-delivery-poi>b,.liquidity-delivery-confirmation>b{font-size:.82rem}

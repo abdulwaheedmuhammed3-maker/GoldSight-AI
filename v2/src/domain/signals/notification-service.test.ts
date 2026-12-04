@@ -26,7 +26,7 @@ function event(milestone: OutcomeEvent["milestone"]): OutcomeEvent {
     instrumentId: "XAUUSD",
     side: "BUY",
     milestone,
-    targetPrice: milestone === "SL" ? 2300 : milestone === "TP1" ? 2350 : milestone === "TP2" ? 2400 : 2450,
+    targetPrice: milestone === "SL" ? 2300 : milestone === "TP1" ? 2350 : milestone === "TP2" ? 2400 : milestone === "TP3" ? 2450 : 2500,
     observedPrice: 2360,
     provider: "SiftingIO Market Data",
     priceBasis: "last",
@@ -53,8 +53,8 @@ describe("notifySignalSetups", () => {
       entry: 58035.62,
       entryZone: { low: 58000, high: 58035.62 },
       stopLoss: 58388.87,
-      takeProfits: { tp1: 57682.37, tp2: 57329.12, tp3: 56975.87 },
-      riskReward: { tp1: 1, tp2: 2, tp3: 3 },
+      takeProfits: { tp1: 57682.37, tp2: 57329.12, tp3: 56975.87, tp4: 56622.62 },
+      riskReward: { tp1: 1, tp2: 2, tp3: 3, tp4: 4 },
       invalidationPrice: 58388.87,
       confidence: 74,
       structure: "BOS",
@@ -74,6 +74,7 @@ describe("notifySignalSetups", () => {
     expect(notification.largeBody).toContain("TP1 57,682.37");
     expect(notification.largeBody).toContain("TP2 57,329.12");
     expect(notification.largeBody).toContain("TP3 56,975.87");
+    expect(notification.largeBody).toContain("TP4 56,622.62");
     expect(notification.largeBody).toContain("Invalidation 58,388.87");
     expect(notification.largeBody).toContain("Confidence 74%");
     expect(notification.extra).toEqual(expect.objectContaining({
@@ -87,7 +88,7 @@ describe("notifySignalSetups", () => {
 describe("DeviceOutcomeNotification", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it.each(["TP1", "TP2", "TP3", "SL"] as const)(
+  it.each(["TP1", "TP2", "TP3", "TP4", "SL"] as const)(
     "sends a device notification for %s",
     async (milestone) => {
       await notification.notify(event(milestone));

@@ -18,8 +18,8 @@ function makeSignal(overrides: Partial<TradingSignal> = {}): TradingSignal {
     entry: 100,
     entryZone: { low: 99.5, high: 100.5 },
     stopLoss: 98,
-    takeProfits: { tp1: 102, tp2: 104, tp3: 106 },
-    riskReward: { tp1: 1, tp2: 2, tp3: 3 },
+    takeProfits: { tp1: 102, tp2: 104, tp3: 106, tp4: 108 },
+    riskReward: { tp1: 1, tp2: 2, tp3: 3, tp4: 4 },
     invalidationPrice: 98,
     confidence: 75,
     structure: "BOS",
@@ -159,14 +159,28 @@ describe("OutcomeMonitor", () => {
     expect(monitor.ingestQuote(makeQuote(105, now - 2_000))).toEqual([]);
   });
 
-  it("rejects stale quotes and does not keep monitoring after TP3", () => {
+  it("rejects stale quotes and closes only after TP4", () => {
     const monitor = new OutcomeMonitor({ now: () => now, maxQuoteAgeMs: () => 1_000 });
     monitor.register(makeSignal());
 
-    expect(monitor.ingestQuote(makeQuote(107, now - 2_000), now)).toEqual([]);
-    expect(monitor.ingestQuote(makeQuote(107, now), now)).toHaveLength(3);
-    expect(monitor.getSnapshot().setups[0].status).toBe("TP3_HIT");
+    expect(monitor.ingestQuote(makeQuote(109, now - 2_000), now)).toEqual([]);
+    expect(monitor.ingestQuote(makeQuote(109, now), now)).toHaveLength(4);
+    expect(monitor.getSnapshot().setups[0].status).toBe("TP4_HIT");
     expect(monitor.ingestQuote(makeQuote(97, now + 100), now + 100)).toEqual([]);
+  });
+
+  it("keeps a setup active at TP3 and closes only when TP4 is reached", () => {
+    const monitor = new OutcomeMonitor({ now: () => now, maxQuoteAgeMs: () => 5_000 });
+    monitor.register(makeSignal());
+
+    const tp3Events = monitor.ingestQuote(makeQuote(106.2, now));
+    expect(tp3Events.map((event) => event.milestone)).toEqual(["TP1", "TP2", "TP3"]);
+    expect(monitor.getSnapshot().setups[0].status).toBe("ACTIVE");
+    expect(monitor.getSnapshot().setups[0].reachedTargets).toEqual(["TP1", "TP2", "TP3"]);
+
+    const tp4Events = monitor.ingestQuote(makeQuote(108.2, now + 100));
+    expect(tp4Events.map((event) => event.milestone)).toEqual(["TP4"]);
+    expect(monitor.getSnapshot().setups[0].status).toBe("TP4_HIT");
   });
 
   it("handles sell targets and stops in the opposite direction", () => {
@@ -176,12 +190,12 @@ describe("OutcomeMonitor", () => {
       side: "SELL",
       entry: 100,
       stopLoss: 102,
-      takeProfits: { tp1: 98, tp2: 96, tp3: 94 },
+      takeProfits: { tp1: 98, tp2: 96, tp3: 94, tp4: 92 },
       invalidationPrice: 102,
     }));
 
-    const events = monitor.ingestQuote(makeQuote(93, now));
-    expect(events.map((event) => event.milestone)).toEqual(["TP1", "TP2", "TP3"]);
+    const events = monitor.ingestQuote(makeQuote(91, now));
+    expect(events.map((event) => event.milestone)).toEqual(["TP1", "TP2", "TP3", "TP4"]);
     expect(events.every((event) => event.observedPriceBasis === "ask")).toBe(true);
   });
 });

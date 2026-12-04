@@ -50,7 +50,7 @@ function DemoPositionCard({
           </span>
         </div>
         <span className={position.status === "OPEN" ? "demo-state-open" : "demo-state-closed"}>
-          {position.status === "OPEN" ? "OPEN" : position.closeReason === "MANUAL" ? "MANUALLY CLOSED" : position.closeReason === "TP3" ? "TP3 CLOSED" : "STOP LOSS"}
+          {position.status === "OPEN" ? "OPEN" : position.closeReason === "MANUAL" ? "MANUALLY CLOSED" : position.closeReason === "TP4" ? "TP4 CLOSED" : position.closeReason === "TP3" ? "TP3 CLOSED" : "STOP LOSS"}
         </span>
       </div>
       <div className="demo-position-metrics">
@@ -59,7 +59,7 @@ function DemoPositionCard({
         <div><small>RISK BUDGET</small><b>{formatNgn(position.riskAmount)}</b></div>
       </div>
       <div className="demo-target-progress">
-        {(["TP1", "TP2", "TP3"] as const).map((target) => (
+        {(["TP1", "TP2", "TP3", "TP4"] as const).map((target) => (
           <span key={target} className={position.reachedTargets.includes(target) ? "reached" : ""}>
             {target} {position.reachedTargets.includes(target) ? "✓" : ""}
           </span>

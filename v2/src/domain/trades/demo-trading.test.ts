@@ -55,9 +55,9 @@ function makeSignal(
     entryZone: { low: buy ? 100 : 99, high: buy ? 101 : 100 },
     stopLoss: buy ? entry - risk : entry + risk,
     takeProfits: buy
-      ? { tp1: 105, tp2: 110, tp3: 115 }
-      : { tp1: 95, tp2: 90, tp3: 85 },
-    riskReward: { tp1: 1, tp2: 2, tp3: 3 },
+      ? { tp1: 105, tp2: 110, tp3: 115, tp4: 120 }
+      : { tp1: 95, tp2: 90, tp3: 85, tp4: 80 },
+    riskReward: { tp1: 1, tp2: 2, tp3: 3, tp4: 4 },
     invalidationPrice: buy ? 95 : 105,
     confidence: 75,
     structure: "BOS",
@@ -120,7 +120,7 @@ describe("Demo account risk controls", () => {
       status: "OPEN",
       entryPrice: 100,
       stopLoss: 95,
-      takeProfits: { tp1: 105, tp2: 110, tp3: 115 },
+      takeProfits: { tp1: 105, tp2: 110, tp3: 115, tp4: 120 },
       riskPercent: 5,
       riskAmount: 15_000,
       realizedPnl: 0,
@@ -190,7 +190,7 @@ describe("Demo automatic execution", () => {
     expect(engine.getSnapshot().positions.filter((position) => position.status === "OPEN")).toHaveLength(DEMO_MAX_OPEN_POSITIONS);
   });
 
-  it("realizes one-third at TP1, two-thirds risk remainder at stop and closes exactly once", async () => {
+  it("realizes one-quarter at TP1 and closes the remaining three-quarters at stop", async () => {
     const repository = new MemoryDemoRepository();
     const engine = new DemoTradingEngine(repository, () => 1_000);
     await engine.createAccount(300_000);
@@ -202,14 +202,42 @@ describe("Demo automatic execution", () => {
 
     await engine.onQuote(makeQuote("XAUUSD", 2_000, 105, 105.01), makeState(makeQuote("XAUUSD", 2_000, 105, 105.01)));
     expect(engine.getSnapshot().positions[0]?.reachedTargets).toEqual(["TP1"]);
-    expect(engine.getSnapshot().account?.balance).toBeCloseTo(305_000);
+    expect(engine.getSnapshot().positions[0]?.remainingFraction).toBeCloseTo(0.5);
+    expect(engine.getSnapshot().account?.balance).toBeCloseTo(307_500);
 
     const stopQuote = makeQuote("XAUUSD", 3_000, 95, 95.01);
     await engine.onQuote(stopQuote, makeState(stopQuote));
     const closed = engine.getSnapshot().positions[0];
     expect(closed?.status).toBe("CLOSED");
     expect(closed?.closeReason).toBe("SL");
-    expect(engine.getSnapshot().account?.balance).toBeCloseTo(295_000);
+    expect(engine.getSnapshot().account?.balance).toBeCloseTo(300_000);
+  });
+
+  it("keeps the last 12.5% open after TP3 and closes it only at TP4", async () => {
+    const repository = new MemoryDemoRepository();
+    const engine = new DemoTradingEngine(repository, () => 1_000);
+    await engine.createAccount(300_000);
+    await engine.setAutoTrading(true);
+    await engine.setRiskPercent(5);
+    const signal = makeSignal("XAUUSD", "xau-tp4");
+    const initial = makeQuote("XAUUSD", 1_000, 99.99, 100);
+    await engine.onValidatedSignal(signal, makeState(initial));
+
+    const tp3 = makeQuote("XAUUSD", 2_000, 115, 115.01);
+    await engine.onQuote(tp3, makeState(tp3));
+    const afterTp3 = engine.getSnapshot().positions[0];
+    expect(afterTp3?.reachedTargets).toEqual(["TP1", "TP2", "TP3"]);
+    expect(afterTp3?.status).toBe("OPEN");
+    expect(afterTp3?.remainingFraction).toBeCloseTo(0.125);
+
+    const tp4 = makeQuote("XAUUSD", 3_000, 120, 120.01);
+    await engine.onQuote(tp4, makeState(tp4));
+    const closed = engine.getSnapshot().positions[0];
+    expect(closed?.reachedTargets).toEqual(["TP1", "TP2", "TP3", "TP4"]);
+    expect(closed?.status).toBe("CLOSED");
+    expect(closed?.closeReason).toBe("TP4");
+    expect(closed?.remainingFraction).toBe(0);
+    expect(engine.getSnapshot().account?.balance).toBeCloseTo(328_125);
   });
 
   it("supports deposits and pauses new entries without closing existing positions", async () => {

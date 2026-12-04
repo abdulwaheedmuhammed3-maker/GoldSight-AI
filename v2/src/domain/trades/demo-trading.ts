@@ -9,7 +9,7 @@ const DEMO_ACCOUNT_ID = "primary";
 const DEMO_DATABASE = "tradesight-v2-demo-account";
 
 export type DemoPositionStatus = "OPEN" | "CLOSED";
-export type DemoCloseReason = "TP3" | "SL" | "MANUAL";
+export type DemoCloseReason = "TP4" | "TP3" | "SL" | "MANUAL";
 
 export interface DemoAccount {
   readonly id: typeof DEMO_ACCOUNT_ID;
@@ -34,7 +34,7 @@ export interface DemoPosition {
   readonly riskAmount: number;
   readonly realizedPnl: number;
   readonly remainingFraction: number;
-  readonly reachedTargets: readonly ("TP1" | "TP2" | "TP3")[];
+  readonly reachedTargets: readonly ("TP1" | "TP2" | "TP3" | "TP4")[];
   readonly openedAtMs: number;
   readonly closedAtMs: number | null;
   readonly exitPrice: number | null;
@@ -195,12 +195,12 @@ function isFreshExecutableQuote(
 function isValidSignalGeometry(signal: TradingSignal): boolean {
   const entry = signal.entry;
   const stop = signal.stopLoss;
-  const { tp1, tp2, tp3 } = signal.takeProfits;
-  const prices = [entry, stop, tp1, tp2, tp3];
+  const { tp1, tp2, tp3, tp4 } = signal.takeProfits;
+  const prices = [entry, stop, tp1, tp2, tp3, tp4];
   if (!prices.every((value) => Number.isFinite(value) && value > 0)) return false;
   return signal.side === "BUY"
-    ? stop < entry && entry < tp1 && tp1 < tp2 && tp2 < tp3
-    : stop > entry && entry > tp1 && tp1 > tp2 && tp2 > tp3;
+    ? stop < entry && entry < tp1 && tp1 < tp2 && tp2 < tp3 && tp3 < tp4
+    : stop > entry && entry > tp1 && tp1 > tp2 && tp2 > tp3 && tp3 > tp4;
 }
 
 /** Local paper-trading engine. It never calls a broker or places real orders. */
@@ -498,10 +498,12 @@ export class DemoTradingEngine {
           closedAtMs = quote.sourceTimeMs;
           balanceChanged = true;
         } else {
+          const legacyThreeTarget = !Number.isFinite(position.takeProfits.tp4);
           const targets = [
             { key: "TP1" as const, price: position.takeProfits.tp1, rewardR: 1 },
             { key: "TP2" as const, price: position.takeProfits.tp2, rewardR: 2 },
             { key: "TP3" as const, price: position.takeProfits.tp3, rewardR: 3 },
+            ...(!legacyThreeTarget ? [{ key: "TP4" as const, price: position.takeProfits.tp4, rewardR: 4 }] : []),
           ];
           for (const target of targets) {
             if (reachedTargets.includes(target.key)) continue;
@@ -509,17 +511,23 @@ export class DemoTradingEngine {
               ? executablePrice >= target.price
               : executablePrice <= target.price;
             if (!hit) break;
-            const fraction = Math.min(1 / 3, remainingFraction);
+            const fraction = Math.min(
+              legacyThreeTarget ? 1 / 3 : target.key === "TP1" ? 0.5 : target.key === "TP2" ? 0.25 : 0.125,
+              remainingFraction,
+            );
             const profit = position.riskAmount * fraction * target.rewardR;
             realizedPnl += profit;
             balance += profit;
             remainingFraction = Math.max(0, remainingFraction - fraction);
             reachedTargets.push(target.key);
             balanceChanged = true;
-            if (target.key === "TP3" || remainingFraction <= 1e-8) {
+            if (
+              target.key === (legacyThreeTarget ? "TP3" : "TP4") ||
+              remainingFraction <= 1e-8
+            ) {
               remainingFraction = 0;
               status = "CLOSED";
-              closeReason = "TP3";
+              closeReason = legacyThreeTarget ? "TP3" : "TP4";
               exitPrice = target.price;
               closedAtMs = quote.sourceTimeMs;
               break;

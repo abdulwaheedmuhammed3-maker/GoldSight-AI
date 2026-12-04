@@ -3,13 +3,13 @@ import { isSnapshotQuote } from "../market-data/types";
 import { isMarketSessionOpen } from "../market-data/market-session";
 import type { TradingSignal } from "./signal-engine";
 
-export type OutcomeMilestone = "TP1" | "TP2" | "TP3" | "SL";
-export type SetupOutcomeStatus = "ACTIVE" | "TP3_HIT" | "SL_HIT";
+export type OutcomeMilestone = "TP1" | "TP2" | "TP3" | "TP4" | "SL";
+export type SetupOutcomeStatus = "ACTIVE" | "TP3_HIT" | "TP4_HIT" | "SL_HIT";
 
 export interface SetupOutcome {
   readonly signal: TradingSignal;
   readonly status: SetupOutcomeStatus;
-  readonly reachedTargets: readonly ("TP1" | "TP2" | "TP3")[];
+  readonly reachedTargets: readonly ("TP1" | "TP2" | "TP3" | "TP4")[];
   readonly lastEvaluatedSourceTimeMs: number;
   readonly createdAt: number;
   readonly closedAt: number | null;
@@ -60,20 +60,23 @@ function validSignal(signal: TradingSignal): boolean {
   if (!Number.isFinite(signal.quoteTimeMs) || !Number.isFinite(signal.entry) ||
       !Number.isFinite(signal.stopLoss)) return false;
 
-  const { tp1, tp2, tp3 } = signal.takeProfits;
+  const { tp1, tp2, tp3, tp4 } = signal.takeProfits;
+  const hasTp4 = Number.isFinite(tp4) && tp4 > 0;
   if (![tp1, tp2, tp3].every((price) => Number.isFinite(price) && price > 0)) return false;
 
   if (signal.side === "BUY") {
     return signal.stopLoss < signal.entry &&
-      signal.entry < tp1 && tp1 < tp2 && tp2 < tp3;
+      signal.entry < tp1 && tp1 < tp2 && tp2 < tp3 &&
+      (!hasTp4 || tp3 < tp4);
   }
   return signal.stopLoss > signal.entry &&
-    signal.entry > tp1 && tp1 > tp2 && tp2 > tp3;
+    signal.entry > tp1 && tp1 > tp2 && tp2 > tp3 &&
+    (!hasTp4 || tp3 > tp4);
 }
 
 function targetFor(signal: TradingSignal, milestone: OutcomeMilestone): number {
   if (milestone === "SL") return signal.stopLoss;
-  return signal.takeProfits[milestone.toLowerCase() as "tp1" | "tp2" | "tp3"];
+  return signal.takeProfits[milestone.toLowerCase() as "tp1" | "tp2" | "tp3" | "tp4"];
 }
 
 /**
@@ -135,18 +138,25 @@ export class OutcomeMonitor {
         .sort((a, b) => a.sourceTimeMs - b.sourceTimeMs);
       const reached = new Set(setup.reachedTargets);
       for (const event of related) {
-        if (event.milestone === "TP1" || event.milestone === "TP2" || event.milestone === "TP3") {
+        if (event.milestone === "TP1" || event.milestone === "TP2" || event.milestone === "TP3" || event.milestone === "TP4") {
           reached.add(event.milestone);
         }
       }
       const stopEvent = related.find((event) => event.milestone === "SL");
-      const tp3Event = related.find((event) => event.milestone === "TP3");
-      const status: SetupOutcomeStatus = stopEvent
+      const legacyThreeTarget = !Number.isFinite(setup.signal.takeProfits.tp4);
+      const finalTargetEvent = related.find((event) =>
+        event.milestone === (legacyThreeTarget ? "TP3" : "TP4")
+      );
+      const terminalEvent = [stopEvent, finalTargetEvent]
+        .filter((event): event is OutcomeEvent => event !== undefined)
+        .sort((a, b) => a.sourceTimeMs - b.sourceTimeMs)[0];
+      const status: SetupOutcomeStatus = terminalEvent?.milestone === "SL"
         ? "SL_HIT"
-        : tp3Event
+        : terminalEvent?.milestone === "TP3"
           ? "TP3_HIT"
-          : setup.status;
-      const terminalEvent = stopEvent ?? tp3Event;
+          : terminalEvent?.milestone === "TP4"
+            ? "TP4_HIT"
+            : setup.status;
       const lastEventTime = related.reduce(
         (latest, event) => Math.max(latest, event.sourceTimeMs),
         setup.lastEvaluatedSourceTimeMs,
@@ -245,7 +255,11 @@ export class OutcomeMonitor {
         status = "SL_HIT";
         closedAt = quote.sourceTimeMs;
       } else {
-        for (const milestone of ["TP1", "TP2", "TP3"] as const) {
+        const legacyThreeTarget = !Number.isFinite(signal.takeProfits.tp4);
+        const milestonesToCheck = legacyThreeTarget
+          ? ["TP1", "TP2", "TP3"] as const
+          : ["TP1", "TP2", "TP3", "TP4"] as const;
+        for (const milestone of milestonesToCheck) {
           if (nextReached.includes(milestone)) continue;
           const target = targetFor(signal, milestone);
           const targetHit = signal.side === "BUY"
@@ -254,8 +268,11 @@ export class OutcomeMonitor {
           if (!targetHit) break;
           nextReached.push(milestone);
           milestones.push(milestone);
-          if (milestone === "TP3") {
+          if (milestone === "TP3" && legacyThreeTarget) {
             status = "TP3_HIT";
+            closedAt = quote.sourceTimeMs;
+          } else if (milestone === "TP4") {
+            status = "TP4_HIT";
             closedAt = quote.sourceTimeMs;
           }
         }

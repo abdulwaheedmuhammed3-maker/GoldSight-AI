@@ -230,8 +230,9 @@ describe("multi-timeframe signal engine", () => {
     expect(result.signal?.side).toBe("BUY");
     expect(result.signal?.timeframe).toBe("5m");
     expect(result.signal?.takeProfits.tp2).toBeGreaterThan(result.signal!.entry);
+    expect(result.signal?.takeProfits.tp4).toBeGreaterThan(result.signal!.takeProfits.tp3);
     expect(result.signal?.stopLoss).toBeLessThan(result.signal!.entry);
-    expect(result.signal?.riskReward).toEqual({ tp1: 1, tp2: 2, tp3: 3 });
+    expect(result.signal?.riskReward).toEqual({ tp1: 1, tp2: 2, tp3: 3, tp4: 4 });
   });
 
   it("can validate a 4H opportunity without requiring lower-timeframe candles", () => {

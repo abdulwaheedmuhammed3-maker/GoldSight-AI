@@ -85,7 +85,7 @@ def replay(item: dict[str, Any], candles: list[dict[str, Any]]) -> dict[str, Any
             return {"replay": "SL_HIT", "reached_target": max(reached, default=0), "targets_hit": sorted(reached),
                     "event_time": candle["timestamp"].isoformat(), "reason": "stop touched (conservative same-bar policy)"}
         if len(reached) == len(tps) and tps:
-            return {"replay": "TP3_HIT" if len(tps) >= 3 else f"TP{len(tps)}_HIT",
+            return {"replay": f"TP{len(tps)}_HIT",
                     "reached_target": len(tps), "targets_hit": sorted(reached),
                     "event_time": candle["timestamp"].isoformat(), "reason": "all configured targets touched"}
     if reached:
