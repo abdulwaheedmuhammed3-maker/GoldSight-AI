@@ -454,9 +454,13 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             exit_price = float(trade["stop_loss"]) if hit_sl else float(hit_targets[-1][1])
             won = not hit_sl
             reason = "SL" if hit_sl else f"TP{hit_targets[-1][0]}"
-            original_lot = float(trade.get("lot_size") or 1.0)  # Legacy rows without volume use normalized risk-based PnL.
-            staged = bool(trade.get("staged_management")) and len(targets) >= 3
+            current_lot = float(trade.get("lot_size") or 1.0)  # Remaining volume on this open row.
             tp1_done, tp2_done, tp3_done = bool(trade.get("tp1_done")), bool(trade.get("tp2_done")), bool(trade.get("tp3_done"))
+            remaining_fraction = 0.125 if tp3_done else 0.25 if tp2_done else 0.50 if tp1_done else 1.0
+            # Recover the original entry volume so TP2/TP3 always use 25%/12.5%
+            # of the initial position, not a percentage of the already-reduced lot.
+            original_lot = current_lot / remaining_fraction if remaining_fraction > 0 else current_lot
+            staged = bool(trade.get("staged_management")) and len(targets) >= 3
             partial_pnl = float(trade.get("partial_pnl") or 0)
 
             def _slice_pnl(lot, price, is_win):
@@ -487,7 +491,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 continue
 
             # Strong setup: 50% at TP1, 25% at TP2, final 25% at TP3.
-            remaining_lot = original_lot
+            remaining_lot = current_lot
             newly_realized = 0.0
             realized_events: list[tuple[str, float, float, float]] = []
             if not tp1_done and any(index >= 1 for index, _ in hit_targets):
