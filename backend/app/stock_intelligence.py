@@ -1,6 +1,6 @@
 """Multi-country equity screener. Indicative Yahoo chart data; no orders."""
 from __future__ import annotations
-import json,re,time,urllib.parse,urllib.request,html
+import json,re,time,os,urllib.parse,urllib.request,urllib.error,html
 from datetime import datetime,timezone
 UNIVERSE={
 "NG":{"name":"Nigeria · NGX","flag":"🇳🇬","currency":"NGN","benchmark":"^NGSEINDX","benchmark_name":"NGX All-Share Index","symbols":{"GTCO.NG":"GTCO","ZENITHBANK.NG":"Zenith Bank","UBA.NG":"UBA","DANGCEM.NG":"Dangote Cement","MTNN.NG":"MTN Nigeria","SEPLAT.NG":"Seplat Energy","PRESCO.NG":"Presco"}},
@@ -27,6 +27,8 @@ WFE_MARKET_CAP={
 }
 WFE_MARKET_CAP_AS_OF="July 2026"
 CACHE={}
+FMP_FUNDAMENTALS_TTL_SECONDS=12*60*60
+FMP_CACHE: dict[str, tuple[float, dict]] = {}
 def _coverage_status(requested, rows, benchmark):
  """Conservative completeness label for watchlist and benchmark data."""
  returned=len(rows)
@@ -35,6 +37,100 @@ def _coverage_status(requested, rows, benchmark):
  if returned==0 and not benchmark_usable: return "OFFLINE"
  if fresh and benchmark_usable: return "LIVE"
  return "PARTIAL"
+def _fmp_number(value):
+ try:
+  number=float(value)
+  return number if number==number and abs(number)!=float("inf") else None
+ except (TypeError,ValueError):
+  return None
+
+def _as_percent(value):
+ number=_fmp_number(value)
+ if number is None: return None
+ return round(number*100,2) if abs(number)<=1 else round(number,2)
+
+def _normalise_fmp_ratio(row):
+ if not isinstance(row,dict): return {}
+ return {
+  "pe_ratio":_fmp_number(row.get("priceToEarningsRatio")),
+  "pb_ratio":_fmp_number(row.get("priceToBookRatio")),
+  "roe":_as_percent(row.get("returnOnEquity")),
+  "roa":_as_percent(row.get("returnOnAssets")),
+  "debt_equity":_fmp_number(row.get("debtToEquityRatio")),
+  "profit_margin":_as_percent(row.get("netProfitMargin")),
+  "gross_margin":_as_percent(row.get("grossProfitMargin")),
+  "current_ratio":_fmp_number(row.get("currentRatio")),
+  "quick_ratio":_fmp_number(row.get("quickRatio")),
+  "dividend_yield":_as_percent(row.get("dividendYieldPercentage",row.get("dividendYield"))),
+  "dividend_per_share":_fmp_number(row.get("dividendPerShare",row.get("dividendsPerShare"))),
+  "eps":_fmp_number(row.get("netIncomePerShare",row.get("eps"))),
+  "reported_currency":row.get("reportedCurrency"),
+  "period":row.get("period"),
+  "fiscal_year":row.get("fiscalYear"),
+  "updated_at":row.get("date"),
+  "source":"Financial Modeling Prep",
+ }
+
+def _fmp_get(endpoint,ticker,key):
+ params={"symbol":ticker,"apikey":key}
+ if endpoint=="ratios": params.update({"period":"FY","limit":1})
+ else: params.update({"limit":100})
+ url="https://financialmodelingprep.com/stable/"+endpoint+"?"+urllib.parse.urlencode(params)
+ request=urllib.request.Request(url,headers={"User-Agent":"TradeSight/1.0","Accept":"application/json"})
+ with urllib.request.urlopen(request,timeout=7) as response:
+  payload=json.loads(response.read(700000).decode("utf-8"))
+ if isinstance(payload,dict) and (payload.get("Error Message") or payload.get("error")):
+  raise ValueError("FMP returned an unavailable dataset")
+ return payload
+
+def _next_fmp_dividend(payload):
+ rows=payload if isinstance(payload,list) else payload.get("data",[]) if isinstance(payload,dict) else []
+ if not isinstance(rows,list): return None
+ today=datetime.now(timezone.utc).date().isoformat()
+ candidates=[row for row in rows if isinstance(row,dict) and isinstance(row.get("date"),str) and row["date"]>=today]
+ if not candidates: return None
+ row=min(candidates,key=lambda item:item["date"])
+ return {
+  "date":row.get("date"),
+  "record_date":row.get("recordDate"),
+  "payment_date":row.get("paymentDate"),
+  "declaration_date":row.get("declarationDate"),
+  "dividend_per_share":_fmp_number(row.get("dividend")),
+  "yield":_as_percent(row.get("yield")),
+  "frequency":row.get("frequency"),
+  "currency":row.get("currency"),
+  "source":"Financial Modeling Prep",
+ }
+
+def _get_fmp_research(ticker):
+ key=os.getenv("FMP_API_KEY","").strip()
+ if not key:
+  return {},None,{"fundamentals":"NOT_CONFIGURED","dividends":"NOT_CONFIGURED"}
+ now=time.time()
+ cached=FMP_CACHE.get(ticker)
+ if cached and now-cached[0]<FMP_FUNDAMENTALS_TTL_SECONDS:
+  return cached[1].get("fundamentals",{}),cached[1].get("next_dividend"),cached[1].get("research_status",{})
+ result={"fundamentals":{},"next_dividend":None,"research_status":{"fundamentals":"UNAVAILABLE","dividends":"UNAVAILABLE"}}
+ try:
+  payload=_fmp_get("ratios",ticker,key)
+  ratio_row=payload[0] if isinstance(payload,list) and payload else payload
+  result["fundamentals"]=_normalise_fmp_ratio(ratio_row)
+  result["research_status"]["fundamentals"]="AVAILABLE" if any(value is not None for value in result["fundamentals"].values() if not isinstance(value,str)) else "EMPTY"
+ except urllib.error.HTTPError as exc:
+  result["research_status"]["fundamentals"]="PLAN_REQUIRED" if exc.code in (401,403) else "RATE_LIMITED" if exc.code==429 else "UNAVAILABLE"
+ except Exception:
+  result["research_status"]["fundamentals"]="UNAVAILABLE"
+ try:
+  dividend_payload=_fmp_get("dividends",ticker,key)
+  result["next_dividend"]=_next_fmp_dividend(dividend_payload)
+  result["research_status"]["dividends"]="AVAILABLE" if result["next_dividend"] else "NO_UPCOMING_DIVIDEND"
+ except urllib.error.HTTPError as exc:
+  result["research_status"]["dividends"]="PLAN_REQUIRED" if exc.code in (401,403) else "RATE_LIMITED" if exc.code==429 else "UNAVAILABLE"
+ except Exception:
+  result["research_status"]["dividends"]="UNAVAILABLE"
+ FMP_CACHE[ticker]=(now,result)
+ return result["fundamentals"],result["next_dividend"],result["research_status"]
+
 def _chart(ticker):
  url="https://query1.finance.yahoo.com/v8/finance/chart/"+urllib.parse.quote(ticker,safe="")+"?range=6mo&interval=1d"
  req=urllib.request.Request(url,headers={"User-Agent":"Mozilla/5.0 TradeSight/1.0","Accept":"application/json"})
@@ -74,8 +170,10 @@ def get_stock_intelligence(country="NG",refresh=False):
  market=UNIVERSE[country]; rows=[]; errors=[]
  for ticker,name in market["symbols"].items():
   try:
-   q=_chart(ticker); candidate=q["fresh"] and q["trend"]=="BULLISH" and q["technical_score"]>=70
-   q.update({"ticker":ticker,"name":name,"signal":"TECHNICAL WATCH" if candidate else "WAIT / AVOID","holding_horizon":"2–20 trading sessions; review daily" if candidate else "Not assigned","entry":None,"stop_loss":None,"take_profit":None,"fundamental_status":"NOT CONNECTED","reason":"Technical screening only. A BUY needs verified financial statements, valuation, exchange liquidity, corporate actions and a risk-defined entry."})
+   q=_chart(ticker)
+   fundamentals,next_dividend,research_status=_get_fmp_research(ticker)
+   candidate=q["fresh"] and q["trend"]=="BULLISH" and q["technical_score"]>=70
+   q.update({"ticker":ticker,"name":name,"signal":"TECHNICAL WATCH" if candidate else "WAIT / AVOID","holding_horizon":"2–20 trading sessions; review daily" if candidate else "Not assigned","entry":None,"stop_loss":None,"take_profit":None,"fundamentals":fundamentals,"fundamental_status":research_status.get("fundamentals","NOT_CONFIGURED"),"fundamentals_updated_at":fundamentals.get("updated_at"),"next_dividend":next_dividend,"dividend_status":research_status.get("dividends","NOT_CONFIGURED"),"reason":"Technical screening only. Company ratios and dividend dates are separate research inputs, not a BUY signal. Verify filings, valuation, exchange liquidity, and a risk-defined entry."})
    rows.append(q)
   except Exception as e: errors.append({"ticker":ticker,"error":str(e)[:140]})
  benchmark=None
@@ -103,5 +201,5 @@ def get_stock_intelligence(country="NG",refresh=False):
  watchlist_complete=returned==requested and all(row.get("fresh") is True for row in rows)
  data_status=_coverage_status(requested,rows,benchmark)
  overview={"benchmark":benchmark,"market_cap":market_cap,"market_cap_currency":market_cap_currency,"market_cap_as_of":market_cap_snapshot.get("as_of") if market_cap_snapshot else None,"market_cap_source":market_cap_snapshot.get("source") if market_cap_snapshot else None,"market_cap_exchanges":market_cap_snapshot.get("exchanges") if market_cap_snapshot else None,"market_cap_unit":"full units in the tagged currency","advancers":advances if rows else None,"decliners":declines if rows else None,"unchanged":unchanged if rows else None,"breadth_basis":"Tracked watchlist · 20-session change","volume":total_volume if volume_count else None,"volume_basis":f"Tracked constituents only · {volume_count}/{len(rows)} reported" if rows else None,"market_cap_status":"SNAPSHOT" if market_cap is not None else "UNAVAILABLE"}
- data={"status":data_status,"country":country,"market":market["name"],"flag":market["flag"],"currency":market["currency"],"overview":overview,"provider":"Yahoo Finance daily chart history · indicative/delayed, not an exchange execution feed","updated_at":datetime.now(timezone.utc).isoformat(),"watchlist":rows,"errors":errors,"coverage":{"requested":requested,"returned":returned,"fresh":sum(1 for row in rows if row.get("fresh") is True),"benchmark_status":benchmark.get("status") if benchmark else "OFFLINE","watchlist_complete":watchlist_complete},"capital_range":"₦100,000–₦500,000 (configured user research range; position sizes require broker fees and liquidity)","approach":"Technical screening only; not a buy recommendation.","note":"Indicative delayed data · research only · no broker orders."}
+ data={"status":data_status,"country":country,"market":market["name"],"flag":market["flag"],"currency":market["currency"],"overview":overview,"provider":"Yahoo Finance daily chart history · indicative/delayed, not an exchange execution feed","research_data":{"fundamentals_provider":"Financial Modeling Prep","fundamentals_status":"AVAILABLE" if any(row.get("fundamental_status")=="AVAILABLE" for row in rows) else "NOT_CONFIGURED" if not os.getenv("FMP_API_KEY","").strip() else "PARTIAL","dividend_status":"AVAILABLE" if any(row.get("dividend_status")=="AVAILABLE" for row in rows) else "NOT_CONFIGURED" if not os.getenv("FMP_API_KEY","").strip() else "PARTIAL"},"updated_at":datetime.now(timezone.utc).isoformat(),"watchlist":rows,"errors":errors,"coverage":{"requested":requested,"returned":returned,"fresh":sum(1 for row in rows if row.get("fresh") is True),"benchmark_status":benchmark.get("status") if benchmark else "OFFLINE","watchlist_complete":watchlist_complete},"capital_range":"₦100,000–₦500,000 (configured user research range; position sizes require broker fees and liquidity)","approach":"Technical screening only; not a buy recommendation.","note":"Indicative delayed data · research only · no broker orders."}
  CACHE[country]=(now,data); return data
