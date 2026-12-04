@@ -207,7 +207,7 @@
 
 :root[data-theme] .shell.is-home-screen .dashboard-account-bottom {
   display: grid !important;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   padding-top: 14px;
   border-top: 1px solid var(--home-border) !important;
@@ -237,6 +237,13 @@
 :root[data-theme] .shell.is-home-screen .dashboard-account-bottom b.negative {
   color: #d65c6c !important;
 }
+
+@media (min-width: 720px) {
+  :root[data-theme] .shell.is-home-screen .dashboard-account-bottom {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
 
 /* Quick links become compact, consistent navigation cards. */
 :root[data-theme] .shell.is-home-screen .dashboard-quick-actions {
