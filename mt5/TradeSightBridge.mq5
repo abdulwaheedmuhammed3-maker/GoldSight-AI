@@ -199,8 +199,8 @@ void SendHeartbeat(long login,string server,string company,string currency,long 
    g_nextHeartbeatAttempt=TimeLocal()+retrySeconds;
 
    string responseBody=CharArrayToString(response,0,-1,CP_UTF8);
-   StringReplace(responseBody,"\\r"," ");
-   StringReplace(responseBody,"\\n"," ");
+   StringReplace(responseBody,"\r"," ");
+   StringReplace(responseBody,"\n"," ");
    if(StringLen(responseBody)>320)
       responseBody=StringSubstr(responseBody,0,320);
 
