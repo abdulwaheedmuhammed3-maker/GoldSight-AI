@@ -117,3 +117,45 @@ def test_rows_supports_cbn_data_wrapper_and_numeric_percentage_text():
 
     assert len(rows) == 1
     assert _number(rows[0]["foodYearOn"]) == 19.13
+
+
+def test_current_nfem_fallback_replaces_outdated_cbn_api_row():
+    from datetime import datetime, timezone
+    from app.nigeria_economy import _choose_latest_nfem
+
+    outdated = [{
+        "rateDate": "December-31-2025",
+        "weightedAvgRate": "1366.17",
+    }]
+    result = _choose_latest_nfem(outdated, now=datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc))
+
+    assert result is not None
+    assert result["ngn_per_usd"] == 1384.56
+    assert result["date"] == "2026-12-03"
+    assert result["kind"] == "official NFEM volume-weighted average"
+
+
+def test_october_2026_cbn_inflation_values_override_older_rows():
+    from app.nigeria_economy import _merge_official_inflation
+
+    old = [{"year": 2025, "period": "2025-12", "label": "Dec 2025", "value": 23.01}]
+    headline = _merge_official_inflation(old, "allItemsYearOn")
+    food = _merge_official_inflation([], "foodYearOn")
+    core = _merge_official_inflation([], "allItemsLessFrmProdAndEnergyYearOn")
+
+    assert headline[-1]["period"] == "2026-10"
+    assert headline[-1]["value"] == 14.06
+    assert food[-1]["value"] == 19.13
+    assert core[-1]["value"] == 10.78
+    assert headline[-1]["published_at"] == "2026-11-24"
+
+
+def test_quarterly_nbs_gdp_uses_q3_2026_not_annual_cbn_endpoint():
+    from app.nigeria_economy import _quarterly_gdp_series
+
+    points = _quarterly_gdp_series()
+
+    assert points[-1]["period"] == "2026-Q3"
+    assert points[-1]["value"] == 4.99
+    assert points[-1]["source"] == "NBS Q3 2026 GDP report"
+    assert [point["label"] for point in points] == ["Q4 2025", "Q1 2026", "Q2 2026", "Q3 2026"]
