@@ -2773,6 +2773,10 @@ export default function App() {
         <small className="score-note">{stock.fresh ? "Recent daily data" : "Saved daily data"} · {stock.history_bars} daily bars</small>
         <details className="stock-fundamental-details">
           <summary>Fundamentals, valuation & dividends</summary>
+          <div className="stock-research-coverage" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,margin:'10px 0',padding:'10px 12px',borderRadius:10,background:'var(--surface-muted, rgba(120,140,160,.08))'}}>
+            <div><small style={{display:'block'}}>FUNDAMENTAL DATA COVERAGE</small><b>{stock.research_coverage?.available_fields ?? 0}/{stock.research_coverage?.total_fields ?? 9} metrics available</b></div>
+            <b>{stock.research_coverage?.coverage_percent ?? 0}%</b>
+          </div>
           <div className="stock-fundamental-grid">
             <div><small>P/E</small><b>{typeof stock.fundamentals?.pe_ratio === 'number' ? formatStockNumber(stock.fundamentals.pe_ratio) : '—'}</b></div>
             <div><small>P/B</small><b>{typeof stock.fundamentals?.pb_ratio === 'number' ? formatStockNumber(stock.fundamentals.pb_ratio) : '—'}</b></div>
@@ -2783,6 +2787,7 @@ export default function App() {
             <div><small>DIVIDEND YIELD</small><b>{typeof stock.fundamentals?.dividend_yield === 'number' ? `${formatStockNumber(stock.fundamentals.dividend_yield)}%` : '—'}</b></div>
             <div><small>DIVIDEND / SHARE</small><b>{typeof stock.fundamentals?.dividend_per_share === 'number' ? formatStockNumber(stock.fundamentals.dividend_per_share) : '—'}</b></div>
           </div>
+          <p className="stock-fundamental-status">Coverage measures provider-supplied ratio fields; it is not a company quality score or BUY recommendation.</p>
           {stock.next_dividend ? <p className="stock-dividend-next"><b>Next ex-dividend:</b> {stock.next_dividend.ex_dividend_date || stock.next_dividend.date || '—'} · <b>Pay date:</b> {stock.next_dividend.pay_date || stock.next_dividend.payment_date || '—'} · <b>Amount:</b> {stock.next_dividend.dividend_per_share == null ? '—' : `${stock.next_dividend.currency || stock.fundamentals?.reported_currency || ngxData.currency || ''} ${formatStockNumber(stock.next_dividend.dividend_per_share)}`}</p> : <p className="stock-dividend-next">No verified upcoming dividend event is currently supplied.</p>}
           {!stock.fundamentals || !Object.values(stock.fundamentals).some((value:any) => typeof value === 'number' && Number.isFinite(value)) ? <p className="stock-fundamental-status">{stock.fundamental_status === 'PLAN_REQUIRED' ? 'This NGX fundamentals feed requires a Kobo Terminal Starter plan or above.' : stock.fundamental_status === 'NOT_CONFIGURED' ? `Configure ${stockCountry === 'NG' ? 'NGX_KOBO_API_KEY' : 'FMP_API_KEY'} on the backend to load verified company ratios.` : stock.fundamental_status === 'RATE_LIMITED' ? 'The provider rate limit was reached. Cached data will be used when available.' : 'Verified company ratios are not currently available for this company.'}</p> : <small className="score-note">Source: {stock.fundamentals?.source || 'Provider'} · Period: {stock.fundamentals?.period || stock.fundamentals?.updated_at || stock.fundamentals_updated_at || 'Not supplied'}</small>}
         </details>
