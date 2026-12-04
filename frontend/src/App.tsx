@@ -879,7 +879,7 @@ export default function App() {
   const [historySyncBusy, setHistorySyncBusy] = useState(false)
   const [selectedHistoryKey, setSelectedHistoryKey] = useState<string | null>(null)
   const [selectedSetup, setSelectedSetup] = useState<any>(null)
-  const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
+  const [, setHistoryStatus] = useState('Connecting to server history…')
   const [showAllHistory, setShowAllHistory] = useState(false)
   const [historyFilter, setHistoryFilter] = useState<'ALL'|'ACTIVE'|'VOID'|'SL_HIT'|'TP_HIT'>('ALL')
   const [overlayEnabled, setOverlayEnabled] = useState(false)
@@ -903,7 +903,7 @@ export default function App() {
   })
   const [newsTranslations, setNewsTranslations] = useState<Record<string, NewsTranslation>>(() => readAppCache<Record<string, NewsTranslation>>('goldsight-news-translations-v1', {}))
   const [newsTranslationBusy, setNewsTranslationBusy] = useState<Record<string, boolean>>({})
-  const [newsTranslationErrors, setNewsTranslationErrors] = useState<Record<string, string>>({})
+  const [, setNewsTranslationErrors] = useState<Record<string, string>>({})
   const [africaFeedHealth, setAfricaFeedHealth] = useState<Record<string, AfricaFeedHealth>>(() => readAppCache<Record<string, AfricaFeedHealth>>('goldsight-africa-feed-health-v1', {}))
   const [africaFeedCoverage, setAfricaFeedCoverage] = useState<{ country_count: number; covered_country_count: number; coverage_gap_country_codes: string[] } | null>(() => readAppCache<{ country_count: number; covered_country_count: number; coverage_gap_country_codes: string[] } | null>('goldsight-africa-feed-coverage-v1', null))
   const [, setFundamentalStatus] = useState(() => fundamentalItems.length ? `Showing ${fundamentalItems.length} saved headlines while source feeds refresh.` : 'Loading verified source feeds…')
@@ -952,7 +952,7 @@ export default function App() {
   const marketLoadInFlight = useRef<Partial<Record<Symbol, boolean>>>({})
   const homeMarketsRefreshRef = useRef<(() => Promise<void>) | null>(null)
   const [settingsMarketRefreshing, setSettingsMarketRefreshing] = useState(false)
-  const [settingsMarketRefreshStatus, setSettingsMarketRefreshStatus] = useState('')
+  const [, setSettingsMarketRefreshStatus] = useState('')
 
   // Persist successful snapshots across tab changes, browser reloads and app restarts.
   useEffect(() => { writeAppCache('goldsight-active-tab-v1', activeTab) }, [activeTab])
