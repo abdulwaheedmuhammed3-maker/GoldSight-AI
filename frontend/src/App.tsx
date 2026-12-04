@@ -976,8 +976,8 @@ export default function App() {
                 ? { ...current, price: saved.price, bid: saved.bid ?? current.bid, ask: saved.ask ?? current.ask,
                     spread: saved.spread ?? current.spread, updated_at: saved.updated_at,
                     quote_status: 'LIVE', provider: saved.provider || current.provider }
-                : { symbol, status: 'OFFLINE', quote_status: 'LIVE', price: saved.price, bid: saved.bid,
-                    ask: saved.ask, spread: saved.spread, updated_at: saved.updated_at, timeframe,
+                : { symbol, status: 'OFFLINE', quote_status: 'LIVE', price: saved.price, bid: saved.bid ?? null,
+                    ask: saved.ask ?? null, spread: saved.spread ?? null, updated_at: saved.updated_at, timeframe,
                     candles: [], signal: { ...emptySignal, reasons: ['Quote received; waiting for fresh candle analysis.'] },
                     provider: saved.provider || undefined })
               setUpdatedAt(saved.updated_at)
