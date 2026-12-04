@@ -131,7 +131,7 @@ function MacroLine({
   const latest=latestValue !== undefined
     ? (typeof latestValue==='number'&&Number.isFinite(latestValue)?latestValue:null)
     : lastPoint?.value
-  const dateLabel=latestDate || lastPoint?.observation_date || lastPoint?.label || 'Date unavailable'
+  const dateLabel=latestDate || lastPoint?.observation_date || lastPoint?.label || '—'
   return <article className="ng-macro-chart">
     <div className="ng-macro-chart-head">
       <b>{title}</b><small>{unit}</small>
