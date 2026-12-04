@@ -2,8 +2,11 @@ import math
 
 from app.gold_cycle import (
     _band,
+    MIN_CYCLE_WEEKS,
+    MAX_CYCLE_WEEKS,
     _estimate_cycle_weeks,
     calculate_gold_cycle_index,
+    validate_gold_cycle_index,
 )
 
 
@@ -77,6 +80,56 @@ def test_gold_cycle_regime_changes_interpretation_not_signal_permission():
     assert bull["trade_signal"] is False
     assert bear["trade_signal"] is False
     assert bull["interpretation"] != bear["interpretation"]
+
+
+
+def test_gold_cycle_validation_requires_future_observation_window():
+    result = validate_gold_cycle_index(_weekly_bars(60), forward_weeks=13)
+    assert result["status"] == "INSUFFICIENT_HISTORY"
+    assert result["minimum_weeks_required"] == 65
+    assert result["research_only"] is True
+    assert result["trade_signal"] is False
+
+
+def test_gold_cycle_validation_is_chronological_and_reports_holdout():
+    result = validate_gold_cycle_index(_weekly_bars(180), forward_weeks=13)
+    assert result["status"] == "READY"
+    assert result["evaluations"] > 50
+    assert result["period"]["holdout_method"].startswith("Chronological final 30%")
+    assert result["holdout"]["bottoming"]["direction"] == "LONG"
+    assert result["holdout"]["topping"]["direction"] == "SHORT"
+    assert result["baseline"]["samples"] == result["evaluations"]
+    assert result["research_only"] is True
+    assert result["trade_signal"] is False
+    assert result["data_quality"]["unique_weekly_bars"] == 180
+    assert len(result["caveats"]) >= 4
+
+
+def test_gold_cycle_extended_cycle_does_not_wrap_to_false_bottom():
+    bars = _weekly_bars(156)
+    # Remove later trough-like movement and create a sustained rising sequence
+    # after the final confirmed low so the elapsed cycle exceeds 120%.
+    start = len(bars) - 45
+    for index in range(start, len(bars)):
+        price = 2_300 + (index - start) * 8
+        bars[index]["open"] = price - 1
+        bars[index]["high"] = price + 4
+        bars[index]["low"] = price - 4
+        bars[index]["close"] = price
+    result = calculate_gold_cycle_index(bars)
+    assert result["cycle"]["status"] == "EXTENDED"
+    assert result["cycle"]["phase_position"] is None
+    assert result["components"]["cycle_phase_score"] == 225.0
+
+
+def test_gold_cycle_estimator_uses_elapsed_weeks_not_bar_count():
+    bars = _weekly_bars(156)
+    # Expand selected intervals in calendar time without inserting synthetic
+    # candles. Cycle estimation must use timestamps, not row indexes.
+    for index in range(80, len(bars)):
+        bars[index]["time"] += 2 * 7 * 24 * 60 * 60
+    length, _pivots, _confidence = _estimate_cycle_weeks(bars)
+    assert MIN_CYCLE_WEEKS <= length <= MAX_CYCLE_WEEKS
 
 
 def test_gold_cycle_band_boundaries_match_published_reference_bands():
