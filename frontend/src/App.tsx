@@ -176,7 +176,7 @@ type LiquidityDeliveryResearch = {
   symbol?: string; model: string; label: string; status: string; side: 'BUY' | 'SELL' | null;
   analysis_time?: string; signal_time?: string; reference_price?: number; price_basis?: string; quote_status?: string;
   research_only: boolean; execution_enabled: boolean;
-  timeframe_alignment?: Record<string, {trend: string; status: string}>;
+  timeframe_alignment?: Record<string, {trend: string; status: string; candles?: number; required_candles?: number}>; data_coverage?: {minimum_candles_per_timeframe?: number; available_timeframes?: string[]; usable_timeframes?: string[]; missing_timeframes?: string[]; candle_counts?: Record<string, number>}; reference_timeframe?: string | null;
   primary_dol?: LiquidityPool | null; secondary_dol?: LiquidityPool | null;
   additional_dol_pools?: LiquidityPool[];
   poi?: {type: string; source_timeframe: string; lower: number; upper: number; strength_score: number; distance_atr: number; method_note?: string} | null;
@@ -2032,10 +2032,14 @@ export default function App() {
       return next
     })
   }, [symbol, liveLiquidityDelivery, liquidityDeliverySnapshots])
-  const liveLiquidityReference = current?.status === 'LIVE'
-    && current?.symbol === symbol && current?.liquidity_delivery?.symbol === symbol
-    && Number.isFinite(current?.liquidity_delivery?.reference_price)
-    ? { price: Number(current.liquidity_delivery.reference_price), price_basis: current.liquidity_delivery.price_basis || 'UNKNOWN', analysis_time: current.liquidity_delivery.analysis_time || '' }
+  const liveLiquidityReference = currentLiquidityDelivery
+    && Number.isFinite(currentLiquidityDelivery.reference_price)
+    ? {
+        price: Number(currentLiquidityDelivery.reference_price),
+        price_basis: currentLiquidityDelivery.price_basis || 'UNKNOWN',
+        reference_timeframe: currentLiquidityDelivery.reference_timeframe || null,
+        analysis_time: currentLiquidityDelivery.analysis_time || '',
+      }
     : null
   useEffect(() => {
     if (!liveLiquidityReference || !liveLiquidityReference.analysis_time) return
@@ -2054,7 +2058,12 @@ export default function App() {
   const displayedLiquidityReference = liveLiquidityReference || cachedLiquidityReference || null
   const cachedLiquidityDelivery = liquidityDeliverySnapshots[symbol]
   const displayedLiquidityDelivery = liveLiquidityDelivery || cachedLiquidityDelivery?.data || null
-  const displayedLiquidityContext = currentLiquidityDelivery || displayedLiquidityDelivery
+  // Prefer the current batch's partial analysis. Older backends without coverage
+  // diagnostics fall back to the last complete research candidate.
+  const displayedLiquidityResearch = currentLiquidityDelivery?.data_coverage
+    ? currentLiquidityDelivery
+    : (displayedLiquidityDelivery || currentLiquidityDelivery)
+  const displayedLiquidityContext = displayedLiquidityResearch
   const liquidityDeliveryIsRetained = !liveLiquidityDelivery && Boolean(cachedLiquidityDelivery?.data)
   const [lastLiveQuotes, setLastLiveQuotes] = useState<Record<string, any>>(() => {
     try {
@@ -2723,40 +2732,44 @@ export default function App() {
     <section className="panel liquidity-delivery-panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
         <div><p className="eyebrow">PARALLEL STRATEGY RESEARCH</p><h2>Liquidity Delivery</h2><p className="muted">Top-down map → primary/secondary liquidity → POI revisit → 5M confirmation.</p></div>
-        <span className={`liquidity-delivery-state ${Boolean(displayedLiquidityDelivery) ? 'candidate' : ''}`}>{(current?.liquidity_delivery?.status || 'WAITING_FOR_DATA').replace(/_/g,' ')}</span>
+        <span className={`liquidity-delivery-state ${currentLiquidityDelivery?.status === 'RESEARCH_CANDIDATE' ? 'candidate' : ''}`}>{(currentLiquidityDelivery?.status || displayedLiquidityDelivery?.status || 'WAITING_FOR_DATA').replace(/_/g,' ')}</span>
       </div>
       <p className="liquidity-delivery-note">Research-only reconstruction from the supplied charts. It does not replace the active SMC signal, enter Setup History, send alerts or trade the demo account.</p>
       {displayedLiquidityDelivery ? <p className={`liquidity-delivery-retained ${liquidityDeliveryIsRetained ? 'is-retained' : 'is-fresh'}`}>
         {liquidityDeliveryIsRetained
           ? `LAST GENERATED · ${dateFmt(cachedLiquidityDelivery?.data?.analysis_time || cachedLiquidityDelivery?.data?.signal_time || cachedLiquidityDelivery?.saved_at || null)} · Retained for ${symbol}; not a fresh signal.`
           : `NEW RESEARCH PRICE · ${dateFmt(displayedLiquidityDelivery.analysis_time || displayedLiquidityDelivery.signal_time || null)}`}
-      </p> : <p className="liquidity-delivery-retained is-empty">No complete four-target research price has been generated for {symbol} yet.</p>}
+      </p> : <p className="liquidity-delivery-retained is-empty">{displayedLiquidityResearch?.primary_dol || displayedLiquidityResearch?.poi ? 'Partial structural map available. Waiting for every required timeframe and the completed 5M confirmation before a full research price can be generated.' : `No complete four-target research price has been generated for ${symbol} yet.`}</p>}
       <div className="liquidity-delivery-reference">
         <small>RESEARCH REFERENCE PRICE</small>
         <b>{fmt(displayedLiquidityReference?.price, digits)}</b>
-        <span>{liveLiquidityReference ? (liveLiquidityReference.price_basis === 'LAST_COMPLETED_5M_CLOSE' ? 'Last completed 5M close · research only' : 'Current verified quote') : displayedLiquidityReference ? 'Retained reference · not a current quote' : 'Waiting for a valid completed 5M candle'}</span>
+        <span>{liveLiquidityReference
+          ? (liveLiquidityReference.price_basis === 'LIVE_QUOTE'
+            ? 'Current verified quote'
+            : `Last completed ${(liveLiquidityReference.reference_timeframe || String(liveLiquidityReference.price_basis).replace('LAST_COMPLETED_','').replace('_CLOSE','')).toUpperCase()} close · research only`)
+          : displayedLiquidityReference ? 'Retained reference · not a current quote' : 'Waiting for a valid completed candle or live quote'}</span>
       </div>
       <div className="liquidity-delivery-alignment">
         {(['1w','4h','1h','15m','5m'] as const).map(tf => {
           const item = displayedLiquidityContext?.timeframe_alignment?.[tf]
           const trend = item?.trend && item.trend !== 'UNKNOWN' ? item.trend : '—'
-          return <div className="liquidity-delivery-frame" key={tf}><small>{tf.toUpperCase()}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b></div>
+          return <div className="liquidity-delivery-frame" key={tf}><small>{tf.toUpperCase()}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b><span style={{display:'block',fontSize:8,opacity:0.7,marginTop:3}}>{item?.status || 'NO DATA'}{typeof item?.candles === 'number' ? ` · ${item.candles}/${item.required_candles || 40}` : ''}</span></div>
         })}
       </div>
       <div className="liquidity-delivery-objectives">
-        {[{title:'PRIMARY DOL',pool:displayedLiquidityDelivery?.primary_dol},{title:'SECONDARY DOL',pool:displayedLiquidityDelivery?.secondary_dol}].map(item => <div className="liquidity-delivery-objective" key={item.title}>
+        {[{title:'PRIMARY DOL',pool:displayedLiquidityResearch?.primary_dol},{title:'SECONDARY DOL',pool:displayedLiquidityResearch?.secondary_dol}].map(item => <div className="liquidity-delivery-objective" key={item.title}>
           <small>{item.title}</small>
           {item.pool ? <><b>{item.pool.pool_type.replace(/_/g,' ')}</b><strong>{fmt(item.pool.lower,digits)} – {fmt(item.pool.upper,digits)}</strong><span>Reference {fmt(item.pool.level,digits)} · {item.pool.pivot_count} pivot(s)</span></> : <span>Not mapped yet</span>}
         </div>)}
       </div>
       <div className="liquidity-delivery-poi">
         <small>POINT OF INTEREST</small>
-        {displayedLiquidityDelivery?.poi ? <><b>{displayedLiquidityDelivery.poi.type.replace(/_/g,' ')} · {displayedLiquidityDelivery.poi.source_timeframe.toUpperCase()}</b><span>{fmt(displayedLiquidityDelivery.poi.lower,digits)} – {fmt(displayedLiquidityDelivery.poi.upper,digits)} · Strength {displayedLiquidityDelivery.poi.strength_score}/100 · {displayedLiquidityDelivery.poi.distance_atr} ATR away</span></> : <span>Waiting for a nearby confirmed supply/demand zone.</span>}
+        {displayedLiquidityResearch?.poi ? <><b>{displayedLiquidityDelivery.poi.type.replace(/_/g,' ')} · {displayedLiquidityDelivery.poi.source_timeframe.toUpperCase()}</b><span>{fmt(displayedLiquidityDelivery.poi.lower,digits)} – {fmt(displayedLiquidityDelivery.poi.upper,digits)} · Strength {displayedLiquidityDelivery.poi.strength_score}/100 · {displayedLiquidityDelivery.poi.distance_atr} ATR away</span></> : <span>Waiting for a nearby confirmed supply/demand zone.</span>}
       </div>
       <div className="liquidity-delivery-confirmation">
         <small>5M EXECUTION CONFIRMATION</small>
-        <b>{displayedLiquidityDelivery?.confirmation?.confirmed ? (displayedLiquidityDelivery?.confirmation?.trigger || 'CONFIRMED').replace(/_/g,' ') : 'WAITING'}</b>
-        <span>{displayedLiquidityDelivery?.confirmation?.reason || 'Waiting for a POI revisit and completed-candle confirmation.'}</span>
+        <b>{displayedLiquidityResearch?.confirmation?.confirmed ? (displayedLiquidityResearch?.confirmation?.trigger || 'CONFIRMED').replace(/_/g,' ') : 'WAITING'}</b>
+        <span>{displayedLiquidityResearch?.confirmation?.reason || 'Waiting for a POI revisit and completed-candle confirmation.'}</span>
       </div>
       {Boolean(displayedLiquidityDelivery) && <div className="liquidity-delivery-levels">
         <div><small>RESEARCH ENTRY</small><b>{fmt(displayedLiquidityDelivery?.entry,digits)}</b></div>
@@ -2765,9 +2778,9 @@ export default function App() {
       </div>}
       <details className="liquidity-delivery-details">
         <summary>Analysis reasoning and waiting conditions</summary>
-        {(displayedLiquidityDelivery?.reasons || []).map((reason,index) => <p key={index}>• {reason}</p>)}
+        {(displayedLiquidityResearch?.reasons || []).map((reason,index) => <p key={index}>• {reason}</p>)}
         {(currentLiquidityDelivery?.pending_conditions || []).map((reason,index) => <p key={index}>• {reason}</p>)}
-        <p className="muted">{displayedLiquidityDelivery?.method_note}</p>
+        <p className="muted">{displayedLiquidityResearch?.method_note}</p>
       </details>
     </section>
     <section className="reference-markets-screen" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
