@@ -119,6 +119,6 @@ export default function StockPortfolio() {
       <MacroLine title="Food inflation" unit="% year-on-year" points={indicators.food_inflation?.series || []}/>
     </div>
     <p className="score-note">{macroStatus}</p>
-    <p className="score-note">Sources: CBN NFEM official weighted-average rate, CBN daily exchange-rate history, CBN real-GDP series and CBN monthly CPI tables. The NFEM figure is published on business days; it is not an intraday bank quote or parallel-market rate. The historic exchange-rate series spans multiple FX regimes and is shown separately from today's NFEM fixing.</p>
+    <p className="score-note">Sources: CBN NFEM official weighted-average rate and daily NFEM history, CBN real-GDP series and CBN monthly CPI tables. The NFEM headline and exchange-rate chart use the same official rate series; the chart samples the last published business-day observation each month. This is not an intraday retail quote or parallel-market rate.</p>
   </section>
 }
