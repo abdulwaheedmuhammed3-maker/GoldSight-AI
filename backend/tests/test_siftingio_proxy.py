@@ -43,7 +43,7 @@ def test_forex_snapshot_uses_one_batched_gzip_request_and_preserves_requested_or
         "/v1/snapshot/forex",
         "sft_test_key",
         {"symbols": "EURUSD,GBPUSD"},
-        {"timeout": proxy.QUOTE_TIMEOUT_SECONDS, "compressed": True},
+        {"compressed": True},
     )]
     assert "sft_test_key" not in response.text
 
