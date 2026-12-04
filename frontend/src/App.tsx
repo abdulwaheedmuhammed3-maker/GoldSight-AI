@@ -2058,14 +2058,91 @@ export default function App() {
     })
   }, [symbol, liveLiquidityReference, liquidityReferenceSnapshots])
   const cachedLiquidityReference = liquidityReferenceSnapshots[symbol]
-  const displayedLiquidityReference = liveLiquidityReference || cachedLiquidityReference || null
   const cachedLiquidityDelivery = liquidityDeliverySnapshots[symbol]
   const displayedLiquidityDelivery = liveLiquidityDelivery || cachedLiquidityDelivery?.data || null
-  // Prefer the current batch's partial analysis. Older backends without coverage
-  // diagnostics fall back to the last complete research candidate.
+
+  // If the batch response is temporarily missing, render truthful diagnostics
+  // from the already-cached candles. This fallback never creates DOL, POI,
+  // entry, stop-loss or target prices.
+  const localLiquidityDiagnostics = useMemo<LiquidityDeliveryResearch>(() => {
+    const seconds: Record<TF, number> = { '1w': 604800, '4h': 14400, '1h': 3600, '15m': 900, '5m': 300 }
+    const nowSeconds = Date.now() / 1000
+    const alignment: Record<string, {trend: string; status: string; candles: number; required_candles: number}> = {}
+    const counts: Record<string, number> = {}
+    const available: string[] = []
+    const usable: string[] = []
+    const missing: string[] = []
+    for (const tf of ['1w','4h','1h','15m','5m'] as TF[]) {
+      const market = allTf[tf]?.symbol === symbol ? allTf[tf] : null
+      const bars = (market?.candles || []).filter(candle =>
+        Number.isFinite(Number(candle.time)) &&
+        Number(candle.time) + seconds[tf] <= nowSeconds &&
+        candle.closed !== false &&
+        [candle.open,candle.high,candle.low,candle.close].every(value => Number.isFinite(Number(value)) && Number(value) > 0)
+      )
+      const count = bars.length
+      const rawTrend = String(market?.signal?.trend || 'UNKNOWN').toUpperCase()
+      const trend = ['BULLISH','BEARISH','RANGE'].includes(rawTrend) ? rawTrend : 'UNKNOWN'
+      const status = count < 40 ? (market ? 'INSUFFICIENT' : 'OFFLINE') : market?.status === 'LIVE' ? 'LIVE' : 'STALE'
+      alignment[tf] = { trend, status, candles: count, required_candles: 40 }
+      counts[tf] = count
+      if (count >= 40) usable.push(tf)
+      if (count >= 40 && status === 'LIVE') available.push(tf)
+      if (status !== 'LIVE') missing.push(tf)
+    }
+    return {
+      symbol, model: 'LOCAL_CACHE_DIAGNOSTICS', label: 'Cached timeframe diagnostics',
+      status: 'WAITING_FOR_DATA', side: null, research_only: true, execution_enabled: false,
+      entry: null, stop_loss: null, take_profits: [], rr: [],
+      timeframe_alignment: alignment,
+      data_coverage: { minimum_candles_per_timeframe: 40, available_timeframes: available, usable_timeframes: usable, missing_timeframes: missing, candle_counts: counts },
+      primary_dol: null, secondary_dol: null, poi: null,
+      confirmation: { confirmed: false, reason: 'Server-side liquidity mapping has not returned. Cached candles are shown for diagnostics only.' },
+      reasons: ['Local candle snapshots are being used for continuity only; no server-confirmed liquidity map is available.'],
+      pending_conditions: missing.length
+        ? ['Waiting for fresh completed candles on: ' + missing.map(tf => tf.toUpperCase()).join(', ') + '.']
+        : ['Waiting for the server-side liquidity analysis response.'],
+    }
+  }, [allTf, symbol])
+
+  // A saved broker quote or last completed saved candle may be displayed as
+  // a clearly-labelled research reference, never as a live executable price.
+  const localLiquidityReference = useMemo(() => {
+    const quote = readCachedQuote(symbol)
+    if (quote && Number.isFinite(quote.price) && quote.price > 0) {
+      return {
+        price: quote.price,
+        price_basis: 'SAVED_QUOTE_SNAPSHOT',
+        reference_timeframe: null,
+        analysis_time: quote.updated_at || '',
+      }
+    }
+    const seconds: Record<TF, number> = { '1w': 604800, '4h': 14400, '1h': 3600, '15m': 900, '5m': 300 }
+    const nowSeconds = Date.now() / 1000
+    let latest: { close: number; closeTime: number; timeframe: TF } | null = null
+    for (const tf of ['1w','4h','1h','15m','5m'] as TF[]) {
+      const market = allTf[tf]?.symbol === symbol ? allTf[tf] : null
+      for (const candle of market?.candles || []) {
+        const stamp = Number(candle.time)
+        const closeTime = stamp + seconds[tf]
+        const close = Number(candle.close)
+        if (!Number.isFinite(stamp) || !Number.isFinite(closeTime) || closeTime > nowSeconds || candle.closed === false || !Number.isFinite(close) || close <= 0) continue
+        if (!latest || closeTime > latest.closeTime) latest = { close, closeTime, timeframe: tf }
+      }
+    }
+    return latest ? {
+      price: latest.close,
+      price_basis: 'LAST_SAVED_COMPLETED_CANDLE',
+      reference_timeframe: latest.timeframe,
+      analysis_time: new Date(latest.closeTime * 1000).toISOString(),
+    } : null
+  }, [allTf, symbol])
+  const displayedLiquidityReference = liveLiquidityReference || cachedLiquidityReference || localLiquidityReference
   const displayedLiquidityResearch = currentLiquidityDelivery?.data_coverage
     ? currentLiquidityDelivery
-    : (displayedLiquidityDelivery || currentLiquidityDelivery)
+    : (currentLiquidityDelivery?.timeframe_alignment
+      ? currentLiquidityDelivery
+      : displayedLiquidityDelivery || currentLiquidityDelivery || localLiquidityDiagnostics)
   const displayedLiquidityContext = displayedLiquidityResearch
   const liquidityDeliveryIsRetained = !liveLiquidityDelivery && Boolean(cachedLiquidityDelivery?.data)
   const [lastLiveQuotes, setLastLiveQuotes] = useState<Record<string, any>>(() => {
@@ -2750,7 +2827,11 @@ export default function App() {
           ? (liveLiquidityReference.price_basis === 'LIVE_QUOTE'
             ? 'Current verified quote'
             : `Last completed ${(liveLiquidityReference.reference_timeframe || String(liveLiquidityReference.price_basis).replace('LAST_COMPLETED_','').replace('_CLOSE','')).toUpperCase()} close · research only`)
-          : displayedLiquidityReference ? 'Retained reference · not a current quote' : 'Waiting for a valid completed candle or live quote'}</span>
+          : displayedLiquidityReference?.price_basis === 'SAVED_QUOTE_SNAPSHOT'
+            ? 'Saved verified quote snapshot · context only, not a current quote'
+            : displayedLiquidityReference?.price_basis === 'LAST_SAVED_COMPLETED_CANDLE'
+              ? `Last saved completed ${(displayedLiquidityReference.reference_timeframe || 'market').toUpperCase()} close · research only`
+              : displayedLiquidityReference ? 'Retained reference · not a current quote' : 'Waiting for a valid completed candle or live quote'}</span>
       </div>
       <div className="liquidity-delivery-alignment">
         {(['1w','4h','1h','15m','5m'] as const).map(tf => {
