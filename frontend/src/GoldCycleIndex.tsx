@@ -323,7 +323,7 @@ export default function GoldCycleIndex() {
         <p><b>Trend regime:</b> {data?.method?.regime}</p>
         <p><b>Threshold status:</b> {data?.method?.thresholds}</p>
         <p><b>Validation:</b> {data?.method?.validation}</p>
-        <p><b>Source:</b> {data?.provider || 'Official connected XAUUSD weekly feed'} · Last completed week: {dateLabel(data?.as_of)}</p>
+        <p><b>Source:</b> {data?.provider || 'Official XAUUSD weekly feed'} · Last completed week: {dateLabel(data?.as_of)}</p>
       </details>
     </> : <div className="gci-empty">—</div>}
 
