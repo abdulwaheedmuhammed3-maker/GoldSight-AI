@@ -284,7 +284,9 @@ def test_demo_staged_tp_management_supports_three_and_four_targets():
     assert "tp1_done" in code and "tp2_done" in code and "tp3_done" in code
     assert "original_lot * 0.50" in code
     assert "original_lot * 0.25" in code
-    assert "original_lot * 0.125" in code
+    assert "remaining_lot * 0.50" in code
+    assert "targets[:4]" in code
+    assert "json.dumps([float(value) for value in targets[:4]])" in code
     assert "targets[3]" in code and "close_reason='TP4'" in code
     assert 'float(trade["entry"]) if tp1_done' in code
     assert "SL wins ties" in code
