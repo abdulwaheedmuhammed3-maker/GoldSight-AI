@@ -793,7 +793,7 @@ export default function App() {
   })
   const [profileNameDraft, setProfileNameDraft] = useState(profileName)
   const [profilePhotoDraft, setProfilePhotoDraft] = useState(profilePhoto)
-  const [profileSaveStatus, setProfileSaveStatus] = useState('')
+  const [, setProfileSaveStatus] = useState('')
   const saveProfile = () => {
     const cleanName = profileNameDraft.trim().slice(0, 40)
     if (!cleanName) { setProfileSaveStatus('Enter your name before saving.'); return }
@@ -880,11 +880,11 @@ export default function App() {
   const [historySyncBusy, setHistorySyncBusy] = useState(false)
   const [selectedHistoryKey, setSelectedHistoryKey] = useState<string | null>(null)
   const [selectedSetup, setSelectedSetup] = useState<any>(null)
-  const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
+  const [, setHistoryStatus] = useState('Connecting to server history…')
   const [showAllHistory, setShowAllHistory] = useState(false)
   const [historyFilter, setHistoryFilter] = useState<'ALL'|'ACTIVE'|'VOID'|'SL_HIT'|'TP_HIT'>('ALL')
   const [overlayEnabled, setOverlayEnabled] = useState(false)
-  const [overlayStatus, setOverlayStatus] = useState('Floating panel is off')
+  const [, setOverlayStatus] = useState('Floating panel is off')
   const [pushEnabled, setPushEnabled] = useState(false)
   const fcmTokenRef = useRef<string | null>(null)
   const [pushPreferences, setPushPreferences] = useState<{ news: { nigeria: boolean; africa: boolean; usa: boolean; uk: boolean; global: boolean; economic: boolean; football: boolean }; setups: boolean; stocks: boolean; tech_news: boolean; web_development: boolean; ai_news: boolean; remote_jobs: boolean }>(() => {
@@ -895,7 +895,7 @@ export default function App() {
       return { news: { ...emptyNews, ...(typeof saved.news === 'object' && saved.news ? saved.news : {}) }, setups: saved.setups === true, stocks: saved.stocks === true, tech_news: saved.tech_news === true || (legacyEnabled && saved.web_development === undefined && saved.ai_news === undefined && saved.remote_jobs === undefined), web_development: saved.web_development === true || (legacyEnabled && saved.tech_news === undefined && saved.ai_news === undefined && saved.remote_jobs === undefined), ai_news: saved.ai_news === true || (legacyEnabled && saved.tech_news === undefined && saved.web_development === undefined && saved.remote_jobs === undefined), remote_jobs: saved.remote_jobs === true || (legacyEnabled && saved.tech_news === undefined && saved.web_development === undefined && saved.ai_news === undefined) }
     } catch { return { news: emptyNews, setups: false, stocks: false, tech_news: false, web_development: false, ai_news: false, remote_jobs: false } }
   })
-  const [pushStatus, setPushStatus] = useState('Push notifications not enabled')
+  const [, setPushStatus] = useState('Push notifications not enabled')
   const [pushTestBusy, setPushTestBusy] = useState(false)
   const [pushConnectBusy, setPushConnectBusy] = useState(false)
   const [fundamentalItems, setFundamentalItems] = useState<FundamentalItem[]>(() => {
@@ -943,7 +943,7 @@ export default function App() {
   const [, setNgxStatus] = useState(() => ngxData ? 'Showing saved market data while fresh data loads…' : 'Loading NGX market data…')
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
-  const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
+  const [, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
   const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
   // Keep the MT5 bearer token only in app memory so Home can refresh status across tabs.
@@ -953,7 +953,7 @@ export default function App() {
   const marketLoadInFlight = useRef<Partial<Record<Symbol, boolean>>>({})
   const homeMarketsRefreshRef = useRef<(() => Promise<void>) | null>(null)
   const [settingsMarketRefreshing, setSettingsMarketRefreshing] = useState(false)
-  const [settingsMarketRefreshStatus, setSettingsMarketRefreshStatus] = useState('')
+  const [, setSettingsMarketRefreshStatus] = useState('')
 
   // Persist successful snapshots across tab changes, browser reloads and app restarts.
   useEffect(() => { writeAppCache('goldsight-active-tab-v1', activeTab) }, [activeTab])
@@ -2771,7 +2771,7 @@ export default function App() {
           <span className="home-history-entry">{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</span>
           <span className={`history-outcome outcome-${(item.status || 'DETECTED').toLowerCase()}`}>{targetProgressLabel(item)}</span>
           <span className="home-history-meta">{item.tf.toUpperCase()} · {dateFmt(item.time)} <span>View chart ↗</span></span>
-        </button>)}</div> : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
+        </button>)}</div> : <div className="history-empty">No saved setups yet.</div>}
         {history.length > 5 && <button className="refresh history-toggle" onClick={() => setActiveTab('trade')}>View all</button>}
       </section>
     {activeTab === 'forecast' && <Suspense fallback={<p className="muted">Loading learning resources…</p>}><Education /></Suspense>}
@@ -2808,7 +2808,6 @@ export default function App() {
     <section className="panel liquidity-delivery-panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
         <div><p className="eyebrow">PARALLEL STRATEGY RESEARCH</p><h2>Liquidity Delivery</h2><p className="muted">Top-down map → primary/secondary liquidity → POI revisit → 5M confirmation.</p></div>
-        <span className={`liquidity-delivery-state ${currentLiquidityDelivery?.status === 'RESEARCH_CANDIDATE' ? 'candidate' : ''}`}>{(currentLiquidityDelivery?.status || displayedLiquidityDelivery?.status || 'WAITING_FOR_DATA').replace(/_/g,' ')}</span>
       </div>
       {displayedLiquidityDelivery && <p className={`liquidity-delivery-retained ${liquidityDeliveryIsRetained ? 'is-retained' : 'is-fresh'}`}>
         {liquidityDeliveryIsRetained
@@ -2818,21 +2817,12 @@ export default function App() {
       <div className="liquidity-delivery-reference">
         <small>RESEARCH REFERENCE PRICE</small>
         <b>{fmt(displayedLiquidityReference?.price, digits)}</b>
-        <span>{liveLiquidityReference
-          ? (liveLiquidityReference.price_basis === 'LIVE_QUOTE'
-            ? 'Current verified quote'
-            : `Last completed ${(liveLiquidityReference.reference_timeframe || String(liveLiquidityReference.price_basis).replace('LAST_COMPLETED_','').replace('_CLOSE','')).toUpperCase()} close · research only`)
-          : displayedLiquidityReference?.price_basis === 'SAVED_QUOTE_SNAPSHOT'
-            ? 'Saved verified quote snapshot · context only, not a current quote'
-            : displayedLiquidityReference?.price_basis === 'LAST_SAVED_COMPLETED_CANDLE'
-              ? `Last saved completed ${(displayedLiquidityReference.reference_timeframe || 'market').toUpperCase()} close · research only`
-              : displayedLiquidityReference ? 'Retained reference · not a current quote' : 'Waiting for a valid completed candle or live quote'}</span>
       </div>
       <div className="liquidity-delivery-alignment">
         {(['1w','4h','1h','15m','5m'] as const).map(tf => {
           const item = displayedLiquidityContext?.timeframe_alignment?.[tf]
           const trend = item?.trend && item.trend !== 'UNKNOWN' ? item.trend : '—'
-          return <div className="liquidity-delivery-frame" key={tf}><small>{tf.toUpperCase()}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b><span style={{display:'block',fontSize:8,opacity:0.7,marginTop:3}}>{item?.status || 'NO DATA'}{typeof item?.candles === 'number' ? ` · ${item.candles}/${item.required_candles || 40}` : ''}</span></div>
+          return <div className="liquidity-delivery-frame" key={tf}><small>{tf.toUpperCase()}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b></div>
         })}
       </div>
       <div className="liquidity-delivery-objectives">
@@ -2843,12 +2833,11 @@ export default function App() {
       </div>
       <div className="liquidity-delivery-poi">
         <small>POINT OF INTEREST</small>
-        {displayedLiquidityResearch?.poi ? <><b>{displayedLiquidityResearch.poi.type.replace(/_/g,' ')} · {displayedLiquidityResearch.poi.source_timeframe.toUpperCase()}</b><span>{fmt(displayedLiquidityResearch.poi.lower,digits)} – {fmt(displayedLiquidityResearch.poi.upper,digits)} · Strength {displayedLiquidityResearch.poi.strength_score}/100 · {displayedLiquidityResearch.poi.distance_atr} ATR away</span></> : <span>Waiting for a nearby confirmed supply/demand zone.</span>}
+        {displayedLiquidityResearch?.poi ? <><b>{displayedLiquidityResearch.poi.type.replace(/_/g,' ')} · {displayedLiquidityResearch.poi.source_timeframe.toUpperCase()}</b><span>{fmt(displayedLiquidityResearch.poi.lower,digits)} – {fmt(displayedLiquidityResearch.poi.upper,digits)} · Strength {displayedLiquidityResearch.poi.strength_score}/100 · {displayedLiquidityResearch.poi.distance_atr} ATR away</span></> : <span>—</span>}
       </div>
       <div className="liquidity-delivery-confirmation">
         <small>5M EXECUTION CONFIRMATION</small>
-        <b>{displayedLiquidityResearch?.confirmation?.confirmed ? (displayedLiquidityResearch?.confirmation?.trigger || 'CONFIRMED').replace(/_/g,' ') : 'WAITING'}</b>
-        <span>{displayedLiquidityResearch?.confirmation?.reason || 'Waiting for a POI revisit and completed-candle confirmation.'}</span>
+        <b>{displayedLiquidityResearch?.confirmation?.confirmed ? (displayedLiquidityResearch?.confirmation?.trigger || 'CONFIRMED').replace(/_/g,' ') : '—'}</b>
       </div>
       {Boolean(displayedLiquidityDelivery) && <div className="liquidity-delivery-levels">
         <div><small>RESEARCH ENTRY</small><b>{fmt(displayedLiquidityDelivery?.entry,digits)}</b></div>
@@ -3101,7 +3090,7 @@ export default function App() {
             </section>;
           })}
         </div>;
-      })() : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
+      })() : <div className="history-empty">No saved setups yet.</div>}
       {history.length > 5 && <button className="refresh history-toggle" onClick={() => setShowAllHistory(value => !value)}>{showAllHistory ? 'Show less' : 'View more'}</button>}
       {serverHistoryCount !== null && history.length > serverHistoryCount && <div className="history-sync-notice">
         <span>{history.length - serverHistoryCount} setups are still only on this device. Back them up so other phones can access them.</span>
@@ -3129,7 +3118,6 @@ export default function App() {
           }
         }}>{historySyncBusy ? 'Backing up…' : 'Back up local setups to server'}</button>
       </div>}
-      <p className="chart-foot">{historyStatus}</p>
     </section></CollapsibleSection>
 
     <section className="reference-demo-heading" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
@@ -3173,7 +3161,7 @@ export default function App() {
           {trade.status === 'OPEN' && <button type="button" className="refresh" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit Trade'}</button>}
         </div>
       })}</div> : <div className="history-empty">No positions yet. TradeSight will wait for a fresh, fully aligned setup.</div>}
-      <p className="chart-foot">{demoStatus}. Position history shown here is simulated. Place and manage broker orders in MT5. If the backend sleeps, automatic monitoring pauses too.</p>
+      <p className="chart-foot">Position history shown here is simulated. Place and manage broker orders in MT5.</p>
     </section></CollapsibleSection>
 
 
@@ -3199,7 +3187,7 @@ export default function App() {
               writeAppCache('goldsight-demo-account-snapshot-v1', json)
               setDemoStatus(enabled ? 'Auto Trade enabled.' : 'Auto Trade disabled. Manual approval required.')
             } catch (error) {
-              setDemoStatus(error instanceof Error ? error.message : 'Could not update Auto Trade setting.')
+              console.error('[TradeSight] Could not update Auto Trade setting.', error); setDemoStatus('')
             } finally { setDemoBusy(false) }
           }}>{demoBusy ? 'Saving…' : demoAccount?.auto_trade ? 'Turn OFF' : 'Turn ON'}</button>
         </div>
@@ -3226,7 +3214,7 @@ export default function App() {
             <button type="button" className="refresh" onClick={() => { setProfilePhotoDraft(''); setProfileSaveStatus('Photo removed from preview. Save to apply.') }}>Remove photo</button>
           </div>
         </div>
-        <p className="muted profile-save-status" role="status" aria-live="polite">{profileSaveStatus || 'Your profile is stored on this device.'}</p>
+        <p className="muted profile-save-status">Your profile is stored on this device.</p>
       </div>
 
       <div className="profile-settings-divider"></div>
@@ -3240,15 +3228,13 @@ export default function App() {
         <span>Floating trading panel</span>
         <p className="muted">Keep your selected market price and latest signal visible over other apps. Android will ask you to grant Display over other apps permission.</p>
         <button className="refresh" onClick={() => void toggleFloatingOverlay()}>{overlayEnabled ? 'Turn off floating panel' : 'Enable floating panel'}</button>
-        <p className="muted">{overlayStatus}</p>
       </div>
-      <div className="settings-group"><span>Data refresh</span><p className="muted">BTCUSD uses its automatic Binance price stream. Other instruments use their configured backend market-data providers. News, technology and remote-job feeds share one 10-second refresh scheduler while the app is visible. Refreshing checks for new items; it does not guarantee a new headline every 10 seconds.</p><button className="refresh" type="button" disabled={settingsMarketRefreshing} aria-busy={settingsMarketRefreshing} onClick={() => void refreshMarketDataFromSettings()}>{settingsMarketRefreshing ? 'Refreshing market data…' : '↻ Refresh market data now'}</button><p className="muted" role="status" aria-live="polite">{settingsMarketRefreshStatus || 'Tap refresh to request fresh quotes and candle analysis. The result will appear here.'}</p></div>
+      <div className="settings-group"><span>Data refresh</span><p className="muted">BTCUSD uses its automatic Binance price stream. Other instruments use their configured backend market-data providers. News, technology and remote-job feeds share one 10-second refresh scheduler while the app is visible. Refreshing checks for new items; it does not guarantee a new headline every 10 seconds.</p><button className="refresh" type="button" disabled={settingsMarketRefreshing} aria-busy={settingsMarketRefreshing} onClick={() => void refreshMarketDataFromSettings()}>{settingsMarketRefreshing ? 'Refreshing market data…' : '↻ Refresh market data now'}</button></div>
       
     
       <div className="profile-settings-divider"></div>
       <section className="settings-notifications settings-notifications-compact">
-      <div className="profile-subsection-heading"><div><p className="eyebrow">ALERT DELIVERY</p><h3>Notifications</h3><p className="muted">Choose what TradeSight can alert you about.</p></div><span className="history-count">{pushEnabled ? 'PUSH ON' : 'PUSH OFF'}</span></div>
-      <p className="muted">{pushStatus}. Choose exactly which categories may send push alerts to this device. Each category is off until you approve it.</p>
+      <div className="profile-subsection-heading"><div><p className="eyebrow">ALERT DELIVERY</p><h3>Notifications</h3><p className="muted">Choose what TradeSight can alert you about.</p></div></div>
       <div className="settings-group">
         <span>News regions</span>
         <div className="settings-actions">
@@ -3276,7 +3262,7 @@ export default function App() {
         </div>
         <p className="muted">Every option starts OFF. Africa means African countries outside Nigeria. Android/browser permission is separate from these approvals.</p>
       </div>
-      <button className="refresh" onClick={() => void enablePushNotifications()} disabled={pushEnabled || pushConnectBusy}>{pushEnabled ? 'Android push connected' : pushConnectBusy ? 'Connecting this device…' : 'Connect this device for push notifications'}</button>
+      <button className="refresh" onClick={() => void enablePushNotifications()} disabled={pushEnabled || pushConnectBusy}>{pushConnectBusy ? 'Connecting…' : 'Manage device notifications'}</button>
       <button className="refresh" onClick={() => void sendPushTest()} disabled={!pushEnabled || pushTestBusy}>{pushTestBusy ? 'Sending test…' : 'Send test notification'}</button>
 
     
