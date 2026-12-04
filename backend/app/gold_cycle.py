@@ -7,7 +7,7 @@ calculated using only data available at that point in time.
 """
 from __future__ import annotations
 
-from math import cos, exp, isfinite, pi, sin
+from math import cos, exp, isfinite, pi
 from statistics import median, stdev
 from typing import Any
 
@@ -85,9 +85,12 @@ def _trend_regime(closes: list[float]) -> tuple[str, dict[str, float]]:
     sma26 = _sma(closes, 26)
     sma52 = _sma(closes, 52)
     prior_sma26 = sum(closes[-39:-13]) / 26
-    if closes[-1] > sma26 > sma52 and sma26 > prior_sma26:
+    # Use the relationship and slope of the medium/long averages rather
+    # than requiring price to sit above the 26W average. That allows an
+    # ordinary cyclical pullback inside a still-rising long-term regime.
+    if sma26 > sma52 and sma26 > prior_sma26 and closes[-1] > sma52:
         regime = "BULL"
-    elif closes[-1] < sma26 < sma52 and sma26 < prior_sma26:
+    elif sma26 < sma52 and sma26 < prior_sma26 and closes[-1] < sma52:
         regime = "BEAR"
     else:
         regime = "TRANSITION"
@@ -152,6 +155,8 @@ def _calculate_snapshot(bars: list[dict[str, Any]]) -> dict[str, Any]:
             "band": "UNAVAILABLE",
             "history_weeks": len(bars),
             "minimum_history_weeks": MIN_HISTORY_WEEKS,
+            "research_only": True,
+            "trade_signal": False,
             "reason": f"At least {MIN_HISTORY_WEEKS} completed weekly candles are required.",
         }
 
