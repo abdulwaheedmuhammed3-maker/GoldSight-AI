@@ -2001,8 +2001,11 @@ export default function App() {
   const demoEquity = Number(demoAccount?.balance ?? 300000) + demoUnrealizedPnl
   const current = data?.symbol === symbol && data?.timeframe === timeframe ? data : allTf[timeframe] ?? data
   const isLive = current?.status === 'LIVE' && current.price != null
-  const currentLiquidityDelivery = current?.symbol === symbol && current?.liquidity_delivery?.symbol === symbol
-    ? current.liquidity_delivery
+  // Liquidity Delivery is symbol-wide batch research. Always read it from
+  // the refreshed 5M batch snapshot, not whichever chart timeframe is selected.
+  const liquidityBatchMarket = allTf['5m']?.symbol === symbol ? allTf['5m'] : current
+  const currentLiquidityDelivery = liquidityBatchMarket?.symbol === symbol && liquidityBatchMarket?.liquidity_delivery?.symbol === symbol
+    ? liquidityBatchMarket.liquidity_delivery
     : null
   const liveLiquidityDelivery = currentLiquidityDelivery?.status === 'RESEARCH_CANDIDATE'
     && Number.isFinite(currentLiquidityDelivery.entry)
