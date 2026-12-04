@@ -83,7 +83,6 @@ export default function TradeSetupChart({
         providerId={providerId}
         levels={levels}
       />
-      {historyMessage ? <details><summary>Chart history details</summary><p>{historyMessage}</p></details> : null}
     </section>
   );
 }
