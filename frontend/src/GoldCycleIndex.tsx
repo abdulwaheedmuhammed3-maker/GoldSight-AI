@@ -43,6 +43,21 @@ type GciData = {
   provider?:string|null
   as_of?:number
   source_as_of?:string|null
+  source_diagnostics?:{
+    requested_interval?:string
+    requested_lookback_days?:number
+    max_history_pages?:number
+    history_pages_fetched?:number
+    history_truncated?:boolean
+    hourly_rows_fetched?:number
+    valid_hourly_candles?:number
+    completed_weekly_candles?:number
+    first_completed_week?:number
+    last_completed_week?:number
+    weeks_covered?:number
+    gaps_over_10_days?:number
+    max_weekly_gap_days?:number|null
+  }
   history_weeks?:number
   history?:GciPoint[]
   cycle?: {
@@ -212,6 +227,12 @@ export default function GoldCycleIndex() {
         <div><small>CYCLE CONFIDENCE</small><b>{data?.cycle?.confidence ?? '—'}</b></div>
         <div><small>WEEKLY HISTORY</small><b>{data?.history_weeks ?? '—'} bars</b></div>
       </div>
+
+      {data?.source_diagnostics && <div className="gci-validation-meta">
+        Provider coverage: {data.source_diagnostics.completed_weekly_candles ?? data.history_weeks ?? '—'} weekly bars across {data.source_diagnostics.weeks_covered ?? '—'} calendar weeks · {data.source_diagnostics.valid_hourly_candles ?? '—'} valid hourly bars · {data.source_diagnostics.history_pages_fetched ?? '—'}/{data.source_diagnostics.max_history_pages ?? '—'} history pages
+        {data.source_diagnostics.history_truncated ? ' · Provider page cap reached; older history may be missing.' : ''}
+        {(data.source_diagnostics.gaps_over_10_days ?? 0) > 0 ? ' · ' + data.source_diagnostics.gaps_over_10_days + ' weekly gaps exceed 10 days.' : ''}
+      </div>}
 
       {data?.history && data.history.length > 1 && <div className="gci-history">
         <div className="gci-subhead"><b>Historical cycle readings</b><small>Weekly · no look-ahead</small></div>
