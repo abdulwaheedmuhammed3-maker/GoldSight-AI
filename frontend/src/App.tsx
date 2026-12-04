@@ -600,14 +600,14 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
        if(cancelled)return
        if(payload.status==='LIVE'&&Array.isArray(payload.candles)&&payload.candles.length){
          setCandles(payload.candles)
-         setNote('UPDATED · '+payload.candles.length+' recent candles · refreshes every 15 seconds. Saved trade levels and recorded exit remain fixed.')
+         setNote('')
        }else{
          throw Error('The configured provider returned no recent candles.')
        }
      }catch(error){
        if(!cancelled&&firstLoad){
          setCandles([])
-         setNote(error instanceof Error?error.message:'Market candles are temporarily unavailable. Saved trade levels remain available.')
+         console.error('[TradeSight] Setup chart history refresh failed.', error); setNote('')
        }
      }finally{
        if(!cancelled&&firstLoad){setBusy(false);firstLoad=false}
@@ -678,7 +678,7 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
      <button type="button" onClick={resetChartToLive} disabled={!candles.length}>Reset to latest</button>
    </div>
    <div className="setup-chart-canvas setup-chart-host-wrap"><div ref={host} className="setup-chart-host"/> {!candles.length&&<div className="setup-chart-empty setup-chart-overlay">{busy?'Loading full market chart…':note}</div>}</div>
-   <p className="score-note">{note} Original saved levels are shown, not new recommendations.</p>
+   <p className="score-note">Original saved levels are shown, not new recommendations.</p>
    <div className="setup-chart-levels"><article><small>ENTRY</small><b>{fmt(setup.entry, priceDigitsFor(setup.symbol))}</b></article><article className="sl-level"><small>STOP LOSS</small><b>{fmt(setup.stop_loss, priceDigitsFor(setup.symbol))}</b></article>{(setup.take_profits||[]).map((value:number,index:number)=><article className="tp-level" key={index}><small>TP{index+1}</small><b>{fmt(value, priceDigitsFor(setup.symbol))}</b></article>)}</div>
    <p className="score-note">Recorded status: {setup.status||'DETECTED'}{setup.outcomePrice!=null?' · Exit: '+fmt(setup.outcomePrice, priceDigitsFor(setup.symbol)):''}</p>
  </section></div>
@@ -2809,11 +2809,6 @@ export default function App() {
       <div className="panel-head">
         <div><p className="eyebrow">PARALLEL STRATEGY RESEARCH</p><h2>Liquidity Delivery</h2><p className="muted">Top-down map → primary/secondary liquidity → POI revisit → 5M confirmation.</p></div>
       </div>
-      {displayedLiquidityDelivery && <p className={`liquidity-delivery-retained ${liquidityDeliveryIsRetained ? 'is-retained' : 'is-fresh'}`}>
-        {liquidityDeliveryIsRetained
-          ? `LAST GENERATED · ${dateFmt(cachedLiquidityDelivery?.data?.analysis_time || cachedLiquidityDelivery?.data?.signal_time || cachedLiquidityDelivery?.saved_at || null)} · Retained for ${symbol}; not a fresh signal.`
-          : `NEW RESEARCH PRICE · ${dateFmt(displayedLiquidityDelivery.analysis_time || displayedLiquidityDelivery.signal_time || null)}`}
-      </p>}
       <div className="liquidity-delivery-reference">
         <small>RESEARCH REFERENCE PRICE</small>
         <b>{fmt(displayedLiquidityReference?.price, digits)}</b>
