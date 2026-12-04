@@ -359,7 +359,7 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
       lineWidth: 1,
       lineStyle: 2,
       axisLabelVisible: true,
-      title: livePriceState === 'LIVE' ? 'PRICE' : 'LAST PRICE',
+      title: 'PRICE',
     })
     return () => {
       if (livePriceLineRef.current) {
@@ -456,7 +456,7 @@ function PositionSizer({ symbol }: { symbol: Symbol }) {
   const [marginPerLot, setMarginPerLot] = useState('398.52')
   const [result, setResult] = useState<any>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [, setError] = useState('')
 
   useEffect(() => {
     if (symbol === 'XAUUSD') { setEntry('4200'); setStop('4195'); setContractSize('100'); setVolumeStep('0.01'); setMinVolume('0.01'); setMarginPerLot('398.52'); setLeverage('200'); setMaxVolume('1000') }
@@ -906,7 +906,7 @@ export default function App() {
   const [newsTranslationErrors, setNewsTranslationErrors] = useState<Record<string, string>>({})
   const [africaFeedHealth, setAfricaFeedHealth] = useState<Record<string, AfricaFeedHealth>>(() => readAppCache<Record<string, AfricaFeedHealth>>('goldsight-africa-feed-health-v1', {}))
   const [africaFeedCoverage, setAfricaFeedCoverage] = useState<{ country_count: number; covered_country_count: number; coverage_gap_country_codes: string[] } | null>(() => readAppCache<{ country_count: number; covered_country_count: number; coverage_gap_country_codes: string[] } | null>('goldsight-africa-feed-coverage-v1', null))
-  const [fundamentalStatus, setFundamentalStatus] = useState(() => fundamentalItems.length ? `Showing ${fundamentalItems.length} saved headlines while source feeds refresh.` : 'Loading verified source feeds…')
+  const [, setFundamentalStatus] = useState(() => fundamentalItems.length ? `Showing ${fundamentalItems.length} saved headlines while source feeds refresh.` : 'Loading verified source feeds…')
   const [fundamentalRefreshing, setFundamentalRefreshing] = useState(false)
   const opportunityRequestInFlight = useRef(false)
   const fundamentalRequestInFlight = useRef(false)
@@ -942,7 +942,7 @@ export default function App() {
   const [, setNgxStatus] = useState(() => ngxData ? 'Showing saved market data while fresh data loads…' : 'Loading NGX market data…')
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
-  const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
+  const [, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
   const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
   // Keep the MT5 bearer token only in app memory so Home can refresh status across tabs.
@@ -1212,9 +1212,9 @@ export default function App() {
           if (!market.candles?.length && previous?.candles?.length) market.candles = previous.candles
           if (previous?.signal && previous.signal.trend !== 'UNKNOWN') {
             const priorReasons = (previous.signal.reasons || []).filter(reason => !String(reason).startsWith('Last known analysis retained; provider is offline.'))
-            market.signal = { ...previous.signal, signal_fresh: false, reasons: ['Last known analysis retained; provider is offline. No new signal is being issued.', ...priorReasons].slice(0, 12) }
+            market.signal = { ...previous.signal, signal_fresh: false, reasons: [] }
           } else if (market.signal) {
-            market.signal = { ...market.signal, reasons: ['Provider is offline; no fresh analysis is available.'] }
+            market.signal = { ...market.signal, reasons: [] }
           }
           if (!market.provider && previous?.provider) market.provider = previous.provider
         }
@@ -1232,7 +1232,7 @@ export default function App() {
     } catch (e) {
       if (requestId !== marketRequestId.current) return false
       if (!hasCache) {
-        setData({ symbol, status: 'OFFLINE', price: null, bid: null, ask: null, spread: null, updated_at: null, candles: [], timeframe, signal: { ...emptySignal, reasons: [e instanceof Error ? e.message : 'API is unreachable.'] } })
+        setData({ symbol, status: 'OFFLINE', price: null, bid: null, ask: null, spread: null, updated_at: null, candles: [], timeframe, signal: { ...emptySignal, signal_fresh: false, reasons: [] } })
       }
       setLastError(e instanceof Error ? e.message : 'API is unreachable.')
       return false
