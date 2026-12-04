@@ -6,7 +6,6 @@ stored, returned, or written to logs.
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 import gzip
 import json
@@ -143,24 +142,37 @@ def forex_snapshot(
     if unsupported:
         raise HTTPException(status_code=422, detail="Unsupported Forex symbol in snapshot request.")
 
-    data: list[dict] = []
-    errors: dict[str, str] = {}
-    with ThreadPoolExecutor(max_workers=min(4, len(requested))) as pool:
-        futures = {
-            pool.submit(_quote_for, symbol, "forex", api_key): symbol
-            for symbol in requested
-        }
-        for future in as_completed(futures):
-            symbol = futures[future]
-            try:
-                data.append(future.result())
-            except HTTPException as exc:
-                errors[symbol] = str(exc.detail)
+    # One compressed request retrieves the selected pairs; avoid a per-symbol
+    # REST fan-out that would exhaust lower-tier monthly quotas.
+    payload = _provider_json(
+        "/v1/snapshot/forex",
+        api_key,
+        {"symbols": ",".join(requested)},
+        compressed=True,
+    )
+    rows = payload.get("data")
+    if not isinstance(rows, list):
+        raise HTTPException(status_code=502, detail="SiftingIO returned an invalid Forex snapshot payload.")
 
-    data.sort(key=lambda item: requested.index(item["s"]))
+    by_symbol: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(row.get("s") or "").upper()
+        if symbol not in requested or symbol in by_symbol:
+            continue
+        try:
+            by_symbol[symbol] = _validate_quote(row, symbol)
+        except HTTPException:
+            continue
+
+    data = [by_symbol[symbol] for symbol in requested if symbol in by_symbol]
+    errors = {
+        symbol: "No valid quote for this pair in the latest SiftingIO Forex snapshot."
+        for symbol in requested if symbol not in by_symbol
+    }
     if not data:
-        message = next(iter(errors.values()), "SiftingIO returned no Forex quotes.")
-        raise HTTPException(status_code=502, detail=message)
+        raise HTTPException(status_code=502, detail="SiftingIO returned no valid Forex quotes.")
     return {"data": data, "errors": errors}
 
 
@@ -209,6 +221,8 @@ def instrument_history(
     }
     if cursor:
         params["cursor"] = cursor
+    if order:
+        params["order"] = order
 
     payload = _provider_json(
         f"/v1/hist/{venue}/{normalized}/bars",
