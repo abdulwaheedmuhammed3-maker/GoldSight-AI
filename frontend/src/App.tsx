@@ -2716,7 +2716,7 @@ export default function App() {
       </section>
       <section className="dashboard-account-card" aria-label="MT5 account summary">
         <div className="dashboard-account-top">
-          <div><span>MT5 ACCOUNT</span><small>{mt5Account ? `${mt5Account.broker || 'MetaTrader 5'} · ${mt5Account.account_currency || 'account'}${mt5Account.account_login ? ` · ••••${String(mt5Account.account_login).slice(-4)}` : ''}` : mt5DevicePaired ? `${mt5BridgeStatus?.device_name || 'MT5 device'} · Paired` : 'Read-only account connection'}</small></div>
+          <div><span>MT5 ACCOUNT</span><small>{mt5Account ? `${mt5Account.broker || 'MetaTrader 5'} · ${mt5Account.account_currency || 'account'}${mt5Account.account_login ? ` · ••••${String(mt5Account.account_login).slice(-4)}` : ''}` : (mt5BridgeStatus?.device_name || 'MetaTrader 5')}</small></div>
 
         </div>
         <strong className="dashboard-balance">{mt5Account?.balance != null ? accountMoneyFmt(mt5Account.balance) : '—'}</strong>
