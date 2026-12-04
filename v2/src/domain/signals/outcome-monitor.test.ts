@@ -169,6 +169,20 @@ describe("OutcomeMonitor", () => {
     expect(monitor.ingestQuote(makeQuote(97, now + 100), now + 100)).toEqual([]);
   });
 
+  it("keeps a setup active at TP3 and closes only when TP4 is reached", () => {
+    const monitor = new OutcomeMonitor({ now: () => now, maxQuoteAgeMs: () => 5_000 });
+    monitor.register(makeSignal());
+
+    const tp3Events = monitor.ingestQuote(makeQuote(106.2, now));
+    expect(tp3Events.map((event) => event.milestone)).toEqual(["TP1", "TP2", "TP3"]);
+    expect(monitor.getSnapshot().setups[0].status).toBe("ACTIVE");
+    expect(monitor.getSnapshot().setups[0].reachedTargets).toEqual(["TP1", "TP2", "TP3"]);
+
+    const tp4Events = monitor.ingestQuote(makeQuote(108.2, now + 100));
+    expect(tp4Events.map((event) => event.milestone)).toEqual(["TP4"]);
+    expect(monitor.getSnapshot().setups[0].status).toBe("TP4_HIT");
+  });
+
   it("handles sell targets and stops in the opposite direction", () => {
     const monitor = new OutcomeMonitor({ now: () => now, maxQuoteAgeMs: () => 5_000 });
     monitor.register(makeSignal({
