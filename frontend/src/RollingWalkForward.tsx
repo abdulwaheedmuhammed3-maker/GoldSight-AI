@@ -23,8 +23,8 @@ export default function RollingWalkForward() {
   const resultKey = `goldsight-rolling-result-v1:${symbol}:${timeframe}:${targetR}:${hold}:${limit}:${train}:${folds}:${commission}:${slippage}`
   const [result,setResult] = useState<Result|null>(() => readDataCache<Result|null>(resultKey,null))
   const [busy,setBusy] = useState(false)
-  const [error,setError] = useState('')
-  const [status,setStatus] = useState('Run multiple sequential out-of-sample folds to assess consistency across the candle sample.')
+  const [,setError] = useState('')
+  const [,setStatus] = useState('Run multiple sequential out-of-sample folds to assess consistency across the candle sample.')
   useEffect(() => { setResult(readDataCache<Result|null>(resultKey,null)) },[resultKey])
   useEffect(() => {
     writeDataCache('goldsight-rolling-symbol-v1',symbol)
@@ -62,7 +62,6 @@ export default function RollingWalkForward() {
     </div>
     <CostAssumptionNotice commission={commission} slippage={slippage} />
     <button className="refresh" type="button" disabled={busy} onClick={()=>void run()}>{busy?'Running folds…':'Run rolling validation'}</button>
-    <p className="chart-foot" role="status">{status}</p>{error&&<div className="pip-error" role="alert">{error}</div>}
     {result&&<>
       <div className="metrics demo-metrics">
         <article className="metric"><span>AGGREGATE OOS TRADES</span><strong>{result.aggregate.out_of_sample_trades}</strong><small>Across {result.fold_count} separate test windows</small></article>
@@ -72,7 +71,6 @@ export default function RollingWalkForward() {
       </div>
       <div className="panel" style={{padding:14,marginTop:12}}><p className="eyebrow">ROBUSTNESS VERDICT</p><h3>{result.robustness_verdict}</h3></div>
       <div className="panel" style={{padding:14,marginTop:12}}><div className="panel-head"><div><p className="eyebrow">FOLD DETAILS</p><h3>Train vs unseen test window</h3></div></div>
-        <details style={{marginTop:12}}><summary>Validation details</summary><p>{result.method}</p><ul>{result.warnings.map((w,i)=><li key={i}>{w}</li>)}{result.limitations.map((item,i)=><li key={i}>{item}</li>)}</ul></details>
       {result.folds.map(f=><div key={f.fold} style={{padding:'12px 0',borderTop:'1px solid var(--border,#283241)'}}>
           <div className="panel-head"><strong>Fold {f.fold}</strong><span className="history-count">{time(f.oos_start)} — {time(f.oos_end)}</span></div>
           <div className="metrics demo-metrics">
