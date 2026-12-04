@@ -5,6 +5,107 @@ const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onre
 
 type MacroPoint = { year:number; value:number; period?:string; label?:string; observation_date?:string; source?:string; published_at?:string }
 
+const validMacroValue = (point:any) =>
+  point && typeof point.value === 'number' && Number.isFinite(point.value)
+
+const macroPeriod = (point:any) =>
+  String(point?.period || point?.observation_date || point?.date || point?.label || point?.year || '')
+
+const mergeMacroPoints = (saved:any[] = [], incoming:any[] = []) => {
+  const byPeriod = new Map<string, any>()
+  for (const point of saved) {
+    if (validMacroValue(point)) byPeriod.set(macroPeriod(point), point)
+  }
+  for (const point of incoming) {
+    if (validMacroValue(point)) byPeriod.set(macroPeriod(point), point)
+  }
+  return [...byPeriod.entries()]
+    .filter(([period]) => Boolean(period))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, point]) => point)
+}
+
+const validOfficialFx = (value:any) =>
+  value && typeof value.ngn_per_usd === 'number' &&
+  Number.isFinite(value.ngn_per_usd) && value.ngn_per_usd > 0 &&
+  typeof value.date === 'string' && Number.isFinite(Date.parse(value.date))
+
+const chooseLatestFx = (incoming:any, saved:any) => {
+  const next = validOfficialFx(incoming) ? incoming : null
+  const previous = validOfficialFx(saved) ? saved : null
+  if (!next) return previous
+  if (!previous) return next
+  return Date.parse(next.date) >= Date.parse(previous.date) ? next : previous
+}
+
+function mergeNigeriaEconomySnapshot(incoming:any, saved:any) {
+  const seriesKeys = ['exchange_rate','gdp_growth','inflation','food_inflation','core_inflation']
+  const previousIndicators = saved?.indicators || {}
+  const incomingIndicators = incoming?.indicators || {}
+  const indicators:any = {}
+
+  for (const key of seriesKeys) {
+    const previous = previousIndicators[key] || {}
+    const next = incomingIndicators[key] || {}
+    indicators[key] = {
+      ...previous,
+      ...next,
+      series: mergeMacroPoints(previous.series || [], next.series || []),
+    }
+  }
+
+  const previousFx = saved?.official_fx || saved?.reference_fx || null
+  let officialFx = chooseLatestFx(incoming?.official_fx || incoming?.reference_fx, previousFx)
+  if (!officialFx) {
+    const lastRate = indicators.exchange_rate?.series?.[indicators.exchange_rate.series.length - 1]
+    if (validMacroValue(lastRate) && lastRate.observation_date) {
+      officialFx = {
+        ngn_per_usd: lastRate.value,
+        date: lastRate.observation_date,
+        updated_at: lastRate.observation_date,
+        provider: lastRate.source || 'Central Bank of Nigeria',
+        source: lastRate.source_url || 'CBN NFEM historical observation',
+        source_url: lastRate.source_url || undefined,
+        kind: 'last verified official NFEM observation',
+      }
+    }
+  }
+
+  const latest:any = {}
+  const latestKeys:any = {
+    gdp_growth: 'real_gdp_growth',
+    inflation: 'inflation',
+    food_inflation: 'food_inflation',
+    core_inflation: 'core_inflation',
+  }
+  for (const [seriesKey, latestKey] of Object.entries(latestKeys)) {
+    const series = indicators[seriesKey]?.series || []
+    const previousLatest = saved?.latest?.[latestKey]
+    const incomingLatest = incoming?.latest?.[latestKey]
+    const candidates = [previousLatest, incomingLatest, series[series.length - 1]]
+      .filter(validMacroValue)
+      .sort((a, b) => macroPeriod(a).localeCompare(macroPeriod(b)))
+    latest[latestKey] = candidates[candidates.length - 1] || null
+  }
+  latest.official_fx = officialFx
+
+  const incomingHasFx = validOfficialFx(incoming?.official_fx || incoming?.reference_fx)
+  const hasSavedSnapshot = Boolean(
+    officialFx ||
+    seriesKeys.some(key => indicators[key]?.series?.length),
+  )
+  return {
+    ...(saved || {}),
+    ...(incoming || {}),
+    status: incoming?.status || (hasSavedSnapshot ? 'STALE' : 'OFFLINE'),
+    official_fx: officialFx,
+    reference_fx: officialFx,
+    indicators,
+    latest,
+    cache_fallback: Boolean(officialFx && !incomingHasFx),
+  }
+}
+
 function MacroLine({
   title,unit,points,latestValue,latestDate,latestSource,maxPoints=24,
 }:{
@@ -72,22 +173,30 @@ export default function StockPortfolio() {
         if (!response.ok) throw new Error(json.detail || 'CBN Nigeria economy data unavailable')
         if (active) {
           setNigeriaData((current:any) => {
-            const hasCurrentFx = typeof json?.official_fx?.ngn_per_usd === 'number' && Number.isFinite(json.official_fx.ngn_per_usd) && json.official_fx.ngn_per_usd > 0
-            const next = hasCurrentFx ? { ...json, cache_fallback:false } : {
-              ...json,
-              official_fx: current?.official_fx || json?.official_fx || null,
-              reference_fx: current?.reference_fx || json?.reference_fx || null,
-              cache_fallback: !!current?.official_fx?.ngn_per_usd,
+            const merged = mergeNigeriaEconomySnapshot(json, current)
+            const hasVerifiedObservation = Boolean(
+              merged?.official_fx?.ngn_per_usd ||
+              Object.values(merged?.indicators || {}).some((item:any) =>
+                Array.isArray(item?.series) && item.series.some(validMacroValue)
+              )
+            )
+            // Never replace a verified browser snapshot with an empty provider response.
+            if (hasVerifiedObservation) {
+              writeDataCache('tradesight-nigeria-economy-snapshot-v2', merged)
             }
-            if (hasCurrentFx || Array.isArray(next?.indicators?.exchange_rate?.series)) {
-              writeDataCache('tradesight-nigeria-economy-snapshot-v2',next)
-            }
-            return next
+            return merged
           })
-          const hasCurrentFx = typeof json?.official_fx?.ngn_per_usd === 'number' && Number.isFinite(json.official_fx.ngn_per_usd) && json.official_fx.ngn_per_usd > 0
+          const hasCurrentFx = validOfficialFx(json?.official_fx || json?.reference_fx)
+          const retainedFx = validOfficialFx(json?.official_fx || json?.reference_fx)
+            ? null
+            : readDataCache<any>('tradesight-nigeria-economy-snapshot-v2', null)?.official_fx
           setMacroStatus(hasCurrentFx
-            ? (json.status === 'OFFLINE' || json.status === 'PARTIAL' ? 'Latest official CBN fixing and verified NBS/CBN indicators loaded with partial feed coverage.' : 'Official CBN and NBS data loaded.')
-            : 'No valid NFEM fixing was received from CBN. The last saved official rate is retained and labelled with its original date.')
+            ? (json.status === 'OFFLINE' || json.status === 'PARTIAL'
+              ? 'Official CBN fixing and verified NBS/CBN indicators loaded with partial feed coverage.'
+              : 'Official CBN and NBS data loaded.')
+            : retainedFx
+              ? `CBN did not return a new fixing. Retaining the last verified NFEM observation dated ${retainedFx.date}.`
+              : 'No valid NFEM fixing was received. Verified GDP and CPI observations are retained where available.')
         }
       } catch (error) {
         if (active) setMacroStatus(error instanceof Error ? error.message : 'CBN Nigeria economy data unavailable; saved observations retained.')
