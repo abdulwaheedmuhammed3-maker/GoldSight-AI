@@ -89,6 +89,7 @@ function SignalResultCard({ signal }: { signal: TradingSignal }) {
         <div><small>TP1 · 1R</small><b>{formatPrice(signal.takeProfits.tp1, digits)}</b></div>
         <div><small>TP2 · 2R</small><b>{formatPrice(signal.takeProfits.tp2, digits)}</b></div>
         <div><small>TP3 · 3R</small><b>{formatPrice(signal.takeProfits.tp3, digits)}</b></div>
+        <div><small>TP4 · 4R</small><b>{formatPrice(signal.takeProfits.tp4, digits)}</b></div>
       </div>
       <div className="signal-meta-row">
         <span>{signal.timeframe.toUpperCase()} execution</span>
