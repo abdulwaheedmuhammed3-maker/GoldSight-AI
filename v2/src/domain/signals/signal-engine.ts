@@ -91,8 +91,9 @@ export interface TradingSignal {
     readonly tp1: number;
     readonly tp2: number;
     readonly tp3: number;
+    readonly tp4: number;
   };
-  readonly riskReward: { readonly tp1: 1; readonly tp2: 2; readonly tp3: 3 };
+  readonly riskReward: { readonly tp1: 1; readonly tp2: 2; readonly tp3: 3; readonly tp4: 4 };
   readonly invalidationPrice: number;
   readonly confidence: number;
   readonly structure: "BOS" | "CHoCH" | "LIQUIDITY_SWEEP";
@@ -432,6 +433,7 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     tp1: entry + direction * risk,
     tp2: entry + direction * risk * 2,
     tp3: entry + direction * risk * 3,
+    tp4: entry + direction * risk * 4,
   };
   if (!Object.values(takeProfits).every(isFinitePositive)) {
     addReason(rejectionCodes, "INVALID_TARGETS");
@@ -479,7 +481,7 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     },
     stopLoss: rawStop,
     takeProfits,
-    riskReward: { tp1: 1 as const, tp2: 2 as const, tp3: 3 as const },
+    riskReward: { tp1: 1 as const, tp2: 2 as const, tp3: 3 as const, tp4: 4 as const },
     invalidationPrice: rawStop,
     confidence,
     structure,
@@ -496,7 +498,7 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
         ? ["15M confirmation: " + describeStructure(fifteenMinute)]
         : []),
       "Entry uses the current " + (bias === "BUY" ? "ask" : "bid") + " when supplied by the provider.",
-      "Targets use 1R, 2R and 3R from the " + targetTimeframe.toUpperCase() + " structural stop.",
+      "Targets use 1R, 2R, 3R and 4R from the " + targetTimeframe.toUpperCase() + " structural stop.",
     ],
   });
 
