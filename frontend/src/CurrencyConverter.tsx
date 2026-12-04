@@ -65,7 +65,7 @@ const capitals: Record<string, string> = {
 const flagFor = (region?: string) => region && region.length === 2 ? String.fromCodePoint(...[...region.toUpperCase()].map(c => 127397 + c.charCodeAt(0))) : '🌐'
 const countryInfo = (code: string) => {
   const region = countryByCurrency[code]
-  const country = region === 'EU' ? 'Euro area' : region ? regionNames.of(region) || region : 'Country mapping unavailable'
+  const country = region === 'EU' ? 'Euro area' : region ? regionNames.of(region) || region : 'Country'
   const capital = region === 'EU' ? 'Brussels (EU institutions)' : region ? capitals[region] || 'Capital not specified' : 'Capital not specified'
   return { region, country, capital, flag: region === 'EU' ? '🇪🇺' : flagFor(region) }
 }
