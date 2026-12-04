@@ -38,6 +38,7 @@ type BridgeStatus = {
   read_only: boolean
   order_execution_enabled: boolean
   cached?: boolean
+  client_checked_at?: string
 }
 
 function money(value?: number, currency?: string) {
@@ -57,8 +58,14 @@ function dateLabel(value?: string | null) {
   }).format(date) + ' WAT'
 }
 
-export default function BrokerConnection() {
-  const [token, setToken] = useState('')
+type BrokerConnectionProps = {
+  authToken?: string
+  onAuthenticated?: (token: string, status: BridgeStatus) => void
+  onDisconnect?: () => void
+}
+
+export default function BrokerConnection({ authToken = '', onAuthenticated, onDisconnect }: BrokerConnectionProps) {
+  const [token, setToken] = useState(authToken)
   const [status, setStatus] = useState<BridgeStatus | null>(() => {
     const saved = readDataCache<BridgeStatus | null>('goldsight-mt5-bridge-snapshot-v1',null)
     return saved ? { ...saved, status:'CACHED', cached:true } : null
@@ -81,9 +88,11 @@ export default function BrokerConnection() {
       })
       const result = await response.json()
       if (!response.ok) throw new Error(result.detail || 'Could not verify this bridge token.')
-      setStatus(result as BridgeStatus)
-      writeDataCache('goldsight-mt5-bridge-snapshot-v1',result)
+      const refreshed = { ...(result as BridgeStatus), client_checked_at: new Date().toISOString() }
+      setStatus(refreshed)
+      writeDataCache('goldsight-mt5-bridge-snapshot-v1',refreshed)
       setLastChecked(new Date())
+      onAuthenticated?.(clean, refreshed)
     } catch (err) {
       if (!status) setStatus(null)
       setError(err instanceof Error ? err.message : 'Connection check failed. Try again. Saved bridge data is retained.')
@@ -92,23 +101,27 @@ export default function BrokerConnection() {
 
   const disconnect = () => {
     setStatus(null); setToken(''); setError(''); setLastChecked(null)
+    onDisconnect?.()
     try { window.localStorage.removeItem('goldsight-mt5-bridge-snapshot-v1') } catch {}
   }
   useEffect(() => {
-    if (!status || !token || status.cached) return
-    let active = true
-    const timer = window.setInterval(async () => {
-      try {
-        const response = await fetch(API + '/api/v1/mt5-bridge/status', { headers: { Authorization: 'Bearer ' + token.trim() } })
-        const result = await response.json()
-        if (!response.ok) throw new Error(result.detail || 'Connection status refresh failed.')
-        if (active) { setStatus(result as BridgeStatus); writeDataCache('goldsight-mt5-bridge-snapshot-v1',result); setLastChecked(new Date()) }
-      } catch (err) {
-        if (active) setError(err instanceof Error ? err.message : 'Automatic status refresh failed.')
+    if (authToken && authToken !== token) setToken(authToken)
+  }, [authToken, token])
+
+  // The app shell owns API polling; this panel mirrors its successful snapshot updates.
+  useEffect(() => {
+    const sync = () => {
+      const latest = readDataCache<BridgeStatus | null>('goldsight-mt5-bridge-snapshot-v1', null)
+      if (!latest) return
+      setStatus(current => JSON.stringify(current) === JSON.stringify(latest) ? current : latest)
+      if (latest.client_checked_at) {
+        const checked = new Date(latest.client_checked_at)
+        if (!Number.isNaN(checked.getTime())) setLastChecked(checked)
       }
-    }, 30000)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [status?.device_id, status?.cached, token])
+    }
+    const timer = window.setInterval(sync, 5000)
+    return () => window.clearInterval(timer)
+  }, [])
   const snapshot = status?.snapshot
   const heartbeatTime = status?.last_seen_at || snapshot?.received_at || null
   const recent = !status?.cached && heartbeatTime ? Date.now() - new Date(heartbeatTime).getTime() < 90000 : false

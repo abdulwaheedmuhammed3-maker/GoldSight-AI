@@ -887,6 +887,8 @@ export default function App() {
   const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
   const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
+  // Keep the MT5 bearer token only in app memory so Home can refresh status across tabs.
+  const [mt5BridgeToken, setMt5BridgeToken] = useState('')
   const [demoBusy, setDemoBusy] = useState(false)
   const marketRequestId = useRef(0)
   const marketLoadInFlight = useRef<Partial<Record<Symbol, boolean>>>({})
@@ -929,6 +931,56 @@ export default function App() {
     const timer = window.setInterval(syncMt5Snapshot, 5000)
     return () => window.clearInterval(timer)
   }, [])
+
+  const handleMt5Authenticated = useCallback((token: string, status: any) => {
+    setMt5BridgeToken(token)
+    setMt5BridgeStatus(status)
+    writeAppCache('goldsight-mt5-bridge-snapshot-v1', status)
+  }, [])
+
+  const handleMt5Disconnect = useCallback(() => {
+    setMt5BridgeToken('')
+    setMt5BridgeStatus(null)
+    try { window.localStorage.removeItem('goldsight-mt5-bridge-snapshot-v1') } catch {}
+  }, [])
+
+  // One app-level poll keeps the Home account card current even while the Trade tab is hidden.
+  // The device token is never persisted; re-authentication is required after a full page reload.
+  useEffect(() => {
+    if (!mt5BridgeToken) return
+    let active = true
+    let inFlight = false
+    const refreshMt5Status = async () => {
+      if (!active || inFlight || document.visibilityState !== 'visible') return
+      inFlight = true
+      try {
+        const response = await fetch(API + '/api/v1/mt5-bridge/status', {
+          headers: { Authorization: 'Bearer ' + mt5BridgeToken },
+        })
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.detail || 'MT5 status refresh failed.')
+        const refreshed = { ...result, client_checked_at: new Date().toISOString() }
+        if (active) {
+          setMt5BridgeStatus(refreshed)
+          writeAppCache('goldsight-mt5-bridge-snapshot-v1', refreshed)
+        }
+      } catch {
+        // Keep the last successful snapshot and its timestamp; do not present stale data as refreshed.
+      } finally {
+        inFlight = false
+      }
+    }
+    const timer = window.setInterval(() => { void refreshMt5Status() }, 30000)
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') void refreshMt5Status()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [mt5BridgeToken])
 
   const load = useCallback(async (initial = false): Promise<boolean> => {
     if (marketLoadInFlight.current[symbol]) return false
@@ -2474,7 +2526,7 @@ export default function App() {
           <span>Free margin <b>{accountMoneyFmt(mt5Account?.free_margin)}</b></span>
           <span>Open positions <b>{mt5Account?.open_positions ?? '—'}</b></span>
         </div>
-        <p className="dashboard-account-note">{mt5Account ? `Read-only MT5 figures · Last update ${dateFmt(mt5Account.received_at || mt5Heartbeat)}` : mt5DevicePaired ? 'Your MT5 device is paired. Waiting for the first EA heartbeat before account figures appear.' : 'Connect an MT5 terminal to show your broker balance, equity and open positions here.'}</p>
+        <p className="dashboard-account-note">{mt5Account ? mt5BridgeToken ? `Read-only MT5 figures · Status checked ${dateFmt(mt5BridgeStatus?.client_checked_at || mt5Heartbeat)} · Last heartbeat ${dateFmt(mt5Heartbeat)} · Auto-checks every 30 seconds` : `Saved MT5 figures · Last check ${dateFmt(mt5BridgeStatus?.client_checked_at || mt5Heartbeat)} · Re-enter the device token in Trade to resume automatic refresh` : mt5DevicePaired ? 'Your MT5 device is paired. Waiting for the first EA heartbeat before account figures appear.' : 'Connect an MT5 terminal to show your broker balance, equity and open positions here.'}</p>
         {!mt5AccountFresh && <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>{mt5DevicePaired ? mt5Account ? 'Review MT5 connection' : 'View MT5 connection' : 'Connect MT5'}</button>}
       </section>
       </div>
@@ -2912,7 +2964,7 @@ export default function App() {
 
     <CollapsibleSection title="MT5 connection" visible={activeTab === 'trade'}><section className="connect-dashboard" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="tab-hero connect-hero"><p className="eyebrow">MT5 TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
-      <BrokerConnection />
+      <BrokerConnection authToken={mt5BridgeToken} onAuthenticated={handleMt5Authenticated} onDisconnect={handleMt5Disconnect} />
     </section></CollapsibleSection>
     <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}>{activeTab === 'trade' && <Suspense fallback={<p className="muted">Loading backtest and validation tools…</p>}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></Suspense>}</div></CollapsibleSection>
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
