@@ -861,8 +861,8 @@ export default function App() {
   const [liquidityDeliverySnapshots, setLiquidityDeliverySnapshots] = useState<Record<string, LiquidityDeliverySnapshot>>(
     () => readAppCache<Record<string, LiquidityDeliverySnapshot>>('goldsight-v1-liquidity-delivery-last-generated-v1', {})
   )
-  const [liquidityReferenceSnapshots, setLiquidityReferenceSnapshots] = useState<Record<string, {price:number; price_basis:string; analysis_time:string}>>(
-    () => readAppCache<Record<string, {price:number; price_basis:string; analysis_time:string}>>('goldsight-v1-liquidity-reference-v1', {})
+  const [liquidityReferenceSnapshots, setLiquidityReferenceSnapshots] = useState<Record<string, {price:number; price_basis:string; analysis_time:string; reference_timeframe?:string|null}>>(
+    () => readAppCache<Record<string, {price:number; price_basis:string; analysis_time:string; reference_timeframe?:string|null}>>('goldsight-v1-liquidity-reference-v1', {})
   )
   const [homeMarkets, setHomeMarkets] = useState<Record<string, any>>(() => {
     const saved = readAppCache<Record<string, any>>('goldsight-home-markets-v1', {})
