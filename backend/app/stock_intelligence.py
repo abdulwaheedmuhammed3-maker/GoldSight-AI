@@ -1,6 +1,6 @@
 """Multi-country equity screener. Indicative Yahoo chart data; no orders."""
 from __future__ import annotations
-import json,re,time,os,urllib.parse,urllib.request,urllib.error,html
+import json,re,time,os,math,urllib.parse,urllib.request,urllib.error,html
 from datetime import datetime,timezone
 UNIVERSE={
 "NG":{"name":"Nigeria · NGX","flag":"🇳🇬","currency":"NGN","benchmark":"^NGSEINDX","benchmark_name":"NGX All-Share Index","symbols":{"GTCO.NG":"GTCO","ZENITHBANK.NG":"Zenith Bank","UBA.NG":"UBA","DANGCEM.NG":"Dangote Cement","MTNN.NG":"MTN Nigeria","SEPLAT.NG":"Seplat Energy","PRESCO.NG":"Presco"}},
@@ -43,7 +43,7 @@ def research_coverage(fundamentals: dict | None, status: str | None = None) -> d
         field for field in FUNDAMENTAL_COVERAGE_FIELDS
         if isinstance(values.get(field), (int, float))
         and not isinstance(values.get(field), bool)
-        and values.get(field) == values.get(field)
+        and math.isfinite(float(values.get(field)))
     ]
     total = len(FUNDAMENTAL_COVERAGE_FIELDS)
     count = len(available)
