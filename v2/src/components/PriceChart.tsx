@@ -168,7 +168,7 @@ export default function PriceChart({
       lineWidth: 1,
       lineStyle: 2,
       axisLabelVisible: true,
-      title: displayFreshness === "LIVE" ? "PRICE" : "LAST PRICE",
+      title: "PRICE",
     });
   }, [quote.quote?.price, quote.quote?.provider, quote.quote?.transport, quote.quoteAgeMs, quote.freshness, providerId, candles]);
 
@@ -182,10 +182,6 @@ export default function PriceChart({
         </div>
       ) : null}
       <div ref={containerRef} className={"price-chart " + (candles.length === 0 ? "chart-muted" : "")} />
-      <div className="chart-source-note">
-        <span>ONE CANONICAL QUOTE</span>
-        <span>{quote.quote ? "SOURCE TIME " + new Date(quote.quote.sourceTimeMs).toLocaleTimeString() : "WAITING FOR FIRST QUOTE"}</span>
-      </div>
     </div>
   );
 }
