@@ -90,6 +90,8 @@ def test_liquidity_delivery_requires_fresh_complete_five_timeframe_context():
     assert result["status"] == "WAITING_FOR_DATA"
     assert result["research_only"] is True
     assert result["execution_enabled"] is False
+    assert result["timeframe_alignment"]["1w"]["trend"] != "UNKNOWN"
+    assert result["timeframe_alignment"]["1w"]["status"] == "STALE"
     assert any("1W" in reason for reason in result["pending_conditions"])
 
 
