@@ -375,7 +375,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
               <div className="signal-timeframe-heading">
                 <strong>{timeframe.toUpperCase()} candidate</strong>
                 <span className={"signal-scan-status " + (marketOpen && displayedSignal ? "has-signal" : "no-signal")}>
-                  {!marketOpen ? "MARKET CLOSED" : registeredSetup ? "ACTIVE · LEVELS LOCKED" : displayedSignal ? "SETUP VALIDATED" : "NO SETUP"}
+                  {!marketOpen ? "NO SETUP" : registeredSetup ? "ACTIVE" : displayedSignal ? "SETUP" : "NO SETUP"}
                 </span>
               </div>
               {!marketOpen ? (
