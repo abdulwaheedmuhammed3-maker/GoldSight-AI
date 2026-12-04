@@ -1749,7 +1749,7 @@ export default function App() {
             change20_pct: stock.change_percent ?? stock.change20_pct,
             technical_score: stock.analysis?.score ?? stock.technical_score,
             signal: stock.analysis?.status || stock.signal || 'WAIT — INSUFFICIENT DATA',
-            trend: stock.analysis?.status || stock.trend || 'UNKNOWN',
+            trend: stock.trend || stock.analysis?.trend || 'UNKNOWN',
             reason: stock.analysis?.reason || stock.reason || 'NGX provider snapshot; no verified multi-session technical history.',
             fresh: false,
             history_bars: 0,
