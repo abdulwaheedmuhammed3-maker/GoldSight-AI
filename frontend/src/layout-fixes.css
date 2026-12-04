@@ -2595,6 +2595,10 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
 .liquidity-delivery-state.candidate{color:#d3a83f;border-color:rgba(211,168,63,.55)}
 .liquidity-delivery-note{font-size:.82rem;line-height:1.5;color:var(--muted)}
 .liquidity-delivery-alignment{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+.liquidity-delivery-reference{display:flex;flex-direction:column;gap:5px;min-width:0;margin:10px 0;padding:12px;border:1px solid var(--line,rgba(130,150,140,.2));border-radius:12px;background:var(--surface-soft,rgba(120,140,130,.06))}
+.liquidity-delivery-reference small{font-size:.63rem;letter-spacing:.07em;color:var(--muted)}
+.liquidity-delivery-reference b{font-size:1rem;font-variant-numeric:tabular-nums;color:var(--text)}
+.liquidity-delivery-reference span{font-size:.7rem;color:var(--muted)}
 .liquidity-delivery-frame,.liquidity-delivery-objective,.liquidity-delivery-poi,.liquidity-delivery-confirmation,.liquidity-delivery-levels>div{min-width:0;padding:11px;border:1px solid var(--line,rgba(130,150,140,.2));border-radius:13px;background:var(--surface-soft,rgba(120,140,130,.06))}
 .liquidity-delivery-frame{display:flex;flex-direction:column;gap:6px}
 .liquidity-delivery-frame small,.liquidity-delivery-objective small,.liquidity-delivery-poi small,.liquidity-delivery-confirmation small,.liquidity-delivery-levels small{font-size:.63rem;letter-spacing:.07em;color:var(--muted)}
