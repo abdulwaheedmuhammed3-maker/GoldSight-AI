@@ -109,3 +109,64 @@ def test_chart_provider_retries_yahoo_query2_when_query1_fails(monkeypatch):
     assert requested_hosts == ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]
     assert row["history_bars"] == 60
     assert row["price"] == closes[-1]
+
+
+def test_technical_stock_row_does_not_wait_for_fundamental_provider(monkeypatch):
+    monkeypatch.setenv("FMP_API_KEY", "configured-test-key")
+    monkeypatch.setattr(stocks, "_chart", lambda ticker: _chart_row())
+
+    def fail_if_called(_ticker):
+        raise AssertionError("The fast technical endpoint must not call FMP")
+
+    monkeypatch.setattr(stocks, "_get_fmp_research", fail_if_called)
+    row = stocks._research_stock_row("AAPL", "Apple")
+
+    assert row["ticker"] == "AAPL"
+    assert row["price"] == 120.0
+    assert row["fundamental_status"] == "PENDING"
+    assert row["research_coverage"]["available_fields"] == 0
+
+
+def test_fundamentals_endpoint_fetches_company_research_concurrently(monkeypatch):
+    symbols = {
+        "AAA": "Company A",
+        "BBB": "Company B",
+        "CCC": "Company C",
+        "DDD": "Company D",
+    }
+    monkeypatch.setitem(stocks.UNIVERSE, "US", {
+        "name": "Test market",
+        "flag": "🌐",
+        "currency": "USD",
+        "benchmark": "^TEST",
+        "benchmark_name": "Test benchmark",
+        "symbols": symbols,
+    })
+    monkeypatch.setenv("FMP_API_KEY", "configured-test-key")
+
+    active = 0
+    maximum_active = 0
+    lock = threading.Lock()
+
+    def fake_fmp(ticker):
+        nonlocal active, maximum_active
+        with lock:
+            active += 1
+            maximum_active = max(maximum_active, active)
+        time.sleep(0.03)
+        with lock:
+            active -= 1
+        return (
+            {"pe_ratio": 12.0, "source": "test"},
+            None,
+            {"fundamentals": "AVAILABLE", "dividends": "NO_UPCOMING_DIVIDEND"},
+        )
+
+    monkeypatch.setattr(stocks, "_get_fmp_research", fake_fmp)
+
+    result = stocks.get_stock_fundamentals("US", refresh=True)
+
+    assert maximum_active >= 2
+    assert result["status"] == "AVAILABLE"
+    assert [row["ticker"] for row in result["watchlist"]] == list(symbols)
+    assert all(row["research_coverage"]["available_fields"] == 1 for row in result["watchlist"])
