@@ -1334,7 +1334,7 @@ def test_analyze_allows_structure_confirmed_buy_with_aligned_zone(monkeypatch):
     assert result["status"] == "BUY"
     assert result["entry"] is not None
     assert result["stop_loss"] < result["entry"]
-    assert len(result["take_profits"]) == 3
+    assert len(result["take_profits"]) == 4
     assert any("Supply/demand alignment filter passed" in reason for reason in result["reasons"])
 
 
