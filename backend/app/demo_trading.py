@@ -475,7 +475,11 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 return float(trade["risk_amount"]) * fraction * reward_distance / risk_distance if is_win and risk_distance > 0 else -float(trade["risk_amount"]) * fraction
 
             if not won or not staged:
-                final_pnl = _slice_pnl(original_lot, exit_price, won)
+                # For an SL after earlier scale-outs, close/P&L only the
+                # remaining volume. A non-staged legacy position still has
+                # current_lot == original_lot.
+                final_lot = current_lot
+                final_pnl = _slice_pnl(final_lot, exit_price, won)
                 total_pnl = partial_pnl + final_pnl
                 conn.execute("""UPDATE goldsight_demo_trades SET status='CLOSED',closed_at=%s,
                   exit_price=%s,pnl=%s,close_reason=%s,lot_size=0 WHERE id=%s""",
@@ -484,7 +488,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                     """INSERT INTO goldsight_demo_trade_events
                        (trade_id,event_type,price,volume_closed,pnl,occurred_at)
                        VALUES (%s,%s,%s,%s,%s,%s)""",
-                    (trade["id"], reason, exit_price, original_lot, final_pnl, now),
+                    (trade["id"], reason, exit_price, final_lot, final_pnl, now),
                 )
                 conn.execute("UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1", (final_pnl, now))
                 trade_state_changed = True
