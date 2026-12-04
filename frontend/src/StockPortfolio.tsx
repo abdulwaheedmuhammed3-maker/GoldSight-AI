@@ -36,7 +36,7 @@ function MacroLine({
       <b>{title}</b><small>{unit}</small>
       {typeof latest==='number'
         ? <div className="ng-macro-latest"><strong>{unit.includes('%')?fmt(latest)+'%': '₦'+fmt(latest)}</strong><span>{latestSource ? latestSource+' · ' : ''}{dateLabel}</span></div>
-        : latestValue !== undefined ? <div className="ng-macro-latest unavailable"><strong>Latest official CBN NFEM rate unavailable</strong><span>Waiting for a valid CBN publication</span></div> : null}
+        : latestValue !== undefined ? <div className="ng-macro-latest unavailable"><strong>Latest {title.toLowerCase()} unavailable</strong><span>Waiting for a verified official publication</span></div> : null}
     </div>
     {values.length>1?<>
       <svg viewBox="0 0 360 158" role="img" aria-label={title+' with dated values and vertical scale'} preserveAspectRatio="none">
@@ -85,7 +85,7 @@ export default function StockPortfolio() {
           })
           const hasCurrentFx = typeof json?.official_fx?.ngn_per_usd === 'number' && Number.isFinite(json.official_fx.ngn_per_usd) && json.official_fx.ngn_per_usd > 0
           setMacroStatus(hasCurrentFx
-            ? (json.status === 'OFFLINE' ? 'Latest CBN NFEM fixing received with partial macro coverage.' : 'CBN NFEM rate and macro data loaded.')
+            ? (json.status === 'OFFLINE' || json.status === 'PARTIAL' ? 'Latest official CBN fixing and verified NBS/CBN indicators loaded with partial feed coverage.' : 'Official CBN and NBS data loaded.')
             : 'No valid NFEM fixing was received from CBN. The last saved official rate is retained and labelled with its original date.')
         }
       } catch (error) {
@@ -102,7 +102,7 @@ export default function StockPortfolio() {
 
   return <section className="panel stock-portfolio-panel nigeria-economy-dashboard">
     <div className="panel-head">
-      <div><p className="eyebrow">NIGERIA · NAIRA & ECONOMY</p><h2>Nigerian Naira & Economy</h2><p className="muted">Official naira-market data, inflation and economic growth from the Central Bank of Nigeria.</p></div>
+      <div><p className="eyebrow">NIGERIA · NAIRA & ECONOMY</p><h2>Nigerian Naira & Economy</h2><p className="muted">Official naira-market data, inflation and economic growth from the CBN and NBS.</p></div>
     </div>
     <div className="ng-fx-card">
       <div>
