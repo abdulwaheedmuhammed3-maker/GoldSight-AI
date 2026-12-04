@@ -162,50 +162,94 @@ export default function StockPortfolio() {
     const cached = readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null)
     return cached ? { ...cached, status:'STALE', cache_fallback:true } : null
   })
-  const [macroStatus,setMacroStatus] = useState(() => readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null) ? 'Showing saved CBN indicators while fresh data loads…' : 'Loading official CBN data…')
+  const [macroStatus,setMacroStatus] = useState(() => readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null) ? 'Showing saved official indicators while fresh data loads…' : 'Loading official CBN and NBS data…')
+  const [macroRefreshKey,setMacroRefreshKey] = useState(0)
+  const [macroRefreshing,setMacroRefreshing] = useState(false)
 
   useEffect(() => {
     let active = true
+    let inFlight = false
+    let retryTimer: number | undefined
+    let retryDelayMs = 30_000
+    let lastSuccessAt = 0
+
+    const schedule = (delayMs:number) => {
+      if (!active) return
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer)
+      retryTimer = window.setTimeout(() => { void fetchMacro() }, delayMs)
+    }
+
     const fetchMacro = async () => {
+      if (!active || inFlight) return
+      inFlight = true
+      setMacroRefreshing(true)
       try {
         const response = await fetch(API+'/api/v1/nigeria/economy',{cache:'no-store'})
         const json = await response.json()
-        if (!response.ok) throw new Error(json.detail || 'CBN Nigeria economy data unavailable')
+        if (!response.ok) throw new Error(json.detail || `Official economy endpoint returned HTTP ${response.status}`)
+
+        const saved = readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null)
+        const merged = mergeNigeriaEconomySnapshot(json,saved)
+        const hasVerifiedObservation = Boolean(
+          merged?.official_fx?.ngn_per_usd ||
+          Object.values(merged?.indicators || {}).some((item:any) =>
+            Array.isArray(item?.series) && item.series.some(validMacroValue)
+          )
+        )
+        // An empty/partial transport response must never erase a previously
+        // verified snapshot or be treated as a successful refresh.
+        if (!hasVerifiedObservation) {
+          throw new Error('The official endpoint returned no verified NFEM, GDP or CPI observations.')
+        }
+
         if (active) {
-          setNigeriaData((current:any) => {
-            const merged = mergeNigeriaEconomySnapshot(json, current)
-            const hasVerifiedObservation = Boolean(
-              merged?.official_fx?.ngn_per_usd ||
-              Object.values(merged?.indicators || {}).some((item:any) =>
-                Array.isArray(item?.series) && item.series.some(validMacroValue)
-              )
-            )
-            // Never replace a verified browser snapshot with an empty provider response.
-            if (hasVerifiedObservation) {
-              writeDataCache('tradesight-nigeria-economy-snapshot-v2', merged)
-            }
-            return merged
-          })
+          setNigeriaData(merged)
+          writeDataCache('tradesight-nigeria-economy-snapshot-v2',merged)
           const hasCurrentFx = validOfficialFx(json?.official_fx || json?.reference_fx)
-          const retainedFx = validOfficialFx(json?.official_fx || json?.reference_fx)
-            ? null
-            : readDataCache<any>('tradesight-nigeria-economy-snapshot-v2', null)?.official_fx
           setMacroStatus(hasCurrentFx
             ? (json.status === 'OFFLINE' || json.status === 'PARTIAL'
-              ? 'Official CBN fixing and verified NBS/CBN indicators loaded with partial feed coverage.'
+              ? 'Official NFEM and verified NBS/CBN indicators loaded with partial feed coverage.'
               : 'Official CBN and NBS data loaded.')
-            : retainedFx
-              ? `CBN did not return a new fixing. Retaining the last verified NFEM observation dated ${retainedFx.date}.`
-              : 'No valid NFEM fixing was received. Verified GDP and CPI observations are retained where available.')
+            : 'Verified GDP and CPI are loaded. The latest NFEM fixing is retained only where available.')
         }
+        lastSuccessAt = Date.now()
+        retryDelayMs = 30_000
+        schedule(30*60*1000)
       } catch (error) {
-        if (active) setMacroStatus(error instanceof Error ? error.message : 'CBN Nigeria economy data unavailable; saved observations retained.')
+        if (active) {
+          const cached = readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null)
+          setMacroStatus(cached
+            ? 'Official source refresh failed. Showing the last verified publication and retrying.'
+            : 'Official source temporarily unavailable. Retrying automatically.')
+        }
+        schedule(retryDelayMs)
+        retryDelayMs = Math.min(retryDelayMs*2,5*60*1000)
+      } finally {
+        inFlight = false
+        if (active) setMacroRefreshing(false)
       }
     }
+
+    const refreshOnReturn = () => {
+      if (document.visibilityState === 'hidden') return
+      if (lastSuccessAt === 0 || Date.now()-lastSuccessAt > 5*60*1000 || retryTimer !== undefined) {
+        if (retryTimer !== undefined) { window.clearTimeout(retryTimer); retryTimer = undefined }
+        void fetchMacro()
+      }
+    }
+
     void fetchMacro()
-    const id = window.setInterval(fetchMacro,30*60*1000)
-    return () => { active=false; window.clearInterval(id) }
-  }, [])
+    window.addEventListener('online',refreshOnReturn)
+    window.addEventListener('focus',refreshOnReturn)
+    document.addEventListener('visibilitychange',refreshOnReturn)
+    return () => {
+      active=false
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer)
+      window.removeEventListener('online',refreshOnReturn)
+      window.removeEventListener('focus',refreshOnReturn)
+      document.removeEventListener('visibilitychange',refreshOnReturn)
+    }
+  },[macroRefreshKey])
 
   const fx=nigeriaData?.official_fx || nigeriaData?.reference_fx
   const indicators=nigeriaData?.indicators || {}
@@ -213,6 +257,7 @@ export default function StockPortfolio() {
   return <section className="panel stock-portfolio-panel nigeria-economy-dashboard">
     <div className="panel-head">
       <div><p className="eyebrow">NIGERIA · NAIRA & ECONOMY</p><h2>Nigerian Naira & Economy</h2><p className="muted">Official naira-market data, inflation and economic growth from the CBN and NBS.</p></div>
+      <button type="button" className="refresh" onClick={() => setMacroRefreshKey(value => value+1)} disabled={macroRefreshing}>{macroRefreshing ? 'Refreshing…' : '↻ Refresh data'}</button>
     </div>
     <div className="ng-fx-card">
       <div>
