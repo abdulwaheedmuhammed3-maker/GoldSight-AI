@@ -490,7 +490,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 trade_state_changed = True
                 continue
 
-            # Strong setup: 50% at TP1, 25% at TP2, final 25% at TP3.
+            # Four-target setup: scale out 50% at TP1, 25% at TP2, 12.5% at TP3 and 12.5% at TP4.
             remaining_lot = current_lot
             newly_realized = 0.0
             realized_events: list[tuple[str, float, float, float]] = []
@@ -701,9 +701,9 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 logger.info("Demo entry rejected for %s %s: signal candle does not match latest completed bar (signal_time=%s bar_time=%s).", symbol, timeframe, signal_time, int(bar["time"]))
                 conn.commit()
                 return
-            if not _valid_trade_levels(signal.get("status"), entry, stop, targets[0]):
-                diagnostics.update(status="REJECTED", reason="Invalid entry, stop-loss, or take-profit levels/order.")
-                logger.info("Demo entry rejected for %s %s: invalid entry/SL/TP ordering or non-finite levels.", symbol, timeframe)
+            if not _valid_four_targets(signal.get("status"), entry, stop, targets):
+                diagnostics.update(status="REJECTED", reason="A new demo trade requires four valid, correctly ordered take-profit levels (TP1–TP4).")
+                logger.info("Demo entry rejected for %s %s: four validated TP levels are required.", symbol, timeframe)
                 conn.commit()
                 return
             fx_rate, fx_rate_source = _quote_to_ngn_demo_rate(symbol)
@@ -762,7 +762,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                           (saved_setup["id"], key, symbol, timeframe, side, float(entry), float(stop), float(targets[0]),
                            float(sizing["estimated_loss"]), now, signal_candle_time,
                            float(sizing["recommended_lot"]), float(sizing["estimated_margin"]), fx_rate, contract_size,
-                           json.dumps([float(value) for value in targets[:4]]), float(saved_setup.get("confidence") or 0), bool(len(targets) >= 3), float(entry)))
+                           json.dumps([float(value) for value in targets[:4]]), float(saved_setup.get("confidence") or 0), True, float(entry)))
                 except (TypeError, ValueError, KeyError) as sizing_exc:
                     diagnostics.update(status="REJECTED", reason=f"Demo position sizing error: {sizing_exc}")
                     logger.warning("Demo sizing rejected %s %s: %s", symbol, timeframe, sizing_exc)
