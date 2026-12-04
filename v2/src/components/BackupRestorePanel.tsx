@@ -15,7 +15,7 @@ export default function BackupRestorePanel() {
   const [passphrase, setPassphrase] = useState("");
   const [busy, setBusy] = useState<"export" | "restore" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [, setError] = useState<string | null>(null);
   const [restored, setRestored] = useState<BackupRestoreResult | null>(null);
 
   const exportBackup = async () => {
@@ -138,7 +138,6 @@ export default function BackupRestorePanel() {
       </div>
 
       {message ? <div className="feed-message backup-success" role="status">{message}</div> : null}
-      {error ? <div className="feed-message backup-error" role="alert">{error}</div> : null}
       {restored ? (
         <div className="backup-restore-counts">
           <strong>Restored from {new Date(restored.createdAt).toLocaleString()}</strong>
