@@ -20,7 +20,7 @@ export default function TradeSetupChart({
   onClose,
 }: TradeSetupChartProps) {
   const [timeframe, setTimeframe] = useState<SupportedTimeframe>(signal.timeframe);
-  const [historyMessage, setHistoryMessage] = useState<string | null>(null);
+  const [, setHistoryMessage] = useState<string | null>(null);
   const providerId = signal.source;
 
   const levels = useMemo<readonly PriceChartLevel[]>(() => [
