@@ -194,7 +194,7 @@ describe("OutcomeMonitor", () => {
       invalidationPrice: 102,
     }));
 
-    const events = monitor.ingestQuote(makeQuote(93, now));
+    const events = monitor.ingestQuote(makeQuote(91, now));
     expect(events.map((event) => event.milestone)).toEqual(["TP1", "TP2", "TP3", "TP4"]);
     expect(events.every((event) => event.observedPriceBasis === "ask")).toBe(true);
   });
