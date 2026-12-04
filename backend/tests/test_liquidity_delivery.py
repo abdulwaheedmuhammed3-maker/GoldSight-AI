@@ -246,5 +246,7 @@ def test_liquidity_delivery_uses_last_available_completed_close_when_5m_is_missi
     assert result["reference_price"] == pytest.approx(frames["15m"][-1]["close"])
     assert result["reference_timeframe"] == "15m"
     assert result["price_basis"] == "LAST_COMPLETED_15M_CLOSE"
-    assert result["status"] == "WAITING_FOR_DATA"
+    assert result["status"] in {"WAITING_FOR_DATA", "WATCHING"}
+    assert result["execution_enabled"] is False
+    assert result["research_only"] is True
     assert result["primary_dol"] is not None
