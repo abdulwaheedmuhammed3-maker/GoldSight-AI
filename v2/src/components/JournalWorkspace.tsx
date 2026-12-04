@@ -97,7 +97,8 @@ export default function JournalWorkspace() {
       setStopLoss("");
       setNotes("");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Trade could not be saved.");
+      console.error("[TradeSight] Local journal save failed.", error);
+      setMessage(null);
     } finally {
       setSaving(false);
     }
@@ -110,7 +111,8 @@ export default function JournalWorkspace() {
       setRecords((current) => current.filter((record) => record.id !== id));
       setMessage("Trade removed from this device.");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Trade could not be deleted.");
+      console.error("[TradeSight] Local journal delete failed.", error);
+      setMessage(null);
     }
   };
 
@@ -187,7 +189,6 @@ export default function JournalWorkspace() {
           </select>
         </div>
         {loading ? <p className="journal-empty">Loading your local trades…</p> : null}
-        {loadError ? <p className="journal-error">{loadError}</p> : null}
         {!loading && !loadError && visibleRecords.length === 0 ? (
           <div className="journal-empty-state"><span>▤</span><strong>No trades recorded yet</strong><p>Save your first completed trade above. Your records stay in this browser or app installation.</p></div>
         ) : null}
