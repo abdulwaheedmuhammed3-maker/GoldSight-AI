@@ -910,6 +910,14 @@ table{width:100%;border-collapse:collapse}
 
 .bridge-detail-section{margin-top:18px;padding-top:15px;border-top:1px solid #293747}
 .bridge-detail-section h3{margin:0 0 10px;color:#e3ebf4;font-size:13px}
+.bridge-collapsible{padding-top:0}
+.bridge-collapsible>summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:44px;color:#e3ebf4;font-size:13px;font-weight:700;cursor:pointer;list-style:none;user-select:none}
+.bridge-collapsible>summary::-webkit-details-marker{display:none}
+.bridge-collapse-indicator{flex:0 0 20px;width:20px;height:20px;display:grid;place-items:center;border:1px solid #344252;border-radius:6px;color:#9eafbf}
+.bridge-collapse-indicator::before{content:"+";font-size:16px;line-height:1}
+.bridge-collapsible[open] .bridge-collapse-indicator::before{content:"−"}
+.bridge-collapsible[open]>summary{margin-bottom:10px}
+.bridge-collapsible:focus-within>summary{outline:2px solid color-mix(in srgb,var(--trade-teal,#42d9c0) 55%,transparent);outline-offset:3px;border-radius:5px}
 .bridge-detail-section>.muted{color:#8d9bad;font-size:11px;line-height:1.6}
 .bridge-record-list{display:grid;gap:9px}
 .bridge-record{min-width:0;padding:12px;border:1px solid #293747;border-radius:9px;background:#101923}

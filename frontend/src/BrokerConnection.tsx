@@ -138,12 +138,6 @@ export default function BrokerConnection() {
       </ol>
     </> : <>
       <div className="bridge-summary">
-        <div><span>DEVICE</span><strong>{status.device_name}</strong></div>
-        <div><span>ACCOUNT TYPE</span><strong>{snapshot?.account_type || 'Awaiting demo heartbeat'}</strong></div>
-        <div><span>BROKER</span><strong>{snapshot?.broker || 'Waiting for first heartbeat'}</strong></div>
-        <div><span>SERVER</span><strong>{snapshot?.server || '—'}</strong></div>
-        <div><span>ACCOUNT</span><strong>{snapshot?.account_login ? '••••' + snapshot.account_login.slice(-4) : '—'} {snapshot?.account_currency || ''}</strong></div>
-        <div><span>LEVERAGE</span><strong>{snapshot?.leverage ? '1:' + snapshot.leverage : '—'}</strong></div>
         <div><span>MT5 TERMINAL</span><strong>{snapshot?.terminal || '—'} {snapshot?.terminal_build ? '· ' + snapshot.terminal_build : ''}</strong></div>
         <div><span>TERMINAL CONNECTION</span><strong className={snapshot?.connected ? 'bridge-good' : 'bridge-bad'}>{snapshot ? (snapshot.connected ? 'Connected' : 'Disconnected') : 'No heartbeat yet'}</strong></div>
         <div><span>OPEN POSITIONS</span><strong>{snapshot?.open_positions ?? '—'}</strong></div>
@@ -151,8 +145,8 @@ export default function BrokerConnection() {
         {snapshot?.balance != null && <div><span>BALANCE</span><strong>{money(snapshot.balance, snapshot.account_currency)}</strong></div>}
         {snapshot?.equity != null && <div><span>EQUITY</span><strong>{snapshot.account_currency || ''} {snapshot.equity.toLocaleString()}</strong></div>}
       </div>
-      <div className="bridge-detail-section">
-        <h3>Open positions ({snapshot?.position_items?.length || 0})</h3>
+      <details className="bridge-detail-section bridge-collapsible">
+        <summary><span>Open positions ({snapshot?.position_items?.length || 0})</span><span className="bridge-collapse-indicator" aria-hidden="true" /></summary>
         {!snapshot?.position_items?.length ? <p className="muted">No position details received yet. Enable remote telemetry in the MT5 EA and wait for its next heartbeat.</p> :
           <div className="bridge-record-list">{snapshot.position_items.map((position, index) => <article className="bridge-record" key={position.ticket || index}>
             <div className="bridge-record-head"><strong>{position.symbol || 'Unknown symbol'} · {position.type || '—'}</strong><span>{position.volume ?? '—'} lots</span></div>
@@ -163,9 +157,9 @@ export default function BrokerConnection() {
               <span>Opened <b>{tradeTime(position.time)}</b></span>
             </div>
           </article>)}</div>}
-      </div>
-      <div className="bridge-detail-section">
-        <h3>Recent closing deals ({snapshot?.recent_closed_trades?.length || 0})</h3>
+      </details>
+      <details className="bridge-detail-section bridge-collapsible">
+        <summary><span>Recent closing deals ({snapshot?.recent_closed_trades?.length || 0})</span><span className="bridge-collapse-indicator" aria-hidden="true" /></summary>
         {!snapshot?.recent_closed_trades?.length ? <p className="muted">No closing-deal history received yet. The EA sends up to 50 closing deals from the configured history window. Partial closes can appear as separate deals; these are not reconstructed full trades.</p> :
           <div className="bridge-record-list">{snapshot.recent_closed_trades.map((trade, index) => <article className="bridge-record" key={trade.ticket || index}>
             <div className="bridge-record-head"><strong>{trade.symbol || 'Unknown symbol'} · {trade.type || '—'}</strong><span>{trade.volume ?? '—'} lots</span></div>
@@ -175,7 +169,7 @@ export default function BrokerConnection() {
               <span>Closed <b>{tradeTime(trade.time)}</b></span>
             </div>
           </article>)}</div>}
-      </div>
+      </details>
       <p className="bridge-last-seen">Last heartbeat: {dateLabel(heartbeatTime)}<br />Status checked: {lastChecked ? dateLabel(lastChecked.toISOString()) : '—'} · Auto-refresh every 30 seconds</p>
       {status.cached && <>
         <p className="muted">Re-enter the device token to refresh this saved status. For security, the token is kept only in memory and is never saved.</p>
