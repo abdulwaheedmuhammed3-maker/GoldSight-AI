@@ -3,7 +3,7 @@ import { readDataCache, writeDataCache } from './dataCache'
 
 const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
 
-type MacroPoint = { year:number; value:number; period?:string; label?:string; observation_date?:string }
+type MacroPoint = { year:number; value:number; period?:string; label?:string; observation_date?:string; source?:string; published_at?:string }
 
 function MacroLine({
   title,unit,points,latestValue,latestDate,latestSource,maxPoints=24,
@@ -38,7 +38,7 @@ function MacroLine({
         ? <div className="ng-macro-latest"><strong>{unit.includes('%')?fmt(latest)+'%': '₦'+fmt(latest)}</strong><span>{latestSource ? latestSource+' · ' : ''}{dateLabel}</span></div>
         : latestValue !== undefined ? <div className="ng-macro-latest unavailable"><strong>Latest {title.toLowerCase()} unavailable</strong><span>Waiting for a verified official publication</span></div> : null}
     </div>
-    {values.length>1?<>
+    {values.length>0?<>
       <svg viewBox="0 0 360 158" role="img" aria-label={title+' with dated values and vertical scale'} preserveAspectRatio="none">
         {ticks.map((tick,i)=><g key={i}>
           <line x1={left} x2={right} y1={y(tick)} y2={y(tick)} stroke="#34484b" strokeWidth="0.7" strokeDasharray="2 3"/>
@@ -50,8 +50,9 @@ function MacroLine({
         {values.map((point,i)=><circle key={point.period || point.observation_date || point.year} cx={x(i)} cy={y(point.value)} r={values.length>20?1.5:2.2} fill="#20c997" vectorEffect="non-scaling-stroke"/>)}
         {[0,Math.floor((values.length-1)/2),values.length-1].filter((v,i,a)=>a.indexOf(v)===i).map(index=><text key={index} x={x(index)} y="150" textAnchor={index===0?'start':index===values.length-1?'end':'middle'} fontSize="8" fill="#8fa9a0">{values[index]?.label || values[index]?.year}</text>)}
       </svg>
-      <div className="ng-macro-chart-foot"><span>{firstLabel}</span><span>{values.length} observations</span><span>{lastLabel}</span></div>
-    </>:<p className="muted">CBN historical series unavailable.</p>}
+      <div className="ng-macro-chart-foot"><span>{firstLabel}</span><span>{values.length} {values.length===1?'observation':'observations'}</span><span>{lastLabel}</span></div>
+      {values.length===1?<p className="muted">One verified observation is available. Historical points will appear as the official source supplies them.</p>:null}
+    </>:<p className="muted">No verified historical observations are currently available from this official source.</p>}
   </article>
 }
 
@@ -93,7 +94,7 @@ export default function StockPortfolio() {
       }
     }
     void fetchMacro()
-    const id = window.setInterval(fetchMacro,15*60*1000)
+    const id = window.setInterval(fetchMacro,30*60*1000)
     return () => { active=false; window.clearInterval(id) }
   }, [])
 
@@ -114,12 +115,13 @@ export default function StockPortfolio() {
     </div>
     <div className="ng-macro-grid">
       <MacroLine title="Official CBN NFEM USD/NGN history" unit="NGN per US$" points={indicators.exchange_rate?.series || []} latestValue={fx?.ngn_per_usd ?? null} latestDate={fx?.date || null} latestSource="CBN NFEM" maxPoints={24}/>
-      <MacroLine title="Real GDP growth" unit="% year-on-year" points={indicators.gdp_growth?.series || []} latestValue={nigeriaData?.latest?.real_gdp_growth?.value ?? null} latestDate={nigeriaData?.latest?.real_gdp_growth?.label || null} latestSource="NBS quarterly release" maxPoints={8}/>
-      <MacroLine title="Headline inflation" unit="% year-on-year" points={indicators.inflation?.series || []} latestValue={nigeriaData?.latest?.inflation?.value ?? null} latestDate={nigeriaData?.latest?.inflation?.label || null} latestSource="CBN · Oct 2026" maxPoints={18}/>
-      <MacroLine title="Food inflation" unit="% year-on-year" points={indicators.food_inflation?.series || []} latestValue={nigeriaData?.latest?.food_inflation?.value ?? null} latestDate={nigeriaData?.latest?.food_inflation?.label || null} latestSource="CBN · Oct 2026" maxPoints={18}/>
-      <MacroLine title="Core inflation" unit="% year-on-year" points={indicators.core_inflation?.series || []} latestValue={nigeriaData?.latest?.core_inflation?.value ?? null} latestDate={nigeriaData?.latest?.core_inflation?.label || null} latestSource="CBN · Oct 2026" maxPoints={18}/>
+      <MacroLine title="Real GDP growth" unit="% year-on-year" points={indicators.gdp_growth?.series || []} latestValue={nigeriaData?.latest?.real_gdp_growth?.value ?? null} latestDate={nigeriaData?.latest?.real_gdp_growth?.label || null} latestSource={nigeriaData?.latest?.real_gdp_growth?.source || "NBS quarterly release"} maxPoints={8}/>
+      <MacroLine title="Headline inflation" unit="% year-on-year" points={indicators.inflation?.series || []} latestValue={nigeriaData?.latest?.inflation?.value ?? null} latestDate={nigeriaData?.latest?.inflation?.label || null} latestSource={nigeriaData?.latest?.inflation?.source || "CBN / NBS official CPI"} maxPoints={18}/>
+      <MacroLine title="Food inflation" unit="% year-on-year" points={indicators.food_inflation?.series || []} latestValue={nigeriaData?.latest?.food_inflation?.value ?? null} latestDate={nigeriaData?.latest?.food_inflation?.label || null} latestSource={nigeriaData?.latest?.food_inflation?.source || "CBN / NBS official CPI"} maxPoints={18}/>
+      <MacroLine title="Core inflation" unit="% year-on-year" points={indicators.core_inflation?.series || []} latestValue={nigeriaData?.latest?.core_inflation?.value ?? null} latestDate={nigeriaData?.latest?.core_inflation?.label || null} latestSource={nigeriaData?.latest?.core_inflation?.source || "CBN / NBS official CPI"} maxPoints={18}/>
     </div>
     <p className="score-note">{macroStatus}</p>
-    <p className="score-note">Sources: CBN NFEM official weighted-average rate; NBS quarterly GDP reports (Q3 2026 latest); CBN Monetary Policy Communique No.165 for October 2026 headline, food and core inflation. Each chart shows its actual reporting period, not the page refresh date. Official FX is not the parallel-market rate.</p>
+    <p className="score-note">Refresh schedule: CBN NFEM is checked every 30 minutes; CBN CPI is checked every 6 hours; GDP follows NBS quarterly releases. Each chart shows its actual reporting period, not the page refresh date. Official FX is not the parallel-market rate.</p>
+    <p className="score-note">Sources: CBN NFEM official volume-weighted average; NBS quarterly GDP reports; CBN/NBS monthly CPI publications. Last successful source checks and cached-data status are included in the API response.</p>
   </section>
 }
