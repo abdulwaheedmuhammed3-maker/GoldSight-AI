@@ -432,11 +432,11 @@ function PipCalculator({ symbol }: { symbol: Symbol }) {
       <label>Take-profit price<input inputMode="decimal" value={target} onChange={e => setTarget(e.target.value)} /></label>
       <label>Pip size<input inputMode="decimal" value={pipSize} onChange={e => setPipSize(e.target.value)} /><small>Confirm your broker's pip convention.</small></label>
     </div>
-    {result.error ? <div className="pip-error">{result.error}</div> : <div className="pip-results">
-      <article><span>STOP-LOSS DISTANCE</span><strong>{fmt(result.stopPips, 1)} pips</strong></article>
-      <article><span>TAKE-PROFIT DISTANCE</span><strong>{fmt(result.targetPips, 1)} pips</strong></article>
-      <article><span>RISK : REWARD</span><strong>1 : {fmt(result.rr, 2)}</strong></article>
-    </div>}
+    <div className="pip-results">
+      <article><span>STOP-LOSS DISTANCE</span><strong>{result.error ? '—' : fmt(result.stopPips, 1) + ' pips'}</strong></article>
+      <article><span>TAKE-PROFIT DISTANCE</span><strong>{result.error ? '—' : fmt(result.targetPips, 1) + ' pips'}</strong></article>
+      <article><span>RISK : REWARD</span><strong>{result.error ? '—' : '1 : ' + fmt(result.rr, 2)}</strong></article>
+    </div>
     <p className="score-note">Price distance only · Check your broker pip size.</p>
   </section>}
 
@@ -456,7 +456,7 @@ function PositionSizer({ symbol }: { symbol: Symbol }) {
   const [marginPerLot, setMarginPerLot] = useState('398.52')
   const [result, setResult] = useState<any>(null)
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [, setError] = useState('')
 
   useEffect(() => {
     if (symbol === 'XAUUSD') { setEntry('4200'); setStop('4195'); setContractSize('100'); setVolumeStep('0.01'); setMinVolume('0.01'); setMarginPerLot('398.52'); setLeverage('200'); setMaxVolume('1000') }
@@ -482,7 +482,7 @@ function PositionSizer({ symbol }: { symbol: Symbol }) {
       const json = await response.json()
       if (!response.ok) throw new Error(json.detail || 'Position sizing request failed.')
       setResult(json)
-    } catch (e) { setError(e instanceof Error ? e.message : 'Unable to calculate position size.') }
+    } catch (e) { console.error('[TradeSight] Position-size calculation failed.', e); setError('') }
     finally { setBusy(false) }
   }
 
@@ -506,7 +506,6 @@ function PositionSizer({ symbol }: { symbol: Symbol }) {
       <label>Maximum lot<input inputMode="decimal" value={maxVolume} onChange={e => setMaxVolume(e.target.value)} /></label>
       <label>Margin per 1.00 lot (USD)<input inputMode="decimal" value={marginPerLot} onChange={e => setMarginPerLot(e.target.value)} /><small>MT5 screenshot reference: {symbol === 'XAUUSD' ? '$398.52 buy / $398.48 sell' : '$234.54 buy / $234.36 sell'}. Indicative only; margin changes.</small></label>
     </div>    <button className="refresh" onClick={() => void calculate()} disabled={busy}>{busy ? 'Calculating…' : 'Calculate safe lot size'}</button>
-    {error && <div className="pip-error">{error}</div>}
     {result && <div className="pip-results">
       {result.status === 'OK' ? <>
         <article><span>RECOMMENDED LOT</span><strong>{result.recommended_lot}</strong></article>
@@ -515,7 +514,7 @@ function PositionSizer({ symbol }: { symbol: Symbol }) {
         <article><span>ESTIMATED MARGIN</span><strong>{money(result.estimated_margin)}</strong></article>
         <article><span>STOP DISTANCE</span><strong>{fmt(result.stop_distance, 2)}</strong></article>
         <article><span>UNUSED RISK</span><strong>{money(result.unused_risk)}</strong></article>
-      </> : <article><span>NO SAFE POSITION SIZE</span><strong>DO NOT FORCE THIS TRADE</strong><small>{result.note} Minimum-lot risk: {money(result.estimated_loss_at_minimum_lot)}.</small></article>}
+      </> : <article><span>RECOMMENDED LOT</span><strong>—</strong></article>}
     </div>}
     <p className="score-note">Estimate only · Confirm broker values before trading.</p>
   </section>
@@ -2881,7 +2880,7 @@ export default function App() {
       <div className="news-filters stock-market-filters">{[{id:"NG",label:"🇳🇬 Nigeria"},{id:"US",label:"🇺🇸 USA"},{id:"GB",label:"🇬🇧 UK"},{id:"CA",label:"🇨🇦 Canada"},{id:"ZA",label:"🇿🇦 South Africa"},{id:"IN",label:"🇮🇳 India"},{id:"DE",label:"🇩🇪 Germany"},{id:"AU",label:"🇦🇺 Australia"}].map(x=><button key={x.id} className={stockCountry===x.id?"selected":""} type="button" onClick={()=>{ if (stockCountry !== x.id) { setNgxData(null); setNgxStatus(`Loading ${x.id} market data…`); setStockCountry(x.id) } }}>{x.label}</button>)}</div>
       <div className="metrics ngx-metrics">
         <article className="metric"><span>{stockOverview.benchmark?.name || 'BENCHMARK INDEX'}</span><strong>{formatStockNumber(stockOverview.benchmark?.value)}</strong><small>{stockOverview.benchmark?.change1d_pct != null ? `${Number(stockOverview.benchmark.change1d_pct).toFixed(2)}% daily` : '—'}</small></article>
-        <article className="metric"><span>MARKET CAPITALISATION</span><strong>{stockOverview.market_cap != null ? `${stockOverview.market_cap_currency || stockCurrency} ${formatStockNumber(stockOverview.market_cap / (stockCountry === 'NG' ? 1e12 : 1e9))}${stockCountry === 'NG' ? 'T' : 'B'}` : '—'}</strong><small>{stockOverview.market_cap != null ? `${stockOverview.market_cap_source || 'Provider snapshot'} · ${stockOverview.market_cap_as_of || 'Latest snapshot'}${stockOverview.market_cap_exchanges ? ` · ${stockOverview.market_cap_exchanges}` : ''}` : (stockOverview.market_cap_status || 'Comparable exchange-wide figure unavailable')}</small></article>
+        <article className="metric"><span>MARKET CAPITALISATION</span><strong>{stockOverview.market_cap != null ? `${stockOverview.market_cap_currency || stockCurrency} ${formatStockNumber(stockOverview.market_cap / (stockCountry === 'NG' ? 1e12 : 1e9))}${stockCountry === 'NG' ? 'T' : 'B'}` : '—'}</strong><small>{stockOverview.market_cap != null ? `${stockOverview.market_cap_source || 'Market data'}${stockOverview.market_cap_exchanges ? ` · ${stockOverview.market_cap_exchanges}` : ''}` : '—'}</small></article>
         <article className="metric"><span>ADVANCERS / DECLINERS</span><strong>{stockOverview.advancers ?? '—'} / {stockOverview.decliners ?? '—'}</strong><small>—</small></article>
         <article className="metric"><span>TRADING VOLUME</span><strong>{formatStockNumber(stockOverview.volume, 0)}</strong><small>'—'</small></article>
       </div>
@@ -2906,12 +2905,12 @@ export default function App() {
             <div><small>DIVIDEND YIELD</small><b>{typeof stock.fundamentals?.dividend_yield === 'number' ? `${formatStockNumber(stock.fundamentals.dividend_yield)}%` : '—'}</b></div>
             <div><small>DIVIDEND / SHARE</small><b>{typeof stock.fundamentals?.dividend_per_share === 'number' ? formatStockNumber(stock.fundamentals.dividend_per_share) : '—'}</b></div>
           </div>
-          <p className="stock-fundamental-status">Coverage measures provider-supplied ratio fields; it is not a company quality score or BUY recommendation.</p>
+          
           {stock.next_dividend ? <p className="stock-dividend-next"><b>Next ex-dividend:</b> {stock.next_dividend.ex_dividend_date || stock.next_dividend.date || '—'} · <b>Pay date:</b> {stock.next_dividend.pay_date || stock.next_dividend.payment_date || '—'} · <b>Amount:</b> {stock.next_dividend.dividend_per_share == null ? '—' : `${stock.next_dividend.currency || stock.fundamentals?.reported_currency || ngxData.currency || ''} ${formatStockNumber(stock.next_dividend.dividend_per_share)}`}</p> : <p className="stock-dividend-next">—</p>}
           {!stock.fundamentals || !Object.values(stock.fundamentals).some((value:any) => typeof value === 'number' && Number.isFinite(value)) ? <p className="stock-fundamental-status">{stock.fundamental_status === 'PENDING' ? '—' : '—'}</p> : <small className="score-note">Source: {stock.fundamentals?.source || 'Provider'} · Period: {stock.fundamentals?.period || stock.fundamentals?.updated_at || stock.fundamentals_updated_at || 'Not supplied'}</small>}
         </details>
       </article>)}</div> : <div className="ngx-empty" aria-hidden="true" />}
-      <details><summary>Stock research details</summary><p>Research screening only. Market data may be delayed; this section is not a buy recommendation.</p></details>
+      
     </section></CollapsibleSection></StockSectionErrorBoundary>
     <section className="panel history-panel news-panel news-standalone" style={{display: activeTab === 'news' ? 'block' : 'none'}}>      <div className="panel-head" style={{marginBottom:8,alignItems:'center',gap:8}}><div style={{minWidth:0,flex:1}}><h2 style={{fontSize:18,margin:0,lineHeight:1.2}}>Market News</h2><small className="muted">Global macro & company intelligence</small></div><div style={{display:'flex',alignItems:'center',gap:7,flex:'0 0 auto'}}><span className="history-count" style={{whiteSpace:'nowrap',fontSize:11,padding:'4px 8px'}}>{fundamentalItems.length} headlines</span><button type="button" aria-label="Refresh market news" title={fundamentalRefreshing ? "Refreshing market news…" : "Refresh market news"} disabled={fundamentalRefreshing} onClick={() => setNewsRefreshKey(current => current + 1)} style={{width:34,height:34,minWidth:34,padding:0,borderRadius:10,display:'inline-flex',alignItems:'center',justifyContent:'center',fontSize:20,lineHeight:1,opacity:fundamentalRefreshing ? 0.6 : 1,cursor:fundamentalRefreshing ? 'wait' : 'pointer'}}>{fundamentalRefreshing ? '⟳' : '↻'}</button></div></div>
       
