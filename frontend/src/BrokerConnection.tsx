@@ -177,7 +177,16 @@ export default function BrokerConnection() {
           </article>)}</div>}
       </div>
       <p className="bridge-last-seen">Last heartbeat: {dateLabel(heartbeatTime)}<br />Status checked: {lastChecked ? dateLabel(lastChecked.toISOString()) : '—'} · Auto-refresh every 30 seconds</p>
-      <button type="button" className="bridge-secondary" onClick={() => void connect()} disabled={busy}>{busy ? 'Refreshing…' : 'Refresh connection status'}</button>
+      {status.cached && <>
+        <p className="muted">Re-enter the device token to refresh this saved status. For security, the token is kept only in memory and is never saved.</p>
+        <label className="bridge-token-label" htmlFor="bridge-device-token">Device token</label>
+        <div className="bridge-token-row">
+          <input id="bridge-device-token" type={showToken ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={token} onChange={event => { setToken(event.target.value); setError('') }} placeholder="Paste your paired MT5 device token" />
+          <button type="button" onClick={() => setShowToken(value => !value)}>{showToken ? 'Hide' : 'Show'}</button>
+        </div>
+      </>}
+      <button type="button" className="bridge-secondary" onClick={() => void connect()} disabled={busy || token.trim().length < 40}>{busy ? 'Refreshing…' : 'Refresh connection status'}</button>
+      {error && <p className="bridge-error" role="alert">{error}</p>}
       <button type="button" className="bridge-secondary danger" onClick={disconnect}>Disconnect this screen</button>
       <p className="score-note">Disconnecting removes the token from this screen only. To revoke the terminal's access, use the administrator revoke command in the MT5 README.</p>
     </>}
