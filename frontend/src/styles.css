@@ -646,6 +646,10 @@ table{width:100%;border-collapse:collapse}
 .ng-macro-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
 .ng-macro-chart{min-width:0;padding:13px;border:1px solid #2e4848;border-radius:12px;background:#101b22}
 .ng-macro-chart-head{display:flex;flex-direction:column;gap:4px}.ng-macro-chart-head b{color:#e4f1ed;font-size:12px}.ng-macro-chart-head small{color:#8fa9a0;font-size:9px}
+.ng-macro-latest{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;margin-top:7px;padding:7px 9px;border:1px solid rgba(32,201,151,.22);border-radius:9px;background:rgba(32,201,151,.08)}
+.ng-macro-latest strong{font-size:clamp(18px,4.2vw,23px);line-height:1.15;color:#a7f0ce;font-variant-numeric:tabular-nums}
+.ng-macro-latest span{font-size:9px;color:#a6cfc0}
+.ng-macro-latest.unavailable strong{font-size:12px;color:#f0c58b}
 .ng-macro-chart svg{display:block;width:100%;height:110px;margin-top:8px;overflow:visible}
 .ng-macro-chart-foot{display:flex;justify-content:space-between;gap:8px;color:#80978f;font-size:9px}.ng-macro-chart-foot b{color:#80e1ba;font-size:11px}
 @media(max-width:600px){.ng-economy-panel{padding:13px}.ng-macro-grid{grid-template-columns:1fr}.ng-macro-chart svg{height:95px}}

@@ -39,7 +39,7 @@ def _number(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
     try:
-        result = float(str(value).replace(",", "").strip())
+        result = float(str(value).replace(",", "").replace("%", "").strip())
         return result if math.isfinite(result) else None
     except (TypeError, ValueError):
         return None
@@ -49,10 +49,17 @@ def _rows(payload: Any) -> list[dict[str, Any]]:
     if isinstance(payload, list):
         return [row for row in payload if isinstance(row, dict)]
     if isinstance(payload, dict):
-        for name in ("data", "Data", "items", "Items", "results", "Results"):
+        for name in ("data", "Data", "items", "Items", "results", "Results", "result", "Result", "records", "Records", "table", "Table", "value", "Value"):
             value = payload.get(name)
             if isinstance(value, list):
                 return [row for row in value if isinstance(row, dict)]
+            if isinstance(value, dict):
+                nested = _rows(value)
+                if nested:
+                    return nested
+        row_keys = {_key(name) for name in payload}
+        if row_keys.intersection({"weightedavgrate", "allitemsyearon", "foodyearon", "centralrate"}):
+            return [payload]
     return []
 
 
@@ -115,41 +122,54 @@ def _nfem_latest(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     }
 
 
-def _exchange_history(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    daily = []
+def _nfem_history(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Build monthly history from the same official NFEM VWAP series as the headline."""
+    daily: list[tuple[datetime, float]] = []
     for row in rows:
-        if not _is_usd(row):
-            continue
-        rate_date = _date(_value(row, "ratedate", "date", "period"))
-        central = _number(_value(row, "centralrate", "central_rate"))
-        if rate_date and central and central > 0:
-            daily.append((rate_date, central))
+        rate_date = _date(_value(row, "ratedate", "rateDate", "date", "period", "observationDate"))
+        weighted = _number(_value(row, "weightedAvgRate", "weightedAverageRate"))
+        if rate_date and weighted is not None and weighted > 0:
+            daily.append((rate_date, weighted))
     daily.sort(key=lambda item: item[0])
-
-    # Sample the last CBN-published observation of each month. This retains the
-    # CBN daily historical series without pretending it is the NFEM VWAP series.
     monthly: dict[str, tuple[datetime, float]] = {}
-    for rate_date, rate in daily:
-        key = rate_date.strftime("%Y-%m")
-        monthly[key] = (rate_date, rate)
-    result = []
-    for _, (rate_date, rate) in sorted(monthly.items()):
-        result.append({
+    for rate_date, value in daily:
+        monthly[rate_date.strftime("%Y-%m")] = (rate_date, value)
+    return [
+        {
             "year": rate_date.year,
-            "period": rate_date.strftime("%b %Y"),
+            "period": rate_date.strftime("%Y-%m"),
             "label": rate_date.strftime("%b %Y"),
-            "value": rate,
+            "value": value,
             "observation_date": rate_date.date().isoformat(),
-        })
-    return result
+        }
+        for _, (rate_date, value) in sorted(monthly.items())
+    ]
+
+
+INFLATION_FIELD_ALIASES = {
+    "allItemsYearOn": (
+        "allItemsYearOn", "allItemsYearOnChange", "allItemsYoY",
+        "headlineInflationYoY", "headlineYearOn",
+    ),
+    "foodYearOn": (
+        "foodYearOn", "foodYearOnChange", "foodYoY",
+        "foodInflationYearOn", "foodInflationYoY", "foodCPIYearOn",
+    ),
+    "allItemsLessFrmProdAndEnergyYearOn": (
+        "allItemsLessFrmProdAndEnergyYearOn",
+        "allItemsLessFarmProduceAndEnergyYearOn",
+        "coreInflationYearOn", "coreInflationYoY", "coreYearOn",
+    ),
+}
 
 
 def _inflation_series(rows: list[dict[str, Any]], field: str) -> list[dict[str, Any]]:
     points = []
+    candidates = INFLATION_FIELD_ALIASES.get(field, (field,))
     for row in rows:
-        period_value = _value(row, "period", "date", "month")
+        period_value = _value(row, "period", "periodDate", "rateDate", "date", "month", "observationDate")
         period_date = _date(period_value)
-        value = _number(_value(row, field))
+        value = _number(_value(row, *candidates))
         if period_date and value is not None:
             points.append({
                 "year": period_date.year,
@@ -158,8 +178,8 @@ def _inflation_series(rows: list[dict[str, Any]], field: str) -> list[dict[str, 
                 "value": value,
                 "observation_date": period_date.date().isoformat(),
             })
-    points.sort(key=lambda item: item["period"])
-    return points
+    by_period = {point["period"]: point for point in points}
+    return [by_period[key] for key in sorted(by_period)]
 
 
 def _real_gdp_growth(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -203,7 +223,6 @@ def get_nigeria_economy() -> dict[str, Any]:
     fetched = datetime.now(timezone.utc).isoformat()
     endpoints = {
         "nfem": ENDPOINTS["nfem"],
-        "exchange": ENDPOINTS["exchange"],
         "inflation": ENDPOINTS["inflation"],
         "real_gdp": ENDPOINTS["real_gdp"],
     }
@@ -224,7 +243,7 @@ def get_nigeria_economy() -> dict[str, Any]:
                     raw[name] = []
 
     fx = _nfem_latest(raw["nfem"])
-    exchange_series = _exchange_history(raw["exchange"])
+    exchange_series = _nfem_history(raw["nfem"])
     gdp_series = _real_gdp_growth(raw["real_gdp"])
     inflation_series = _inflation_series(raw["inflation"], "allItemsYearOn")
     food_inflation_series = _inflation_series(raw["inflation"], "foodYearOn")
@@ -232,10 +251,10 @@ def get_nigeria_economy() -> dict[str, Any]:
 
     series = {
         "exchange_rate": {
-            "label": "CBN published USD central rate",
+            "label": "CBN NFEM official volume-weighted average",
             "unit": "NGN per US$",
-            "frequency": "Monthly sample of daily observations",
-            "source": "CBN GetAllExchangeRates",
+            "frequency": "Monthly sample of daily official NFEM observations",
+            "source": "CBN GetAllNFEM_Rates",
             "series": exchange_series,
         },
         "gdp_growth": {
@@ -290,5 +309,5 @@ def get_nigeria_economy() -> dict[str, Any]:
             "real_gdp_growth": latest_gdp,
         },
         "errors": errors,
-        "note": "Official USD/NGN uses the CBN NFEM volume-weighted average and is published on business days, not as an intraday retail quote. The historical exchange-rate chart is a separate CBN central-rate series sampled monthly; it spans different FX-market regimes. GDP is the CBN real-GDP series; inflation is the CBN monthly CPI series. These are official published observations, not parallel-market rates.",
+        "note": "The headline USD/NGN rate and historical chart both use CBN NFEM daily volume-weighted average observations. The chart shows the last published NFEM observation for each month. The official rate is published on business days, not as an intraday retail quote or parallel-market rate. GDP is the CBN real-GDP series; inflation, food and core inflation are CBN monthly CPI series."
     }
