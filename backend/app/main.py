@@ -631,6 +631,7 @@ def instrument_health():
 configured_origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "").split(",") if x.strip()]
 default_origins = [
     "https://goldsight-ai-web.onrender.com",
+    "https://goldsight-web-82yp.onrender.com",
     "https://tradesight-web.onrender.com",
     "https://tradesight-v2.abdulwaheedmuhammed3-996.workers.dev",
     "http://localhost:5173",
