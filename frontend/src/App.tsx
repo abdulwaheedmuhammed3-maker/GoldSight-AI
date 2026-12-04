@@ -1997,6 +1997,14 @@ export default function App() {
   )
   const quoteAgeNow = useQuoteAgeClock()
   const mt5Account = mt5BridgeStatus?.snapshot && typeof mt5BridgeStatus.snapshot === 'object' ? mt5BridgeStatus.snapshot : null
+  const mt5OpenPnl = Array.isArray(mt5Account?.position_items) &&
+    (mt5Account.position_items.length > 0 || mt5Account?.open_positions === 0)
+    ? mt5Account.position_items.reduce((total: number, position: any) => {
+        const profit = typeof position?.profit === 'number' && Number.isFinite(position.profit) ? position.profit : 0
+        const swap = typeof position?.swap === 'number' && Number.isFinite(position.swap) ? position.swap : 0
+        return total + profit + swap
+      }, 0)
+    : null
   const mt5DevicePaired = Boolean(mt5BridgeStatus?.device_id && (mt5BridgeStatus?.status === 'paired' || mt5BridgeStatus?.cached === true))
   const mt5Heartbeat = mt5BridgeStatus?.last_seen_at || mt5Account?.received_at || null
   const mt5HeartbeatAge = mt5Heartbeat ? quoteAgeNow - new Date(mt5Heartbeat).getTime() : Number.POSITIVE_INFINITY
@@ -2525,8 +2533,8 @@ export default function App() {
           <span>Equity <b>{accountMoneyFmt(mt5Account?.equity)}</b></span>
           <span>Free margin <b>{accountMoneyFmt(mt5Account?.free_margin)}</b></span>
           <span>Open positions <b>{mt5Account?.open_positions ?? '—'}</b></span>
+          <span>Open P/L <b className={mt5OpenPnl == null ? '' : mt5OpenPnl >= 0 ? 'positive' : 'negative'}>{mt5OpenPnl == null ? '—' : accountMoneyFmt(mt5OpenPnl)}</b></span>
         </div>
-        <p className="dashboard-account-note">{mt5Account ? mt5BridgeToken ? `Read-only MT5 figures · Status checked ${dateFmt(mt5BridgeStatus?.client_checked_at || mt5Heartbeat)} · Last heartbeat ${dateFmt(mt5Heartbeat)} · Auto-checks every 30 seconds` : `Saved MT5 figures · Last check ${dateFmt(mt5BridgeStatus?.client_checked_at || mt5Heartbeat)} · Re-enter the device token in Trade to resume automatic refresh` : mt5DevicePaired ? 'Your MT5 device is paired. Waiting for the first EA heartbeat before account figures appear.' : 'Connect an MT5 terminal to show your broker balance, equity and open positions here.'}</p>
         {!mt5AccountFresh && <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>{mt5DevicePaired ? mt5Account ? 'Review MT5 connection' : 'View MT5 connection' : 'Connect MT5'}</button>}
       </section>
       </div>
