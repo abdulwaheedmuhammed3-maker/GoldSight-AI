@@ -204,13 +204,38 @@ def _jse_all_share():
  if last<=0 or previous<=0: raise ValueError("Invalid JSE J203 quote")
  asof=re.search(r"Latest Intra-Day Data As at\s+([^*]+)",text,re.I)
  return {"name":"FTSE/JSE All Share","symbol":"J203","value":last,"change1d_pct":round((last/previous-1)*100,2),"as_of":asof.group(1).strip() if asof else datetime.now(timezone.utc).isoformat(),"status":"DELAYED","source":"ShareData · JSE delayed quote"}
+def _cached_fmp_research(ticker):
+ """Return already-cached company research without making upstream requests."""
+ cached=FMP_CACHE.get(ticker)
+ if cached and time.time()-cached[0]<FMP_FUNDAMENTALS_TTL_SECONDS:
+  data=cached[1]
+  return data.get("fundamentals",{}),data.get("next_dividend"),data.get("research_status",{})
+ status="PENDING" if os.getenv("FMP_API_KEY","").strip() else "NOT_CONFIGURED"
+ return {},None,{"fundamentals":status,"dividends":status}
+
+
 def _research_stock_row(ticker, name):
- """Build one company row without allowing its failure to abort other tickers."""
+ """Build the fast technical row; optional company research is loaded separately."""
  q=_chart(ticker)
- fundamentals,next_dividend,research_status=_get_fmp_research(ticker)
+ fundamentals,next_dividend,research_status=_cached_fmp_research(ticker)
  candidate=q["fresh"] and q["trend"]=="BULLISH" and q["technical_score"]>=70
  q.update({"ticker":ticker,"name":name,"signal":"TECHNICAL WATCH" if candidate else "WAIT / AVOID","holding_horizon":"2–20 trading sessions; review daily" if candidate else "Not assigned","entry":None,"stop_loss":None,"take_profit":None,"fundamentals":fundamentals,"fundamental_status":research_status.get("fundamentals","NOT_CONFIGURED"),"research_coverage":research_coverage(fundamentals,research_status.get("fundamentals")),"fundamentals_updated_at":fundamentals.get("updated_at"),"next_dividend":next_dividend,"dividend_status":research_status.get("dividends","NOT_CONFIGURED"),"reason":"Technical screening only. Company ratios and dividend dates are separate research inputs, not a BUY signal. Verify filings, valuation, exchange liquidity, and a risk-defined entry."})
  return q
+
+
+def _apply_cached_fmp_research(data):
+ """Refresh a technical snapshot with any company data loaded since it was cached."""
+ for row in data.get("watchlist",[]):
+  fundamentals,next_dividend,status=_cached_fmp_research(row.get("ticker"))
+  row.update({
+   "fundamentals":fundamentals,
+   "fundamental_status":status.get("fundamentals","NOT_CONFIGURED"),
+   "research_coverage":research_coverage(fundamentals,status.get("fundamentals")),
+   "fundamentals_updated_at":fundamentals.get("updated_at"),
+   "next_dividend":next_dividend,
+   "dividend_status":status.get("dividends","NOT_CONFIGURED"),
+  })
+ return data
 
 
 def _research_benchmark(country, market):
@@ -228,7 +253,8 @@ def get_stock_intelligence(country="NG",refresh=False):
  country=country.upper()
  if country not in UNIVERSE: raise ValueError("Supported markets: NG, US, GB, CA, ZA, IN, DE, AU")
  now=time.time()
- if not refresh and country in CACHE and now-CACHE[country][0]<900: return CACHE[country][1]
+ if not refresh and country in CACHE and now-CACHE[country][0]<900:
+  return _apply_cached_fmp_research(CACHE[country][1])
  market=UNIVERSE[country]
  rows_by_ticker={}
  errors=[]
@@ -267,3 +293,62 @@ def get_stock_intelligence(country="NG",refresh=False):
  data={"status":data_status,"country":country,"market":market["name"],"flag":market["flag"],"currency":market["currency"],"overview":overview,"provider":"Yahoo Finance daily chart history · indicative/delayed, not an exchange execution feed","research_data":{"fundamentals_provider":"Financial Modeling Prep","fundamentals_status":"AVAILABLE" if any(row.get("fundamental_status")=="AVAILABLE" for row in rows) else "NOT_CONFIGURED" if not os.getenv("FMP_API_KEY","").strip() else "PARTIAL","dividend_status":"AVAILABLE" if any(row.get("dividend_status")=="AVAILABLE" for row in rows) else "NOT_CONFIGURED" if not os.getenv("FMP_API_KEY","").strip() else "PARTIAL"},"updated_at":datetime.now(timezone.utc).isoformat(),"watchlist":rows,"errors":errors,"coverage":{"requested":requested,"returned":returned,"fresh":sum(1 for row in rows if row.get("fresh") is True),"benchmark_status":benchmark.get("status") if benchmark else "OFFLINE","watchlist_complete":watchlist_complete},"capital_range":"₦100,000–₦500,000 (configured user research range; position sizes require broker fees and liquidity)","approach":"Technical screening only; not a buy recommendation.","note":"Indicative delayed data · research only · no broker orders."}
  CACHE[country]=(now,data)
  return data
+
+
+
+def get_stock_fundamentals(country="US", refresh=False):
+ """Load company ratios/dividend events separately after technical stock rows render."""
+ country=country.upper()
+ if country not in UNIVERSE:
+  raise ValueError("Supported markets: NG, US, GB, CA, ZA, IN, DE, AU")
+ symbols=list(UNIVERSE[country]["symbols"].items())
+ if not os.getenv("FMP_API_KEY","").strip():
+  return {
+   "country":country,
+   "status":"NOT_CONFIGURED",
+   "watchlist":[{
+    "ticker":ticker,
+    "fundamentals":{},
+    "fundamental_status":"NOT_CONFIGURED",
+    "research_coverage":research_coverage({}, "NOT_CONFIGURED"),
+    "next_dividend":None,
+    "dividend_status":"NOT_CONFIGURED",
+   } for ticker,_ in symbols],
+  }
+
+ def load_one(item):
+  ticker,_name=item
+  fundamentals,next_dividend,status=_get_fmp_research(ticker)
+  return {
+   "ticker":ticker,
+   "fundamentals":fundamentals,
+   "fundamental_status":status.get("fundamentals","UNAVAILABLE"),
+   "research_coverage":research_coverage(fundamentals,status.get("fundamentals")),
+   "fundamentals_updated_at":fundamentals.get("updated_at"),
+   "next_dividend":next_dividend,
+   "dividend_status":status.get("dividends","UNAVAILABLE"),
+  }
+
+ results={}
+ with ThreadPoolExecutor(max_workers=min(8,len(symbols) or 1)) as executor:
+  futures={executor.submit(load_one,item):item[0] for item in symbols}
+  for future in as_completed(futures):
+   ticker=futures[future]
+   try:
+    results[ticker]=future.result()
+   except Exception:
+    results[ticker]={
+     "ticker":ticker,
+     "fundamentals":{},
+     "fundamental_status":"UNAVAILABLE",
+     "research_coverage":research_coverage({}, "UNAVAILABLE"),
+     "next_dividend":None,
+     "dividend_status":"UNAVAILABLE",
+    }
+ rows=[results[ticker] for ticker,_ in symbols if ticker in results]
+ available=any(row["fundamental_status"]=="AVAILABLE" for row in rows)
+ return {
+  "country":country,
+  "status":"AVAILABLE" if available else "PARTIAL",
+  "watchlist":rows,
+ }
