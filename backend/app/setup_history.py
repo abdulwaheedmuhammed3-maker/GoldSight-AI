@@ -400,7 +400,7 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                 if candle_status:
                     # TP1/TP2 are progress states, not terminal states: continue
                     # through later completed candles so the recorded outcome can
-                    # advance to TP2/TP3. A stop or final target ends progression.
+                    # advance through TP2/TP3/TP4. A stop or final target ends progression.
                     if candle_status == "SL_HIT" or (targets and reached_target >= len(targets)):
                         final_status, final_price, final_stamp = _preserve_tp_outcome_after_stop(
                             candle_status, candle_price, stamp, hit_indices, targets, highest_tp_stamp
