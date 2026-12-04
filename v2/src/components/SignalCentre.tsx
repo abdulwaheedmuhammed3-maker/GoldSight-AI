@@ -132,9 +132,6 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
   useEffect(() => demoTradingEngine.subscribe(setDemoAccountSnapshot), []);
 
   const visibleSymbolSet = new Set<string>(visibleInstrumentSymbols);
-  const visibleScannerRecords = scannerSnapshot.records.filter((record) =>
-    visibleSymbolSet.has(record.instrumentId),
-  );
   const activeSetups = outcomeSnapshot.setups
     .filter((setup) => setup.status === "ACTIVE" && visibleSymbolSet.has(setup.signal.instrumentId))
     .slice(0, 8);
