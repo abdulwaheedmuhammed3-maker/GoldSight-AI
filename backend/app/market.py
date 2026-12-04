@@ -1182,47 +1182,98 @@ def _siftingio_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
 
 
 def biquote_quote(symbol: str) -> dict[str, Any]:
-    """Fetch the USDNGN quote from BiQuote; reject stale or malformed ticks."""
-    if symbol != "USDNGN":
-        raise MarketUnavailable("BiQuote adapter currently supports USDNGN only.")
-    tick = _http_json("https://biquote.io/api/USDNGN?allowStale=false")
-    if not isinstance(tick, dict) or tick.get("symbol") != "USDNGN":
-        raise MarketUnavailable("BiQuote returned an unexpected USDNGN quote payload.")
+    """Fetch a fresh BiQuote market-reference quote for XAUUSD or USDNGN.
+
+    The provider's default endpoint may return a last-known closed-market quote.
+    We keep that useful for diagnostics only: the app marks a quote LIVE only
+    when its source timestamp and provider age are both within 60 seconds.
+    """
+    if symbol not in {"XAUUSD", "USDNGN"}:
+        raise MarketUnavailable("BiQuote adapter supports XAUUSD and USDNGN only.")
+    tick = _http_json(f"https://biquote.io/api/{symbol}")
+    if not isinstance(tick, dict) or str(tick.get("symbol") or "").upper() != symbol:
+        raise MarketUnavailable(f"BiQuote returned an unexpected {symbol} quote payload.")
+
     bid, ask = _parse_quote_pair(tick.get("bid"), tick.get("ask"), "BiQuote")
-    timestamp = tick.get("timestamp")
+    timestamp = tick.get("timestamp") or tick.get("lastQuoteAt")
     try:
         stamp = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
         if stamp.tzinfo is None or stamp.utcoffset() is None:
             raise ValueError("timezone missing")
         age = (datetime.now(timezone.utc) - stamp.astimezone(timezone.utc)).total_seconds()
     except (TypeError, ValueError, OverflowError) as exc:
-        raise MarketUnavailable("BiQuote returned an invalid USDNGN timestamp.") from exc
-    if age < -30 or age > 300 or tick.get("stale") is True:
-        raise MarketUnavailable(f"BiQuote USDNGN quote is stale ({max(0, int(age))}s old).")
+        raise MarketUnavailable(f"BiQuote returned an invalid {symbol} timestamp.") from exc
+
+    reported_age = tick.get("quoteAgeSeconds")
+    if reported_age is not None:
+        if isinstance(reported_age, bool):
+            raise MarketUnavailable(f"BiQuote returned an invalid {symbol} quote age.")
+        try:
+            reported_age_seconds = float(reported_age)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise MarketUnavailable(f"BiQuote returned an invalid {symbol} quote age.") from exc
+        if not math.isfinite(reported_age_seconds) or reported_age_seconds < 0:
+            raise MarketUnavailable(f"BiQuote returned an invalid {symbol} quote age.")
+        age = max(age, reported_age_seconds)
+
+    market_state = str(tick.get("marketState") or "").strip().lower()
+    if age < -30 or age > 60 or tick.get("stale") is True or market_state == "closed":
+        raise MarketUnavailable(
+            f"BiQuote {symbol} quote is stale or market-closed ({max(0, int(age))}s old)."
+        )
+
     midpoint, spread = _quote_midpoint_spread(bid, ask, "BiQuote")
+    quote_type = "market_reference" if symbol == "XAUUSD" else "fx_reference"
+    default_digits = 2 if symbol == "XAUUSD" else 4
     return {
-        "symbol": symbol, "provider_symbol": "USDNGN", "provider": "BiQuote REST",
-        "status": "LIVE", "price": midpoint, "bid": bid, "ask": ask,
-        "spread": spread, "digits": _provider_price_digits(tick.get("mid"), 4),
+        "symbol": symbol,
+        "provider_symbol": symbol,
+        "provider": f"BiQuote REST · {symbol} market reference",
+        "status": "LIVE",
+        "price": midpoint,
+        "bid": bid,
+        "ask": ask,
+        "spread": spread,
+        "digits": _provider_price_digits(tick.get("mid"), default_digits),
         "updated_at": stamp.astimezone(timezone.utc).isoformat(),
-        "quote_type": "fx_reference",
+        "quote_age_seconds": round(max(0.0, age), 3),
+        "upstream_source": tick.get("source"),
+        "quote_type": quote_type,
+        "provider_role": "MARKET_DATA",
     }
 
 
 def biquote_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, Any]:
-    """Fetch real BiQuote OHLC bars for USDNGN without filling gaps synthetically."""
-    if symbol != "USDNGN":
-        raise MarketUnavailable("BiQuote adapter currently supports USDNGN only.")
-    source_timeframe = "4h" if timeframe == "1w" else timeframe
-    interval = {"5m": "5m", "15m": "15m", "1h": "1h", "4h": "4h"}.get(source_timeframe)
+    """Fetch real BiQuote OHLC bars for XAUUSD or USDNGN; never fill missing bars."""
+    if symbol not in {"XAUUSD", "USDNGN"}:
+        raise MarketUnavailable("BiQuote market adapter supports XAUUSD and USDNGN only.")
+
+    # BiQuote's rolling OHLC store supports daily history up to 500 bars.
+    # Use real daily candles to build completed UTC weeks instead of trying to
+    # synthesize a year of weekly context from its shorter 4h rolling window.
+    source_timeframe = "1d" if timeframe == "1w" else timeframe
+    interval = {
+        "5m": "5m", "15m": "15m", "1h": "1h", "4h": "4h", "1d": "1d",
+    }.get(source_timeframe)
     if interval is None:
         raise MarketUnavailable("BiQuote timeframe must be 5m, 15m, 1h, 4h, or 1w.")
-    source_limit = min(1000, max(40, limit * (42 if timeframe == "1w" else 1)))
-    payload = _http_json("https://biquote.io/api/USDNGN/ohlc?" + urllib.parse.urlencode({
-        "interval": interval, "limit": source_limit
-    }))
-    if not isinstance(payload, dict) or payload.get("symbol") != "USDNGN" or not isinstance(payload.get("bars"), list):
-        raise MarketUnavailable("BiQuote returned an invalid USDNGN OHLC payload.")
+
+    provider_caps = {"5m": 288, "15m": 192, "1h": 168, "4h": 180, "1d": 500}
+    source_limit = (
+        500 if timeframe == "1w"
+        else min(provider_caps[source_timeframe], max(45, limit))
+    )
+    payload = _http_json(
+        f"https://biquote.io/api/{symbol}/ohlc?"
+        + urllib.parse.urlencode({"interval": interval, "limit": source_limit})
+    )
+    if (
+        not isinstance(payload, dict)
+        or str(payload.get("symbol") or "").upper() != symbol
+        or not isinstance(payload.get("bars"), list)
+    ):
+        raise MarketUnavailable(f"BiQuote returned an invalid {symbol} OHLC payload.")
+
     candles = []
     for bar in payload["bars"]:
         if not isinstance(bar, dict) or bar.get("isOpen") is True:
@@ -1238,6 +1289,7 @@ def biquote_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, A
             })
         except (KeyError, TypeError, ValueError, OverflowError):
             continue
+
     candles = normalize_candles(candles)
     if timeframe == "1w":
         now_ts = datetime.now(timezone.utc).timestamp()
@@ -1245,7 +1297,9 @@ def biquote_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, A
         for candle in candles:
             stamp = int(candle["time"])
             candle_dt = datetime.fromtimestamp(stamp, timezone.utc)
-            week_start = candle_dt.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=candle_dt.weekday())
+            week_start = candle_dt.replace(
+                hour=0, minute=0, second=0, microsecond=0
+            ) - timedelta(days=candle_dt.weekday())
             bucket = int(week_start.timestamp())
             if bucket + 604800 <= now_ts:
                 buckets.setdefault(bucket, []).append(candle)
@@ -1255,26 +1309,44 @@ def biquote_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, A
             if not parts:
                 continue
             weekly.append({
-                "time": bucket, "open": float(parts[0]["open"]),
+                "time": bucket,
+                "open": float(parts[0]["open"]),
                 "high": max(float(part["high"]) for part in parts),
                 "low": min(float(part["low"]) for part in parts),
                 "close": float(parts[-1]["close"]),
                 "volume": sum(float(part.get("volume", 0) or 0) for part in parts),
                 "closed": True,
-                "source": "BiQuote real 4h candles aggregated to completed UTC weeks",
+                "source": "BiQuote real daily candles aggregated to completed UTC weeks",
             })
         candles = normalize_candles(weekly)
         if not candles:
-            raise MarketUnavailable("BiQuote returned no completed weekly USDNGN candles.")
+            raise MarketUnavailable(f"BiQuote returned no completed weekly {symbol} candles.")
         candles = candles[-max(1, min(limit, 1000)):]
     elif len(candles) < 40:
-        raise MarketUnavailable(f"BiQuote returned only {len(candles)} valid completed USDNGN candles.")
-    quote = _fresh_tracked_quote(symbol, "BiQuote", {"fx_reference"})
+        raise MarketUnavailable(
+            f"BiQuote returned only {len(candles)} valid completed {symbol} candles; at least 40 are required."
+        )
+
+    quote_types = {"market_reference"} if symbol == "XAUUSD" else {"fx_reference"}
+    quote = _fresh_tracked_quote(symbol, "BiQuote", quote_types)
     if quote is None:
         quote = biquote_quote(symbol)
-    quote.update({"candles": candles, "timeframe": timeframe, "provider": "BiQuote REST OHLC + quote"})
-    return quote
 
+    if timeframe != "1w":
+        newest_age = datetime.now(timezone.utc).timestamp() - int(candles[-1]["time"])
+        maximum_age = TIMEFRAME_SECONDS[timeframe] * 2 + 120
+        if newest_age < -30 or newest_age > maximum_age:
+            raise MarketUnavailable(
+                f"BiQuote {symbol} {timeframe} completed candle is stale ({int(max(0, newest_age))}s old)."
+            )
+
+    quote.update({
+        "candles": candles,
+        "timeframe": timeframe,
+        "provider": "BiQuote REST OHLC + quote",
+        "provider_role": "MARKET_DATA",
+    })
+    return quote
 
 def xaus_quote(symbol: str) -> dict[str, Any]:
     """Fetch XAUS indicative XAU/USD spot reference quote (not tradable)."""
@@ -1414,7 +1486,7 @@ def _quote_from_provider(symbol: str, provider: str) -> dict[str, Any]:
         return _oanda_quote(symbol)
     if provider == "mt5":
         return mt5_quote(symbol)
-    if provider == "biquote" and symbol == "USDNGN":
+    if provider == "biquote" and symbol in {"XAUUSD", "USDNGN"}:
         return biquote_quote(symbol)
     raise MarketUnavailable(f"Provider '{provider}' does not support {symbol} quotes.")
 
@@ -1430,7 +1502,7 @@ def _market_from_provider(symbol: str, timeframe: str, limit: int, provider: str
         return _oanda_market(symbol, timeframe, limit=limit)
     if provider == "mt5":
         return mt5_market(symbol, timeframe, limit=limit)
-    if provider == "biquote" and symbol == "USDNGN":
+    if provider == "biquote" and symbol in {"XAUUSD", "USDNGN"}:
         return biquote_market(symbol, timeframe, limit=limit)
     raise MarketUnavailable(f"Provider '{provider}' does not support {symbol} {timeframe} candles.")
 
@@ -1460,7 +1532,7 @@ def _primary_provider(symbol: str) -> str:
             requested = ""
         if not requested:
             requested = os.getenv("MARKET_DATA_PROVIDER", "exness").strip().lower()
-        return requested if requested in {"exness", "oanda", "mt5"} else "exness"
+        return requested if requested in {"exness", "oanda", "mt5", "biquote"} else "exness"
     defaults = {
         "XAUUSD": "exness",
         "BTCUSD": "exness",

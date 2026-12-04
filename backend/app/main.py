@@ -1489,7 +1489,7 @@ def provider_status():
 
     missing = [name for name in required if not os.getenv(name, "").strip()]
     symbols = {}
-    for symbol in ("XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "EURGBP"):
+    for symbol in ("XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "EURGBP", "USDNGN"):
         selected = _primary_provider(symbol)
         if selected == "binance":
             symbols[symbol] = {"provider": "Binance public spot API", "data_type": "SPOT", "role": "ANALYSIS_ONLY", "configured": True}
@@ -1508,6 +1508,14 @@ def provider_status():
                 "data_type": "METALS_TICK",
                 "role": "MARKET_DATA",
                 "configured": bool(os.getenv("SIFTING_API_KEY", "").strip()),
+            }
+        elif selected == "biquote":
+            symbols[symbol] = {
+                "provider": "BiQuote REST / SignalR",
+                "data_type": "MARKET_REFERENCE",
+                "role": "MARKET_DATA",
+                "configured": symbol in {"XAUUSD", "USDNGN"},
+                "note": "Independent reference feed; not the user's broker execution quote.",
             }
         elif selected == "mt5":
             symbols[symbol] = {"provider": "MetaTrader 5 terminal", "data_type": "BROKER_FEED", "role": "BROKER_FEED", "configured": False, "note": "A separately hosted MT5 bridge is required for Render access."}
@@ -2100,7 +2108,7 @@ def market_batch(symbol: str):
                     "status": "NO SETUP", "side": "NO SETUP", "entry": None,
                     "stop_loss": None, "take_profits": [], "rr": None,
                     "confidence": None,
-                    "reasons": ["Exness XAUUSD market is closed; fresh signals are paused."] if market_closed else [reason],
+                    "reasons": ["XAUUSD market is closed; fresh signals are paused."] if market_closed else [reason],
                     "invalidation": "No setup is available while the market is closed." if market_closed else "No setup is available while live data is offline.",
                     "signal_time": None, "trend": "UNKNOWN",
                     "signal_fresh": False, "signal_age_seconds": None,

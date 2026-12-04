@@ -1801,3 +1801,200 @@ def test_legacy_siftingio_xau_override_falls_back_to_global_provider(monkeypatch
     monkeypatch.setenv("MARKET_DATA_PROVIDER_XAUUSD", "siftingio")
 
     assert _primary_provider("XAUUSD") == "oanda"
+
+@pytest.mark.parametrize(
+    "symbol,bid,ask,quote_type",
+    [
+        ("XAUUSD", "4100.10", "4100.30", "market_reference"),
+        ("USDNGN", "1440.10", "1441.20", "fx_reference"),
+    ],
+)
+def test_biquote_quote_accepts_fresh_timestamped_market_reference(
+    monkeypatch, symbol, bid, ask, quote_type
+):
+    from datetime import datetime, timezone
+    from app import market
+
+    now = datetime.now(timezone.utc)
+    payload = {
+        "symbol": symbol,
+        "bid": bid,
+        "ask": ask,
+        "mid": str((float(bid) + float(ask)) / 2),
+        "timestamp": now.isoformat(),
+        "lastQuoteAt": now.isoformat(),
+        "quoteAgeSeconds": 0,
+        "marketState": "open",
+        "stale": False,
+        "source": "ScoreCM.com",
+    }
+    requests = []
+    monkeypatch.setattr(market, "_http_json", lambda url: requests.append(url) or payload)
+
+    quote = market.biquote_quote(symbol)
+
+    assert requests == [f"https://biquote.io/api/{symbol}"]
+    assert quote["status"] == "LIVE"
+    assert quote["quote_type"] == quote_type
+    assert quote["bid"] == float(bid)
+    assert quote["ask"] == float(ask)
+    assert quote["price"] == pytest.approx((float(bid) + float(ask)) / 2)
+    assert quote["provider_role"] == "MARKET_DATA"
+
+
+def test_biquote_quote_rejects_source_timestamp_older_than_live_window(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app import market
+
+    old_stamp = (datetime.now(timezone.utc) - timedelta(seconds=61)).isoformat()
+    monkeypatch.setattr(market, "_http_json", lambda url: {
+        "symbol": "USDNGN",
+        "bid": "1440.10",
+        "ask": "1441.20",
+        "mid": "1440.65",
+        "timestamp": old_stamp,
+        "quoteAgeSeconds": 61,
+        "marketState": "open",
+        "stale": False,
+    })
+
+    with pytest.raises(market.MarketUnavailable, match="stale or market-closed"):
+        market.biquote_quote("USDNGN")
+
+
+def test_biquote_quote_rejects_closed_market_even_with_recent_cached_tick(monkeypatch):
+    from datetime import datetime, timezone
+    from app import market
+
+    stamp = datetime.now(timezone.utc).isoformat()
+    monkeypatch.setattr(market, "_http_json", lambda url: {
+        "symbol": "USDNGN",
+        "bid": "1440.10",
+        "ask": "1441.20",
+        "mid": "1440.65",
+        "timestamp": stamp,
+        "quoteAgeSeconds": 0,
+        "marketState": "closed",
+        "stale": False,
+    })
+
+    with pytest.raises(market.MarketUnavailable, match="stale or market-closed"):
+        market.biquote_quote("USDNGN")
+
+
+def test_xauusd_can_explicitly_select_biquote_reference_provider(monkeypatch):
+    from app import market
+
+    monkeypatch.setenv("MARKET_DATA_PROVIDER", "oanda")
+    monkeypatch.setenv("MARKET_DATA_PROVIDER_XAUUSD", "biquote")
+
+    assert market._primary_provider("XAUUSD") == "biquote"
+
+
+def test_fetch_live_xauusd_dispatches_to_explicit_biquote_provider(monkeypatch):
+    from datetime import datetime, timezone
+    from app import market
+
+    monkeypatch.setenv("MARKET_DATA_PROVIDER_XAUUSD", "biquote")
+    expected = {
+        "symbol": "XAUUSD",
+        "provider": "BiQuote REST · XAUUSD market reference",
+        "status": "LIVE",
+        "price": 4100.2,
+        "bid": 4100.1,
+        "ask": 4100.3,
+        "spread": 0.2,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "quote_type": "market_reference",
+    }
+    monkeypatch.setattr(market, "biquote_quote", lambda symbol: dict(expected))
+
+    assert market.fetch_live_quote("XAUUSD") == expected
+
+
+def test_biquote_market_supports_xauusd_with_real_closed_candles(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app import market
+
+    now = datetime.now(timezone.utc)
+    first = now - timedelta(minutes=15 * 45)
+    bars = []
+    for index in range(45):
+        stamp = first + timedelta(minutes=15 * index)
+        base = 4100 + index * 0.1
+        bars.append({
+            "openTime": stamp.isoformat(),
+            "open": base,
+            "high": base + 0.3,
+            "low": base - 0.2,
+            "close": base + 0.1,
+            "tickVolume": 12,
+            "isOpen": False,
+        })
+    bars.append({
+        "openTime": now.isoformat(),
+        "open": 4105.0,
+        "high": 4105.3,
+        "low": 4104.8,
+        "close": 4105.1,
+        "tickVolume": 1,
+        "isOpen": True,
+    })
+    requests = []
+    monkeypatch.setattr(market, "_http_json", lambda url: requests.append(url) or {
+        "symbol": "XAUUSD", "interval": "15m", "bars": bars,
+    })
+    quote_stamp = now.isoformat()
+    monkeypatch.setattr(market, "_fresh_tracked_quote", lambda symbol, provider, types: {
+        "symbol": symbol,
+        "provider": "BiQuote REST · XAUUSD market reference",
+        "status": "LIVE",
+        "price": 4100.2,
+        "bid": 4100.1,
+        "ask": 4100.3,
+        "spread": 0.2,
+        "updated_at": quote_stamp,
+        "quote_type": "market_reference",
+    })
+
+    result = market.biquote_market("XAUUSD", "15m", limit=45)
+
+    assert requests == ["https://biquote.io/api/XAUUSD/ohlc?interval=15m&limit=45"]
+    assert result["symbol"] == "XAUUSD"
+    assert result["status"] == "LIVE"
+    assert len(result["candles"]) == 45
+    assert result["candles"][-1]["close"] == pytest.approx(4104.5)
+    assert result["provider_role"] == "MARKET_DATA"
+
+
+def test_biquote_quote_route_supports_both_repaired_symbols(monkeypatch):
+    from datetime import datetime, timezone
+    from app import market
+
+    stamp = datetime.now(timezone.utc).isoformat()
+    monkeypatch.setattr(market, "biquote_quote", lambda symbol: {
+        "symbol": symbol, "provider": "BiQuote REST", "status": "LIVE",
+        "price": 1.0, "bid": 0.9, "ask": 1.1, "spread": 0.2,
+        "updated_at": stamp,
+        "quote_type": "market_reference" if symbol == "XAUUSD" else "fx_reference",
+    })
+    monkeypatch.setenv("MARKET_DATA_PROVIDER_XAUUSD", "biquote")
+    monkeypatch.setenv("MARKET_DATA_PROVIDER_USDNGN", "biquote")
+
+    assert market._quote_from_provider("XAUUSD", "biquote")["quote_type"] == "market_reference"
+    assert market._quote_from_provider("USDNGN", "biquote")["quote_type"] == "fx_reference"
+
+
+def test_biquote_market_dispatch_supports_xauusd_and_usdngn(monkeypatch):
+    from app import market
+
+    calls = []
+    def fake_biquote_market(symbol, timeframe, limit=240):
+        calls.append((symbol, timeframe, limit))
+        return {"symbol": symbol, "candles": []}
+
+    monkeypatch.setattr(market, "biquote_market", fake_biquote_market)
+
+    assert market._market_from_provider("XAUUSD", "15m", 90, "biquote")["symbol"] == "XAUUSD"
+    assert market._market_from_provider("USDNGN", "15m", 45, "biquote")["symbol"] == "USDNGN"
+    assert calls == [("XAUUSD", "15m", 90), ("USDNGN", "15m", 45)]
