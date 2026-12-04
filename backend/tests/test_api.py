@@ -25,6 +25,41 @@ def test_health_endpoint_reports_provider_expectations() -> None:
     assert "BTCUSD" in payload["providers"]
 
 
+
+def test_gold_cycle_endpoint_uses_completed_weekly_xauusd_data(monkeypatch) -> None:
+    from app import main as main_module
+    from app.main import app
+    from fastapi.testclient import TestClient
+    import math
+
+    start = 1_700_000_000
+    bars = []
+    for index in range(120):
+        center = 2_000 + 2 * index - 80 * math.cos(2 * math.pi * index / 26)
+        bars.append({
+            "time": start + index * 7 * 24 * 60 * 60,
+            "open": center - 1,
+            "high": center + 4,
+            "low": center - 4,
+            "close": center,
+        })
+    monkeypatch.setattr(main_module, "_fetch_cached_context_market", lambda symbol, timeframe: {
+        "status": "LIVE", "provider": "test-fixture", "updated_at": "2026-12-04T00:00:00Z",
+        "candles": bars,
+    })
+    response = TestClient(app).get("/api/v1/gci/xauusd")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "READY"
+    assert payload["symbol"] == "XAUUSD"
+    assert payload["timeframe"] == "1w"
+    assert payload["provider"] == "test-fixture"
+    assert payload["research_only"] is True
+    assert payload["trade_signal"] is False
+    assert 0 <= payload["score"] <= 450
+
+
+
 def test_batch_timeframe_context_requires_three_correlated_timeframes() -> None:
     from app.main import _apply_batch_timeframe_context
 
