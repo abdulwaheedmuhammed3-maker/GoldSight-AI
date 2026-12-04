@@ -514,9 +514,8 @@ function PositionSizer({ symbol }: { symbol: Symbol }) {
         <article><span>ESTIMATED MARGIN</span><strong>{money(result.estimated_margin)}</strong></article>
         <article><span>STOP DISTANCE</span><strong>{fmt(result.stop_distance, 2)}</strong></article>
         <article><span>UNUSED RISK</span><strong>{money(result.unused_risk)}</strong></article>
-      </> : <article><span>NO SAFE POSITION SIZE</span><strong>DO NOT FORCE THIS TRADE</strong><small>{result.note} Minimum-lot risk: {money(result.estimated_loss_at_minimum_lot)}.</small></article>}
+      </> : <article><span>RECOMMENDED LOT</span><strong>—</strong></article>}
     </div>}
-    <p className="score-note">Estimate only · Confirm broker values before trading.</p>
   </section>
 }
 
@@ -563,7 +562,7 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
  const seriesRef=useRef<any>(null)
  const hasInitialData=useRef(false)
  const [candles,setCandles]=useState<Candle[]>([])
- const [note,setNote]=useState('Loading full market chart…')
+ const [,setNote]=useState('Loading full market chart…')
  const [chartTf,setChartTf]=useState<TF>(setup.tf)
  const [busy,setBusy]=useState(false)
  const zoomChart=(direction:number)=>{
@@ -676,10 +675,8 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
      <button type="button" onClick={()=>zoomChart(-1)} disabled={!candles.length} aria-label="Zoom out">－</button>
      <button type="button" onClick={resetChartToLive} disabled={!candles.length}>Reset to latest</button>
    </div>
-   <div className="setup-chart-canvas setup-chart-host-wrap"><div ref={host} className="setup-chart-host"/> {!candles.length&&<div className="setup-chart-empty setup-chart-overlay">{busy?'Loading full market chart…':note}</div>}</div>
-   <p className="score-note">{note} Original saved levels are shown, not new recommendations.</p>
+   <div className="setup-chart-canvas setup-chart-host-wrap"><div ref={host} className="setup-chart-host"/> {!candles.length&&<div className="setup-chart-empty setup-chart-overlay">{busy?'Loading full market chart…':'—'}</div>}</div>
    <div className="setup-chart-levels"><article><small>ENTRY</small><b>{fmt(setup.entry, priceDigitsFor(setup.symbol))}</b></article><article className="sl-level"><small>STOP LOSS</small><b>{fmt(setup.stop_loss, priceDigitsFor(setup.symbol))}</b></article>{(setup.take_profits||[]).map((value:number,index:number)=><article className="tp-level" key={index}><small>TP{index+1}</small><b>{fmt(value, priceDigitsFor(setup.symbol))}</b></article>)}</div>
-   <p className="score-note">Recorded status: {setup.status||'DETECTED'}{setup.outcomePrice!=null?' · Exit: '+fmt(setup.outcomePrice, priceDigitsFor(setup.symbol)):''}</p>
  </section></div>
 }
 
@@ -2774,7 +2771,7 @@ export default function App() {
           <span className="home-history-entry">{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</span>
           <span className={`history-outcome outcome-${(item.status || 'DETECTED').toLowerCase()}`}>{targetProgressLabel(item)}</span>
           <span className="home-history-meta">{item.tf.toUpperCase()} · {dateFmt(item.time)} <span>View chart ↗</span></span>
-        </button>)}</div> : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
+        </button>)}</div> : <div className="history-empty">No saved setups yet.</div>}
         {history.length > 5 && <button className="refresh history-toggle" onClick={() => setActiveTab('trade')}>View all</button>}
       </section>
     {activeTab === 'forecast' && <Suspense fallback={<p className="muted">Loading learning resources…</p>}><Education /></Suspense>}
