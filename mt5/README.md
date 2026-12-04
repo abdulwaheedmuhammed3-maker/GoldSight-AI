@@ -40,7 +40,9 @@ To list devices, use `GET /api/v1/mt5-bridge/devices` with the same `X-Bridge-Ad
 7. In MT5, open **Tools → Options → Expert Advisors** and add the API host `https://goldsight-ai-api.onrender.com` to the allowed WebRequest URL list.
 8. Confirm the EA chart comment reports telemetry enabled. The Experts log should report that telemetry was accepted after a successful heartbeat.
 
-If WebRequest fails, check the Experts log, network connectivity, API health, and the allowed URL list. Do not disable HTTPS certificate validation.
+The updated bridge logs the HTTP result, terminal error, a short response-body excerpt and its retry delay. After transient 429, 503 or WebRequest failures it backs off exponentially (30 seconds up to 5 minutes) instead of retrying every timer tick; a successful heartbeat resets the delay.
+
+If WebRequest fails, check the Experts log, network connectivity, API health, and the allowed URL list. Do not disable HTTPS certificate validation. Never share screenshots containing the DeviceToken; rotate the token if it may have been exposed.
 
 ## API
 
