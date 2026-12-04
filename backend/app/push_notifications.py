@@ -387,17 +387,34 @@ def _trade_outcome_notification_content(event: dict[str, Any]) -> tuple[str, str
     identity = str(setup_id if setup_id is not None else signal_key)
     if not symbol or not timeframe or side not in {"BUY", "SELL"}:
         raise ValueError("A valid symbol, timeframe and trade side are required.")
-    if event_type not in {"TP1", "TP2", "TP3", "TP4", "SL"} or not identity:
-        raise ValueError("A valid setup identity and TP/SL event type are required.")
+    if event_type not in {"ACTIVE", "TP1", "TP2", "TP3", "TP4", "SL"} or not identity:
+        raise ValueError("A valid setup identity and ACTIVE/TP/SL event type are required.")
     event_key = f"trade-outcome:{identity}:{event_type}"
-    price = event.get("target_price") if event_type.startswith("TP") else event.get("stop_loss")
-    instrument_label = "XAU" if symbol.startswith("XAU") else "BTC" if symbol.startswith("BTC") else symbol
-    title = f"{instrument_label} · {event_type} HIT · {side} · {timeframe}"
-    body = (
-        f"{symbol} {side} setup reached {event_type} at {_format_notification_price(symbol, price)}. "
-        f"Entry {_format_notification_price(symbol, event.get('entry'))} · "
-        f"SL {_format_notification_price(symbol, event.get('stop_loss'))}"
+    price = (
+        event.get("entry") if event_type == "ACTIVE"
+        else event.get("target_price") if event_type.startswith("TP")
+        else event.get("stop_loss")
     )
+    instrument_label = "XAU" if symbol.startswith("XAU") else "BTC" if symbol.startswith("BTC") else symbol
+    if event_type == "ACTIVE":
+        title = f"{instrument_label} · SETUP ACTIVE · {side} · {timeframe}"
+        targets = event.get("take_profits") or []
+        target_text = " · ".join(
+            f"TP{i + 1} {_format_notification_price(symbol, value)}"
+            for i, value in enumerate(targets)
+        )
+        body = (
+            f"{symbol} {side} setup is now ACTIVE — entry reached at {_format_notification_price(symbol, price)}. "
+            f"SL {_format_notification_price(symbol, event.get('stop_loss'))}"
+            + (f" · {target_text}" if target_text else "")
+        )
+    else:
+        title = f"{instrument_label} · {event_type} HIT · {side} · {timeframe}"
+        body = (
+            f"{symbol} {side} setup reached {event_type} at {_format_notification_price(symbol, price)}. "
+            f"Entry {_format_notification_price(symbol, event.get('entry'))} · "
+            f"SL {_format_notification_price(symbol, event.get('stop_loss'))}"
+        )
     payload = {
         **event,
         "event_key": event_key,
