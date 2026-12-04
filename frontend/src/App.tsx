@@ -31,6 +31,53 @@ const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
 
 const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
 type TF = '5m' | '15m' | '1h' | '4h' | '1w'
+
+const STOCK_LOGO_DOMAINS: Record<string, string> = {
+  GTCO: 'gtco.com',
+  ZENITHBANK: 'zenithbank.com',
+  UBA: 'ubagroup.com',
+  DANGCEM: 'dangotecement.com',
+  MTNN: 'mtn.ng',
+  SEPLAT: 'seplatenergy.com',
+  PRESCO: 'presco-plc.com',
+  AAPL: 'apple.com',
+  MSFT: 'microsoft.com',
+  NVDA: 'nvidia.com',
+  AMZN: 'amazon.com',
+  GOOGL: 'google.com',
+  JPM: 'jpmorganchase.com',
+  HSBA: 'hsbc.com',
+  SHEL: 'shell.com',
+  AZN: 'astrazeneca.com',
+  BP: 'bp.com',
+  ULVR: 'unilever.com',
+  RY: 'rbc.com',
+  SHOP: 'shopify.com',
+  ENB: 'enbridge.com',
+  TD: 'td.com',
+  NPN: 'prosus.com',
+  AGL: 'angloamerican.com',
+  SBK: 'standardbank.com',
+  MTN: 'mtn.com',
+  RELIANCE: 'ril.com',
+  TCS: 'tcs.com',
+  HDFCBANK: 'hdfcbank.com',
+  INFY: 'infosys.com',
+  SAP: 'sap.com',
+  SIE: 'siemens.com',
+  ALV: 'allianz.com',
+  DTE: 'telekom.com',
+  CBA: 'commbank.com.au',
+  BHP: 'bhp.com',
+  CSL: 'csl.com',
+  WBC: 'westpac.com.au',
+}
+
+const stockLogoDomain = (ticker: unknown): string | null => {
+  const symbol = String(ticker || '').toUpperCase().split('.')[0]
+  const match = Object.keys(STOCK_LOGO_DOMAINS).sort((a, b) => b.length - a.length).find(prefix => symbol.startsWith(prefix))
+  return match ? STOCK_LOGO_DOMAINS[match] : null
+}
 type AppTheme = 'light' | 'dark'
 type ThemePreference = AppTheme | 'system'
 
@@ -2706,7 +2753,7 @@ export default function App() {
       <div className="stock-capital"><b>Research budget: ₦100K–₦500K</b><span>Non-NGN markets use their local currency. Position sizing is not calculated.</span></div>
       <p className="chart-foot">{ngxStatus} · {ngxData?.provider || 'NGX provider not connected'} · Updated {ngxData?.updated_at ? dateFmt(ngxData.updated_at) : '—'}</p>
       {ngxData?.watchlist?.length ? <div className="stock-list">{ngxData.watchlist.map((stock:any) => <article className="stock-card" key={stock.ticker}>
-        {(() => { const ticker = String(stock.ticker || '').toUpperCase(); const brand = ticker.startsWith('GTCO') ? ['Financial services','Banking · payments · financial services'] : ticker.startsWith('ZENITH') ? ['Banking','Commercial banking · corporate and retail finance'] : ticker.startsWith('UBA') ? ['Banking','Retail · corporate · pan-African banking'] : ticker.startsWith('DANGCEM') ? ['Building materials','Cement manufacturing and distribution'] : ticker.startsWith('MTNN') || ticker.startsWith('MTN') ? ['Telecommunications','Mobile network · data · digital services'] : ticker.startsWith('SEPLAT') || ticker.startsWith('SHEL') || ticker.startsWith('BP') ? ['Energy','Oil · gas · energy production'] : ticker.startsWith('PRESCO') ? ['Agriculture','Palm oil production and agro-industrial processing'] : ticker.startsWith('AAPL') ? ['Consumer technology','Devices · software · digital services'] : ticker.startsWith('MSFT') ? ['Software & cloud','Software · cloud computing · enterprise services'] : ticker.startsWith('NVDA') ? ['Semiconductors','AI computing · GPUs · data-centre chips'] : ticker.startsWith('AMZN') ? ['E-commerce & cloud','Online retail · logistics · cloud computing'] : ticker.startsWith('GOOGL') ? ['Internet & technology','Search · advertising · cloud · AI'] : ticker.startsWith('JPM') || ticker.startsWith('HSB') || ticker.startsWith('RY') || ticker.startsWith('TD') || ticker.startsWith('HDFCBANK') || ticker.startsWith('SBK') || ticker.startsWith('CBA') || ticker.startsWith('WBC') ? ['Banking','Consumer · business · investment banking'] : ticker.startsWith('SHOP') ? ['E-commerce software','Merchant tools · online commerce platform'] : ticker.startsWith('ENB') ? ['Energy infrastructure','Pipelines · gas utilities · energy transport'] : ticker.startsWith('BHP') || ticker.startsWith('AGL') ? ['Mining & resources','Minerals · metals · natural resources'] : ticker.startsWith('AZN') || ticker.startsWith('CSL') ? ['Healthcare','Biopharmaceuticals · healthcare products'] : ticker.startsWith('ULVR') ? ['Consumer goods','Food · personal care · household brands'] : ticker.startsWith('SAP') || ticker.startsWith('TCS') || ticker.startsWith('INFY') ? ['Enterprise technology','Business software · IT consulting'] : ticker.startsWith('SIE') ? ['Industrial technology','Automation · electrification · engineering'] : ticker.startsWith('ALV') ? ['Insurance','Insurance · asset management'] : ticker.startsWith('DTE') ? ['Telecommunications','Telecom networks · connectivity'] : ticker.startsWith('RELIANCE') ? ['Energy & retail','Energy · retail · digital services'] : ticker.startsWith('NPN') ? ['Technology investment','Digital platforms · internet businesses'] : ['Public company','Listed equity · company profile']; return <div className="stock-brand-panel" style={{display:'flex',alignItems:'center',gap:14,minHeight:104,padding:'18px 20px',borderRadius:16,background:'linear-gradient(120deg, rgba(39,214,160,.16), rgba(31,54,82,.72))',border:'1px solid rgba(125,170,190,.22)'}}><div aria-hidden="true" style={{width:58,height:58,flex:'0 0 58px',borderRadius:14,display:'grid',placeItems:'center',background:'rgba(7,17,29,.78)',border:'1px solid rgba(39,214,160,.35)',fontSize:22,fontWeight:800,color:'#65e0b8'}}>{String(stock.name || stock.ticker || 'S').trim().charAt(0).toUpperCase()}</div><div style={{minWidth:0,flex:1}}><small style={{display:'block',fontSize:10,letterSpacing:1.4,color:'#70dabb',fontWeight:700,marginBottom:5}}>{brand[0].toUpperCase()}</small><b style={{display:'block',fontSize:17,color:'var(--text-primary, #f4f7fb)'}}>{stock.name}</b><span style={{display:'block',fontSize:12,color:'var(--text-secondary, #aab7c8)',marginTop:4,lineHeight:1.45}}>{brand[1]}</span></div><span style={{fontSize:12,color:'#aab7c8',fontWeight:700}}>{stockCountry}</span></div>; })()}<div className="stock-head"><div><b>{stock.ticker}</b><small>{stock.name} · {stockCountry === 'NG' ? 'NGX' : ngxData.market}</small></div><span className={Number(stock.change20_pct) >= 0 ? 'green' : 'red'}>{stock.change20_pct == null ? '—' : `${Number(stock.change20_pct)>0?'+':''}${Number(stock.change20_pct).toFixed(2)}% / 20D`}</span></div>
+        {(() => { const ticker = String(stock.ticker || '').toUpperCase(); const logoDomain = stockLogoDomain(ticker); const brand = ticker.startsWith('GTCO') ? ['Financial services','Banking · payments · financial services'] : ticker.startsWith('ZENITH') ? ['Banking','Commercial banking · corporate and retail finance'] : ticker.startsWith('UBA') ? ['Banking','Retail · corporate · pan-African banking'] : ticker.startsWith('DANGCEM') ? ['Building materials','Cement manufacturing and distribution'] : ticker.startsWith('MTNN') || ticker.startsWith('MTN') ? ['Telecommunications','Mobile network · data · digital services'] : ticker.startsWith('SEPLAT') || ticker.startsWith('SHEL') || ticker.startsWith('BP') ? ['Energy','Oil · gas · energy production'] : ticker.startsWith('PRESCO') ? ['Agriculture','Palm oil production and agro-industrial processing'] : ticker.startsWith('AAPL') ? ['Consumer technology','Devices · software · digital services'] : ticker.startsWith('MSFT') ? ['Software & cloud','Software · cloud computing · enterprise services'] : ticker.startsWith('NVDA') ? ['Semiconductors','AI computing · GPUs · data-centre chips'] : ticker.startsWith('AMZN') ? ['E-commerce & cloud','Online retail · logistics · cloud computing'] : ticker.startsWith('GOOGL') ? ['Internet & technology','Search · advertising · cloud · AI'] : ticker.startsWith('JPM') || ticker.startsWith('HSB') || ticker.startsWith('RY') || ticker.startsWith('TD') || ticker.startsWith('HDFCBANK') || ticker.startsWith('SBK') || ticker.startsWith('CBA') || ticker.startsWith('WBC') ? ['Banking','Consumer · business · investment banking'] : ticker.startsWith('SHOP') ? ['E-commerce software','Merchant tools · online commerce platform'] : ticker.startsWith('ENB') ? ['Energy infrastructure','Pipelines · gas utilities · energy transport'] : ticker.startsWith('BHP') || ticker.startsWith('AGL') ? ['Mining & resources','Minerals · metals · natural resources'] : ticker.startsWith('AZN') || ticker.startsWith('CSL') ? ['Healthcare','Biopharmaceuticals · healthcare products'] : ticker.startsWith('ULVR') ? ['Consumer goods','Food · personal care · household brands'] : ticker.startsWith('SAP') || ticker.startsWith('TCS') || ticker.startsWith('INFY') ? ['Enterprise technology','Business software · IT consulting'] : ticker.startsWith('SIE') ? ['Industrial technology','Automation · electrification · engineering'] : ticker.startsWith('ALV') ? ['Insurance','Insurance · asset management'] : ticker.startsWith('DTE') ? ['Telecommunications','Telecom networks · connectivity'] : ticker.startsWith('RELIANCE') ? ['Energy & retail','Energy · retail · digital services'] : ticker.startsWith('NPN') ? ['Technology investment','Digital platforms · internet businesses'] : ['Public company','Listed equity · company profile']; return <div className="stock-brand-panel" style={{display:'flex',alignItems:'center',gap:14,minHeight:104,padding:'18px 20px',borderRadius:16,background:'linear-gradient(120deg, rgba(39,214,160,.16), rgba(31,54,82,.72))',border:'1px solid rgba(125,170,190,.22)'}}><div className="stock-brand-logo" aria-hidden="true"><span>{String(stock.name || stock.ticker || 'S').trim().charAt(0).toUpperCase()}</span>{logoDomain && <img src={`https://logoapi.sh/${logoDomain}.svg`} alt="" loading="lazy" decoding="async" onError={event => { event.currentTarget.style.display = 'none' }} />}</div><div style={{minWidth:0,flex:1}}><small style={{display:'block',fontSize:10,letterSpacing:1.4,color:'#70dabb',fontWeight:700,marginBottom:5}}>{brand[0].toUpperCase()}</small><b style={{display:'block',fontSize:17,color:'var(--text-primary, #f4f7fb)'}}>{stock.name}</b><span style={{display:'block',fontSize:12,color:'var(--text-secondary, #aab7c8)',marginTop:4,lineHeight:1.45}}>{brand[1]}</span></div><span style={{fontSize:12,color:'#aab7c8',fontWeight:700}}>{stockCountry}</span></div>; })()}<div className="stock-head"><div><b>{stock.ticker}</b><small>{stock.name} · {stockCountry === 'NG' ? 'NGX' : ngxData.market}</small></div><span className={Number(stock.change20_pct) >= 0 ? 'green' : 'red'}>{stock.change20_pct == null ? '—' : `${Number(stock.change20_pct)>0?'+':''}${Number(stock.change20_pct).toFixed(2)}% / 20D`}</span></div>
         <div className="stock-numbers"><div><small>PRICE · {ngxData.currency}</small><b>{stock.price == null ? '—' : Number(stock.price).toLocaleString('en-US',{maximumFractionDigits:3})}</b></div><div><small>RSI · 14</small><b>{stock.rsi14 ?? '—'}</b></div><div><small>TECH SCORE</small><b>{stock.technical_score ?? '—'}/100</b></div></div>
         <div className="stock-verdict">{stock.signal || 'WAIT — INSUFFICIENT DATA'} · <span className={trendToneClass(stock.trend)}>{trendDirectionLabel(stock.trend)}</span></div>        <p className="score-note">{stock.reason}</p>
         <small className="score-note">{stock.fresh ? "Recent daily data" : "Saved daily data"} · {stock.history_bars} daily bars</small>
@@ -3064,7 +3111,7 @@ export default function App() {
       <div className="settings-group">
         <span>Other notifications</span>
         <div className="settings-actions">
-          <button className={pushPreferences.setups ? 'selected' : ''} aria-pressed={pushPreferences.setups} onClick={() => void updatePushPreference('setups', !pushPreferences.setups)}>📈 Trading setups · {pushPreferences.setups ? 'Approved' : 'Off'}</button>
+          <button className={pushPreferences.setups ? 'selected' : ''} aria-pressed={pushPreferences.setups} onClick={() => void updatePushPreference('setups', !pushPreferences.setups)}>📈 Setup detected + activated · {pushPreferences.setups ? 'Approved' : 'Off'}</button>
           <button className={pushPreferences.stocks ? 'selected' : ''} aria-pressed={pushPreferences.stocks} onClick={() => void updatePushPreference('stocks', !pushPreferences.stocks)}>🏦 Stock suggestions · {pushPreferences.stocks ? 'Approved' : 'Off'}</button>
         </div>
         <p className="muted">Every option starts OFF. Africa means African countries outside Nigeria. Android/browser permission is separate from these approvals.</p>
