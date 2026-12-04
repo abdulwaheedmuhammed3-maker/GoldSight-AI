@@ -387,7 +387,7 @@ def _trade_outcome_notification_content(event: dict[str, Any]) -> tuple[str, str
     identity = str(setup_id if setup_id is not None else signal_key)
     if not symbol or not timeframe or side not in {"BUY", "SELL"}:
         raise ValueError("A valid symbol, timeframe and trade side are required.")
-    if event_type not in {"TP1", "TP2", "TP3", "SL"} or not identity:
+    if event_type not in {"TP1", "TP2", "TP3", "TP4", "SL"} or not identity:
         raise ValueError("A valid setup identity and TP/SL event type are required.")
     event_key = f"trade-outcome:{identity}:{event_type}"
     price = event.get("target_price") if event_type.startswith("TP") else event.get("stop_loss")
