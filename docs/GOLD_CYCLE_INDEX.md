@@ -50,7 +50,9 @@ The API calculates a point-in-time score for each eligible weekly date using onl
 - The final 30% of observations are reported separately as a chronological holdout.
 - The report includes sample counts, directional forward-return hit rate, mean and median directional return, maximum favourable/adverse excursion, regime counts and weekly data gaps.
 
-At least 52 completed weekly bars are required to calculate a score. At least 65 are required for a 13-week forward validation.
+Weekly candles are aggregated from real SiftingIO 1H XAUUSD bars (UTC Monday-to-Monday). The research feed requests 1,600 calendar days and allows up to 16 cursor pages; source diagnostics expose hourly/weekly counts, calendar coverage, large gaps and whether the provider page cap was reached.
+
+At least 52 completed weekly bars are required to calculate a score. At least 65 are required for a 13-week forward validation. A page-capped or materially gapped source must be reviewed before treating the statistics as reliable.
 
 This is a descriptive forward-return study, not a trading backtest. It does not simulate entry triggers, spread, commissions, slippage, stops, targets, position sizing or trade sequencing. Holdout statistics are unreliable when the number of bottoming or topping examples is small. A high forward-return hit rate must not be described as a trade win rate or proof of predictive edge.
 

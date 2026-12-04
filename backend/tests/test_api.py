@@ -45,6 +45,7 @@ def test_gold_cycle_endpoint_uses_completed_weekly_xauusd_data(monkeypatch) -> N
         })
     monkeypatch.setattr(main_module, "_fetch_cached_context_market", lambda symbol, timeframe: {
         "status": "LIVE", "provider": "test-fixture", "updated_at": "2026-12-04T00:00:00Z",
+        "history_diagnostics": {"requested_lookback_days": 1600, "completed_weekly_candles": 120},
         "candles": bars,
     })
     response = TestClient(app).get("/api/v1/gci/xauusd")
@@ -54,6 +55,8 @@ def test_gold_cycle_endpoint_uses_completed_weekly_xauusd_data(monkeypatch) -> N
     assert payload["symbol"] == "XAUUSD"
     assert payload["timeframe"] == "1w"
     assert payload["provider"] == "test-fixture"
+    assert payload["source_diagnostics"]["requested_lookback_days"] == 1600
+    assert payload["source_diagnostics"]["completed_weekly_candles"] == 120
     assert payload["research_only"] is True
     assert payload["trade_signal"] is False
     assert 0 <= payload["score"] <= 450

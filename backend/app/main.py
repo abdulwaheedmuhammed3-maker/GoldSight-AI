@@ -2065,6 +2065,7 @@ def xauusd_gold_cycle_index():
         )
         result["source_as_of"] = weekly.get("updated_at")
         result["source_status"] = weekly.get("status", "UNKNOWN")
+        result["source_diagnostics"] = weekly.get("history_diagnostics", {})
         result["validation"] = validate_gold_cycle_index(
             candles,
             symbol="XAUUSD",
