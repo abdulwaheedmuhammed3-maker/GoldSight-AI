@@ -446,12 +446,12 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                     remaining_lot -= qty
                     tp1_done = True
                 if tp1_done and not tp2_done and any(index >= 2 for index, _ in hit_targets):
-                    qty = min(remaining_lot, original_lot * 0.25)
+                    qty = min(remaining_lot, remaining_lot * 0.50)
                     newly_realized += _slice_pnl(qty, targets[1], True)
                     remaining_lot -= qty
                     tp2_done = True
                 if tp1_done and tp2_done and not tp3_done and any(index >= 3 for index, _ in hit_targets):
-                    qty = min(remaining_lot, original_lot * 0.125)
+                    qty = min(remaining_lot, remaining_lot * 0.50)
                     newly_realized += _slice_pnl(qty, targets[2], True)
                     remaining_lot -= qty
                     tp3_done = True
