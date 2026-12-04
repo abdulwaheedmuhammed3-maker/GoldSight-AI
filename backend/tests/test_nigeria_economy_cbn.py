@@ -79,3 +79,42 @@ def test_real_gdp_does_not_bridge_missing_years():
     ]
 
     assert _real_gdp_growth(rows) == []
+
+
+def test_nfem_history_uses_same_weighted_average_series_as_current_rate():
+    from app.nigeria_economy import _nfem_history
+
+    points = _nfem_history([
+        {"rateDate": "January-30-2026", "weightedAvgRate": "1450.0"},
+        {"rateDate": "January-30-2026", "weightedAvgRate": "1451.0"},
+        {"rateDate": "February-27-2026", "weightedAvgRate": "1410.0"},
+        {"rateDate": "March-03-2026", "weightedAvgRate": "1400.0"},
+    ])
+
+    assert [point["label"] for point in points] == ["Jan 2026", "Feb 2026", "Mar 2026"]
+    assert [point["value"] for point in points] == [1451.0, 1410.0, 1400.0]
+    assert points[-1]["observation_date"] == "2026-03-03"
+
+
+def test_food_inflation_accepts_cbn_food_yoy_field_and_rate_date():
+    from app.nigeria_economy import _inflation_series
+
+    points = _inflation_series([
+        {"rateDate": "September-30-2026", "foodYearOn": "19.59"},
+        {"rateDate": "October-31-2026", "foodYearOn": "19.13"},
+    ], "foodYearOn")
+
+    assert [point["value"] for point in points] == [19.59, 19.13]
+    assert points[-1]["label"] == "Oct 2026"
+    assert points[-1]["observation_date"] == "2026-10-31"
+
+
+def test_food_inflation_accepts_alternate_published_field_alias():
+    from app.nigeria_economy import _inflation_series
+
+    points = _inflation_series([
+        {"period": "2026-10-01", "foodInflationYoY": "19.13"},
+    ], "foodYearOn")
+
+    assert len(points) == 1
+    assert points[0]["value"] == 19.13
