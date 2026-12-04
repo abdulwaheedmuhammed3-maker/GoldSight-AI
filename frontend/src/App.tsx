@@ -439,7 +439,7 @@ function PipCalculator({ symbol }: { symbol: Symbol }) {
       <article><span>STOP-LOSS DISTANCE</span><strong>{fmt(result.stopPips, 1)} pips</strong></article>
       <article><span>TAKE-PROFIT DISTANCE</span><strong>{fmt(result.targetPips, 1)} pips</strong></article>
       <article><span>RISK : REWARD</span><strong>1 : {fmt(result.rr, 2)}</strong></article>
-    </div>}
+    </div> : null}
     <p className="score-note">Price distance only · Check your broker pip size.</p>
   </section>}
 
