@@ -85,12 +85,12 @@ def _trend_regime(closes: list[float]) -> tuple[str, dict[str, float]]:
     sma26 = _sma(closes, 26)
     sma52 = _sma(closes, 52)
     prior_sma26 = sum(closes[-39:-13]) / 26
-    # Use the relationship and slope of the medium/long averages rather
-    # than requiring price to sit above the 26W average. That allows an
-    # ordinary cyclical pullback inside a still-rising long-term regime.
-    if sma26 > sma52 and sma26 > prior_sma26 and closes[-1] > sma52:
+    # Regime is defined by the medium/long average relationship and slope.
+    # A cyclical pullback does not immediately relabel the primary regime;
+    # price weakness is captured separately by range position and momentum.
+    if sma26 > sma52 and sma26 > prior_sma26:
         regime = "BULL"
-    elif sma26 < sma52 and sma26 < prior_sma26 and closes[-1] < sma52:
+    elif sma26 < sma52 and sma26 < prior_sma26:
         regime = "BEAR"
     else:
         regime = "TRANSITION"
