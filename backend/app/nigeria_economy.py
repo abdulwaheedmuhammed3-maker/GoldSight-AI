@@ -7,9 +7,11 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from threading import Lock
 from typing import Any
 import math
 import re
+import time
 
 import httpx
 
@@ -19,6 +21,17 @@ ENDPOINTS = {
     "nfem": "GetAllNFEM_Rates",
     "inflation": "GetAllInflationRates",
 }
+
+# Provider checks follow the publication rhythm of each source. The frontend
+# keeps the last successful response locally so it survives API restarts.
+SOURCE_REFRESH_SECONDS = {
+    "nfem": 30 * 60,
+    "inflation": 6 * 60 * 60,
+}
+SOURCE_RETRY_SECONDS = 60
+_SOURCE_CACHE: dict[str, dict[str, Any]] = {}
+_SOURCE_CACHE_LOCK = Lock()
+_SOURCE_REFRESH_LOCK = Lock()
 
 
 def _key(value: Any) -> str:
@@ -148,6 +161,81 @@ VERIFIED_CBN_NFEM_2026_12_03 = {
     "source_url": CBN_EXCHANGE_RATES_URL,
     "kind": "official NFEM volume-weighted average",
 }
+
+
+def _load_cached_sources() -> tuple[dict[str, list[dict[str, Any]]], dict[str, str], dict[str, dict[str, Any]]]:
+    """Fetch each official CBN feed only when its own refresh interval expires.
+
+    A failed refresh never discards the last successful rows. Failed sources
+    retry after a short backoff instead of being hammered by every API request.
+    """
+    now_mono = time.monotonic()
+    due: dict[str, str] = {}
+
+    def is_due(name: str, current: float) -> bool:
+        entry = _SOURCE_CACHE.get(name)
+        if entry is None:
+            return True
+        last_success = entry.get("last_success_monotonic")
+        last_attempt = float(entry.get("last_attempt_monotonic") or 0.0)
+        retry_ready = current - last_attempt >= SOURCE_RETRY_SECONDS
+        return (last_success is None or current - float(last_success) >= SOURCE_REFRESH_SECONDS[name]) and retry_ready
+
+    with _SOURCE_REFRESH_LOCK:
+        with _SOURCE_CACHE_LOCK:
+            due = {name: endpoint for name, endpoint in ENDPOINTS.items() if is_due(name, now_mono)}
+
+        if due:
+            attempted_at = datetime.now(timezone.utc).isoformat()
+            results: dict[str, list[dict[str, Any]]] = {}
+            failures: dict[str, str] = {}
+            with httpx.Client(
+                timeout=httpx.Timeout(18.0, connect=6.0),
+                headers={"User-Agent": "TradeSight/1.0"},
+            ) as client:
+                with ThreadPoolExecutor(max_workers=len(due)) as executor:
+                    futures = {
+                        executor.submit(_fetch, client, endpoint): name
+                        for name, endpoint in due.items()
+                    }
+                    for future in as_completed(futures):
+                        name = futures[future]
+                        try:
+                            results[name] = future.result()
+                        except Exception as exc:
+                            failures[name] = str(exc)[:180]
+
+            completed_mono = time.monotonic()
+            completed_at = datetime.now(timezone.utc).isoformat()
+            with _SOURCE_CACHE_LOCK:
+                for name in due:
+                    entry = _SOURCE_CACHE.setdefault(name, {"rows": []})
+                    entry["last_attempt_monotonic"] = completed_mono
+                    entry["last_attempt_at"] = attempted_at
+                    if name in results:
+                        entry["rows"] = results[name]
+                        entry["last_success_monotonic"] = completed_mono
+                        entry["last_success_at"] = completed_at
+                        entry["error"] = None
+                    else:
+                        entry["error"] = failures.get(name, "Official provider refresh failed.")
+
+    raw: dict[str, list[dict[str, Any]]] = {}
+    errors: dict[str, str] = {}
+    metadata: dict[str, dict[str, Any]] = {}
+    with _SOURCE_CACHE_LOCK:
+        for name in ENDPOINTS:
+            entry = _SOURCE_CACHE.get(name) or {}
+            raw[name] = list(entry.get("rows") or [])
+            if entry.get("error"):
+                errors[name] = str(entry["error"])
+            metadata[name] = {
+                "refresh_interval_seconds": SOURCE_REFRESH_SECONDS[name],
+                "last_successful_fetch": entry.get("last_success_at"),
+                "last_attempt": entry.get("last_attempt_at"),
+                "using_cached_data": bool(entry.get("rows")) and bool(entry.get("error")),
+            }
+    return raw, errors, metadata
 
 
 def _choose_latest_nfem(rows: list[dict[str, Any]], now: datetime | None = None) -> dict[str, Any] | None:
@@ -307,21 +395,9 @@ def get_nigeria_economy() -> dict[str, Any]:
         "nfem": ENDPOINTS["nfem"],
         "inflation": ENDPOINTS["inflation"],
     }
-    raw: dict[str, list[dict[str, Any]]] = {}
-    errors: dict[str, str] = {}
-
-    # CBN source feeds are fetched independently. GDP is taken from the latest
-    # NBS quarterly release, not the CBN annual real-GDP endpoint.
-    with httpx.Client(timeout=httpx.Timeout(18.0, connect=6.0), headers={"User-Agent": "TradeSight/1.0"}) as client:
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            futures = {executor.submit(_fetch, client, endpoint): name for name, endpoint in endpoints.items()}
-            for future in as_completed(futures):
-                name = futures[future]
-                try:
-                    raw[name] = future.result()
-                except Exception as exc:
-                    errors[name] = str(exc)[:180]
-                    raw[name] = []
+    # NFEM and CPI are cached independently at their source refresh cadences.
+    # GDP is taken from the latest published NBS quarterly release.
+    raw, errors, source_refresh = _load_cached_sources()
 
     fx = _choose_latest_nfem(raw["nfem"])
     nfem_series = _nfem_history(raw["nfem"])
@@ -417,5 +493,6 @@ def get_nigeria_economy() -> dict[str, Any]:
             "core_inflation": core_inflation_series[-1] if core_inflation_series else None,
         },
         "errors": errors,
+        "source_refresh": source_refresh,
         "note": "The USD/NGN rate is the CBN NFEM volume-weighted average. GDP is the latest NBS quarterly real-growth series. Inflation, food and core inflation use the CBN's October 2026 official CPI figures until a newer CBN monthly release is published.",
     }
