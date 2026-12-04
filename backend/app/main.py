@@ -2080,6 +2080,18 @@ def xauusd_gold_cycle_index():
         ) from exc
 
 
+@app.get("/api/v1/research/gis-gci/xauusd")
+def gis_gci_shadow_report():
+    """Return a forward-only GIS baseline vs GCI-context shadow comparison."""
+    if not database_configured():
+        return {
+            "status": "UNAVAILABLE",
+            "reason": "Persistent research storage is not configured.",
+        }
+    from app.gis_gci_shadow import get_gis_gci_shadow_summary
+    return get_gis_gci_shadow_summary()
+
+
 @app.get("/api/v1/market/{symbol}/batch")
 def market_batch(symbol: str):
     """Fetch the four supported signal timeframes once and return all analyses together."""
@@ -2306,6 +2318,16 @@ def market_batch(symbol: str):
         now=datetime.now(timezone.utc),
         market_open=not session_closed,
     )
+    gci_context = None
+    if symbol == "XAUUSD":
+        # One current point only; avoid rebuilding the historical chart series
+        # during each 30-second scanner pass.
+        gci_context = calculate_gold_cycle_index(
+            liquidity_frames["1w"],
+            symbol="XAUUSD",
+            provider=(fetched.get("1w") or {}).get("provider"),
+            max_history_points=1,
+        )
     return {
         "symbol": symbol,
         "status": candle_status,
@@ -2323,6 +2345,7 @@ def market_batch(symbol: str):
         },
         "selected_trade_timeframe": selected_trade_timeframe,
         "liquidity_delivery": liquidity_delivery,
+        "gci_context": gci_context,
         "selected_trade": (
             {
                 "timeframe": selected_trade_timeframe,
@@ -2402,6 +2425,24 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
     """Return one highest confirmed setup from the symbol-wide timeframe scan."""
     symbol = symbol.upper()
     batch = market_batch(symbol)
+    if symbol == "XAUUSD" and timeframe == "5m" and scan_setups:
+        try:
+            from app.gis_gci_shadow import (
+                record_gis_gci_candidate,
+                refresh_gis_gci_shadow_outcomes,
+            )
+            research_frames = batch.get("timeframes") or {}
+            five_minute_candles = (
+                (research_frames.get("5m") or {}).get("candles") or []
+            )
+            record_gis_gci_candidate(
+                batch.get("liquidity_delivery") or {},
+                batch.get("gci_context"),
+                five_minute_candles,
+            )
+            refresh_gis_gci_shadow_outcomes(five_minute_candles)
+        except Exception as exc:
+            logger.warning("GIS/GCI shadow observation failed safely: %s", type(exc).__name__)
     selected_timeframe = batch.get("selected_trade_timeframe")
     chosen_timeframe = selected_timeframe or timeframe
     frames = batch.get("timeframes") or {}
@@ -2439,6 +2480,7 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
     data["requested_timeframe"] = timeframe
     data["selected_trade_timeframe"] = selected_timeframe
     data["liquidity_delivery"] = batch.get("liquidity_delivery")
+    data["gci_context"] = batch.get("gci_context")
     if not scan_setups:
         data["signal"] = no_setup("Setup scan disabled for this request.")
         data["signal"]["signal_fresh"] = False
