@@ -3097,7 +3097,7 @@ export default function App() {
             </section>;
           })}
         </div>;
-      })() : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
+      })() : <div className="history-empty">No saved setups yet.</div>}
       {history.length > 5 && <button className="refresh history-toggle" onClick={() => setShowAllHistory(value => !value)}>{showAllHistory ? 'Show less' : 'View more'}</button>}
       {serverHistoryCount !== null && history.length > serverHistoryCount && <div className="history-sync-notice">
         <span>{history.length - serverHistoryCount} setups are still only on this device. Back them up so other phones can access them.</span>
@@ -3125,7 +3125,6 @@ export default function App() {
           }
         }}>{historySyncBusy ? 'Backing up…' : 'Back up local setups to server'}</button>
       </div>}
-      <p className="chart-foot">{historyStatus}</p>
     </section></CollapsibleSection>
 
     <section className="reference-demo-heading" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
