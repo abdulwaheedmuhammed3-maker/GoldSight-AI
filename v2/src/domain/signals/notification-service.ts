@@ -60,8 +60,9 @@ function signalSetupLine(signal: TradingSignal): string {
     "Entry " + fmt(signal.entry) + " · SL " + fmt(signal.stopLoss),
     "TP1 " + fmt(signal.takeProfits.tp1) +
       " · TP2 " + fmt(signal.takeProfits.tp2) +
-      " · TP3 " + fmt(signal.takeProfits.tp3),
-    "R:R 1:1 / 1:2 / 1:3 · Confidence " + signal.confidence + "%",
+      " · TP3 " + fmt(signal.takeProfits.tp3) +
+      " · TP4 " + fmt(signal.takeProfits.tp4),
+    "R:R 1:1 / 1:2 / 1:3 / 1:4 · Confidence " + signal.confidence + "%",
     "Invalidation " + fmt(signal.invalidationPrice),
   ].join("\n");
 }
@@ -82,7 +83,7 @@ export async function notifySignalSetups(signals: readonly TradingSignal[]): Pro
   const title = first.instrumentId + " · " + first.side + " setup validated" +
     (timeframes.length > 1 ? " (" + timeframes.join(" / ") + ")" : "");
   const body = timeframes.length + " timeframe setup" + (timeframes.length === 1 ? "" : "s") +
-    " · Expand for Entry, SL and TP1–TP3";
+    " · Expand for Entry, SL and TP1–TP4";
   const largeBody = grouped.map(signalSetupLine).join("\n\n");
   const groupId = "setup:" + first.instrumentId + ":" + first.side;
 
@@ -92,7 +93,7 @@ export async function notifySignalSetups(signals: readonly TradingSignal[]): Pro
     await LocalNotifications.createChannel({
       id: CHANNEL_ID,
       name: "TradeSight signal alerts",
-      description: "Grouped validated setups plus TP1, TP2, TP3 and Stop Loss events.",
+      description: "Grouped validated setups plus TP1, TP2, TP3, TP4 and Stop Loss events.",
       importance: 4,
       vibration: true,
     });
