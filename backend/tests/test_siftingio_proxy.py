@@ -1,0 +1,149 @@
+import pytest
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+from app import siftingio_proxy as proxy
+from app.main import app
+
+
+client = TestClient(app)
+
+
+def test_forex_snapshot_uses_one_batched_gzip_request_and_preserves_requested_order(monkeypatch):
+    calls = []
+    stamp = 1_800_000_000_000
+
+    def fake_provider(path, api_key, params=None, **kwargs):
+        calls.append((path, api_key, params, kwargs))
+        # Provider order intentionally differs from the requested order.
+        return {
+            "data": [
+                {"s": "GBPUSD", "p": "1.2710", "b": "1.2709", "a": "1.2711", "t": stamp},
+                {"s": "EURUSD", "p": "1.0843", "b": "1.0842", "a": "1.0844", "t": stamp},
+            ],
+            "meta": {"as_of": stamp},
+        }
+
+    monkeypatch.setattr(proxy, "_provider_json", fake_provider)
+
+    response = client.get(
+        "/api/v1/direct-feed/siftingio/snapshot/forex",
+        params={"symbols": "EURUSD,GBPUSD"},
+        headers={"X-API-Key": "sft_test_key"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [row["s"] for row in payload["data"]] == ["EURUSD", "GBPUSD"]
+    assert payload["data"][0]["b"] == "1.0842"
+    assert payload["data"][0]["a"] == "1.0844"
+    assert payload["errors"] == {}
+    assert calls == [(
+        "/v1/snapshot/forex",
+        "sft_test_key",
+        {"symbols": "EURUSD,GBPUSD"},
+        {"compressed": True},
+    )]
+    assert "sft_test_key" not in response.text
+
+
+def test_forex_snapshot_returns_partial_data_and_identifies_missing_symbols(monkeypatch):
+    stamp = 1_800_000_000_000
+    monkeypatch.setattr(proxy, "_provider_json", lambda *args, **kwargs: {
+        "data": [
+            {"s": "EURUSD", "b": "1.0842", "a": "1.0844", "t": stamp},
+            {"s": "GBPUSD", "b": "0", "a": "1.2700", "t": stamp},
+        ],
+    })
+
+    response = client.get(
+        "/api/v1/direct-feed/siftingio/snapshot/forex",
+        params={"symbols": "EURUSD,GBPUSD"},
+        headers={"X-API-Key": "sft_test_key"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [row["s"] for row in payload["data"]] == ["EURUSD"]
+    assert "GBPUSD" in payload["errors"]
+
+
+def test_commodity_quote_uses_allowlisted_official_quote_endpoint(monkeypatch):
+    calls = []
+    stamp = 1_800_000_000_000
+
+    def fake_provider(path, api_key, params=None, **kwargs):
+        calls.append((path, api_key))
+        return {"s": "XAUUSD", "b": "4073.40", "a": "4073.50", "t": stamp}
+
+    monkeypatch.setattr(proxy, "_provider_json", fake_provider)
+
+    response = client.get(
+        "/api/v1/direct-feed/siftingio/quote/commodities/XAUUSD",
+        headers={"X-API-Key": "sft_test_key"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "s": "XAUUSD", "b": "4073.40", "a": "4073.50", "t": stamp,
+    }
+    assert calls == [("/v1/last/quote/commodities/XAUUSD", "sft_test_key")]
+
+
+def test_history_routes_forex_and_commodity_symbols_to_the_matching_provider_path(monkeypatch):
+    calls = []
+
+    def fake_provider(path, api_key, params=None, **kwargs):
+        calls.append((path, api_key, params, kwargs))
+        return {"data": [{"t": 1_800_000_000_000, "o": "1", "h": "2", "l": "1", "c": "2"}]}
+
+    monkeypatch.setattr(proxy, "_provider_json", fake_provider)
+    headers = {"X-API-Key": "sft_test_key"}
+    common = {
+        "start": "2026-12-01T00:00:00Z",
+        "end": "2026-12-02T00:00:00Z",
+        "interval": "1h",
+        "limit": "100",
+        "order": "desc",
+    }
+
+    fx = client.get("/api/v1/direct-feed/siftingio/history/EURUSD", params=common, headers=headers)
+    commodity = client.get("/api/v1/direct-feed/siftingio/history/XAUUSD", params=common, headers=headers)
+
+    assert fx.status_code == 200
+    assert commodity.status_code == 200
+    assert calls[0][0] == "/v1/hist/forex/EURUSD/bars"
+    assert calls[1][0] == "/v1/hist/commodities/XAUUSD/bars"
+    for call in calls:
+        assert call[2] == common
+        assert call[3] == {"timeout": proxy.HISTORY_TIMEOUT_SECONDS, "compressed": True}
+
+
+def test_proxy_rejects_unsupported_symbols_before_calling_provider(monkeypatch):
+    def unexpected_provider_call(*args, **kwargs):
+        raise AssertionError("Provider must not be called for unsupported symbols.")
+
+    monkeypatch.setattr(proxy, "_provider_json", unexpected_provider_call)
+
+    response = client.get(
+        "/api/v1/direct-feed/siftingio/quote/commodities/NOTREAL",
+        headers={"X-API-Key": "sft_test_key"},
+    )
+
+    assert response.status_code == 404
+
+
+def test_proxy_requires_user_supplied_api_key():
+    response = client.get(
+        "/api/v1/direct-feed/siftingio/quote/commodities/XAUUSD",
+    )
+    assert response.status_code == 422
+
+
+def test_provider_quote_validation_rejects_crossed_or_wrong_symbol_quotes():
+    with pytest.raises(HTTPException):
+        proxy._validate_quote(
+            {"s": "EURUSD", "b": "1.2", "a": "1.1", "t": 1_800_000_000_000},
+            "EURUSD",
+        )

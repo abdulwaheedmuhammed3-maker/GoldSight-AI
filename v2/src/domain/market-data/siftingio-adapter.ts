@@ -153,7 +153,7 @@ export function describeSiftingIoRequestError(error: unknown, operation: string)
     /failed to fetch|networkerror|load failed/i.test(error.message)
   ) {
     return "SiftingIO " + operation +
-      " failed before an HTTP response. Check device internet access and provider reachability; browser/PWA builds may also be blocked by provider CORS.";
+      " failed before an HTTP response. Check device internet access and the TradeSight market-data API.";
   }
   return error instanceof Error
     ? error.message
@@ -200,9 +200,8 @@ export function normalizeSiftingIoTick(
 }
 
 /**
- * REST /v1/last/quote response for instruments such as commodities that are
- * not included in the market-wide snapshot endpoint. We use the real mid-price
- * (bid + ask) / 2 and label its basis explicitly; no last trade is fabricated.
+ * REST /v1/last/quote response for Forex or commodities. SiftingIO returns
+ * bid/ask, not a last trade, so use the explicit midpoint price basis.
  */
 export function normalizeSiftingIoTopOfBookQuote(
   message: SiftingFrame,
@@ -479,15 +478,27 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
               receivedSymbols.add(symbol);
               continue;
             }
-            const quote = normalizeSiftingIoTick({ ...item, f: "tick" }, Date.now(), symbol, "REST_SNAPSHOT");
+            const quote = normalizeSiftingIoTopOfBookQuote(item, Date.now(), symbol);
             if (!quote) continue;
             receivedSymbols.add(symbol);
             for (const listener of this.callbacks.get(symbol) ?? []) listener.onQuote(quote);
-            this.notify(symbol, "CONNECTED", "REST snapshot · refreshes every 6 minutes.");
+            this.notify(symbol, "CONNECTED", "REST midpoint snapshot · refreshes every 6 minutes.");
           }
+          const providerErrors = payload && typeof payload === "object" &&
+            (payload as { errors?: unknown }).errors &&
+            typeof (payload as { errors?: unknown }).errors === "object"
+            ? (payload as { errors: Record<string, unknown> }).errors
+            : {};
           for (const symbol of fxSymbols) {
             if (!receivedSymbols.has(symbol)) {
-              this.notify(symbol, "ERROR", "No fresh quote for this pair in the latest SiftingIO Forex snapshot.");
+              const providerError = providerErrors[symbol];
+              this.notify(
+                symbol,
+                "ERROR",
+                typeof providerError === "string"
+                  ? providerError
+                  : "No fresh quote for this pair in the latest SiftingIO Forex snapshot.",
+              );
             }
           }
         } catch (error) {

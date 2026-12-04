@@ -1,0 +1,236 @@
+"""Narrow, read-only SiftingIO proxy for V2 user-supplied market-data keys.
+
+The browser sends the user's own SiftingIO key in X-API-Key. This router
+forwards it only to fixed, allow-listed SiftingIO endpoints; keys are never
+stored, returned, or written to logs.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+import gzip
+import json
+import math
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from fastapi import APIRouter, Header, HTTPException, Query
+
+router = APIRouter(prefix="/api/v1/direct-feed/siftingio", tags=["market-data"])
+
+COMMODITY_SYMBOLS = frozenset({
+    "XAUUSD", "XAGUSD", "XPTUSD", "XPDUSD", "XALUSD", "XCUUSD",
+    "XNIUSD", "XPBUSD", "XZNUSD", "WTIUSD", "UKOUSD", "NATGAS",
+})
+FOREX_SYMBOLS = frozenset({
+    "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF",
+    "NZDUSD", "EURGBP",
+})
+HISTORY_INTERVALS = frozenset({"5m", "15m", "30m", "1h", "1d", "1w"})
+MAX_FX_BATCH = 8
+QUOTE_TIMEOUT_SECONDS = 8
+HISTORY_TIMEOUT_SECONDS = 12
+
+
+def _validated_api_key(value: str) -> str:
+    key = value.strip()
+    if not key or len(key) > 512 or "\r" in key or "\n" in key:
+        raise HTTPException(status_code=401, detail="A valid SiftingIO API key is required.")
+    return key
+
+
+def _provider_json(
+    path: str,
+    api_key: str,
+    params: dict[str, str] | None = None,
+    *,
+    timeout: int = QUOTE_TIMEOUT_SECONDS,
+    compressed: bool = False,
+) -> dict:
+    """Call one fixed SiftingIO API path without persisting or logging the key."""
+    url = "https://api.sifting.io" + path
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    headers = {
+        "X-API-Key": api_key,
+        "Accept": "application/json",
+        "User-Agent": "TradeSight-V2/1.0",
+    }
+    if compressed:
+        headers["Accept-Encoding"] = "gzip"
+
+    request = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+            if response.headers.get("Content-Encoding", "").lower() == "gzip" or raw[:2] == b"\\x1f\\x8b":
+                raw = gzip.decompress(raw)
+        payload = json.loads(raw.decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        # Do not echo the provider body: it can contain account or request details.
+        status = exc.code if 400 <= exc.code < 500 else 502
+        detail = {
+            401: "SiftingIO rejected this API key.",
+            403: "This SiftingIO key is not permitted to access the requested market data.",
+            404: "SiftingIO does not have this symbol or endpoint available.",
+            429: "SiftingIO rate limit reached. Wait before requesting another snapshot.",
+            503: "SiftingIO temporarily has no fresh data for this request.",
+        }.get(exc.code, "SiftingIO market-data request failed.")
+        raise HTTPException(status_code=status, detail=detail) from exc
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, gzip.BadGzipFile) as exc:
+        raise HTTPException(status_code=502, detail="SiftingIO could not be reached or returned invalid data.") from exc
+
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=502, detail="SiftingIO returned an invalid response.")
+    if payload.get("error") and not isinstance(payload.get("data"), list):
+        raise HTTPException(status_code=502, detail="SiftingIO returned an error response.")
+    return payload
+
+
+def _validate_quote(payload: dict, expected_symbol: str) -> dict:
+    symbol = str(payload.get("s") or "").upper()
+    bid_raw, ask_raw, stamp = payload.get("b"), payload.get("a"), payload.get("t")
+    try:
+        bid, ask = float(bid_raw), float(ask_raw)
+        timestamp = float(stamp)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=502, detail=f"SiftingIO returned an invalid {expected_symbol} quote.") from exc
+
+    if (
+        symbol != expected_symbol
+        or isinstance(bid_raw, bool) or isinstance(ask_raw, bool)
+        or not math.isfinite(bid) or not math.isfinite(ask)
+        or bid <= 0 or ask <= 0 or ask < bid
+        or isinstance(stamp, bool) or not math.isfinite(timestamp)
+        or timestamp <= 0 or not timestamp.is_integer()
+    ):
+        raise HTTPException(status_code=502, detail=f"SiftingIO returned an invalid {expected_symbol} quote.")
+
+    # Keep the provider's original decimal strings and millisecond timestamp.
+    return {"s": symbol, "b": bid_raw, "a": ask_raw, "t": int(timestamp)}
+
+
+def _quote_for(symbol: str, venue: str, api_key: str) -> dict:
+    payload = _provider_json(
+        f"/v1/last/quote/{venue}/{symbol}",
+        api_key,
+    )
+    return _validate_quote(payload, symbol)
+
+
+def _parse_iso_datetime(value: str, field: str) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"{field} must be an ISO-8601 timestamp with a timezone.") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise HTTPException(status_code=422, detail=f"{field} must include a timezone.")
+    return parsed
+
+
+@router.get("/snapshot/forex")
+def forex_snapshot(
+    symbols: str = Query(..., min_length=6, max_length=80),
+    x_api_key: str = Header(..., alias="X-API-Key"),
+):
+    """Return bid/ask snapshots for selected FX pairs using the documented per-pair API."""
+    api_key = _validated_api_key(x_api_key)
+    requested = list(dict.fromkeys(item.strip().upper() for item in symbols.split(",") if item.strip()))
+    if not requested or len(requested) > MAX_FX_BATCH:
+        raise HTTPException(status_code=422, detail=f"Request between 1 and {MAX_FX_BATCH} Forex symbols.")
+    unsupported = [symbol for symbol in requested if symbol not in FOREX_SYMBOLS]
+    if unsupported:
+        raise HTTPException(status_code=422, detail="Unsupported Forex symbol in snapshot request.")
+
+    # One compressed request retrieves the selected pairs; avoid a per-symbol
+    # REST fan-out that would exhaust lower-tier monthly quotas.
+    payload = _provider_json(
+        "/v1/snapshot/forex",
+        api_key,
+        {"symbols": ",".join(requested)},
+        compressed=True,
+    )
+    rows = payload.get("data")
+    if not isinstance(rows, list):
+        raise HTTPException(status_code=502, detail="SiftingIO returned an invalid Forex snapshot payload.")
+
+    by_symbol: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        symbol = str(row.get("s") or "").upper()
+        if symbol not in requested or symbol in by_symbol:
+            continue
+        try:
+            by_symbol[symbol] = _validate_quote(row, symbol)
+        except HTTPException:
+            continue
+
+    data = [by_symbol[symbol] for symbol in requested if symbol in by_symbol]
+    errors = {
+        symbol: "No valid quote for this pair in the latest SiftingIO Forex snapshot."
+        for symbol in requested if symbol not in by_symbol
+    }
+    if not data:
+        raise HTTPException(status_code=502, detail="SiftingIO returned no valid Forex quotes.")
+    return {"data": data, "errors": errors}
+
+
+@router.get("/quote/commodities/{symbol}")
+def commodity_quote(
+    symbol: str,
+    x_api_key: str = Header(..., alias="X-API-Key"),
+):
+    """Return one timestamped commodity top-of-book snapshot."""
+    normalized = symbol.strip().upper()
+    if normalized not in COMMODITY_SYMBOLS:
+        raise HTTPException(status_code=404, detail="Unsupported SiftingIO commodity symbol.")
+    return _quote_for(normalized, "commodities", _validated_api_key(x_api_key))
+
+
+@router.get("/history/{symbol}")
+def instrument_history(
+    symbol: str,
+    start: str = Query(..., min_length=10, max_length=40),
+    end: str = Query(..., min_length=10, max_length=40),
+    interval: str = Query(..., pattern="^(5m|15m|30m|1h|1d|1w)$"),
+    limit: int = Query(240, ge=45, le=2000),
+    cursor: str | None = Query(None, max_length=512),
+    order: str | None = Query(None, pattern="^(asc|desc)$"),
+    x_api_key: str = Header(..., alias="X-API-Key"),
+):
+    """Proxy provider-pure OHLCV history for the V2 instrument catalogue."""
+    normalized = symbol.strip().upper()
+    if normalized in COMMODITY_SYMBOLS:
+        venue = "commodities"
+    elif normalized in FOREX_SYMBOLS:
+        venue = "forex"
+    else:
+        raise HTTPException(status_code=404, detail="Unsupported SiftingIO history symbol.")
+
+    start_dt = _parse_iso_datetime(start, "start")
+    end_dt = _parse_iso_datetime(end, "end")
+    if start_dt >= end_dt:
+        raise HTTPException(status_code=422, detail="History start must be before end.")
+
+    params = {
+        "start": start,
+        "end": end,
+        "interval": interval,
+        "limit": str(limit),
+    }
+    if cursor:
+        params["cursor"] = cursor
+    if order:
+        params["order"] = order
+
+    payload = _provider_json(
+        f"/v1/hist/{venue}/{normalized}/bars",
+        _validated_api_key(x_api_key),
+        params,
+        timeout=HISTORY_TIMEOUT_SECONDS,
+        compressed=True,
+    )
+    if not isinstance(payload.get("data"), list):
+        raise HTTPException(status_code=502, detail="SiftingIO returned an invalid candle history payload.")
+    return payload
