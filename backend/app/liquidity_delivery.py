@@ -307,12 +307,21 @@ def analyze_liquidity_delivery(
     now: datetime | None = None,
     market_open: bool = True,
 ) -> dict[str, Any]:
-    """Map HTF directional bias, primary/secondary DOL, POI and 5M confirmation."""
+    """Build the best available structural map while keeping execution gates strict.
+
+    Missing 5M or sibling feeds must block a complete research candidate, but
+    they must not erase valid higher-timeframe structure, liquidity objectives,
+    POI context or a clearly labelled historical reference price.
+    """
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         now = now.replace(tzinfo=timezone.utc)
     now = now.astimezone(timezone.utc)
+    now_ts = now.timestamp()
     frames = {tf: _bars(candles_by_timeframe.get(tf) or []) for tf in TIMEFRAMES}
+    timeframe_seconds = {
+        "1w": 604800, "4h": 14400, "1h": 3600, "15m": 900, "5m": 300,
+    }
 
     result: dict[str, Any] = {
         "model": "LIQUIDITY_DELIVERY_RESEARCH_V1",
@@ -326,6 +335,13 @@ def analyze_liquidity_delivery(
         "status": "WAITING_FOR_DATA",
         "side": None,
         "timeframe_alignment": {},
+        "data_coverage": {
+            "minimum_candles_per_timeframe": MIN_CANDLES,
+            "available_timeframes": [],
+            "usable_timeframes": [],
+            "missing_timeframes": [],
+            "candle_counts": {},
+        },
         "primary_dol": None, "secondary_dol": None,
         "poi": None, "confirmation": None,
         "entry": None, "stop_loss": None,
@@ -337,106 +353,146 @@ def analyze_liquidity_delivery(
             "POI revisit → lower-timeframe confirmation. This is not verified as the source trader's exact proprietary GIS rules."
         ),
     }
-    # Show each timeframe's available structural reading independently. A
-    # missing/stale sibling feed must not blank the readings that do exist.
+
+    # Derive every usable trend first. Partial higher-timeframe context remains
+    # useful even when one execution feed (most commonly 5M) is unavailable.
     missing: list[str] = []
-    alignment: dict[str, dict[str, str]] = {}
+    trends: dict[str, str] = {}
+    alignment: dict[str, dict[str, Any]] = {}
+    available: list[str] = []
+    usable: list[str] = []
     for tf in TIMEFRAMES:
         feed_status = str(timeframe_statuses.get(tf) or "OFFLINE").upper()
-        enough_history = len(frames[tf]) >= MIN_CANDLES
-        trend = _structure(frames[tf])["bias"] if enough_history else "UNKNOWN"
+        bars = frames[tf]
+        enough_history = len(bars) >= MIN_CANDLES
+        trend = _structure(bars)["bias"] if enough_history else "UNKNOWN"
         context_status = feed_status if enough_history else "INSUFFICIENT"
-        alignment[tf] = {"trend": trend, "status": context_status}
+        trends[tf] = trend
+        alignment[tf] = {
+            "trend": trend,
+            "status": context_status,
+            "candles": len(bars),
+            "required_candles": MIN_CANDLES,
+        }
+        if enough_history:
+            usable.append(tf)
+        if enough_history and feed_status == "LIVE":
+            available.append(tf)
         if feed_status != "LIVE" or not enough_history:
             missing.append(tf)
-    result["timeframe_alignment"] = alignment
 
-    # The reference price is independent of whether every higher timeframe is ready.
-    # Prefer a verified live quote; otherwise retain the last completed 5M close as
-    # a research-only reference. This prevents a missing 1W/4H/1H/15M feed from
-    # incorrectly blanking a valid 5M reference price.
+    result["timeframe_alignment"] = alignment
+    result["data_coverage"] = {
+        "minimum_candles_per_timeframe": MIN_CANDLES,
+        "available_timeframes": available,
+        "usable_timeframes": usable,
+        "missing_timeframes": missing,
+        "candle_counts": {tf: len(frames[tf]) for tf in TIMEFRAMES},
+    }
+
+    # Use the verified live quote when possible. Otherwise choose the freshest
+    # completed bar from the available timeframe set, preferring 5M. The basis
+    # and timeframe are explicit; this fallback can never certify an entry.
     quote = quote or {}
     quote_ok, quote_reason = _quote_is_fresh(quote, now)
     quote_price = quote.get("price")
     if quote_ok and (not _finite(quote_price) or float(quote_price) <= 0):
         quote_ok = False
         quote_reason = "The live quote price is invalid."
-    candle_reference = frames["5m"][-1]["close"] if frames["5m"] else None
-    reference_price = float(quote_price) if quote_ok else candle_reference
-    result["quote_status"] = "LIVE" if quote_ok else "STALE_OR_OFFLINE"
-    if reference_price is not None and _finite(reference_price) and float(reference_price) > 0:
-        reference_price = float(reference_price)
-        result["reference_price"] = round(reference_price, 10)
-        result["price_basis"] = "LIVE_QUOTE" if quote_ok else "LAST_COMPLETED_5M_CLOSE"
-        if not quote_ok and candle_reference is not None:
+
+    reference_price: float | None = None
+    reference_timeframe: str | None = None
+    if quote_ok:
+        reference_price = float(quote_price)
+        result["price_basis"] = "LIVE_QUOTE"
+        result["quote_status"] = "LIVE"
+    else:
+        completed_references: list[tuple[int, str, float]] = []
+        for tf in TIMEFRAMES:
+            if not frames[tf]:
+                continue
+            latest_bar = frames[tf][-1]
+            close_time = int(latest_bar["time"]) + timeframe_seconds[tf]
+            if close_time <= now_ts:
+                completed_references.append((close_time, tf, float(latest_bar["close"])))
+        if completed_references:
+            _, reference_timeframe, reference_price = max(
+                completed_references, key=lambda item: item[0],
+            )
+            result["price_basis"] = f"LAST_COMPLETED_{reference_timeframe.upper()}_CLOSE"
+        result["quote_status"] = "STALE_OR_OFFLINE"
+
+    if reference_price is not None and _finite(reference_price) and reference_price > 0:
+        result["reference_price"] = round(float(reference_price), 10)
+        result["reference_timeframe"] = reference_timeframe
+        if not quote_ok:
             result["reasons"].append(
-                f"Using the last completed 5M close as a research reference because {quote_reason.lower()} This is not an executable broker price."
+                f"Using the last completed {reference_timeframe.upper()} close as a research reference because {quote_reason.lower()} "
+                "This is not a live or executable broker price."
             )
     else:
-        reference_price = None
+        result["pending_conditions"].append(
+            "No valid live quote or completed candle close is available for a research reference price."
+        )
 
     if not market_open:
         result["status"] = "MARKET_CLOSED"
         result["context_only"] = True
-        result["pending_conditions"] = ["Market session is closed; structural readings are historical context only."]
-        if reference_price is None:
-            result["pending_conditions"].append("No valid completed 5M candle or fresh live quote is available for the research reference price.")
+        result["pending_conditions"].insert(
+            0, "Market session is closed; structural readings are historical context only."
+        )
         return result
 
-    if missing:
-        result["status"] = "WAITING_FOR_DATA"
-        result["context_only"] = True
-        result["pending_conditions"] = [
-            f"Delivery calculation paused until fresh completed candles (minimum {MIN_CANDLES}) are available for: {', '.join(tf.upper() for tf in missing)}."
-        ]
-        if reference_price is None:
-            result["pending_conditions"].append("No valid completed 5M candle or fresh live quote is available for the research reference price.")
-        return result
-
-    # Populate structural readings before checking the independent quote.
-    # A quote outage must not erase valid context from completed candles.
-    structures = {tf: _structure(frames[tf]) for tf in TIMEFRAMES}
-    trends = {tf: structures[tf]["bias"] for tf in TIMEFRAMES}
-    result["timeframe_alignment"] = {
-        tf: {"trend": trends[tf], "status": str(timeframe_statuses.get(tf) or "OFFLINE").upper()}
-        for tf in TIMEFRAMES
-    }
-
-    if reference_price is None:
-        result["pending_conditions"] = ["A valid completed 5M candle close or fresh live quote is required for the research reference price."]
-        return result
-
-    weekly, four_hour, one_hour = trends["1w"], trends["4h"], trends["1h"]
+    # 1W sets directional intent. If it is unavailable, retain all the
+    # timeframe readings and reference price, but do not guess a direction.
+    weekly = trends["1w"]
     if weekly not in {"BULLISH", "BEARISH"}:
-        result["pending_conditions"] = ["Weekly structure is RANGE/UNKNOWN; a directional weekly map is required."]
+        result["status"] = "WAITING_FOR_DATA" if "1w" in missing else "WATCHING"
+        result["context_only"] = True
+        result["pending_conditions"].append(
+            "A directional 1W structure is required before mapping directional liquidity objectives."
+        )
         return result
+
     direction = "BUY" if weekly == "BULLISH" else "SELL"
     result["side"] = direction
-    if four_hour != weekly or one_hour != weekly:
-        result["status"] = "WATCHING"
-        result["pending_conditions"] = [
-            f"Need 1W, 4H and 1H structural agreement; current readings are 1W {weekly}, 4H {four_hour}, 1H {one_hour}."
-        ]
-        return result
-    aligned = sum(1 for trend in trends.values() if trend == weekly)
-    if aligned < MIN_ALIGNED:
-        result["pending_conditions"] = [f"Only {aligned}/5 timeframes align; at least {MIN_ALIGNED}/5 are required."]
+
+    if reference_price is None:
+        result["status"] = "WAITING_FOR_DATA"
+        result["pending_conditions"].append(
+            "A valid live quote or completed candle close is required before DOL levels can be placed."
+        )
         return result
 
-    result["reasons"].append(f"Top-down structural bias: 1W, 4H and 1H agree {weekly.lower()}.")
-    result["reasons"].append(f"Timeframe confluence: {aligned}/5 completed frames agree with the directional bias.")
+    # Map the 4H liquidity objectives as soon as the 4H history is usable.
+    # This is independent of 1H/15M/5M readiness and therefore remains visible
+    # while lower-timeframe feeds recover.
+    if len(frames["4h"]) < MIN_CANDLES:
+        result["status"] = "WAITING_FOR_DATA"
+        result["pending_conditions"].append(
+            f"4H liquidity mapping needs at least {MIN_CANDLES} completed candles; "
+            f"received {len(frames['4h'])}."
+        )
+        return result
 
     atr_4h = _atr(frames["4h"])
-    atr_15m = _atr(frames["15m"])
-    atr_5m = _atr(frames["5m"])
-    if min(atr_4h, atr_15m, atr_5m) <= 0:
-        return _watching("True-range volatility is unavailable for the stop and liquidity map.", base=result)
+    if atr_4h <= 0:
+        result["status"] = "WATCHING"
+        result["pending_conditions"].append(
+            "4H true-range volatility is unavailable for the liquidity map."
+        )
+        return result
 
     pools = _liquidity_pools(
-        frames["4h"], direction=direction, current_price=reference_price, atr=atr_4h,
+        frames["4h"], direction=direction, current_price=float(reference_price), atr=atr_4h,
     )
     if len(pools) < 2:
-        return _watching("Need at least two confirmed external liquidity objectives beyond current price.", base=result)
+        result["status"] = "WATCHING"
+        result["pending_conditions"].append(
+            "Need at least two confirmed external liquidity objectives beyond the research reference price."
+        )
+        return result
+
     primary, secondary = pools[0], pools[1]
     result["primary_dol"] = primary
     result["secondary_dol"] = secondary
@@ -447,22 +503,90 @@ def analyze_liquidity_delivery(
         f"Secondary draw on liquidity: {secondary['pool_type'].replace('_', ' ').lower()} at {secondary['level']:g}."
     )
 
-    poi, poi_atr = _find_poi(frames, direction=direction, current_price=reference_price)
+    # Do not require 1H agreement to display a valid 4H liquidity map. It is,
+    # however, mandatory before the model can continue toward a POI/candidate.
+    four_hour = trends["4h"]
+    one_hour = trends["1h"]
+    if four_hour != weekly or one_hour != weekly:
+        result["status"] = "WAITING_FOR_DATA" if ("4h" in missing or "1h" in missing) else "WATCHING"
+        result["context_only"] = True
+        result["pending_conditions"].append(
+            f"Need 1W, 4H and 1H structural agreement; current readings are 1W {weekly}, "
+            f"4H {four_hour}, 1H {one_hour}."
+        )
+        if missing:
+            result["pending_conditions"].append(
+                "Waiting for fresh completed candles on: " + ", ".join(tf.upper() for tf in missing) + "."
+            )
+        return result
+
+    aligned = sum(1 for trend in trends.values() if trend == weekly)
+    result["reasons"].append(
+        f"Top-down structural bias: 1W, 4H and 1H agree {weekly.lower()}."
+    )
+    result["reasons"].append(
+        f"Timeframe confluence: {aligned}/5 completed frames agree with the directional bias."
+    )
+
+    poi, poi_atr = _find_poi(
+        frames, direction=direction, current_price=float(reference_price),
+    )
     if poi is None or poi_atr is None:
-        return _watching("No active matching 1H/4H supply-demand POI of sufficient strength is near current price.", base=result)
+        result["status"] = "WAITING_FOR_DATA" if ("1h" in missing or "4h" in missing) else "WATCHING"
+        result["pending_conditions"].append(
+            "No active matching 1H/4H supply-demand POI of sufficient strength is near the research reference price."
+        )
+        if missing:
+            result["pending_conditions"].append(
+                "Waiting for fresh completed candles on: " + ", ".join(tf.upper() for tf in missing) + "."
+            )
+        return result
+
     result["poi"] = poi
     result["reasons"].append(
         f"POI mapped from confirmed {poi['source_timeframe'].upper()} {poi['type'].replace('_', ' ').lower()}."
     )
 
+    # Partial analysis is intentionally visible, but no 5M confirmation or
+    # four-target candidate is allowed until every required feed is fresh.
+    if missing:
+        result["status"] = "WAITING_FOR_DATA"
+        result["context_only"] = True
+        result["confirmation"] = {
+            "confirmed": False,
+            "poi_revisited": False,
+            "trigger": None,
+            "reason": (
+                "5M execution confirmation is waiting for fresh completed candles."
+                if "5m" in missing else
+                "Execution confirmation is paused until all five timeframe feeds are fresh."
+            ),
+        }
+        result["pending_conditions"].append(
+            "Delivery calculation is waiting for fresh completed candles (minimum "
+            f"{MIN_CANDLES} per timeframe) on: {', '.join(tf.upper() for tf in missing)}."
+        )
+        return result
+
+    atr_15m = _atr(frames["15m"])
+    atr_5m = _atr(frames["5m"])
+    if min(atr_15m, atr_5m) <= 0:
+        return _watching(
+            "True-range volatility is unavailable for the 15M stop buffer or 5M confirmation.",
+            base=result,
+        )
+
     confirmation = _poi_trigger(frames["5m"], poi, direction, atr_5m)
     result["confirmation"] = confirmation
     if not confirmation["poi_revisited"]:
-        return _watching("Price has not revisited the mapped POI on a recent completed 5M candle.", base=result)
+        return _watching(
+            "Price has not revisited the mapped POI on a recent completed 5M candle.",
+            base=result,
+        )
     if not confirmation["confirmed"]:
         return _watching(confirmation["reason"], base=result)
 
-    entry = float(quote["ask"] if direction == "BUY" else quote["bid"]) if quote_ok else reference_price
+    entry = float(quote["ask"] if direction == "BUY" else quote["bid"]) if quote_ok else float(reference_price)
     observed_spread = float(quote["spread"]) if quote_ok else 0.0
     buffer = max(atr_15m * 0.15, observed_spread * 2.0)
     stop = float(poi["lower"]) - buffer if direction == "BUY" else float(poi["upper"]) + buffer
@@ -479,7 +603,10 @@ def analyze_liquidity_delivery(
         for target in (near_edge, far_edge):
             target = float(target)
             directionally_valid = target > entry if direction == "BUY" else target < entry
-            if directionally_valid and (not raw_targets or abs(target - raw_targets[-1]) > max(abs(entry) * 1e-8, 1e-9)):
+            if directionally_valid and (
+                not raw_targets
+                or abs(target - raw_targets[-1]) > max(abs(entry) * 1e-8, 1e-9)
+            ):
                 raw_targets.append(target)
     raw_targets.sort(reverse=direction == "SELL")
     if len(raw_targets) < MAX_TARGETS:
@@ -494,9 +621,15 @@ def analyze_liquidity_delivery(
     ]
     rrs = [round(distance / risk, 2) for distance in reward_distances]
     if not rrs or rrs[0] < MIN_TARGET_R:
-        return _watching("Primary DOL is too close to provide at least 1R after the POI-based stop.", base=result)
+        return _watching(
+            "Primary DOL is too close to provide at least 1R after the POI-based stop.",
+            base=result,
+        )
     if any(distance <= 0 for distance in reward_distances):
-        return _watching("A mapped DOL target is not in the trade direction.", base=result)
+        return _watching(
+            "A mapped DOL target is not in the trade direction.",
+            base=result,
+        )
 
     result.update({
         "status": "RESEARCH_CANDIDATE",
@@ -507,8 +640,13 @@ def analyze_liquidity_delivery(
         "entry_timeframe": "5m",
         "price_basis": "LIVE_QUOTE" if quote_ok else "LAST_COMPLETED_5M_CLOSE",
         "stop_method": "Beyond the far POI boundary plus a 15M ATR buffer (minimum two spreads when a live quote is available).",
-        "reasons": result["reasons"] + [confirmation["reason"], "Targets are mapped to the primary and secondary 4H liquidity pools."],
+        "reasons": result["reasons"] + [
+            confirmation["reason"],
+            "Targets are mapped to the primary and secondary 4H liquidity pools.",
+        ],
         "pending_conditions": [],
-        "signal_time": datetime.fromtimestamp(frames["5m"][-1]["time"], timezone.utc).isoformat(),
+        "signal_time": datetime.fromtimestamp(
+            frames["5m"][-1]["time"], timezone.utc,
+        ).isoformat(),
     })
     return result
