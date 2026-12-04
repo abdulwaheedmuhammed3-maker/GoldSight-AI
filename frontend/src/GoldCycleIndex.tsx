@@ -136,9 +136,9 @@ export default function GoldCycleIndex() {
     return cached ? { ...cached, status:'STALE' } : null
   })
   const [loading,setLoading] = useState(false)
-  const [message,setMessage] = useState('Loading completed weekly gold candles…')
+  const [,setMessage] = useState('Loading completed weekly gold candles…')
   const [shadow,setShadow] = useState<ShadowData|null>(null)
-  const [shadowMessage,setShadowMessage] = useState('Loading GIS/GCI shadow study…')
+  const [,setShadowMessage] = useState('Loading GIS/GCI shadow study…')
 
   const refreshShadow = useCallback(async () => {
     try {
@@ -305,7 +305,6 @@ export default function GoldCycleIndex() {
           <div><b>Bottoming · holdout</b><span>{data.validation.holdout?.bottoming.samples ?? 0} cases · {data.validation.holdout?.bottoming.directional_hit_rate_pct?.toFixed(1) ?? '—'}% positive</span></div>
           <div><b>Topping · holdout</b><span>{data.validation.holdout?.topping.samples ?? 0} cases · {data.validation.holdout?.topping.directional_hit_rate_pct?.toFixed(1) ?? '—'}% negative</span></div>
         </div>
-        <div className="gci-validation-meta">Validation confidence: {data.validation.confidence || 'LOW'} · Evaluations: {data.validation.evaluations || 0} · Baseline return: {data.validation.baseline?.mean_forward_return_pct?.toFixed(2) ?? '—'}%</div>
       </section>}
       <details className="gci-method">
         <summary>Calculation and interpretation</summary>
@@ -322,7 +321,7 @@ export default function GoldCycleIndex() {
     <section className="gci-validation gci-shadow-study">
       <div className="gci-subhead">
         <b>GIS vs GCI · Forward shadow study</b>
-        <small>{shadow?.status === 'READY' ? 'Collecting comparison data' : shadow?.status || 'Loading'}</small>
+        <small>Forward comparison</small>
       </div>
       <p className="gci-validation-note">
         This records future, confirmed 5M GIS research candidates with the GCI reading available at that time. It does not alter live setups, alerts or demo trades.
@@ -333,12 +332,6 @@ export default function GoldCycleIndex() {
           <div><small>GCI REGIME-ALIGNED</small><b>{shadow?.live_quote_regime_aligned?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_regime_aligned?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
           <div><small>GCI CYCLE-ALIGNED</small><b>{shadow?.live_quote_cycle_aligned?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_cycle_aligned?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
           <div><small>OBSERVATIONS</small><b>{shadow?.gis_all?.candidate_count ?? shadow?.records ?? 0}</b><span>{shadow?.matched_gci_records ?? 0} have a valid GCI score</span></div>
-        </div>
-        <div className="gci-validation-meta">
-          GIS baseline: {shadow?.live_quote_matched_baseline?.candidate_count ?? 0} candidates · {shadow?.live_quote_matched_baseline?.open_count ?? 0} open · {shadow?.live_quote_matched_baseline?.ambiguous_count ?? 0} ambiguous · {shadow?.live_quote_matched_baseline?.data_gap_count ?? 0} data gaps
-        </div>
-        <div className="gci-validation-meta">
-          TP1 is not a trade win rate. Same-candle TP/SL collisions and data gaps are excluded from resolved comparisons. The sample starts prospectively after this version is deployed.
         </div>
       </>}
     </section>
