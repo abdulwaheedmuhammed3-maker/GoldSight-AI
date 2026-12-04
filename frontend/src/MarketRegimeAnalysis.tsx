@@ -96,7 +96,6 @@ export default function MarketRegimeAnalysis() {
 
           </tr>))}</tbody>
         </table>
-        <details><summary>Research details</summary><p>This compares independent historical slices, not a simultaneous portfolio. Low trade counts make expectancy unstable; no timeframe or regime is ranked as a guaranteed edge.</p></details>
       </div>}
     </div>
 
@@ -143,7 +142,6 @@ export default function MarketRegimeAnalysis() {
 
         </div>
       })()}
-      <details style={{marginTop:12}}><summary>Research details</summary><p>Classified {result.classified_candles} candles. Skipped {result.skipped_short_segments} short segments (minimum {result.minimum_segment_candles} candles).</p><p>Regime slices are descriptive historical groups, not a continuous portfolio simulation. Slice boundaries restart strategy warm-up; overlapping trades and transition effects are not modeled together.</p><p>Historical diagnostics are not current signals or predictions. Results depend on available data and estimated costs.</p><p>{result.method}</p><ul>{result.limitations.map((item,i)=><li key={i}>{item}</li>)}</ul></details>
     </>}
   </section>
 }
