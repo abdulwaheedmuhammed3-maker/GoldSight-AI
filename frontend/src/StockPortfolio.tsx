@@ -72,13 +72,13 @@ function mergeNigeriaEconomySnapshot(incoming:any, saved:any) {
   }
 
   const latest:any = {}
-  const latestKeys:any = {
-    gdp_growth: 'real_gdp_growth',
-    inflation: 'inflation',
-    food_inflation: 'food_inflation',
-    core_inflation: 'core_inflation',
-  }
-  for (const [seriesKey, latestKey] of Object.entries(latestKeys)) {
+  const latestKeys: Array<[string, string]> = [
+    ['gdp_growth', 'real_gdp_growth'],
+    ['inflation', 'inflation'],
+    ['food_inflation', 'food_inflation'],
+    ['core_inflation', 'core_inflation'],
+  ]
+  for (const [seriesKey, latestKey] of latestKeys) {
     const series = indicators[seriesKey]?.series || []
     const previousLatest = saved?.latest?.[latestKey]
     const incomingLatest = incoming?.latest?.[latestKey]
