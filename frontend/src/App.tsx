@@ -607,7 +607,7 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
      }catch(error){
        if(!cancelled&&firstLoad){
          setCandles([])
-         console.error('[TradeSight] Setup chart history refresh failed.', error); setNote('')
+         console.error('[TradeSight] Setup chart history refresh failed.', error)
        }
      }finally{
        if(!cancelled&&firstLoad){setBusy(false);firstLoad=false}
@@ -875,10 +875,8 @@ export default function App() {
   const [, setLoading] = useState(true)
   const [, setLastError] = useState('')
   const [history, setHistory] = useState<SetupHistoryEntry[]>(() => { try { const cached = JSON.parse(window.localStorage.getItem('goldsight-setup-history-cache') || '[]'); return Array.isArray(cached) ? cached.map(mapSetupHistoryItem) : [] } catch { return [] } })
-  const [, setServerHistoryCount] = useState<number | null>(null)
   const [selectedHistoryKey, setSelectedHistoryKey] = useState<string | null>(null)
   const [selectedSetup, setSelectedSetup] = useState<any>(null)
-  const [, setHistoryStatus] = useState('Connecting to server history…')
   const [showAllHistory, setShowAllHistory] = useState(false)
   const [historyFilter, setHistoryFilter] = useState<'ALL'|'ACTIVE'|'VOID'|'SL_HIT'|'TP_HIT'>('ALL')
   const [overlayEnabled, setOverlayEnabled] = useState(false)
@@ -902,7 +900,6 @@ export default function App() {
   })
   const [newsTranslations, setNewsTranslations] = useState<Record<string, NewsTranslation>>(() => readAppCache<Record<string, NewsTranslation>>('goldsight-news-translations-v1', {}))
   const [newsTranslationBusy, setNewsTranslationBusy] = useState<Record<string, boolean>>({})
-  const [, setNewsTranslationErrors] = useState<Record<string, string>>({})
   const [africaFeedHealth, setAfricaFeedHealth] = useState<Record<string, AfricaFeedHealth>>(() => readAppCache<Record<string, AfricaFeedHealth>>('goldsight-africa-feed-health-v1', {}))
   const [africaFeedCoverage, setAfricaFeedCoverage] = useState<{ country_count: number; covered_country_count: number; coverage_gap_country_codes: string[] } | null>(() => readAppCache<{ country_count: number; covered_country_count: number; coverage_gap_country_codes: string[] } | null>('goldsight-africa-feed-coverage-v1', null))
   const [fundamentalStatus, setFundamentalStatus] = useState(() => fundamentalItems.length ? `Showing ${fundamentalItems.length} saved headlines while source feeds refresh.` : 'Loading verified source feeds…')
@@ -939,11 +936,9 @@ export default function App() {
     return matchesCountry ? { ...saved, country: stockCountry, status: 'OFFLINE', note: 'Showing the last saved market snapshot while fresh data loads.' } : null
   })
   const [, setNgxStatus] = useState(() => ngxData ? 'Showing saved market data while fresh data loads…' : 'Loading NGX market data…')
-  const [, setUpdatedAt] = useState<string | null>(null)
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
   const [, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
-  const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
-  const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
+    const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
   // Keep the MT5 bearer token only in app memory so Home can refresh status across tabs.
   const [mt5BridgeToken, setMt5BridgeToken] = useState('')
   const [demoBusy, setDemoBusy] = useState(false)
@@ -1094,8 +1089,7 @@ export default function App() {
                     ask: saved.ask ?? null, spread: saved.spread ?? null, updated_at: saved.updated_at, timeframe,
                     candles: [], signal: { ...emptySignal, reasons: ['Quote received; waiting for fresh candle analysis.'] },
                     provider: saved.provider || undefined })
-              setUpdatedAt(saved.updated_at)
-              return saved
+                            return saved
             })
             .catch(() => null)
         : Promise.resolve(null)
@@ -1220,8 +1214,7 @@ export default function App() {
       marketMemoryRef.current = { ...marketMemoryRef.current, [symbol]: next }
       setAllTf(next)
       setData(next[timeframe])
-      setUpdatedAt(next[timeframe].updated_at)
-      setLastError(next[timeframe].status === 'LIVE' ? '' : (next[timeframe].signal?.reasons?.[0] || 'Market feed unavailable.'))
+            setLastError(next[timeframe].status === 'LIVE' ? '' : (next[timeframe].signal?.reasons?.[0] || 'Market feed unavailable.'))
       return next[timeframe].status === 'LIVE'
     } catch (e) {
       if (requestId !== marketRequestId.current) return false
@@ -1406,8 +1399,7 @@ export default function App() {
               if (live) {
                 const saved = { price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread: getLastValidSpread(marketSymbol, quote.spread), digits: quote.digits, updated_at: quote.updated_at, provider: quote.provider || null }
                 try { window.localStorage.setItem(quoteCacheKey(marketSymbol), JSON.stringify(saved)) } catch {}
-                setUpdatedAt(quote.updated_at)
-              }
+                              }
             }
           } catch {
             if (cancelled) return
@@ -1463,21 +1455,14 @@ export default function App() {
       try {
         const serverHistory = await fetchCompleteServerHistory()
         if (!cancelled) {
-          setServerHistoryCount(serverHistory.length)
           setHistory(previous => {
             const combined = mergeSetupHistory(serverHistory, previous)
             try { window.localStorage.setItem('goldsight-setup-history-cache', JSON.stringify(combined)) } catch {}
             return combined
           })
-          setHistoryStatus(serverHistory.length
-            ? `Server history checked · ${serverHistory.length} saved on server`
-            : 'Server history is empty · any local snapshot has been retained')
         }
       } catch (e) {
         if (!cancelled) {
-          setHistoryStatus(e instanceof Error
-            ? `Server history unavailable · local snapshot retained: ${e.message}`
-            : 'Server history unavailable · local snapshot retained')
         }
       } finally {
         requestInFlight = false
@@ -1852,20 +1837,13 @@ export default function App() {
       if (cancelled || requestInFlight || document.visibilityState === 'hidden') return
       requestInFlight = true
       try {
-        const [response, recorderResponse] = await Promise.all([
-          fetch(`${API}/api/v1/demo/account`, { cache: 'no-store' }),
-          fetch(`${API}/api/v1/setups/recorder-status`, { cache: 'no-store' }).catch(() => null),
-        ])
+        const response = await fetch(`${API}/api/v1/demo/account`, { cache: 'no-store' })
         const json = await response.json()
         if (!response.ok) throw new Error(json.detail || 'Trading account unavailable.')
         if (!cancelled) {
           setDemoAccount(json)
           writeAppCache('goldsight-demo-account-snapshot-v1', json)
           setDemoStatus('Trading account · server-side position management')
-          if (recorderResponse?.ok) {
-            const recorder = await recorderResponse.json()
-            setDemoRecorderStatus(recorder)
-          }
         }
       } catch (error) {
         if (!cancelled) setDemoStatus(error instanceof Error ? error.message : 'Trading account unavailable.')
@@ -2224,8 +2202,7 @@ export default function App() {
           digits: quote.digits, updated_at: updatedAt, quote_status: quoteStatus, provider: quote.provider,
         } : market,
       ])) as Partial<Record<TF, Market>>);
-      setUpdatedAt(updatedAt);
-    }));
+          }));
     return () => unsubscribers.forEach(unsubscribe => unsubscribe());
   }, [symbol]);
 
@@ -2991,12 +2968,12 @@ export default function App() {
               setShowOriginalNewsIds(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])
               return
             }
-            setNewsTranslationBusy(current => ({...current,[item.id]:true})); setNewsTranslationErrors(current => { const next = {...current}; delete next[item.id]; return next });            try {
+            setNewsTranslationBusy(current => ({...current,[item.id]:true}));            try {
               const response = await fetch(`${API}/api/v1/fundamentals/news/translate`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:decodeHtmlEntities(item.title),summary:decodeHtmlEntities(item.summary || ''),source_language:item.language || 'autodetect'})});
               const payload = await response.json() as {title?:string;summary?:string;source_language?:string;detail?:string};
               if (!response.ok || !payload.title) throw new Error(payload.detail || 'Translation unavailable. Please try again later.');
               setNewsTranslations(current => ({...current,[item.id]:{title:payload.title!,summary:payload.summary || '',source_language:payload.source_language || 'autodetect'}}));
-            } catch (error) { setNewsTranslationErrors(current => ({...current,[item.id]:error instanceof Error ? error.message : 'Translation failed.'})) }
+            } catch (error) { console.error('[TradeSight] News translation failed.', error) }
             finally { setNewsTranslationBusy(current => ({...current,[item.id]:false})) }
           }}>{newsTranslationBusy[item.id] ? 'Translating…' : newsTranslations[item.id] ? (showOriginalNewsIds.includes(item.id) ? 'Show English' : 'Show original') : 'Translate to English'}</button>
           {newsTranslations[item.id] && <small className="muted">Machine translation · English</small>}
