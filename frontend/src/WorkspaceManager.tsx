@@ -76,7 +76,7 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
     const name = newName.trim()
     if (!name) return
     const workspace: Workspace = {
-      id: crypto.randomUUID(), name, broker: 'Not connected', accountType: 'Demo',
+      id: crypto.randomUUID(), name, broker: '—', accountType: 'Demo',
       symbols: ['XAUUSD'], createdAt: new Date().toISOString(),
     }
     setWorkspaces(items => [...items, workspace])
