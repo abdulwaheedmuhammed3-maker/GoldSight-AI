@@ -459,7 +459,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
 
       <div className="outcome-alert-controls">
         <div>
-          <strong>New setup, TP1, TP2, TP3 and Stop Loss alerts</strong>
+          <strong>New setup, TP1, TP2, TP3, TP4 and Stop Loss alerts</strong>
           <span>{notificationPermission === "granted" ? "ON" : "OFF"}</span>
         </div>
         <button type="button" onClick={enableOutcomeNotifications} disabled={notificationBusy || notificationPermission === "granted"}>
