@@ -2108,7 +2108,7 @@ def market_batch(symbol: str):
                     "status": "NO SETUP", "side": "NO SETUP", "entry": None,
                     "stop_loss": None, "take_profits": [], "rr": None,
                     "confidence": None,
-                    "reasons": ["Exness XAUUSD market is closed; fresh signals are paused."] if market_closed else [reason],
+                    "reasons": ["XAUUSD market is closed; fresh signals are paused."] if market_closed else [reason],
                     "invalidation": "No setup is available while the market is closed." if market_closed else "No setup is available while live data is offline.",
                     "signal_time": None, "trend": "UNKNOWN",
                     "signal_fresh": False, "signal_age_seconds": None,
