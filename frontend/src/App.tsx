@@ -677,7 +677,7 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
      <button type="button" onClick={()=>zoomChart(-1)} disabled={!candles.length} aria-label="Zoom out">－</button>
      <button type="button" onClick={resetChartToLive} disabled={!candles.length}>Reset to latest</button>
    </div>
-   <div className="setup-chart-canvas setup-chart-host-wrap"><div ref={host} className="setup-chart-host"/> {!candles.length&&<div className="setup-chart-empty setup-chart-overlay">{busy?'Loading full market chart…':note}</div>}</div>
+   <div className="setup-chart-canvas setup-chart-host-wrap"><div ref={host} className="setup-chart-host"/> {!candles.length&&<div className="setup-chart-empty setup-chart-overlay">{busy?'Loading full market chart…':'—'}</div>}</div>
    <p className="score-note">Original saved levels are shown, not new recommendations.</p>
    <div className="setup-chart-levels"><article><small>ENTRY</small><b>{fmt(setup.entry, priceDigitsFor(setup.symbol))}</b></article><article className="sl-level"><small>STOP LOSS</small><b>{fmt(setup.stop_loss, priceDigitsFor(setup.symbol))}</b></article>{(setup.take_profits||[]).map((value:number,index:number)=><article className="tp-level" key={index}><small>TP{index+1}</small><b>{fmt(value, priceDigitsFor(setup.symbol))}</b></article>)}</div>
    <p className="score-note">Recorded status: {setup.status||'DETECTED'}{setup.outcomePrice!=null?' · Exit: '+fmt(setup.outcomePrice, priceDigitsFor(setup.symbol)):''}</p>
@@ -762,7 +762,6 @@ export default function App() {
     }
   }
 
-  const [pageActive, setPageActive] = useState(() => document.visibilityState === 'visible')
   useEffect(() => {
     const syncPageActivity = () => setPageActive(document.visibilityState === 'visible')
     document.addEventListener('visibilitychange', syncPageActivity)
@@ -876,8 +875,7 @@ export default function App() {
   const [, setLoading] = useState(true)
   const [, setLastError] = useState('')
   const [history, setHistory] = useState<SetupHistoryEntry[]>(() => { try { const cached = JSON.parse(window.localStorage.getItem('goldsight-setup-history-cache') || '[]'); return Array.isArray(cached) ? cached.map(mapSetupHistoryItem) : [] } catch { return [] } })
-  const [serverHistoryCount, setServerHistoryCount] = useState<number | null>(null)
-  const [historySyncBusy, setHistorySyncBusy] = useState(false)
+  const [, setServerHistoryCount] = useState<number | null>(null)
   const [selectedHistoryKey, setSelectedHistoryKey] = useState<string | null>(null)
   const [selectedSetup, setSelectedSetup] = useState<any>(null)
   const [, setHistoryStatus] = useState('Connecting to server history…')
@@ -904,7 +902,7 @@ export default function App() {
   })
   const [newsTranslations, setNewsTranslations] = useState<Record<string, NewsTranslation>>(() => readAppCache<Record<string, NewsTranslation>>('goldsight-news-translations-v1', {}))
   const [newsTranslationBusy, setNewsTranslationBusy] = useState<Record<string, boolean>>({})
-  const [newsTranslationErrors, setNewsTranslationErrors] = useState<Record<string, string>>({})
+  const [, setNewsTranslationErrors] = useState<Record<string, string>>({})
   const [africaFeedHealth, setAfricaFeedHealth] = useState<Record<string, AfricaFeedHealth>>(() => readAppCache<Record<string, AfricaFeedHealth>>('goldsight-africa-feed-health-v1', {}))
   const [africaFeedCoverage, setAfricaFeedCoverage] = useState<{ country_count: number; covered_country_count: number; coverage_gap_country_codes: string[] } | null>(() => readAppCache<{ country_count: number; covered_country_count: number; coverage_gap_country_codes: string[] } | null>('goldsight-africa-feed-coverage-v1', null))
   const [fundamentalStatus, setFundamentalStatus] = useState(() => fundamentalItems.length ? `Showing ${fundamentalItems.length} saved headlines while source feeds refresh.` : 'Loading verified source feeds…')
@@ -941,7 +939,7 @@ export default function App() {
     return matchesCountry ? { ...saved, country: stockCountry, status: 'OFFLINE', note: 'Showing the last saved market snapshot while fresh data loads.' } : null
   })
   const [, setNgxStatus] = useState(() => ngxData ? 'Showing saved market data while fresh data loads…' : 'Loading NGX market data…')
-  const [updatedAt, setUpdatedAt] = useState<string | null>(null)
+  const [, setUpdatedAt] = useState<string | null>(null)
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
   const [, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
@@ -2139,7 +2137,6 @@ export default function App() {
       ? currentLiquidityDelivery
       : displayedLiquidityDelivery || currentLiquidityDelivery || localLiquidityDiagnostics)
   const displayedLiquidityContext = displayedLiquidityResearch
-  const liquidityDeliveryIsRetained = !liveLiquidityDelivery && Boolean(cachedLiquidityDelivery?.data)
   const [lastLiveQuotes, setLastLiveQuotes] = useState<Record<string, any>>(() => {
     try {
       const saved = localStorage.getItem('goldsight:last-verified-quotes')
@@ -2160,16 +2157,6 @@ export default function App() {
     setLastLiveQuotes(previous => ({ ...previous, [symbol]: { price: current.price, bid: current.bid, ask: current.ask, spread: getLastValidSpread(symbol, current.spread, previous[symbol]?.spread), digits: current.digits, updated_at: current.updated_at } }))
   }, [isLive, current?.price, current?.bid, current?.ask, current?.spread, current?.digits, current?.updated_at, symbol])
   const displayedQuote = isLive ? current : lastLiveQuotes[symbol]
-  const lastProviderUpdateAt = newestProviderTimestamp(
-    current?.symbol === symbol ? current?.updated_at : null,
-    lastLiveQuotes[symbol]?.updated_at,
-    readCachedQuote(symbol)?.updated_at,
-  )
-  const latestDemoChecks = (
-    Array.isArray(demoRecorderStatus?.scan_diagnostics_last_poll)
-      ? demoRecorderStatus.scan_diagnostics_last_poll
-      : []
-  ).filter((item: any) => ['BUY', 'SELL'].includes(String(item.signal_status || '').toUpperCase())).slice(-6).reverse()
   const displayedSpread = getLastValidSpread(
     symbol,
     isLive ? current?.spread : null,
@@ -2784,7 +2771,7 @@ export default function App() {
     <section className="intro" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}><div><p className="eyebrow">MARKET OVERVIEW / {symbol}</p><h1>Trade the evidence.<br/><em>Not the impulse.</em></h1><p className="muted">Confirmed-candle analysis with transparent entry, risk and invalidation levels.</p></div></section>
     <section className="metrics" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}>
       <article className="metric"><span>PRICE · {symbol}</span><strong className="forecast-price-value">{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
-      <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(trendRows.find(row => row.tf === timeframe)?.trend)}`}>{trendRows.find(row => row.tf === timeframe)?.trend && trendRows.find(row => row.tf === timeframe)?.trend !== 'UNKNOWN' ? trendRows.find(row => row.tf === timeframe)?.trend : '—'}</strong></article>
+      <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(trendRows.find(row => row.tf === timeframe)?.trend)}`}>{trendRows.find(row => row.tf === timeframe)?.trend || '—'}</strong></article>
       <article className="metric"><span>SPREAD</span><strong className="forecast-spread-value">{displayedSpread != null ? fmt(displayedSpread, priceDigitsFor(symbol)) : '—'}</strong></article>
       
     </section>
@@ -2799,7 +2786,7 @@ export default function App() {
     
     <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} signalTimeframe={signalForUiTimeframe} />
       <section className="panel insight"><p className="eyebrow">MULTI-TIMEFRAME CONTEXT</p><h2>Trend alignment</h2>
-        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.tf.toUpperCase()}</span><b className={row.trend === 'UNKNOWN' || row.trend === 'RANGE' ? 'neutral' : row.trend.toLowerCase()}>{row.trend === 'UNKNOWN' ? '—' : row.trend}</b></div>)}
+        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.tf.toUpperCase()}</span><b className={!row.trend || row.trend === 'RANGE' ? 'neutral' : row.trend.toLowerCase()}>{row.trend || '—'}</b></div>)}
         
         <div className="context-row"><span>Active signal method</span><b>Rule-based SMC baseline</b></div><div className="context-row"><span>Parallel research</span><b>Liquidity Delivery · non-executing</b></div><div className="context-row"><span>Order execution</span><b>Disabled</b></div>
       </section>
