@@ -192,6 +192,27 @@
   font-weight: 800;
   letter-spacing: .08em;
 }
+:root[data-theme] .shell.is-home-screen .dashboard-account-status.is-stale {
+  border-color: rgba(206, 145, 57, .42) !important;
+  background: rgba(206, 145, 57, .13) !important;
+  color: #c58a37 !important;
+}
+
+:root[data-theme] .shell.is-home-screen .dashboard-account-health {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  max-width: 58%;
+  min-width: 0;
+}
+
+:root[data-theme] .shell.is-home-screen .dashboard-account-sync {
+  color: var(--home-muted) !important;
+  font-size: 8px;
+  line-height: 1.3;
+  text-align: right;
+}
 
 :root[data-theme] .shell.is-home-screen .dashboard-balance {
   display: block;
