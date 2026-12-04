@@ -149,6 +149,8 @@ def initialize_history_store() -> None:
                 gci_regime TEXT,
                 gci_status TEXT,
                 weekly_as_of TIMESTAMPTZ,
+                price_basis TEXT,
+                quote_status TEXT,
                 targets_hit JSONB NOT NULL DEFAULT '[]'::jsonb,
                 status TEXT NOT NULL DEFAULT 'OPEN',
                 outcome_at TIMESTAMPTZ,
