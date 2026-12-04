@@ -208,7 +208,6 @@ export default function JournalWorkspace() {
             </article>
           ))}
         </div>
-        <p className="journal-storage-note">These entries are stored locally. They do not sync to another device and are not connected to a broker account.</p>
       </section>
     </div>
   );
