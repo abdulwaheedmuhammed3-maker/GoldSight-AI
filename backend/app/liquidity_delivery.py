@@ -341,33 +341,45 @@ def analyze_liquidity_delivery(
         result["status"] = "MARKET_CLOSED"
         result["pending_conditions"] = ["Market session is closed; wait for the next open session."]
         return result
-    quote_ok, quote_reason = _quote_is_fresh(quote or {}, now)
-    if not quote_ok:
-        result["pending_conditions"] = [quote_reason]
-        return result
-
     missing = [
         tf for tf in TIMEFRAMES
         if str(timeframe_statuses.get(tf) or "OFFLINE").upper() != "LIVE"
         or len(frames[tf]) < MIN_CANDLES
     ]
     if missing:
+        result["timeframe_alignment"] = {
+            tf: {
+                "trend": "UNKNOWN",
+                "status": str(timeframe_statuses.get(tf) or "OFFLINE").upper()
+                if len(frames[tf]) >= MIN_CANDLES else "INSUFFICIENT",
+            }
+            for tf in TIMEFRAMES
+        }
         result["pending_conditions"] = [
             f"Need fresh completed candles (minimum {MIN_CANDLES}) for: {', '.join(tf.upper() for tf in missing)}."
         ]
         return result
 
-    quote_price = float(quote["price"])
-    if not math.isfinite(quote_price) or quote_price <= 0:
-        result["pending_conditions"] = ["The current executable quote price is invalid."]
-        return result
+    # Populate structural readings before checking the independent quote.
+    # A quote outage must not erase valid context from completed candles.
 
-    structures = {tf: _structure(frames[tf]) for tf in TIMEFRAMES}
-    trends = {tf: structures[tf]["bias"] for tf in TIMEFRAMES}
-    result["timeframe_alignment"] = {
-        tf: {"trend": trends[tf], "status": str(timeframe_statuses.get(tf) or "OFFLINE").upper()}
-        for tf in TIMEFRAMES
-    }
+    quote_ok, quote_reason = _quote_is_fresh(quote or {}, now)
+    reference_price = (
+        float(quote["price"])
+        if quote_ok and _finite(quote.get("price")) and float(quote["price"]) > 0
+        else float(frames["5m"][-1]["close"])
+    )
+    if not math.isfinite(reference_price) or reference_price <= 0:
+        result["pending_conditions"] = ["A valid completed 5M candle close is required for the research reference price."]
+        return result
+    result["reference_price"] = round(reference_price, 10)
+    result["price_basis"] = "LIVE_QUOTE" if quote_ok else "LAST_COMPLETED_5M_CLOSE"
+    result["quote_status"] = "LIVE" if quote_ok else "STALE_OR_OFFLINE"
+    if not quote_ok:
+        result["reasons"].append(
+            f"Using the last completed 5M close as a research reference because {quote_reason.lower()} This is not an executable broker price."
+        )
+
     weekly, four_hour, one_hour = trends["1w"], trends["4h"], trends["1h"]
     if weekly not in {"BULLISH", "BEARISH"}:
         result["pending_conditions"] = ["Weekly structure is RANGE/UNKNOWN; a directional weekly map is required."]
@@ -395,7 +407,7 @@ def analyze_liquidity_delivery(
         return _watching("True-range volatility is unavailable for the stop and liquidity map.", base=result)
 
     pools = _liquidity_pools(
-        frames["4h"], direction=direction, current_price=quote_price, atr=atr_4h,
+        frames["4h"], direction=direction, current_price=reference_price, atr=atr_4h,
     )
     if len(pools) < 2:
         return _watching("Need at least two confirmed external liquidity objectives beyond current price.", base=result)
@@ -409,7 +421,7 @@ def analyze_liquidity_delivery(
         f"Secondary draw on liquidity: {secondary['pool_type'].replace('_', ' ').lower()} at {secondary['level']:g}."
     )
 
-    poi, poi_atr = _find_poi(frames, direction=direction, current_price=quote_price)
+    poi, poi_atr = _find_poi(frames, direction=direction, current_price=reference_price)
     if poi is None or poi_atr is None:
         return _watching("No active matching 1H/4H supply-demand POI of sufficient strength is near current price.", base=result)
     result["poi"] = poi
@@ -424,13 +436,14 @@ def analyze_liquidity_delivery(
     if not confirmation["confirmed"]:
         return _watching(confirmation["reason"], base=result)
 
-    entry = float(quote["ask"] if direction == "BUY" else quote["bid"])
-    buffer = max(atr_15m * 0.15, float(quote["spread"]) * 2.0)
+    entry = float(quote["ask"] if direction == "BUY" else quote["bid"]) if quote_ok else reference_price
+    observed_spread = float(quote["spread"]) if quote_ok else 0.0
+    buffer = max(atr_15m * 0.15, observed_spread * 2.0)
     stop = float(poi["lower"]) - buffer if direction == "BUY" else float(poi["upper"]) + buffer
     risk = abs(entry - stop)
     if not math.isfinite(risk) or risk <= 0:
-        return _watching("POI-based stop is invalid relative to the executable quote.", base=result)
-    if risk < float(quote["spread"]) * 2.0:
+        return _watching("POI-based stop is invalid relative to the research reference price.", base=result)
+    if quote_ok and risk < observed_spread * 2.0:
         return _watching("Stop distance is too small relative to the live spread.", base=result)
 
     raw_targets: list[float] = []
@@ -463,7 +476,8 @@ def analyze_liquidity_delivery(
         "take_profits": [round(value, 10) for value in raw_targets[:MAX_TARGETS]],
         "rr": rrs,
         "entry_timeframe": "5m",
-        "stop_method": "Beyond the far POI boundary plus a 15M ATR buffer (minimum two spreads).",
+        "price_basis": "LIVE_QUOTE" if quote_ok else "LAST_COMPLETED_5M_CLOSE",
+        "stop_method": "Beyond the far POI boundary plus a 15M ATR buffer (minimum two spreads when a live quote is available).",
         "reasons": result["reasons"] + [confirmation["reason"], "Targets are mapped to the primary and secondary 4H liquidity pools."],
         "pending_conditions": [],
         "signal_time": datetime.fromtimestamp(frames["5m"][-1]["time"], timezone.utc).isoformat(),
