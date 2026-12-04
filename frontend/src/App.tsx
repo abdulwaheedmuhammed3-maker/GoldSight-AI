@@ -877,7 +877,7 @@ export default function App() {
   // Keep the latest in-memory forecast per instrument so market switches paint instantly.
   const marketMemoryRef = useRef<Record<string, Partial<Record<TF, Market>>>>({})
   const [, setLoading] = useState(true)
-  const [lastError, setLastError] = useState('')
+  const [, setLastError] = useState('')
   const [history, setHistory] = useState<SetupHistoryEntry[]>(() => { try { const cached = JSON.parse(window.localStorage.getItem('goldsight-setup-history-cache') || '[]'); return Array.isArray(cached) ? cached.map(mapSetupHistoryItem) : [] } catch { return [] } })
   const [serverHistoryCount, setServerHistoryCount] = useState<number | null>(null)
   const [historySyncBusy, setHistorySyncBusy] = useState(false)
