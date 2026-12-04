@@ -136,9 +136,9 @@ export default function GoldCycleIndex() {
     return cached ? { ...cached, status:'STALE' } : null
   })
   const [loading,setLoading] = useState(false)
-  const [message,setMessage] = useState('Loading completed weekly gold candles…')
+  const [,setMessage] = useState('Loading completed weekly gold candles…')
   const [shadow,setShadow] = useState<ShadowData|null>(null)
-  const [shadowMessage,setShadowMessage] = useState('Loading GIS/GCI shadow study…')
+  const [,setShadowMessage] = useState('Loading GIS/GCI shadow study…')
 
   const refreshShadow = useCallback(async () => {
     try {
@@ -337,7 +337,7 @@ export default function GoldCycleIndex() {
       </p>
       {shadow?.status === 'UNAVAILABLE' ? <div className="gci-empty">—</div> : <>
         <div className="gci-validation-grid">
-          <div><small>GIS BASELINE · LIVE QUOTE</small><b>{shadow?.live_quote_matched_baseline?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_matched_baseline?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
+          <div><small>GIS BASELINE</small><b>{shadow?.live_quote_matched_baseline?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_matched_baseline?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
           <div><small>GCI REGIME-ALIGNED</small><b>{shadow?.live_quote_regime_aligned?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_regime_aligned?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
           <div><small>GCI CYCLE-ALIGNED</small><b>{shadow?.live_quote_cycle_aligned?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_cycle_aligned?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
           <div><small>OBSERVATIONS</small><b>{shadow?.gis_all?.candidate_count ?? shadow?.records ?? 0}</b><span>{shadow?.matched_gci_records ?? 0} have a valid GCI score</span></div>
