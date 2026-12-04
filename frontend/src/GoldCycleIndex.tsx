@@ -329,13 +329,13 @@ export default function GoldCycleIndex() {
       </p>
       {<>
         <div className="gci-validation-grid">
-          <div><small>GIS BASELINE · LIVE QUOTE</small><b>{shadow?.live_quote_matched_baseline?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_matched_baseline?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
+          <div><small>GIS BASELINE</small><b>{shadow?.live_quote_matched_baseline?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_matched_baseline?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
           <div><small>GCI REGIME-ALIGNED</small><b>{shadow?.live_quote_regime_aligned?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_regime_aligned?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
           <div><small>GCI CYCLE-ALIGNED</small><b>{shadow?.live_quote_cycle_aligned?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_cycle_aligned?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
           <div><small>OBSERVATIONS</small><b>{shadow?.gis_all?.candidate_count ?? shadow?.records ?? 0}</b><span>{shadow?.matched_gci_records ?? 0} have a valid GCI score</span></div>
         </div>
         <div className="gci-validation-meta">
-          Live-quote GIS baseline: {shadow?.live_quote_matched_baseline?.candidate_count ?? 0} candidates · {shadow?.live_quote_matched_baseline?.open_count ?? 0} open · {shadow?.live_quote_matched_baseline?.ambiguous_count ?? 0} ambiguous · {shadow?.live_quote_matched_baseline?.data_gap_count ?? 0} data gaps
+          GIS baseline: {shadow?.live_quote_matched_baseline?.candidate_count ?? 0} candidates · {shadow?.live_quote_matched_baseline?.open_count ?? 0} open · {shadow?.live_quote_matched_baseline?.ambiguous_count ?? 0} ambiguous · {shadow?.live_quote_matched_baseline?.data_gap_count ?? 0} data gaps
         </div>
         <div className="gci-validation-meta">
           TP1 is not a trade win rate. Same-candle TP/SL collisions and data gaps are excluded from resolved comparisons. The sample starts prospectively after this version is deployed.
