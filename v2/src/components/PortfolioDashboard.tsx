@@ -62,7 +62,6 @@ export default function PortfolioDashboard() {
         <span className="portfolio-r-unit">UNIT: R-MULTIPLE</span>
       </section>
       {loading ? <p className="journal-empty">Loading portfolio statistics…</p> : null}
-      {error ? <p className="journal-error">{error}</p> : null}
       {!loading && !error ? (
         <>
           <section className="portfolio-stat-grid">
