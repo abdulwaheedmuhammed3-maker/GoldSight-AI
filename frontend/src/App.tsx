@@ -753,18 +753,6 @@ export default function App() {
     }
   }
 
-  useEffect(() => {
-    const syncPageActivity = () => setPageActive(document.visibilityState === 'visible')
-    document.addEventListener('visibilitychange', syncPageActivity)
-    window.addEventListener('focus', syncPageActivity)
-    window.addEventListener('blur', syncPageActivity)
-    syncPageActivity()
-    return () => {
-      document.removeEventListener('visibilitychange', syncPageActivity)
-      window.removeEventListener('focus', syncPageActivity)
-      window.removeEventListener('blur', syncPageActivity)
-    }
-  }, [])
   const [themePreference, setThemePreference] = useState<ThemePreference>(() => {
     try {
       const saved = window.localStorage.getItem('tradesight-theme-v2')
