@@ -761,7 +761,7 @@ export default function App() {
     }
   }
 
-  const [pageActive, setPageActive] = useState(() => document.visibilityState === 'visible')
+  const [, setPageActive] = useState(() => document.visibilityState === 'visible')
   useEffect(() => {
     const syncPageActivity = () => setPageActive(document.visibilityState === 'visible')
     document.addEventListener('visibilitychange', syncPageActivity)
@@ -940,7 +940,7 @@ export default function App() {
     return matchesCountry ? { ...saved, country: stockCountry, status: 'OFFLINE', note: 'Showing the last saved market snapshot while fresh data loads.' } : null
   })
   const [, setNgxStatus] = useState(() => ngxData ? 'Showing saved market data while fresh data loads…' : 'Loading NGX market data…')
-  const [updatedAt, setUpdatedAt] = useState<string | null>(null)
+  const [, setUpdatedAt] = useState<string | null>(null)
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
   const [, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
@@ -1211,7 +1211,6 @@ export default function App() {
           market.updated_at = savedQuote?.updated_at || previous?.updated_at || market.updated_at || null
           if (!market.candles?.length && previous?.candles?.length) market.candles = previous.candles
           if (previous?.signal && previous.signal.trend !== 'UNKNOWN') {
-            const priorReasons = (previous.signal.reasons || []).filter(reason => !String(reason).startsWith('Last known analysis retained; provider is offline.'))
             market.signal = { ...previous.signal, signal_fresh: false, reasons: [] }
           } else if (market.signal) {
             market.signal = { ...market.signal, reasons: [] }
@@ -2143,7 +2142,6 @@ export default function App() {
       ? currentLiquidityDelivery
       : displayedLiquidityDelivery || currentLiquidityDelivery || localLiquidityDiagnostics)
   const displayedLiquidityContext = displayedLiquidityResearch
-  const liquidityDeliveryIsRetained = !liveLiquidityDelivery && Boolean(cachedLiquidityDelivery?.data)
   const [lastLiveQuotes, setLastLiveQuotes] = useState<Record<string, any>>(() => {
     try {
       const saved = localStorage.getItem('goldsight:last-verified-quotes')
@@ -2164,11 +2162,6 @@ export default function App() {
     setLastLiveQuotes(previous => ({ ...previous, [symbol]: { price: current.price, bid: current.bid, ask: current.ask, spread: getLastValidSpread(symbol, current.spread, previous[symbol]?.spread), digits: current.digits, updated_at: current.updated_at } }))
   }, [isLive, current?.price, current?.bid, current?.ask, current?.spread, current?.digits, current?.updated_at, symbol])
   const displayedQuote = isLive ? current : lastLiveQuotes[symbol]
-  const lastProviderUpdateAt = newestProviderTimestamp(
-    current?.symbol === symbol ? current?.updated_at : null,
-    lastLiveQuotes[symbol]?.updated_at,
-    readCachedQuote(symbol)?.updated_at,
-  )
   const latestDemoChecks = (
     Array.isArray(demoRecorderStatus?.scan_diagnostics_last_poll)
       ? demoRecorderStatus.scan_diagnostics_last_poll
@@ -3247,7 +3240,7 @@ export default function App() {
         <button className="refresh" onClick={() => void toggleFloatingOverlay()}>{overlayEnabled ? 'Turn off floating panel' : 'Enable floating panel'}</button>
         <p className="muted">{overlayStatus}</p>
       </div>
-      <div className="settings-group"><span>Data refresh</span><p className="muted">BTCUSD uses its automatic Binance price stream. Other instruments use their configured backend market-data providers. News, technology and remote-job feeds share one 10-second refresh scheduler while the app is visible. Refreshing checks for new items; it does not guarantee a new headline every 10 seconds.</p><button className="refresh" type="button" disabled={settingsMarketRefreshing} aria-busy={settingsMarketRefreshing} onClick={() => void refreshMarketDataFromSettings()}>{settingsMarketRefreshing ? 'Refreshing market data…' : '↻ Refresh market data now'}</button><p className="muted" role="status" aria-live="polite">{settingsMarketRefreshStatus || 'Tap refresh to request fresh quotes and candle analysis. The result will appear here.'}</p></div>
+      <div className="settings-group"><span>Data refresh</span><p className="muted">BTCUSD uses its automatic Binance price stream. Other instruments use their configured backend market-data providers. News, technology and remote-job feeds share one 10-second refresh scheduler while the app is visible. Refreshing checks for new items; it does not guarantee a new headline every 10 seconds.</p><button className="refresh" type="button" disabled={settingsMarketRefreshing} aria-busy={settingsMarketRefreshing} onClick={() => void refreshMarketDataFromSettings()}>{settingsMarketRefreshing ? 'Refreshing market data…' : '↻ Refresh market data now'}</button></div>
       
     
       <div className="profile-settings-divider"></div>
