@@ -61,7 +61,6 @@ function FeedInstrumentStatus({ symbol }: { symbol: FeedSymbol }) {
       <div>
         <strong>{symbol}</strong>
         <span>{quote ? formatPrice(quote.price, quote.digits) : "—"}</span>
-        {quote ? <small>{quote.provider} · {new Date(quote.sourceTimeMs).toLocaleTimeString()}</small> : null}
       </div>
     </div>
   );
