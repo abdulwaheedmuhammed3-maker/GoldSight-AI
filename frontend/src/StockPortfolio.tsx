@@ -162,7 +162,7 @@ export default function StockPortfolio() {
     const cached = readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null)
     return cached ? { ...cached, status:'STALE', cache_fallback:true } : null
   })
-  const [macroStatus,setMacroStatus] = useState(() => readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null) ? 'Showing saved official indicators while fresh data loads…' : 'Loading official CBN and NBS data…')
+  const [,setMacroStatus] = useState(() => readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null) ? 'Showing saved official indicators while fresh data loads…' : 'Loading official CBN and NBS data…')
   const [macroRefreshKey,setMacroRefreshKey] = useState(0)
   const [macroRefreshing,setMacroRefreshing] = useState(false)
 
