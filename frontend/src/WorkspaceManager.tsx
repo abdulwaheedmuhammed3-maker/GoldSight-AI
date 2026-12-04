@@ -139,7 +139,7 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
       <div className="workspace-section-heading"><div><b>Workspace profile</b><small>Set the broker and preferences for this environment.</small></div></div>
       <div className="workspace-fields">
         <label className="workspace-field workspace-field-wide"><span>Workspace name</span><input id="workspace-name" value={active.name} onChange={event => updateActive({name:event.target.value})} maxLength={48} placeholder="Name this workspace" /></label>
-        <label className="workspace-field"><span>Broker</span><select id="workspace-broker" value={active.broker} onChange={event => updateActive({broker:event.target.value})}><option>Not connected</option><option>Exness</option><option>Headway</option><option>Other</option></select></label>
+        <label className="workspace-field"><span>Broker</span><select id="workspace-broker" value={active.broker} onChange={event => updateActive({broker:event.target.value})}><option>None</option><option>Exness</option><option>Headway</option><option>Other</option></select></label>
         <label className="workspace-field"><span>Account type</span><select id="workspace-account" value={active.accountType} onChange={event => updateActive({accountType:event.target.value as Workspace['accountType']})}><option value="Demo">Trading account</option><option value="Live">Real account</option></select></label>
       </div>
     </section>
@@ -167,6 +167,5 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
     <div className="workspace-footer">
       <button type="button" className="workspace-delete" onClick={deleteWorkspace} disabled={workspaces.length === 1}>Delete active workspace</button>
     </div>
-    <p className="workspace-storage-note"><span aria-hidden="true">ⓘ</span> Workspaces are currently stored on this device only. Cloud sync, login ownership, separate MT5 credentials, signals, notifications and trade histories are not connected yet.</p>
   </section>
 }
