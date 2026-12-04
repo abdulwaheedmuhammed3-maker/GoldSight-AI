@@ -1,0 +1,211 @@
+import { useCallback, useEffect, useState } from 'react'
+import { readDataCache, writeDataCache } from './dataCache'
+
+const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
+const CACHE_KEY = 'tradesight-gold-cycle-index-xauusd-v1'
+
+type GciPoint = { time:number; score:number; regime:string; band:string }
+type GciData = {
+  status:string
+  score:number|null
+  scale_min?:number
+  scale_max?:number
+  band?:string
+  band_range?:string
+  regime?:string
+  interpretation?:string
+  symbol?:string
+  timeframe?:string
+  provider?:string|null
+  as_of?:number
+  source_as_of?:string|null
+  history_weeks?:number
+  history?:GciPoint[]
+  cycle?: {
+    estimated_length_weeks:number
+    reference_length_weeks:number
+    weeks_since_last_confirmed_low:number|null
+    phase_position:number|null
+    status:string
+    confirmed_trough_count:number
+    confidence:string
+    estimator_confidence:string
+  }
+  components?: {
+    range_position:number
+    momentum_z:number
+    momentum_position:number
+    cycle_phase_score:number
+    weights:Record<string,number>
+  }
+  method?: {
+    name:string
+    version:string
+    description:string
+    cycle_window:string
+    formula:string
+    cycle_detection:string
+    regime:string
+  }
+  research_only?:boolean
+  trade_signal?:boolean
+  reason?:string
+}
+
+const bands = [
+  { label:'MAXIMUM BOTTOMING', range:'0–50', width:50, color:'#2bbf83' },
+  { label:'MINIMUM BOTTOMING', range:'51–99', width:49, color:'#79c6a7' },
+  { label:'NEUTRAL', range:'100–349', width:250, color:'#71849a' },
+  { label:'MINIMUM TOPPING', range:'350–400', width:51, color:'#d69a4a' },
+  { label:'MAXIMUM TOPPING', range:'401–450', width:50, color:'#d96c79' },
+]
+
+function dateLabel(epoch?:number) {
+  if (!epoch || !Number.isFinite(epoch)) return '—'
+  return new Intl.DateTimeFormat(undefined,{dateStyle:'medium'}).format(new Date(epoch*1000))
+}
+
+export default function GoldCycleIndex() {
+  const [data,setData] = useState<GciData|null>(() => {
+    const cached = readDataCache<GciData|null>(CACHE_KEY,null)
+    return cached ? { ...cached, status:'STALE' } : null
+  })
+  const [loading,setLoading] = useState(false)
+  const [message,setMessage] = useState('Loading completed weekly gold candles…')
+
+  const refresh = useCallback(async () => {
+    setLoading(true)
+    try {
+      const response = await fetch(API+'/api/v1/gci/xauusd',{cache:'no-store'})
+      const json = await response.json()
+      if (!response.ok) throw new Error(json.detail || `GCI endpoint returned HTTP ${response.status}`)
+      if (json.status === 'READY' && Number.isFinite(json.score)) {
+        setData(json)
+        writeDataCache(CACHE_KEY,json)
+        setMessage('Calculated from completed XAUUSD weekly candles.')
+      } else if (json.status === 'INSUFFICIENT_HISTORY') {
+        const cached = readDataCache<GciData|null>(CACHE_KEY,null)
+        if (cached) {
+          setData({ ...cached, status:'STALE' })
+          setMessage('New weekly history is insufficient. Showing the last calculated reading for context.')
+        } else {
+          setData(json)
+          setMessage(json.reason || 'More completed weekly history is required.')
+        }
+      } else {
+        throw new Error(json.detail || 'GCI is not available from the weekly source.')
+      }
+    } catch (error) {
+      const cached = readDataCache<GciData|null>(CACHE_KEY,null)
+      if (cached) {
+        setData({ ...cached, status:'STALE' })
+        setMessage('Weekly data could not refresh. Showing the last calculated reading as stale context.')
+      } else {
+        setMessage(error instanceof Error ? error.message : 'Gold Cycle Index is temporarily unavailable.')
+      }
+    } finally {
+      setLoading(false)
+    }
+  },[])
+
+  useEffect(() => {
+    let active = true
+    let timer: number | undefined
+    const run = async () => {
+      if (!active) return
+      await refresh()
+      if (!active) return
+      const cached = readDataCache<GciData|null>(CACHE_KEY,null)
+      timer = window.setTimeout(run,cached ? 30*60*1000 : 60*1000)
+    }
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') {
+        if (timer !== undefined) window.clearTimeout(timer)
+        void run()
+      }
+    }
+    void run()
+    window.addEventListener('focus',onFocus)
+    document.addEventListener('visibilitychange',onFocus)
+    return () => {
+      active = false
+      if (timer !== undefined) window.clearTimeout(timer)
+      window.removeEventListener('focus',onFocus)
+      document.removeEventListener('visibilitychange',onFocus)
+    }
+  },[refresh])
+
+  const ready = data?.score != null && Number.isFinite(data.score)
+  const score = ready ? Math.min(450,Math.max(0,Number(data?.score))) : null
+  const marker = score == null ? 0 : (score/450)*100
+
+  return <section className="panel history-panel gci-panel">
+    <div className="panel-head">
+      <div>
+        <p className="eyebrow">XAUUSD · MEDIUM-TERM CYCLE</p>
+        <h2>Gold Cycle Index</h2>
+        <p className="muted">Weekly cycle positioning and momentum</p>
+      </div>
+      <button type="button" className="refresh" onClick={() => void refresh()} disabled={loading}>
+        {loading ? 'Updating…' : '↻ Refresh'}
+      </button>
+    </div>
+
+    <div className="gci-status-row">
+      <span className={`gci-status ${data?.status === 'READY' ? 'is-current' : 'is-stale'}`}>
+        {data?.status === 'READY' ? 'CALCULATED' : data?.status === 'STALE' ? 'LAST READING' : 'WAITING FOR HISTORY'}
+      </span>
+      <span className="muted">Research only · Does not generate trades</span>
+    </div>
+
+    {ready ? <>
+      <div className="gci-score-row">
+        <div>
+          <div className="gci-score">{score?.toFixed(1)}<small> / 450</small></div>
+          <div className="gci-band">{data?.band} <span>({data?.band_range})</span></div>
+        </div>
+        <div className="gci-regime">
+          <small>WEEKLY REGIME</small>
+          <b className={data?.regime === 'BULL' ? 'green' : data?.regime === 'BEAR' ? 'red' : ''}>{data?.regime || 'UNKNOWN'}</b>
+        </div>
+      </div>
+
+      <div className="gci-scale" aria-label="Gold cycle index scale from 0 to 450">
+        {bands.map(band => <div key={band.label} title={`${band.label} ${band.range}`} style={{width:`${band.width/450*100}%`,background:band.color}} />)}
+        <span className="gci-marker" style={{left:`${marker}%`}} />
+      </div>
+      <div className="gci-scale-labels"><span>0 · BOTTOM</span><span>225 · MID-CYCLE</span><span>450 · TOP</span></div>
+
+      <p className="gci-interpretation">{data?.interpretation}</p>
+
+      <div className="gci-facts">
+        <div><small>ESTIMATED CYCLE</small><b>{data?.cycle?.estimated_length_weeks ?? '—'} weeks</b></div>
+        <div><small>WEEKS SINCE LOW</small><b>{data?.cycle?.weeks_since_last_confirmed_low ?? '—'}</b></div>
+        <div><small>CYCLE CONFIDENCE</small><b>{data?.cycle?.confidence ?? '—'}</b></div>
+        <div><small>WEEKLY HISTORY</small><b>{data?.history_weeks ?? '—'} bars</b></div>
+      </div>
+
+      {data?.history && data.history.length > 1 && <div className="gci-history">
+        <div className="gci-subhead"><b>Historical cycle readings</b><small>Weekly · no look-ahead</small></div>
+        <div className="gci-history-bars">
+          {data.history.slice(-26).map((point,index) => <div key={point.time} title={`${dateLabel(point.time)} · ${point.score.toFixed(1)} · ${point.band}`} style={{height:`${Math.max(4,point.score/450*100)}%`,opacity:index===data.history!.slice(-26).length-1?1:.72}} />)}
+        </div>
+      </div>}
+
+      <details className="gci-method">
+        <summary>Calculation and interpretation</summary>
+        <p>{data?.method?.description}</p>
+        <p><b>Formula:</b> {data?.method?.formula}</p>
+        <p><b>Cycle detection:</b> {data?.method?.cycle_detection}</p>
+        <p><b>Trend regime:</b> {data?.method?.regime}</p>
+        <p><b>Source:</b> {data?.provider || 'Official connected XAUUSD weekly feed'} · Last completed week: {dateLabel(data?.as_of)}</p>
+      </details>
+    </> : <div className="gci-empty">
+      <b>{data?.status === 'INSUFFICIENT_HISTORY' ? 'More weekly history required' : 'GCI not available yet'}</b>
+      <p>{data?.reason || message}</p>
+      <small>TradeSight will not invent cycle readings or use incomplete weekly candles.</small>
+    </div>}
+
+    <p className="gci-footnote">{message}</p>
+  </section>
+}
