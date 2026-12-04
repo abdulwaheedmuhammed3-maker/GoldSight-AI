@@ -938,7 +938,7 @@ export default function App() {
     const matchesCountry = saved && (saved.country === stockCountry || (stockCountry === 'NG' && !saved.country))
     return matchesCountry ? { ...saved, country: stockCountry, status: 'OFFLINE', note: 'Showing the last saved market snapshot while fresh data loads.' } : null
   })
-  const [ngxStatus, setNgxStatus] = useState(() => ngxData ? 'Showing saved market data while fresh data loads…' : 'Loading NGX market data…')
+  const [, setNgxStatus] = useState(() => ngxData ? 'Showing saved market data while fresh data loads…' : 'Loading NGX market data…')
   const [updatedAt, setUpdatedAt] = useState<string | null>(null)
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
   const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
