@@ -263,7 +263,7 @@ export default function StockPortfolio() {
       <div>
         <small>OFFICIAL CBN / NFEM · USD/NGN</small>
         <strong>{typeof fx?.ngn_per_usd === 'number' ? '₦'+Number(fx.ngn_per_usd).toLocaleString('en-NG',{minimumFractionDigits:2,maximumFractionDigits:4}) : '—'}</strong>
-        <span>{fx?.date ? `${nigeriaData?.cache_fallback ? 'Last saved CBN NFEM fixing' : 'CBN NFEM publication'} · ${fx.date} · Volume-weighted average` : 'Latest CBN NFEM rate unavailable — waiting for a valid CBN publication'}</span>
+        <span>{fx?.date ? `${nigeriaData?.cache_fallback ? 'Last saved CBN NFEM fixing' : 'CBN NFEM publication'} · ${fx.date} · Volume-weighted average` : '—'}</span>
       </div>
       <b>🇳🇬 NIGERIAN NAIRA<br/><small>NGN</small></b>
     </div>
@@ -274,7 +274,6 @@ export default function StockPortfolio() {
       <MacroLine title="Food inflation" unit="% year-on-year" points={indicators.food_inflation?.series || []} latestValue={nigeriaData?.latest?.food_inflation?.value ?? indicators.food_inflation?.series?.[indicators.food_inflation.series.length - 1]?.value ?? null} latestDate={nigeriaData?.latest?.food_inflation?.label || indicators.food_inflation?.series?.[indicators.food_inflation.series.length - 1]?.label || null} latestSource={nigeriaData?.latest?.food_inflation?.source || "CBN / NBS official CPI"} maxPoints={18}/>
       <MacroLine title="Core inflation" unit="% year-on-year" points={indicators.core_inflation?.series || []} latestValue={nigeriaData?.latest?.core_inflation?.value ?? indicators.core_inflation?.series?.[indicators.core_inflation.series.length - 1]?.value ?? null} latestDate={nigeriaData?.latest?.core_inflation?.label || indicators.core_inflation?.series?.[indicators.core_inflation.series.length - 1]?.label || null} latestSource={nigeriaData?.latest?.core_inflation?.source || "CBN / NBS official CPI"} maxPoints={18}/>
     </div>
-    <p className="score-note">{macroStatus}</p>
     <p className="score-note">Refresh schedule: CBN NFEM is checked every 30 minutes; CBN CPI is checked every 6 hours; GDP follows NBS quarterly releases. Each chart shows its actual reporting period, not the page refresh date. Official FX is not the parallel-market rate.</p>
     <p className="score-note">Sources: CBN NFEM official volume-weighted average; NBS quarterly GDP reports; CBN/NBS monthly CPI publications. Last successful source checks and cached-data status are included in the API response.</p>
   </section>
