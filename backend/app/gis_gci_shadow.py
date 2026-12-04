@@ -66,6 +66,7 @@ def _is_weekend_gap(previous: datetime, current: datetime) -> bool:
 def record_gis_gci_candidate(
     gis: dict[str, Any],
     gci: dict[str, Any] | None,
+    candles_5m: list[dict[str, Any]],
 ) -> bool:
     """Insert a single fresh GIS research candidate; repeated scans are deduplicated."""
     if not database_configured() or not isinstance(gis, dict):
@@ -117,6 +118,11 @@ def record_gis_gci_candidate(
         else None
     )
     detected_at = _parse_datetime(gis.get("analysis_time")) or datetime.now(timezone.utc)
+    signal_stamp = int(signal_time.timestamp())
+    if not any(int(bar["time"]) == signal_stamp for bar in _completed_bars(candles_5m)):
+        return False
+    price_basis = str(gis.get("price_basis") or "UNKNOWN")[:60]
+    quote_status = str(gis.get("quote_status") or "UNKNOWN")[:40]
     candidate_key = f"XAUUSD:GIS:5m:{side}:{signal_time.isoformat()}"
 
     try:
@@ -125,11 +131,11 @@ def record_gis_gci_candidate(
                 INSERT INTO tradesight_gis_gci_shadow (
                     candidate_key, symbol, side, signal_time, detected_at,
                     entry, stop_loss, take_profits, rr, gci_score, gci_band,
-                    gci_regime, gci_status, weekly_as_of, targets_hit,
-                    status, last_processed_candle, updated_at
+                    gci_regime, gci_status, weekly_as_of, price_basis,
+                    quote_status, targets_hit, status, last_processed_candle, updated_at
                 ) VALUES (
                     %s, 'XAUUSD', %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb,
-                    %s, %s, %s, %s, %s, '[]'::jsonb, 'OPEN', %s, %s
+                    %s, %s, %s, %s, %s, %s, %s, '[]'::jsonb, 'OPEN', %s, %s
                 )
                 ON CONFLICT (candidate_key) DO NOTHING
                 RETURNING id
@@ -138,7 +144,8 @@ def record_gis_gci_candidate(
                 json.dumps(target_values),
                 json.dumps(gis.get("rr") if isinstance(gis.get("rr"), list) else []),
                 float(score) if score is not None else None, band, regime,
-                gci_status, weekly_as_of, signal_time, datetime.now(timezone.utc),
+                gci_status, weekly_as_of, price_basis, quote_status,
+                signal_time, datetime.now(timezone.utc),
             ))
             inserted = result.fetchone() is not None
             conn.commit()
@@ -330,15 +337,30 @@ def summarize_gis_gci_shadow_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
         if (row.get("side") == "BUY" and "BOTTOMING" in str(row.get("gci_band") or ""))
         or (row.get("side") == "SELL" and "TOPPING" in str(row.get("gci_band") or ""))
     ]
+    live_matched = [row for row in matched if row.get("price_basis") == "LIVE_QUOTE"]
+    live_regime_aligned = [
+        row for row in live_matched
+        if (row.get("side") == "BUY" and row.get("gci_regime") == "BULL")
+        or (row.get("side") == "SELL" and row.get("gci_regime") == "BEAR")
+    ]
+    live_cycle_aligned = [
+        row for row in live_matched
+        if (row.get("side") == "BUY" and "BOTTOMING" in str(row.get("gci_band") or ""))
+        or (row.get("side") == "SELL" and "TOPPING" in str(row.get("gci_band") or ""))
+    ]
     return {
         "status": "READY" if matched else "COLLECTING",
         "scope": "Prospective 5M GIS research candidates only; same observed cohort for matched comparisons.",
         "records": len(all_rows),
         "matched_gci_records": len(matched),
+        "live_quote_matched_records": len(live_matched),
         "gis_all": _cohort_summary(all_rows),
         "gis_matched_baseline": _cohort_summary(matched),
         "gci_regime_aligned": _cohort_summary(regime_aligned),
         "gci_cycle_aligned": _cohort_summary(cycle_aligned),
+        "live_quote_matched_baseline": _cohort_summary(live_matched),
+        "live_quote_regime_aligned": _cohort_summary(live_regime_aligned),
+        "live_quote_cycle_aligned": _cohort_summary(live_cycle_aligned),
         "caveats": [
             "This is a forward shadow study; no historic GIS candidate archive exists for retrospective replay.",
             "TP1/SL/TP4 figures are observed target-path statistics, not broker trade win rates or net returns.",
@@ -356,7 +378,7 @@ def get_gis_gci_shadow_summary(limit: int = 2000) -> dict[str, Any]:
     try:
         with _get_pool().connection() as conn:
             rows = conn.execute("""
-                SELECT side, gci_score, gci_band, gci_regime, status, targets_hit
+                SELECT side, gci_score, gci_band, gci_regime, status, targets_hit, price_basis
                 FROM tradesight_gis_gci_shadow
                 WHERE symbol = 'XAUUSD'
                 ORDER BY detected_at DESC
@@ -366,6 +388,7 @@ def get_gis_gci_shadow_summary(limit: int = 2000) -> dict[str, Any]:
             {
                 "side": row[0], "gci_score": row[1], "gci_band": row[2],
                 "gci_regime": row[3], "status": row[4], "targets_hit": row[5],
+                "price_basis": row[6],
             }
             for row in rows
         ]
