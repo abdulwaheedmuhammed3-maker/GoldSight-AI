@@ -62,7 +62,7 @@ def _unwrap_rows(payload: Any) -> list[dict]:
         if isinstance(candidate, list):
             return [row for row in candidate if isinstance(row, dict)]
         if isinstance(candidate, dict):
-            for key in ("stocks", "equities", "items", "results", "data"):
+            for key in ("stocks", "equities", "fundamentals", "dividends", "items", "results", "data", "history"):
                 nested = candidate.get(key)
                 if isinstance(nested, list):
                     return [row for row in nested if isinstance(row, dict)]
@@ -239,10 +239,10 @@ def get_ngx_intelligence(force: bool = False) -> dict:
             "market_cap": _num(quote.get("market_cap", quote.get("marketCap"))),
             "pe_ratio": fundamentals.get("pe_ratio") if fundamentals else _num(quote.get("pe_ratio", quote.get("peRatio"))),
             "fundamentals": fundamentals,
-            "fundamental_status": "AVAILABLE" if fundamentals else fundamentals_meta["status"],
+            "fundamental_status": "AVAILABLE" if fundamentals else "NOT_RETURNED" if fundamentals_meta["status"] == "AVAILABLE" else fundamentals_meta["status"],
             "fundamentals_updated_at": fundamentals.get("updated_at"),
             "next_dividend": next_dividend,
-            "dividend_status": "AVAILABLE" if next_dividend else dividends_meta["status"],
+            "dividend_status": "AVAILABLE" if next_dividend else "NO_UPCOMING_DIVIDEND" if dividends_meta["status"] == "AVAILABLE" else dividends_meta["status"],
             "analysis": analysis,
         })
 
