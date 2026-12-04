@@ -40,7 +40,7 @@ export default function MarketChartPanel({
   const [clock, setClock] = useState(() => Date.now());
   const providerId = instrumentId === "BTCUSD" ? "Binance Spot" : "SiftingIO Market Data";
   const quote = useCanonicalQuote(instrumentId);
-  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [, setHistoryError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visibleInstrumentSymbols.includes(instrumentId)) {
@@ -131,7 +131,6 @@ export default function MarketChartPanel({
 
       <PriceChart instrumentId={instrumentId} timeframe={timeframe} providerId={providerId} />
 
-      {historyError ? <details><summary>Chart history details</summary><p>{historyError}</p></details> : null}
 
       <div className="chart-footer">
         <span>TIMEFRAME <b>{timeframe.toUpperCase()}</b></span>

@@ -136,9 +136,9 @@ export default function GoldCycleIndex() {
     return cached ? { ...cached, status:'STALE' } : null
   })
   const [loading,setLoading] = useState(false)
-  const [message,setMessage] = useState('Loading completed weekly gold candles…')
+  const [,setMessage] = useState('Loading completed weekly gold candles…')
   const [shadow,setShadow] = useState<ShadowData|null>(null)
-  const [shadowMessage,setShadowMessage] = useState('Loading GIS/GCI shadow study…')
+  const [,setShadowMessage] = useState('Loading GIS/GCI shadow study…')
 
   const refreshShadow = useCallback(async () => {
     try {
@@ -255,19 +255,11 @@ export default function GoldCycleIndex() {
       </button>
     </div>
 
-    <div className="gci-status-row">
-      <span className={`gci-status ${data?.status === 'READY' ? 'is-current' : 'is-stale'}`}>
-        {data?.status === 'READY' ? 'CALCULATED' : data?.status === 'STALE' ? 'LAST READING' : 'WAITING FOR HISTORY'}
-      </span>
-      <span className="muted">Research only · Does not generate trades</span>
-    </div>
-
     {ready ? <>
       <div className="gci-score-row">
         <div>
           <div className="gci-score">{score?.toFixed(1)}<small> / 450</small></div>
           <div className="gci-band">{data?.band} <span>({data?.band_range})</span></div>
-          <small className="gci-provisional">Provisional bands · calibration pending</small>
         </div>
         <div className="gci-regime">
           <small>WEEKLY REGIME</small>
@@ -289,12 +281,6 @@ export default function GoldCycleIndex() {
         <div><small>CYCLE CONFIDENCE</small><b>{data?.cycle?.confidence ?? '—'}</b></div>
         <div><small>WEEKLY HISTORY</small><b>{data?.history_weeks ?? '—'} bars</b></div>
       </div>
-
-      {data?.source_diagnostics && <div className="gci-validation-meta">
-        Provider coverage: {data.source_diagnostics.completed_weekly_candles ?? data.history_weeks ?? '—'} weekly bars across {data.source_diagnostics.weeks_covered ?? '—'} calendar weeks · {data.source_diagnostics.valid_hourly_candles ?? '—'} valid hourly bars · {data.source_diagnostics.history_pages_fetched ?? '—'}/{data.source_diagnostics.max_history_pages ?? '—'} history pages
-        {data.source_diagnostics.history_truncated ? ' · Provider page cap reached; older history may be missing.' : ''}
-        {(data.source_diagnostics.gaps_over_10_days ?? 0) > 0 ? ' · ' + data.source_diagnostics.gaps_over_10_days + ' weekly gaps exceed 10 days.' : ''}
-      </div>}
 
       {data?.history && data.history.length > 1 && <div className="gci-history">
         <div className="gci-subhead"><b>Historical cycle readings</b><small>Weekly · no look-ahead</small></div>
@@ -319,59 +305,35 @@ export default function GoldCycleIndex() {
           <div><b>Bottoming · holdout</b><span>{data.validation.holdout?.bottoming.samples ?? 0} cases · {data.validation.holdout?.bottoming.directional_hit_rate_pct?.toFixed(1) ?? '—'}% positive</span></div>
           <div><b>Topping · holdout</b><span>{data.validation.holdout?.topping.samples ?? 0} cases · {data.validation.holdout?.topping.directional_hit_rate_pct?.toFixed(1) ?? '—'}% negative</span></div>
         </div>
-        <div className="gci-validation-meta">Validation confidence: {data.validation.confidence || 'LOW'} · Evaluations: {data.validation.evaluations || 0} · Baseline return: {data.validation.baseline?.mean_forward_return_pct?.toFixed(2) ?? '—'}%</div>
-        <details className="gci-validation-caveats">
-          <summary>Validation limitations</summary>
-          {(data.validation.caveats || []).map((caveat,index) => <p key={index}>{caveat}</p>)}
-        </details>
       </section>}
-      {data?.validation?.status === 'INSUFFICIENT_HISTORY' && <div className="gci-empty gci-validation-empty">
-        <b>Historical validation needs more weekly candles</b>
-        <p>{data.validation.reason || 'The feed does not yet contain enough completed weekly bars for the selected forward horizon.'}</p>
-      </div>}
       <details className="gci-method">
         <summary>Calculation and interpretation</summary>
         <p>{data?.method?.description}</p>
         <p><b>Formula:</b> {data?.method?.formula}</p>
         <p><b>Cycle detection:</b> {data?.method?.cycle_detection}</p>
         <p><b>Trend regime:</b> {data?.method?.regime}</p>
-        <p><b>Threshold status:</b> {data?.method?.thresholds}</p>
         <p><b>Validation:</b> {data?.method?.validation}</p>
-        <p><b>Source:</b> {data?.provider || 'Official connected XAUUSD weekly feed'} · Last completed week: {dateLabel(data?.as_of)}</p>
+        <p><b>Source:</b> XAUUSD weekly market data.</p>
       </details>
-    </> : <div className="gci-empty">
-      <b>{data?.status === 'INSUFFICIENT_HISTORY' ? 'More weekly history required' : 'GCI not available yet'}</b>
-      <p>{data?.reason || message}</p>
-      <small>TradeSight will not invent cycle readings or use incomplete weekly candles.</small>
-    </div>}
+    </> : <div className="gci-empty"><b>—</b></div>}
 
     <section className="gci-validation gci-shadow-study">
       <div className="gci-subhead">
         <b>GIS vs GCI · Forward shadow study</b>
-        <small>{shadow?.status === 'READY' ? 'Collecting comparison data' : shadow?.status || 'Loading'}</small>
+        <small>Forward comparison</small>
       </div>
       <p className="gci-validation-note">
-        This records future, confirmed 5M GIS research candidates with the GCI reading available at that time. It does not alter live setups, alerts or demo trades.
+        This compares future confirmed 5M GIS research candidates with the GCI reading recorded at the time.
       </p>
-      {shadow?.status === 'UNAVAILABLE' ? <div className="gci-empty">
-        {shadow.reason || shadowMessage || 'Persistent research storage is not available.'}
-      </div> : <>
+      {<>
         <div className="gci-validation-grid">
-          <div><small>GIS BASELINE · LIVE QUOTE</small><b>{shadow?.live_quote_matched_baseline?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_matched_baseline?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
+          <div><small>GIS BASELINE</small><b>{shadow?.live_quote_matched_baseline?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_matched_baseline?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
           <div><small>GCI REGIME-ALIGNED</small><b>{shadow?.live_quote_regime_aligned?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_regime_aligned?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
           <div><small>GCI CYCLE-ALIGNED</small><b>{shadow?.live_quote_cycle_aligned?.tp1_before_stop_pct?.toFixed(1) ?? '—'}%</b><span>{shadow?.live_quote_cycle_aligned?.resolved_count ?? 0} resolved · TP1 reached before stop</span></div>
           <div><small>OBSERVATIONS</small><b>{shadow?.gis_all?.candidate_count ?? shadow?.records ?? 0}</b><span>{shadow?.matched_gci_records ?? 0} have a valid GCI score</span></div>
         </div>
-        <div className="gci-validation-meta">
-          Live-quote GIS baseline: {shadow?.live_quote_matched_baseline?.candidate_count ?? 0} candidates · {shadow?.live_quote_matched_baseline?.open_count ?? 0} open · {shadow?.live_quote_matched_baseline?.ambiguous_count ?? 0} ambiguous · {shadow?.live_quote_matched_baseline?.data_gap_count ?? 0} data gaps
-        </div>
-        <div className="gci-validation-meta">
-          TP1 is not a trade win rate. Same-candle TP/SL collisions and data gaps are excluded from resolved comparisons. The sample starts prospectively after this version is deployed.
-        </div>
       </>}
-      {shadowMessage && shadow?.status !== 'UNAVAILABLE' && shadow?.status !== 'READY' && <p className="gci-footnote">{shadowMessage}</p>}
     </section>
 
-    <p className="gci-footnote">{message}</p>
   </section>
 }

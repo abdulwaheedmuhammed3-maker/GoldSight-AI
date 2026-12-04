@@ -27,10 +27,10 @@ export default function MarketRegimeAnalysis() {
   const matrixKey = `goldsight-regime-matrix-v1:${symbol}:${targetR}:${hold}:${limit}:${commission}:${slippage}:${[...matrixTimeframes].sort().join(',')}`
   const [matrixResult,setMatrixResult] = useState<MatrixRow[]>(() => readDataCache<MatrixRow[]>(matrixKey,[]))
   const [matrixBusy,setMatrixBusy] = useState(false)
-  const [matrixError,setMatrixError] = useState('')
+  const [,setMatrixError] = useState('')
   const [busy,setBusy] = useState(false)
-  const [error,setError] = useState('')
-  const [status,setStatus] = useState('Evaluate how the historical strategy behaved in distinct market conditions.')
+  const [,setError] = useState('')
+  const [,setStatus] = useState('Evaluate how the historical strategy behaved in distinct market conditions.')
   useEffect(() => { setResult(readDataCache<Result|null>(resultKey,null)) },[resultKey])
   useEffect(() => { setMatrixResult(readDataCache<MatrixRow[]>(matrixKey,[])) },[matrixKey])
   useEffect(() => {
@@ -51,7 +51,7 @@ export default function MarketRegimeAnalysis() {
       const payload = await response.json()
       if(!response.ok) throw new Error(payload.detail || payload.reason || `Regime analysis returned ${response.status}`)
       setResult(payload);writeDataCache(resultKey,payload);setStatus(`Analysis complete · ${payload.classified_candles} candles classified`)
-    } catch(e) {setError(e instanceof Error?e.message:'Regime analysis failed.');setStatus('Refresh failed; the last successful analysis is retained when available.')} finally {setBusy(false)}
+    } catch(e) {setError(e instanceof Error?e.message:'Regime analysis failed.');setStatus('')} finally {setBusy(false)}
   }
   const runMatrix = async () => {
     if (!matrixTimeframes.length) { setMatrixError('Select at least one timeframe.'); return }
@@ -81,14 +81,13 @@ export default function MarketRegimeAnalysis() {
     </div>
     <CostAssumptionNotice commission={commission} slippage={slippage} />
     <button className="refresh" type="button" disabled={busy} onClick={()=>void run()}>{busy?'Analyzing…':'Run regime analysis'}</button>
-    <p className="chart-foot" role="status">{status}</p>{error&&<div className="pip-error" role="alert">{error}</div>}
+    
     <div className="panel" style={{padding:14,marginTop:14}}>
       <div className="panel-head"><div><p className="eyebrow">CROSS-TIMEFRAME DIAGNOSTIC</p><h3>Regime performance breakdown</h3><p className="muted">Compare historical regime outcomes across timeframes for the selected market.</p></div><span className="history-count">{matrixBusy?'RUNNING':matrixResult.length?'RESULTS':'READY'}</span></div>
       <div className="settings-actions" style={{display:'flex',gap:8,flexWrap:'wrap'}}>
         {['5m','15m','1h','4h'].map(tf=><button type="button" key={tf} className={matrixTimeframes.includes(tf)?'selected':''} aria-pressed={matrixTimeframes.includes(tf)} onClick={()=>setMatrixTimeframes(current=>current.includes(tf)?current.filter(x=>x!==tf):[...current,tf])}>{matrixTimeframes.includes(tf)?'Selected':'Select'} · {tf}</button>)}
       </div>
       <button className="refresh" type="button" disabled={matrixBusy} onClick={()=>void runMatrix()}>{matrixBusy?'Comparing timeframes…':'Run cross-timeframe breakdown'}</button>
-      {matrixError&&<div className="pip-error" role="alert">{matrixError}</div>}
       {matrixResult.length>0&&<div style={{overflowX:'auto',marginTop:12}}>
         <table style={{width:'100%',borderCollapse:'collapse',textAlign:'left'}}>
           <thead><tr>{['Timeframe','Regime','Trades','Net result (R)','Expectancy (R/trade)'].map(x=><th key={x} style={{padding:10,borderBottom:'1px solid var(--border,#283241)'}}>{x}</th>)}</tr></thead>

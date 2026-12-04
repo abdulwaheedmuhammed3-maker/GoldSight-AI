@@ -111,7 +111,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
   const [, setHistoryMessage] = useState<string | null>(null);
   const [outcomeSnapshot, setOutcomeSnapshot] = useState<OutcomeMonitorSnapshot>(() => outcomeMonitor.getSnapshot());
   const [selectedActiveSetupId, setSelectedActiveSetupId] = useState<string | null>(null);
-  const [scannerSnapshot, setScannerSnapshot] = useState<SignalScannerSnapshot>(() => signalScanner.getSnapshot());
+  const [, setScannerSnapshot] = useState<SignalScannerSnapshot>(() => signalScanner.getSnapshot());
   const [demoAccountSnapshot, setDemoAccountSnapshot] = useState(() => demoTradingEngine.getSnapshot());
   const [notificationPermission, setNotificationPermission] = useState<"unknown" | "granted" | "denied" | "unsupported">("unknown");
   const [notificationBusy, setNotificationBusy] = useState(false);
@@ -121,7 +121,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
     stopReason: null,
   });
   const [monitorBusy, setMonitorBusy] = useState(false);
-  const [monitorMessage, setMonitorMessage] = useState<string | null>(null);
+  const [, setMonitorMessage] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visibleInstrumentSymbols.includes(instrumentId)) {
@@ -132,9 +132,6 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
   useEffect(() => demoTradingEngine.subscribe(setDemoAccountSnapshot), []);
 
   const visibleSymbolSet = new Set<string>(visibleInstrumentSymbols);
-  const visibleScannerRecords = scannerSnapshot.records.filter((record) =>
-    visibleSymbolSet.has(record.instrumentId),
-  );
   const activeSetups = outcomeSnapshot.setups
     .filter((setup) => setup.status === "ACTIVE" && visibleSymbolSet.has(setup.signal.instrumentId))
     .slice(0, 8);
@@ -343,12 +340,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         <div>
           <small>CANONICAL MARKET PRICE</small>
           <strong>{selectedQuote ? formatPrice(selectedQuote.price, selectedQuote.digits) : "—"}</strong>
-          <span>{selectedQuote ? selectedQuote.providerSymbol + " · " + selectedQuote.provider + " · " + formatAge(quoteState.quoteAgeMs) : "—"}</span>
-        </div>
-        <div className="signal-quote-time">
-          <small>SOURCE TIMESTAMP</small>
-          <strong>{selectedQuote ? new Date(selectedQuote.sourceTimeMs).toLocaleTimeString() : "—"}</strong>
-          <span>{selectedQuote ? new Date(selectedQuote.sourceTimeMs).toLocaleDateString() : "No source time"}</span>
+          <span>{selectedQuote ? selectedQuote.providerSymbol : "—"}</span>
         </div>
       </div>
 
@@ -375,7 +367,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
               <div className="signal-timeframe-heading">
                 <strong>{timeframe.toUpperCase()} candidate</strong>
                 <span className={"signal-scan-status " + (marketOpen && displayedSignal ? "has-signal" : "no-signal")}>
-                  {!marketOpen ? "MARKET CLOSED" : registeredSetup ? "ACTIVE · LEVELS LOCKED" : displayedSignal ? "SETUP VALIDATED" : "NO SETUP"}
+                  {!marketOpen ? "NO SETUP" : registeredSetup ? "ACTIVE" : displayedSignal ? "SETUP" : "NO SETUP"}
                 </span>
               </div>
               {!marketOpen ? (
@@ -434,7 +426,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
                       className="primary-btn signal-take-trade"
                       disabled={!demoAccountSnapshot.account}
                       title={!demoAccountSnapshot.account ? "Create your demo account below the setups first." : undefined}
-                      onClick={() => void demoTradingEngine.takeTrade(signal).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "Could not open this demo trade."))}
+                      onClick={() => void demoTradingEngine.takeTrade(signal).catch((error: unknown) => console.error("[TradeSight] Demo trade action failed.", error))}
                     >Take This Trade</button>
                   )}
                   {selected && selectedActiveSetupId === signal.id ? (
@@ -471,15 +463,8 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         <div className="background-monitor-heading">
           <div>
             <strong>Android background monitoring</strong>
-            <span>
-              {nativeMonitor.running
-                ? "Foreground session active since " + (nativeMonitor.startedAtMs ? new Date(nativeMonitor.startedAtMs).toLocaleTimeString() : "recently")
-                : "Keeps a visible Android monitoring session active while the screen is off."}
-            </span>
+            <span>Manage the monitoring session for this device.</span>
           </div>
-          <span className={"monitor-state " + (nativeMonitor.running ? "monitor-active" : "monitor-stopped")}>
-            {nativeMonitor.running ? "ACTIVE" : "STOPPED"}
-          </span>
         </div>
         <button
           type="button"
@@ -489,13 +474,6 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         >
           {monitorBusy ? "Please wait…" : nativeMonitor.running ? "Stop background monitoring" : "Start background monitoring"}
         </button>
-        {!isNativeMarketMonitorAvailable() ? (
-          <p className="monitor-note">This control is available in the Android APK, not the browser/PWA preview.</p>
-        ) : (
-          <p className="monitor-note">Android limits data-sync foreground sessions to six hours per 24 hours on Android 15+. This service keeps the app process important and holds a partial wake lock; the JavaScript feed and outcome engine still need real-device screen-off testing. Force-stop, battery policy or network loss can interrupt monitoring. It is not a 24/7 guarantee.</p>
-        )}
-        {nativeMonitor.stopReason ? <p className="monitor-note">{nativeMonitor.stopReason}</p> : null}
-        {monitorMessage ? <p className="monitor-message" role="status">{monitorMessage}</p> : null}
       </div>
 
       <div className="outcome-history">
@@ -519,57 +497,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         )}
       </div>
 
-      <div className="signal-scan-audit">
-        <div className="signal-scan-audit-head">
-          <div>
-            <strong>Background instrument scanner</strong>
-            <span>Scans only during each instrument's trading session; BTCUSD runs 24/7</span>
-          </div>
-          <div className="signal-scan-totals">
-            <b>{scannerSnapshot.totalScans} <small>SCANS</small></b>
-            <b>{scannerSnapshot.totalSignals} <small>NEW SETUPS</small></b>
-          </div>
-        </div>
-        {visibleScannerRecords.length === 0 ? (
-          <div className="signal-scan-records" aria-hidden="true" />
-        ) : (
-          <div className="signal-scan-records">
-            {visibleScannerRecords.slice(0, 10).map((record) => (
-              <div className="signal-scan-record" key={record.instrumentId}>
-                <div className="signal-scan-name">
-                  <strong>{record.instrumentId}</strong>
-                  <small>{record.provider} · {new Date(record.scannedAt).toLocaleTimeString()}</small>
-                </div>
-                <span className={"signal-scan-status " + (
-                  !isMarketSessionOpen(record.instrumentId, clock) || record.status === "MARKET_CLOSED"
-                    ? "market-closed"
-                    : record.status === "WAITING_FOR_TICK"
-                      ? "waiting-for-tick"
-                      : record.status === "SIGNAL"
-                        ? "has-signal"
-                        : "no-signal"
-                )}>
-                  {!isMarketSessionOpen(record.instrumentId, clock) || record.status === "MARKET_CLOSED"
-                    ? "MARKET CLOSED"
-                    : record.status === "WAITING_FOR_TICK"
-                      ? "WAITING FOR TICK"
-                      : record.status === "SIGNAL"
-                        ? "SETUP"
-                        : "NO SETUP"}
-                </span>
-                <div className="signal-scan-detail">{record.status === "SIGNAL" ? record.signalId : ""}</div>
-                <span className="signal-scan-count">
-                  {!isMarketSessionOpen(record.instrumentId, clock) || record.status === "MARKET_CLOSED"
-                    ? record.scanCount + " scans"
-                    : record.status === "WAITING_FOR_TICK"
-                      ? record.scanCount + " scans"
-                      : record.scanCount + " scans · " + record.generatedCount + " new"}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      <div className="signal-scan-audit" hidden aria-hidden="true" />
 
       <div className="signal-foot">
         <span><i /> SIGNAL ENGINE</span>

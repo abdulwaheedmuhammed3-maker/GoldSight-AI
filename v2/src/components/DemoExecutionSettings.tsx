@@ -22,7 +22,7 @@ export default function DemoExecutionSettings() {
             setBusy(true); setMessage("");
             void demoTradingEngine.setAutoTrading(!enabled)
               .then(() => setMessage(!enabled ? "Automatic demo trading enabled." : "Automatic demo trading disabled."))
-              .catch((error: unknown) => setMessage(error instanceof Error ? error.message : "Could not update execution mode."))
+               .catch((error: unknown) => { console.error("[TradeSight] Demo execution setting update failed.", error); setMessage(""); })
               .finally(() => setBusy(false));
           }}>{busy ? "Saving…" : enabled ? "Turn Auto Trade Off" : "Turn Auto Trade On"}</button>
       </div>

@@ -65,7 +65,7 @@ const capitals: Record<string, string> = {
 const flagFor = (region?: string) => region && region.length === 2 ? String.fromCodePoint(...[...region.toUpperCase()].map(c => 127397 + c.charCodeAt(0))) : '🌐'
 const countryInfo = (code: string) => {
   const region = countryByCurrency[code]
-  const country = region === 'EU' ? 'Euro area' : region ? regionNames.of(region) || region : 'Country mapping unavailable'
+  const country = region === 'EU' ? 'Euro area' : region ? regionNames.of(region) || region : 'Country'
   const capital = region === 'EU' ? 'Brussels (EU institutions)' : region ? capitals[region] || 'Capital not specified' : 'Capital not specified'
   return { region, country, capital, flag: region === 'EU' ? '🇪🇺' : flagFor(region) }
 }
@@ -84,7 +84,7 @@ export default function CurrencyConverter() {
     return cached ? { ...cached, status:'STALE', warning:'Showing the last saved exchange rates while fresh rates are checked.' } : null
   })
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
+  const [, setError] = useState('')
   useEffect(() => {
     let cancelled = false
     const cached = readDataCache<RateResponse | null>(currencySnapshotKey(base),null)
@@ -115,7 +115,7 @@ export default function CurrencyConverter() {
   const safeRate = typeof rate === 'number' && Number.isFinite(rate) ? rate : null
   const numericAmount = Number(amount)
   const converted = Number.isFinite(numericAmount) && numericAmount >= 0 && safeRate !== null ? numericAmount * safeRate : null
-  const updated = data?.provider_updated_at ? new Date(data.provider_updated_at).toLocaleString() : '—'
+  
   const choices = currencies.length ? currencies : ['USD','EUR','GBP','NGN']
   const fromInfo = countryInfo(base)
   const toInfo = countryInfo(target)
@@ -149,7 +149,7 @@ export default function CurrencyConverter() {
       <article><span className="currency-flag-fallback" style={{display: toInfo.region && toInfo.region !== 'EU' ? 'none' : 'inline-flex'}} aria-label={toInfo.country + " flag"}>{toInfo.flag}</span>{toInfo.region && toInfo.region !== 'EU' && <img className="currency-flag-image" src={flagImage(toInfo.region)} alt="" onError={event => { event.currentTarget.style.display = "none"; const fallback = event.currentTarget.previousElementSibling as HTMLElement | null; if (fallback) fallback.style.display = "inline-flex" }} />}<div><b>{toInfo.country}</b><small>{toInfo.capital} · {target} · {currencyLabel(target)}</small></div></article>
     </div>
     <div className="pip-direction"><button className="refresh" onClick={() => { setBase(target); setTarget(base) }}>⇄ Swap currencies</button><button className="refresh" onClick={() => { setData(null); setError(''); void fetch(API + '/api/v1/currencies/' + base, { cache: 'no-store' }).then(async r => { const json = await r.json(); if (!r.ok) throw new Error(json.detail || 'Refresh failed'); setData(json) }).catch(e => setError(e instanceof Error ? e.message : 'Could not refresh rates.')) }} disabled={busy}>↻ Refresh</button></div>
-    {converted == null || safeRate === null ? <div className="pip-error">{error || 'This currency pair is not available yet. Choose another currency or refresh rates.'}</div> : <div className="pip-results"><article><span>CONVERTED AMOUNT</span><strong>{money(converted, target)}</strong><small>{Number(amount).toLocaleString()} {base} × {safeRate.toLocaleString(undefined, { maximumFractionDigits: 8 })}</small></article><article><span>EXCHANGE RATE</span><strong>1 {base} = {safeRate.toLocaleString(undefined, { maximumFractionDigits: 8 })} {target}</strong><small>1 {target} = {(1 / safeRate).toLocaleString(undefined, { maximumFractionDigits: 8 })} {base}</small></article></div>}
-    <details className="rate-details"><summary>Rate source and basis</summary><p>{data?.currency_count ?? '—'} currencies · {data?.provider || 'Open Exchange Rate API'} · Updated {updated}. Reference rates refresh every 15 minutes.</p>{data?.warning ? <p>{data.warning}</p> : null}<p>Reference rates are not broker execution prices. Country and capital labels are representative mappings; some currencies are shared by multiple countries or territories.</p></details>
+    {converted == null || safeRate === null ? <div className="pip-results"><article><span>CONVERTED AMOUNT</span><strong>—</strong></article><article><span>EXCHANGE RATE</span><strong>—</strong></article></div> : <div className="pip-results"><article><span>CONVERTED AMOUNT</span><strong>{money(converted, target)}</strong><small>{Number(amount).toLocaleString()} {base} × {safeRate.toLocaleString(undefined, { maximumFractionDigits: 8 })}</small></article><article><span>EXCHANGE RATE</span><strong>1 {base} = {safeRate.toLocaleString(undefined, { maximumFractionDigits: 8 })} {target}</strong><small>1 {target} = {(1 / safeRate).toLocaleString(undefined, { maximumFractionDigits: 8 })} {base}</small></article></div>}
+    <details className="rate-details"><summary>Rate source and basis</summary><p>{data?.currency_count ?? '—'} currencies · {data?.provider || 'Open Exchange Rate API'}. Reference rates refresh every 15 minutes.</p><p>Reference rates are not broker execution prices. Country and capital labels are representative mappings; some currencies are shared by multiple countries or territories.</p></details>
   </section>
 }

@@ -74,9 +74,9 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
   }
   const createWorkspace = () => {
     const name = newName.trim()
-    if (!name) { setNotice('Enter a workspace name first.'); return }
+    if (!name) return
     const workspace: Workspace = {
-      id: crypto.randomUUID(), name, broker: 'Not connected', accountType: 'Demo',
+      id: crypto.randomUUID(), name, broker: '—', accountType: 'Demo',
       symbols: ['XAUUSD'], createdAt: new Date().toISOString(),
     }
     setWorkspaces(items => [...items, workspace])
@@ -85,7 +85,7 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
     setNotice('Workspace created on this device.')
   }
   const deleteWorkspace = () => {
-    if (workspaces.length === 1) { setNotice('Keep at least one workspace.'); return }
+    if (workspaces.length === 1) return
     if (!window.confirm(`Delete "${active.name}" from this device? Its local workspace preferences will be lost.`)) return
     const remaining = workspaces.filter(item => item.id !== active.id)
     setWorkspaces(remaining)
@@ -97,10 +97,7 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
     updateActive({ symbols: selected ? active.symbols.filter(item => item !== symbol) : [...active.symbols, symbol] })
   }
   const saveDemoRisk = async () => {
-    if (!Number.isFinite(riskDraft) || riskDraft < 0.25 || riskDraft > 5) {
-      setNotice('Choose a demo risk between 0.25% and 5%.')
-      return
-    }
+    if (!Number.isFinite(riskDraft) || riskDraft < 0.25 || riskDraft > 5) return
     setRiskSaving(true)
     setNotice('')
     try {
@@ -108,7 +105,8 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
       setRiskDirty(false)
       setNotice(`Demo account risk updated to ${riskDraft.toFixed(2).replace(/0+$/,'').replace(/\.$/,'')}% per trade.`)
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Could not update demo account risk.')
+      console.error('[TradeSight] Demo risk update failed.', error)
+      setNotice('')
     } finally {
       setRiskSaving(false)
     }
@@ -139,7 +137,7 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
       <div className="workspace-section-heading"><div><b>Workspace profile</b><small>Set the broker and preferences for this environment.</small></div></div>
       <div className="workspace-fields">
         <label className="workspace-field workspace-field-wide"><span>Workspace name</span><input id="workspace-name" value={active.name} onChange={event => updateActive({name:event.target.value})} maxLength={48} placeholder="Name this workspace" /></label>
-        <label className="workspace-field"><span>Broker</span><select id="workspace-broker" value={active.broker} onChange={event => updateActive({broker:event.target.value})}><option>Not connected</option><option>Exness</option><option>Headway</option><option>Other</option></select></label>
+        <label className="workspace-field"><span>Broker</span><select id="workspace-broker" value={active.broker} onChange={event => updateActive({broker:event.target.value})}><option>Choose broker</option><option>Exness</option><option>Headway</option><option>Other</option></select></label>
         <label className="workspace-field"><span>Account type</span><select id="workspace-account" value={active.accountType} onChange={event => updateActive({accountType:event.target.value as Workspace['accountType']})}><option value="Demo">Trading account</option><option value="Live">Real account</option></select></label>
       </div>
     </section>
@@ -168,6 +166,5 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
       <p className="workspace-notice" role="status">{notice}</p>
       <button type="button" className="workspace-delete" onClick={deleteWorkspace} disabled={workspaces.length === 1}>Delete active workspace</button>
     </div>
-    <p className="workspace-storage-note"><span aria-hidden="true">ⓘ</span> Workspaces are currently stored on this device only. Cloud sync, login ownership, separate MT5 credentials, signals, notifications and trade histories are not connected yet.</p>
   </section>
 }

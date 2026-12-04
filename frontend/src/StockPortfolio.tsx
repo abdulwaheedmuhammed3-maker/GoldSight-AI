@@ -131,13 +131,13 @@ function MacroLine({
   const latest=latestValue !== undefined
     ? (typeof latestValue==='number'&&Number.isFinite(latestValue)?latestValue:null)
     : lastPoint?.value
-  const dateLabel=latestDate || lastPoint?.observation_date || lastPoint?.label || 'Date unavailable'
+  const dateLabel=latestDate || lastPoint?.observation_date || lastPoint?.label || '—'
   return <article className="ng-macro-chart">
     <div className="ng-macro-chart-head">
       <b>{title}</b><small>{unit}</small>
       {typeof latest==='number'
         ? <div className="ng-macro-latest"><strong>{unit.includes('%')?fmt(latest)+'%': '₦'+fmt(latest)}</strong><span>{latestSource ? latestSource+' · ' : ''}{dateLabel}</span></div>
-        : latestValue !== undefined ? <div className="ng-macro-latest unavailable"><strong>Latest {title.toLowerCase()} unavailable</strong><span>Waiting for a verified official publication</span></div> : null}
+        : latestValue !== undefined ? <div className="ng-macro-latest"><strong>—</strong></div> : null}
     </div>
     {values.length>0?<>
       <svg viewBox="0 0 360 158" role="img" aria-label={title+' with dated values and vertical scale'} preserveAspectRatio="none">
@@ -162,7 +162,7 @@ export default function StockPortfolio() {
     const cached = readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null)
     return cached ? { ...cached, status:'STALE', cache_fallback:true } : null
   })
-  const [macroStatus,setMacroStatus] = useState(() => readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null) ? 'Showing saved official indicators while fresh data loads…' : 'Loading official CBN and NBS data…')
+  const [,setMacroStatus] = useState(() => readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null) ? 'Showing saved official indicators while fresh data loads…' : 'Loading official CBN and NBS data…')
   const [macroRefreshKey,setMacroRefreshKey] = useState(0)
   const [macroRefreshing,setMacroRefreshing] = useState(false)
 
@@ -263,7 +263,7 @@ export default function StockPortfolio() {
       <div>
         <small>OFFICIAL CBN / NFEM · USD/NGN</small>
         <strong>{typeof fx?.ngn_per_usd === 'number' ? '₦'+Number(fx.ngn_per_usd).toLocaleString('en-NG',{minimumFractionDigits:2,maximumFractionDigits:4}) : '—'}</strong>
-        <span>{fx?.date ? `${nigeriaData?.cache_fallback ? 'Last saved CBN NFEM fixing' : 'CBN NFEM publication'} · ${fx.date} · Volume-weighted average` : 'Latest CBN NFEM rate unavailable — waiting for a valid CBN publication'}</span>
+        <span>{fx?.date ? `CBN NFEM fixing · ${fx.date} · Volume-weighted average` : '—'}</span>
       </div>
       <b>🇳🇬 NIGERIAN NAIRA<br/><small>NGN</small></b>
     </div>
@@ -274,8 +274,6 @@ export default function StockPortfolio() {
       <MacroLine title="Food inflation" unit="% year-on-year" points={indicators.food_inflation?.series || []} latestValue={nigeriaData?.latest?.food_inflation?.value ?? indicators.food_inflation?.series?.[indicators.food_inflation.series.length - 1]?.value ?? null} latestDate={nigeriaData?.latest?.food_inflation?.label || indicators.food_inflation?.series?.[indicators.food_inflation.series.length - 1]?.label || null} latestSource={nigeriaData?.latest?.food_inflation?.source || "CBN / NBS official CPI"} maxPoints={18}/>
       <MacroLine title="Core inflation" unit="% year-on-year" points={indicators.core_inflation?.series || []} latestValue={nigeriaData?.latest?.core_inflation?.value ?? indicators.core_inflation?.series?.[indicators.core_inflation.series.length - 1]?.value ?? null} latestDate={nigeriaData?.latest?.core_inflation?.label || indicators.core_inflation?.series?.[indicators.core_inflation.series.length - 1]?.label || null} latestSource={nigeriaData?.latest?.core_inflation?.source || "CBN / NBS official CPI"} maxPoints={18}/>
     </div>
-    <p className="score-note">{macroStatus}</p>
     <p className="score-note">Refresh schedule: CBN NFEM is checked every 30 minutes; CBN CPI is checked every 6 hours; GDP follows NBS quarterly releases. Each chart shows its actual reporting period, not the page refresh date. Official FX is not the parallel-market rate.</p>
-    <p className="score-note">Sources: CBN NFEM official volume-weighted average; NBS quarterly GDP reports; CBN/NBS monthly CPI publications. Last successful source checks and cached-data status are included in the API response.</p>
   </section>
 }
