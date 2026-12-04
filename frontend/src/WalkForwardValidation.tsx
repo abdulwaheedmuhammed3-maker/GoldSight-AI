@@ -22,8 +22,8 @@ export default function WalkForwardValidation() {
   const resultKey = `goldsight-walkforward-result-v1:${symbol}:${timeframe}:${targetR}:${maxHold}:${limit}:${commission}:${slippage}:${trainFraction}`
   const [result, setResult] = useState<Validation | null>(() => readDataCache<Validation | null>(resultKey,null))
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [status, setStatus] = useState('Run a chronological holdout to compare in-sample and unseen out-of-sample results.')
+  const [, setError] = useState('')
+  const [, setStatus] = useState('Run a chronological holdout to compare in-sample and unseen out-of-sample results.')
   useEffect(() => { setResult(readDataCache<Validation | null>(resultKey,null)) },[resultKey])
   useEffect(() => {
     writeDataCache('goldsight-walkforward-symbol-v1',symbol)
@@ -43,7 +43,7 @@ export default function WalkForwardValidation() {
       const payload = await response.json()
       if (!response.ok) throw new Error(payload.detail || payload.reason || `Validation API returned ${response.status}`)
       setResult(payload); writeDataCache(resultKey,payload); setStatus(`Validation complete · ${payload.comparison?.out_of_sample_trades ?? 0} out-of-sample trades`)
-    } catch (e) { setError(e instanceof Error ? e.message : 'Validation failed.'); setStatus('Validation refresh failed; the last successful result is retained when available.') }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Validation failed.'); setStatus('') }
     finally { setBusy(false) }
   }
   return <section className="panel history-panel" aria-label="Walk-forward holdout validation">
@@ -60,8 +60,6 @@ export default function WalkForwardValidation() {
     </div>
     <CostAssumptionNotice commission={commission} slippage={slippage} />
     <button className="refresh" type="button" onClick={() => void run()} disabled={busy}>{busy ? 'Validating…' : 'Run holdout validation'}</button>
-    <p className="chart-foot" role="status">{status}</p>
-    {error && <div className="pip-error" role="alert">{error}</div>}
     {result && <>
       <div className="metrics demo-metrics">
         {metric('IN-SAMPLE TRADES', String(result.comparison.in_sample_trades), 'Earlier training segment')}
@@ -75,7 +73,6 @@ export default function WalkForwardValidation() {
         <p className="eyebrow">ROBUSTNESS ASSESSMENT</p><h3>{result.robustness_verdict}</h3>
         <p className="chart-foot">Split: {Math.round(result.train_fraction * 100)}% train / {Math.round((1-result.train_fraction) * 100)}% OOS · ${result.split_time ? new Date(result.split_time * 1000).toISOString() : 'split time unavailable'}</p>
       </div>
-      <details style={{marginTop:12}}><summary>Validation details</summary><p>{result.method}</p><ul>{result.warnings.map((item, i) => <li key={i}>{item}</li>)}{result.limitations.map((item, i) => <li key={i}>{item}</li>)}</ul></details>
     </>}
   </section>
 }
