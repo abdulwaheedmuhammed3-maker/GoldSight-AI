@@ -118,7 +118,7 @@ type MarketIntelligence = { state: string; headline: string; message: string; ac
 type LiquidityPool = { side: string; lower: number; upper: number; level: number; pivot_count: number; pool_type: string; distance: number }
 type LiquidityDeliveryResearch = {
   symbol?: string; model: string; label: string; status: string; side: 'BUY' | 'SELL' | null;
-  analysis_time?: string; signal_time?: string;
+  analysis_time?: string; signal_time?: string; reference_price?: number; price_basis?: string; quote_status?: string;
   research_only: boolean; execution_enabled: boolean;
   timeframe_alignment?: Record<string, {trend: string; status: string}>;
   primary_dol?: LiquidityPool | null; secondary_dol?: LiquidityPool | null;
@@ -799,6 +799,9 @@ export default function App() {
   const [data, setData] = useState<Market | null>(() => readCachedMarkets(symbol)[timeframe] || readCachedMarkets(symbol)['15m'] || null)
   const [liquidityDeliverySnapshots, setLiquidityDeliverySnapshots] = useState<Record<string, LiquidityDeliverySnapshot>>(
     () => readAppCache<Record<string, LiquidityDeliverySnapshot>>('goldsight-v1-liquidity-delivery-last-generated-v1', {})
+  )
+  const [liquidityReferenceSnapshots, setLiquidityReferenceSnapshots] = useState<Record<string, {price:number; price_basis:string; analysis_time:string}>>(
+    () => readAppCache<Record<string, {price:number; price_basis:string; analysis_time:string}>>('goldsight-v1-liquidity-reference-v1', {})
   )
   const [homeMarkets, setHomeMarkets] = useState<Record<string, any>>(() => {
     const saved = readAppCache<Record<string, any>>('goldsight-home-markets-v1', {})
@@ -1866,6 +1869,25 @@ export default function App() {
       return next
     })
   }, [symbol, liveLiquidityDelivery, liquidityDeliverySnapshots])
+  const liveLiquidityReference = current?.symbol === symbol && current?.liquidity_delivery?.symbol === symbol
+    && Number.isFinite(current?.liquidity_delivery?.reference_price)
+    ? { price: Number(current.liquidity_delivery.reference_price), price_basis: current.liquidity_delivery.price_basis || 'UNKNOWN', analysis_time: current.liquidity_delivery.analysis_time || '' }
+    : null
+  useEffect(() => {
+    if (!liveLiquidityReference || !liveLiquidityReference.analysis_time) return
+    const nextStamp = Date.parse(liveLiquidityReference.analysis_time)
+    if (!Number.isFinite(nextStamp)) return
+    const existing = liquidityReferenceSnapshots[symbol]
+    const previousStamp = Date.parse(existing?.analysis_time || '')
+    if (Number.isFinite(previousStamp) && nextStamp <= previousStamp) return
+    setLiquidityReferenceSnapshots(previous => {
+      const next = { ...previous, [symbol]: liveLiquidityReference }
+      writeAppCache('goldsight-v1-liquidity-reference-v1', next)
+      return next
+    })
+  }, [symbol, liveLiquidityReference, liquidityReferenceSnapshots])
+  const cachedLiquidityReference = liquidityReferenceSnapshots[symbol]
+  const displayedLiquidityReference = liveLiquidityReference || cachedLiquidityReference || null
   const cachedLiquidityDelivery = liquidityDeliverySnapshots[symbol]
   const displayedLiquidityDelivery = liveLiquidityDelivery || cachedLiquidityDelivery?.data || null
   const liquidityDeliveryIsRetained = !liveLiquidityDelivery && Boolean(cachedLiquidityDelivery?.data)
@@ -2528,6 +2550,11 @@ export default function App() {
           ? `LAST GENERATED · ${dateFmt(cachedLiquidityDelivery?.data?.analysis_time || cachedLiquidityDelivery?.data?.signal_time || cachedLiquidityDelivery?.saved_at || null)} · Retained for ${symbol}; not a fresh signal.`
           : `NEW RESEARCH PRICE · ${dateFmt(displayedLiquidityDelivery.analysis_time || displayedLiquidityDelivery.signal_time || null)}`}
       </p> : <p className="liquidity-delivery-retained is-empty">No complete four-target research price has been generated for {symbol} yet.</p>}
+      <div className="liquidity-delivery-reference">
+        <small>RESEARCH REFERENCE PRICE</small>
+        <b>{fmt(displayedLiquidityReference?.price, digits)}</b>
+        <span>{displayedLiquidityReference?.price_basis === 'LAST_COMPLETED_5M_CLOSE' ? 'Last completed 5M close · research only' : displayedLiquidityReference?.price_basis === 'LIVE_QUOTE' ? 'Current verified quote' : 'Waiting for a valid completed 5M candle'}</span>
+      </div>
       <div className="liquidity-delivery-alignment">
         {(['1w','4h','1h','15m','5m'] as const).map(tf => {
           const item = displayedLiquidityDelivery?.timeframe_alignment?.[tf]
