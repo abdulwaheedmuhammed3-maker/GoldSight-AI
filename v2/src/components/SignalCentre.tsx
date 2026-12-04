@@ -433,7 +433,6 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
                       type="button"
                       className="primary-btn signal-take-trade"
                       disabled={!demoAccountSnapshot.account}
-                      title={!demoAccountSnapshot.account ? "Create your demo account below the setups first." : undefined}
                       onClick={() => void demoTradingEngine.takeTrade(signal).catch((error: unknown) => console.error("[TradeSight] Demo trade action failed", error))}
                     >Take This Trade</button>
                   )}
