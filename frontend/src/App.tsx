@@ -18,6 +18,7 @@ const BacktestAnalytics = lazy(() => import('./BacktestAnalytics'))
 const WalkForwardValidation = lazy(() => import('./WalkForwardValidation'))
 const RollingWalkForward = lazy(() => import('./RollingWalkForward'))
 const MarketRegimeAnalysis = lazy(() => import('./MarketRegimeAnalysis'))
+const GoldCycleIndex = lazy(() => import('./GoldCycleIndex'))
 const SetupPerformance = lazy(() => import('./SetupPerformance'))
 
 type OverlayPlugin = {
@@ -2897,6 +2898,9 @@ export default function App() {
       </div>
       <p className="reference-market-footnote">Prices are shown only when a provider quote is available. Offline instruments are never replaced with sample prices.</p>
       <button type="button" className="reference-secondary-link" onClick={() => setActiveTab('forecast')}>Open full trade analysis ↗</button>
+    </section>
+    <section className="gci-host" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
+      {activeTab === 'market' && <Suspense fallback={<section className="panel history-panel"><p className="muted">Loading Gold Cycle Index…</p></section>}><GoldCycleIndex /></Suspense>}
     </section>
     <CollapsibleSection title="Nigeria economy" visible={activeTab === 'market'}><div className="stocks-portfolio-first" style={{display: activeTab === 'market' ? 'block' : 'none'}}>{activeTab === 'market' && <Suspense fallback={<p className="muted">Loading market intelligence…</p>}><StockPortfolio /></Suspense>}</div></CollapsibleSection>
     <StockSectionErrorBoundary country={stockCountry}><CollapsibleSection title="Stock market intelligence" visible={activeTab === 'market'}><section className="panel history-panel ngx-panel" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
