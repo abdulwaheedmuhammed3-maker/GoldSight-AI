@@ -37,7 +37,7 @@ from app.risk_calculator import calculate_position_size
 from app.currency_rates import get_currency_rates
 from app.nigeria_economy import get_nigeria_economy
 from app.ngx_intelligence import get_ngx_intelligence
-from app.stock_intelligence import get_stock_intelligence
+from app.stock_intelligence import get_stock_intelligence, get_stock_fundamentals
 from app.stock_portfolio import initialize_portfolio_store, get_portfolio, deposit as stock_wallet_deposit, trade as stock_portfolio_trade
 from app.mt5_bridge import initialize_bridge_store, pair_device, record_heartbeat, list_devices, revoke_device
 from app.siftingio_proxy import router as siftingio_direct_feed_router
@@ -1271,6 +1271,15 @@ def stock_intelligence(country: str = Query("NG", pattern="^(NG|US|GB|CA|ZA|IN|D
     """Multi-country signals-only equity research; never places orders."""
     try:
         return get_stock_intelligence(country=country, refresh=refresh)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/stocks/fundamentals")
+def stock_fundamentals(country: str = Query("US", pattern="^(US|GB|CA|ZA|IN|DE|AU)$"), refresh: bool = False):
+    """Company fundamentals and dividend events; separate from fast technical stock rows."""
+    try:
+        return get_stock_fundamentals(country=country, refresh=refresh)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

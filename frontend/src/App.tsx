@@ -1791,6 +1791,37 @@ export default function App() {
           if (normalized.watchlist.length) setNgxData(normalized)
           else setNgxData((current: any) => current || normalized)
           setNgxStatus(normalized.note || (normalized.watchlist.length ? 'Stock data loaded' : 'No usable stock data returned for this market; saved data retained.'))
+
+          // Display prices/technical rows immediately. Enrich company ratios and
+          // dividend details in a separate request that never blocks the list.
+          if (stockCountry !== 'NG' && normalized.watchlist.length) {
+            const fundamentalsController = new AbortController()
+            const fundamentalsTimeout = window.setTimeout(() => fundamentalsController.abort(), 30000)
+            void fetch(`${API}/api/v1/stocks/fundamentals?country=${encodeURIComponent(stockCountry)}`, {
+              cache: 'no-store',
+              signal: fundamentalsController.signal,
+            }).then(async fundamentalsResponse => {
+              if (!fundamentalsResponse.ok) throw new Error(`Fundamentals request failed (${fundamentalsResponse.status})`)
+              return fundamentalsResponse.json()
+            }).then(fundamentalsPayload => {
+              if (cancelled || fundamentalsPayload?.country !== stockCountry || !Array.isArray(fundamentalsPayload.watchlist)) return
+              const byTicker = new Map(fundamentalsPayload.watchlist.map((row: any) => [String(row.ticker), row]))
+              setNgxData((current: any) => {
+                if (!current || current.country !== stockCountry || !Array.isArray(current.watchlist)) return current
+                return {
+                  ...current,
+                  watchlist: current.watchlist.map((row: any) => ({
+                    ...row,
+                    ...(byTicker.get(String(row.ticker)) || {}),
+                  })),
+                }
+              })
+            }).catch(error => {
+              if (!cancelled && error?.name !== 'AbortError') {
+                console.warn('[TradeSight] Company fundamentals are unavailable; technical stock data remains visible.', error)
+              }
+            }).finally(() => window.clearTimeout(fundamentalsTimeout))
+          }
         }
       } catch (error) {
         if (!cancelled) {
@@ -2786,7 +2817,7 @@ export default function App() {
           </div>
           <p className="stock-fundamental-status">Coverage measures provider-supplied ratio fields; it is not a company quality score or BUY recommendation.</p>
           {stock.next_dividend ? <p className="stock-dividend-next"><b>Next ex-dividend:</b> {stock.next_dividend.ex_dividend_date || stock.next_dividend.date || '—'} · <b>Pay date:</b> {stock.next_dividend.pay_date || stock.next_dividend.payment_date || '—'} · <b>Amount:</b> {stock.next_dividend.dividend_per_share == null ? '—' : `${stock.next_dividend.currency || stock.fundamentals?.reported_currency || ngxData.currency || ''} ${formatStockNumber(stock.next_dividend.dividend_per_share)}`}</p> : <p className="stock-dividend-next">No verified upcoming dividend event is currently supplied.</p>}
-          {!stock.fundamentals || !Object.values(stock.fundamentals).some((value:any) => typeof value === 'number' && Number.isFinite(value)) ? <p className="stock-fundamental-status">{stock.fundamental_status === 'PLAN_REQUIRED' ? 'This NGX fundamentals feed requires a Kobo Terminal Starter plan or above.' : stock.fundamental_status === 'NOT_CONFIGURED' ? `Configure ${stockCountry === 'NG' ? 'NGX_KOBO_API_KEY' : 'FMP_API_KEY'} on the backend to load verified company ratios.` : stock.fundamental_status === 'RATE_LIMITED' ? 'The provider rate limit was reached. Cached data will be used when available.' : 'Verified company ratios are not currently available for this company.'}</p> : <small className="score-note">Source: {stock.fundamentals?.source || 'Provider'} · Period: {stock.fundamentals?.period || stock.fundamentals?.updated_at || stock.fundamentals_updated_at || 'Not supplied'}</small>}
+          {!stock.fundamentals || !Object.values(stock.fundamentals).some((value:any) => typeof value === 'number' && Number.isFinite(value)) ? <p className="stock-fundamental-status">{stock.fundamental_status === 'PENDING' ? 'Company ratios and dividend details are loading in the background. Technical data is already available.' : stock.fundamental_status === 'PLAN_REQUIRED' ? 'This NGX fundamentals feed requires a Kobo Terminal Starter plan or above.' : stock.fundamental_status === 'NOT_CONFIGURED' ? `Configure ${stockCountry === 'NG' ? 'NGX_KOBO_API_KEY' : 'FMP_API_KEY'} on the backend to load verified company ratios.` : stock.fundamental_status === 'RATE_LIMITED' ? 'The provider rate limit was reached. Cached data will be used when available.' : 'Verified company ratios are not currently available for this company.'}</p> : <small className="score-note">Source: {stock.fundamentals?.source || 'Provider'} · Period: {stock.fundamentals?.period || stock.fundamentals?.updated_at || stock.fundamentals_updated_at || 'Not supplied'}</small>}
         </details>
         <details><summary>Screening details</summary><p>Holding horizon: {stock.holding_horizon || 'Not assigned'} · Entry, stop-loss and take-profit levels are not generated in this research view.</p></details>
       </article>)}</div> : <div className="ngx-empty" aria-hidden="true" />}
