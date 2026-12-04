@@ -312,9 +312,8 @@ export default function GoldCycleIndex() {
         <p><b>Formula:</b> {data?.method?.formula}</p>
         <p><b>Cycle detection:</b> {data?.method?.cycle_detection}</p>
         <p><b>Trend regime:</b> {data?.method?.regime}</p>
-        <p><b>Threshold status:</b> {data?.method?.thresholds}</p>
         <p><b>Validation:</b> {data?.method?.validation}</p>
-        <p><b>Source:</b> {data?.provider || 'Official connected XAUUSD weekly feed'} · Last completed week: {dateLabel(data?.as_of)}</p>
+        <p><b>Source:</b> XAUUSD weekly market data.</p>
       </details>
     </> : <div className="gci-empty"><b>—</b></div>}
 
@@ -324,7 +323,7 @@ export default function GoldCycleIndex() {
         <small>Forward comparison</small>
       </div>
       <p className="gci-validation-note">
-        This records future, confirmed 5M GIS research candidates with the GCI reading available at that time. It does not alter live setups, alerts or demo trades.
+        This compares future confirmed 5M GIS research candidates with the GCI reading recorded at the time.
       </p>
       {<>
         <div className="gci-validation-grid">
