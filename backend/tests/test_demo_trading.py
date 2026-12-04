@@ -281,14 +281,43 @@ def test_demo_staged_tp_management_requires_four_target_setup():
     code = source.read_text(encoding="utf-8")
     assert "bool(trade.get(\"staged_management\")) and len(targets) >= 3" in code
     assert "tp1_done" in code and "tp2_done" in code and "tp3_done" in code
-    assert "original_lot * 0.50" in code
-    assert "original_lot * 0.25" in code
-    assert "original_lot * 0.125" in code
+    assert "original_lot * (tp1_close_pct / 100.0)" in code
+    assert "original_lot * (tp2_close_pct / 100.0)" in code
+    assert "original_lot * (tp3_close_pct / 100.0)" in code
+    assert "tp1_close_pct,tp2_close_pct,tp3_close_pct" in code
     assert 'targets[3]' in code
     assert 'realized_events.append(("TP4"' in code
     assert 'realized_events.append(("TP3"' in code
     assert 'float(trade["entry"]) if tp1_done' in code
     assert "When a completed candle touches both SL and a target" in code
+
+
+def test_demo_scaleout_plan_uses_requested_percentages_and_preserves_open_legacy_trades():
+    from app.demo_trading import _remaining_trade_fraction, _tp_scaleout_percentages
+
+    new_trade = {
+        "tp1_close_pct": 15.0, "tp2_close_pct": 25.0, "tp3_close_pct": 30.0,
+        "tp1_done": False, "tp2_done": False, "tp3_done": False,
+    }
+    assert _tp_scaleout_percentages(new_trade) == (15.0, 25.0, 30.0)
+    assert sum(_tp_scaleout_percentages(new_trade)) == 70.0
+    assert _remaining_trade_fraction(new_trade) == 1.0
+
+    new_trade["tp1_done"] = True
+    assert _remaining_trade_fraction(new_trade) == 0.85
+    new_trade["tp2_done"] = True
+    assert _remaining_trade_fraction(new_trade) == 0.60
+    new_trade["tp3_done"] = True
+    assert _remaining_trade_fraction(new_trade) == 0.30
+
+    # Existing positions that predate the new columns keep their old saved/default plan.
+    legacy_trade = {"tp1_done": True, "tp2_done": False, "tp3_done": False}
+    assert _tp_scaleout_percentages(legacy_trade) == (50.0, 25.0, 12.5)
+    assert _remaining_trade_fraction(legacy_trade) == 0.50
+    legacy_trade["tp2_done"] = True
+    assert _remaining_trade_fraction(legacy_trade) == 0.25
+    legacy_trade["tp3_done"] = True
+    assert _remaining_trade_fraction(legacy_trade) == 0.125
 
 
 def test_demo_stop_after_partial_tp_closes_only_remaining_volume():
