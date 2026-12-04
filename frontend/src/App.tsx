@@ -2526,7 +2526,7 @@ export default function App() {
           <span>Free margin <b>{accountMoneyFmt(mt5Account?.free_margin)}</b></span>
           <span>Open positions <b>{mt5Account?.open_positions ?? '—'}</b></span>
         </div>
-        <p className="dashboard-account-note">{mt5Account ? mt5BridgeStatus?.client_checked_at ? `Read-only MT5 figures · Last checked ${dateFmt(mt5BridgeStatus.client_checked_at)} · Last heartbeat ${dateFmt(mt5Heartbeat)}` : `Read-only saved MT5 figures · Last heartbeat ${dateFmt(mt5Heartbeat)} · Refresh connection in Trade to resume live checks` : mt5DevicePaired ? 'Your MT5 device is paired. Waiting for the first EA heartbeat before account figures appear.' : 'Connect an MT5 terminal to show your broker balance, equity and open positions here.'}</p>
+        <p className="dashboard-account-note">{mt5Account ? mt5BridgeToken ? `Read-only MT5 figures · Status checked ${dateFmt(mt5BridgeStatus?.client_checked_at || mt5Heartbeat)} · Last heartbeat ${dateFmt(mt5Heartbeat)} · Auto-checks every 30 seconds` : `Saved MT5 figures · Last check ${dateFmt(mt5BridgeStatus?.client_checked_at || mt5Heartbeat)} · Re-enter the device token in Trade to resume automatic refresh` : mt5DevicePaired ? 'Your MT5 device is paired. Waiting for the first EA heartbeat before account figures appear.' : 'Connect an MT5 terminal to show your broker balance, equity and open positions here.'}</p>
         {!mt5AccountFresh && <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>{mt5DevicePaired ? mt5Account ? 'Review MT5 connection' : 'View MT5 connection' : 'Connect MT5'}</button>}
       </section>
       </div>
