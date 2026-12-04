@@ -4,7 +4,7 @@ import { isMarketSessionOpen } from "../market-data/market-session";
 import type { TradingSignal } from "./signal-engine";
 
 export type OutcomeMilestone = "TP1" | "TP2" | "TP3" | "TP4" | "SL";
-export type SetupOutcomeStatus = "ACTIVE" | "TP4_HIT" | "SL_HIT";
+export type SetupOutcomeStatus = "ACTIVE" | "TP3_HIT" | "TP4_HIT" | "SL_HIT";
 
 export interface SetupOutcome {
   readonly signal: TradingSignal;
@@ -61,14 +61,17 @@ function validSignal(signal: TradingSignal): boolean {
       !Number.isFinite(signal.stopLoss)) return false;
 
   const { tp1, tp2, tp3, tp4 } = signal.takeProfits;
-  if (![tp1, tp2, tp3, tp4].every((price) => Number.isFinite(price) && price > 0)) return false;
+  const hasTp4 = Number.isFinite(tp4) && tp4 > 0;
+  if (![tp1, tp2, tp3].every((price) => Number.isFinite(price) && price > 0)) return false;
 
   if (signal.side === "BUY") {
     return signal.stopLoss < signal.entry &&
-      signal.entry < tp1 && tp1 < tp2 && tp2 < tp3 && tp3 < tp4;
+      signal.entry < tp1 && tp1 < tp2 && tp2 < tp3 &&
+      (!hasTp4 || tp3 < tp4);
   }
   return signal.stopLoss > signal.entry &&
-    signal.entry > tp1 && tp1 > tp2 && tp2 > tp3 && tp3 > tp4;
+    signal.entry > tp1 && tp1 > tp2 && tp2 > tp3 &&
+    (!hasTp4 || tp3 > tp4);
 }
 
 function targetFor(signal: TradingSignal, milestone: OutcomeMilestone): number {
@@ -140,15 +143,20 @@ export class OutcomeMonitor {
         }
       }
       const stopEvent = related.find((event) => event.milestone === "SL");
-      const tp4Event = related.find((event) => event.milestone === "TP4");
-      const terminalEvent = [stopEvent, tp4Event]
+      const legacyThreeTarget = !Number.isFinite(setup.signal.takeProfits.tp4);
+      const finalTargetEvent = related.find((event) =>
+        event.milestone === (legacyThreeTarget ? "TP3" : "TP4")
+      );
+      const terminalEvent = [stopEvent, finalTargetEvent]
         .filter((event): event is OutcomeEvent => event !== undefined)
         .sort((a, b) => a.sourceTimeMs - b.sourceTimeMs)[0];
       const status: SetupOutcomeStatus = terminalEvent?.milestone === "SL"
         ? "SL_HIT"
-        : terminalEvent?.milestone === "TP4"
-          ? "TP4_HIT"
-          : setup.status;
+        : terminalEvent?.milestone === "TP3"
+          ? "TP3_HIT"
+          : terminalEvent?.milestone === "TP4"
+            ? "TP4_HIT"
+            : setup.status;
       const lastEventTime = related.reduce(
         (latest, event) => Math.max(latest, event.sourceTimeMs),
         setup.lastEvaluatedSourceTimeMs,
@@ -247,7 +255,11 @@ export class OutcomeMonitor {
         status = "SL_HIT";
         closedAt = quote.sourceTimeMs;
       } else {
-        for (const milestone of ["TP1", "TP2", "TP3", "TP4"] as const) {
+        const legacyThreeTarget = !Number.isFinite(signal.takeProfits.tp4);
+        const milestonesToCheck = legacyThreeTarget
+          ? ["TP1", "TP2", "TP3"] as const
+          : ["TP1", "TP2", "TP3", "TP4"] as const;
+        for (const milestone of milestonesToCheck) {
           if (nextReached.includes(milestone)) continue;
           const target = targetFor(signal, milestone);
           const targetHit = signal.side === "BUY"
@@ -256,7 +268,10 @@ export class OutcomeMonitor {
           if (!targetHit) break;
           nextReached.push(milestone);
           milestones.push(milestone);
-          if (milestone === "TP4") {
+          if (milestone === "TP3" && legacyThreeTarget) {
+            status = "TP3_HIT";
+            closedAt = quote.sourceTimeMs;
+          } else if (milestone === "TP4") {
             status = "TP4_HIT";
             closedAt = quote.sourceTimeMs;
           }
