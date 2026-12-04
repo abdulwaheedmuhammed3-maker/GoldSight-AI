@@ -328,7 +328,7 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                 """SELECT id, side, signal_time, entry, stop_loss, take_profits,
                           status, entered_at, reached_target, targets_hit, outcome_at, outcome_price
                    FROM goldsight_setup_history
-                   WHERE symbol=%s AND timeframe=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT')
+                   WHERE symbol=%s AND timeframe=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')
                    ORDER BY signal_time""", (symbol, timeframe)
             )
             rows = cursor.fetchall()
@@ -346,7 +346,7 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
             # candle (the TP remains the recorded highest target outcome).
             highest_tp_stamp = (
                 row.get("outcome_at")
-                if row["status"] in {"TP1_HIT", "TP2_HIT"}
+                if row["status"] in {"TP1_HIT", "TP2_HIT", "TP3_HIT"}
                 else None
             )
             for bar in bars:
@@ -414,19 +414,19 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                        SET status=%s, outcome_at=%s, outcome_price=%s,
                            entered_at=COALESCE(entered_at,%s), reached_target=%s,
                            targets_hit=%s::jsonb
-                       WHERE id=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT')""",
+                       WHERE id=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')""",
                     (final_status, final_stamp, final_price, entered_at, reached_target, targets_json, row["id"]),
                 )
                 updated += 1
             elif entered_at is not None or hit_indices:
-                if row["status"] in {"TP1_HIT", "TP2_HIT"}:
+                if row["status"] in {"TP1_HIT", "TP2_HIT", "TP3_HIT"}:
                     # If this refresh lacks enough candle history to re-evaluate,
                     # retain the last known TP progress rather than reverting it.
                     conn.execute(
                         """UPDATE goldsight_setup_history
                            SET entered_at=COALESCE(entered_at,%s),
                                reached_target=%s, targets_hit=%s::jsonb
-                           WHERE id=%s AND status IN ('TP1_HIT','TP2_HIT')""",
+                           WHERE id=%s AND status IN ('TP1_HIT','TP2_HIT','TP3_HIT')""",
                         (entered_at, reached_target, targets_json, row["id"]),
                     )
                 else:
@@ -471,7 +471,7 @@ def import_local_setups(items: list[dict[str, Any]]) -> dict[str, int]:
         raise RuntimeError("Persistent setup history is not configured.")
 
     allowed_timeframes = {"5m", "15m", "30m", "1h", "4h"}
-    allowed_statuses = {"DETECTED", "ACTIVE", "VOID", "SL_HIT", "TP1_HIT", "TP2_HIT", "TP3_HIT"}
+    allowed_statuses = {"DETECTED", "ACTIVE", "VOID", "SL_HIT", "TP1_HIT", "TP2_HIT", "TP3_HIT", "TP4_HIT"}
 
     def parse_stamp(value: Any) -> datetime | None:
         if not isinstance(value, str) or not value.strip():
@@ -517,7 +517,7 @@ def import_local_setups(items: list[dict[str, Any]]) -> dict[str, int]:
                 skipped += 1
                 continue
 
-            targets = [float(value) for value in targets if value is not None][:3]
+            targets = [float(value) for value in targets if value is not None][:4]
             if not targets:
                 skipped += 1
                 continue
@@ -533,14 +533,14 @@ def import_local_setups(items: list[dict[str, Any]]) -> dict[str, int]:
             targets_hit = sorted({
                 int(value) for value in targets_hit_raw
                 if isinstance(value, (int, float)) and math.isfinite(float(value))
-                and int(value) in {0, 1, 2}
+                and int(value) in {0, 1, 2, 3}
             }) if isinstance(targets_hit_raw, list) else []
             reached_target_raw = item.get("reached_target", item.get("reachedTarget"))
             try:
                 reached_target = int(reached_target_raw) if reached_target_raw is not None else None
             except (TypeError, ValueError):
                 reached_target = None
-            if reached_target not in {1, 2, 3}:
+            if reached_target not in {1, 2, 3, 4}:
                 reached_target = None
             confidence_raw = item.get("confidence")
             try:
