@@ -6,6 +6,7 @@ import math
 import os
 from contextlib import nullcontext
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from typing import Any
 import psycopg
 from psycopg.rows import dict_row
@@ -125,6 +126,27 @@ def _valid_trade_levels(side: str, entry: Any, stop: Any, target: Any) -> bool:
         return False
     side = str(side).upper()
     return (side == "BUY" and stop < entry < target) or (side == "SELL" and target < entry < stop)
+
+
+def _valid_four_targets(side: str, entry: Any, stop: Any, targets: Any) -> bool:
+    """New demo entries must have four finite, strictly ordered TP levels."""
+    if not isinstance(targets, (list, tuple)) or len(targets) < 4:
+        return False
+    try:
+        entry_value = float(entry)
+        levels = [float(value) for value in targets[:4]]
+        if not all(math.isfinite(value) and value > 0 for value in [entry_value, *levels]):
+            return False
+    except (TypeError, ValueError):
+        return False
+    side = str(side).upper()
+    if not _valid_trade_levels(side, entry_value, stop, levels[0]):
+        return False
+    if side == "BUY":
+        return all(left < right for left, right in zip([entry_value, *levels], levels))
+    if side == "SELL":
+        return all(left > right for left, right in zip([entry_value, *levels], levels))
+    return False
 
 
 def _quote_to_ngn_demo_rate(symbol: str) -> tuple[float | None, str]:
@@ -317,6 +339,30 @@ def initialize_demo_store() -> None:
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS quote_to_account_rate DOUBLE PRECISION")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS contract_size DOUBLE PRECISION")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS last_mark_price DOUBLE PRECISION")
+        conn.execute("""
+          CREATE TABLE IF NOT EXISTS goldsight_demo_trade_events (
+            id BIGSERIAL PRIMARY KEY,
+            trade_id BIGINT NOT NULL REFERENCES goldsight_demo_trades(id) ON DELETE CASCADE,
+            event_type TEXT NOT NULL,
+            price DOUBLE PRECISION,
+            volume_closed DOUBLE PRECISION,
+            pnl DOUBLE PRECISION NOT NULL DEFAULT 0,
+            occurred_at TIMESTAMPTZ NOT NULL
+          )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_trade_events_time_idx ON goldsight_demo_trade_events(occurred_at DESC)")
+        conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_trade_events_trade_idx ON goldsight_demo_trade_events(trade_id, occurred_at)")
+        # Preserve today's/all-time reporting for trades closed before event logging shipped.
+        conn.execute("""
+          INSERT INTO goldsight_demo_trade_events (trade_id,event_type,price,pnl,occurred_at)
+          SELECT t.id, COALESCE(NULLIF(t.close_reason,''),'CLOSED'), t.exit_price,
+                 COALESCE(t.pnl,0), t.closed_at
+          FROM goldsight_demo_trades t
+          WHERE t.status='CLOSED' AND t.closed_at IS NOT NULL
+            AND NOT EXISTS (
+              SELECT 1 FROM goldsight_demo_trade_events e WHERE e.trade_id=t.id
+            )
+        """)
         conn.execute("""CREATE TABLE IF NOT EXISTS goldsight_demo_pending_orders (id BIGSERIAL PRIMARY KEY, signal_key TEXT NOT NULL UNIQUE, setup_id BIGINT NOT NULL, symbol TEXT NOT NULL, timeframe TEXT NOT NULL, side TEXT NOT NULL, order_type TEXT NOT NULL, entry DOUBLE PRECISION NOT NULL, created_at TIMESTAMPTZ NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING', triggered_at TIMESTAMPTZ, reason TEXT)""")
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_pending_status_idx ON goldsight_demo_pending_orders (status,symbol,timeframe)")
         now = datetime.now(timezone.utc)
@@ -430,6 +476,12 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 conn.execute("""UPDATE goldsight_demo_trades SET status='CLOSED',closed_at=%s,
                   exit_price=%s,pnl=%s,close_reason=%s,lot_size=0 WHERE id=%s""",
                   (now, exit_price, total_pnl, reason, trade["id"]))
+                conn.execute(
+                    """INSERT INTO goldsight_demo_trade_events
+                       (trade_id,event_type,price,volume_closed,pnl,occurred_at)
+                       VALUES (%s,%s,%s,%s,%s,%s)""",
+                    (trade["id"], reason, exit_price, original_lot, final_pnl, now),
+                )
                 conn.execute("UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1", (final_pnl, now))
                 trade_state_changed = True
                 continue
@@ -437,30 +489,41 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             # Strong setup: 50% at TP1, 25% at TP2, final 25% at TP3.
             remaining_lot = original_lot
             newly_realized = 0.0
+            realized_events: list[tuple[str, float, float, float]] = []
             if not tp1_done and any(index >= 1 for index, _ in hit_targets):
                 qty = min(remaining_lot, original_lot * 0.50)
-                newly_realized += _slice_pnl(qty, targets[0], True)
+                slice_pnl = _slice_pnl(qty, targets[0], True)
+                newly_realized += slice_pnl
+                realized_events.append(("TP1", targets[0], qty, slice_pnl))
                 remaining_lot -= qty
                 tp1_done = True
             if tp1_done and not tp2_done and len(targets) >= 2 and any(index >= 2 for index, _ in hit_targets):
                 qty = min(remaining_lot, original_lot * 0.25)
-                newly_realized += _slice_pnl(qty, targets[1], True)
+                slice_pnl = _slice_pnl(qty, targets[1], True)
+                newly_realized += slice_pnl
+                realized_events.append(("TP2", targets[1], qty, slice_pnl))
                 remaining_lot -= qty
                 tp2_done = True
             if tp1_done and tp2_done and len(targets) >= 4 and not tp3_done and any(index >= 3 for index, _ in hit_targets):
                 qty = min(remaining_lot, original_lot * 0.125)
-                newly_realized += _slice_pnl(qty, targets[2], True)
+                slice_pnl = _slice_pnl(qty, targets[2], True)
+                newly_realized += slice_pnl
+                realized_events.append(("TP3", targets[2], qty, slice_pnl))
                 remaining_lot -= qty
                 tp3_done = True
             if tp1_done and tp2_done and tp3_done and len(targets) >= 4 and any(index >= 4 for index, _ in hit_targets):
-                newly_realized += _slice_pnl(remaining_lot, targets[3], True)
+                slice_pnl = _slice_pnl(remaining_lot, targets[3], True)
+                newly_realized += slice_pnl
+                realized_events.append(("TP4", targets[3], remaining_lot, slice_pnl))
                 total_pnl = partial_pnl + newly_realized
                 conn.execute("""UPDATE goldsight_demo_trades SET status='CLOSED',closed_at=%s,
                   exit_price=%s,pnl=%s,partial_pnl=%s,close_reason='TP4',lot_size=0,
                   tp1_done=TRUE,tp2_done=TRUE,tp3_done=TRUE WHERE id=%s""",
                   (now, targets[3], total_pnl, total_pnl, trade["id"]))
             elif tp1_done and tp2_done and len(targets) == 3 and any(index >= 3 for index, _ in hit_targets):
-                newly_realized += _slice_pnl(remaining_lot, targets[2], True)
+                slice_pnl = _slice_pnl(remaining_lot, targets[2], True)
+                newly_realized += slice_pnl
+                realized_events.append(("TP3", targets[2], remaining_lot, slice_pnl))
                 total_pnl = partial_pnl + newly_realized
                 conn.execute("""UPDATE goldsight_demo_trades SET status='CLOSED',closed_at=%s,
                   exit_price=%s,pnl=%s,partial_pnl=%s,close_reason='TP3',lot_size=0,
@@ -472,6 +535,13 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                   tp1_done=%s,tp2_done=%s,tp3_done=%s,partial_pnl=%s,pnl=%s,close_reason=%s,last_mark_price=%s WHERE id=%s""",
                   (remaining_lot, float(trade["entry"]) if tp1_done else float(trade["stop_loss"]),
                    tp1_done, tp2_done, tp3_done, partial_pnl, partial_pnl, reason, float(bar["close"]), trade["id"]))
+            for event_type, event_price, volume_closed, event_pnl in realized_events:
+                conn.execute(
+                    """INSERT INTO goldsight_demo_trade_events
+                       (trade_id,event_type,price,volume_closed,pnl,occurred_at)
+                       VALUES (%s,%s,%s,%s,%s,%s)""",
+                    (trade["id"], event_type, event_price, volume_closed, event_pnl, now),
+                )
             if newly_realized:
                 conn.execute("UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1", (newly_realized, now))
                 trade_state_changed = True
@@ -763,10 +833,10 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
         symbol = str(queued.get("symbol") or "").upper()
         side = str(queued.get("side") or "").upper()
         timeframe = str(queued.get("timeframe") or "").lower()
-        if symbol not in DEMO_SUPPORTED_SYMBOLS or side not in {"BUY", "SELL"} or not targets:
+        if symbol not in DEMO_SUPPORTED_SYMBOLS or side not in {"BUY", "SELL"} or not _valid_four_targets(side, queued.get("entry"), queued.get("stop_loss"), targets):
             conn.execute(
                 "UPDATE goldsight_demo_pending_orders SET status='REJECTED', reason=%s WHERE id=%s",
-                ("Saved setup has an unsupported symbol, side or target levels.", queued["pending_id"]),
+                ("Saved setup must contain four valid, correctly ordered take-profit levels.", queued["pending_id"]),
             )
             continue
 
@@ -831,7 +901,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
                 entry, stop, float(targets[0]), risk_amount, now,
                 int(signal_time.timestamp()), lot_size, float(sizing["estimated_margin_ngn"]),
                 quote_rate, contract_size, json.dumps([float(value) for value in targets[:4]]),
-                float(queued.get("confidence") or 0), bool(len(targets) >= 3), entry,
+                float(queued.get("confidence") or 0), True, entry,
             ),
         ).fetchone()
         conn.execute(
@@ -1066,8 +1136,8 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
         targets = setup.get("take_profits") or []
         if isinstance(targets, str):
             targets = json.loads(targets)
-        if symbol not in DEMO_SUPPORTED_SYMBOLS or side not in {"BUY", "SELL"} or not targets or not _valid_trade_levels(side, entry, stop, targets[0]):
-            raise ValueError("This setup has unsupported symbols or invalid entry, stop-loss or target levels.")
+        if symbol not in DEMO_SUPPORTED_SYMBOLS or side not in {"BUY", "SELL"} or not _valid_four_targets(side, entry, stop, targets):
+            raise ValueError("This setup requires four valid, correctly ordered take-profit levels (TP1–TP4).")
         key = str(setup.get("signal_key") or "")
         if not key:
             raise ValueError("This setup has no valid unique identifier.")
@@ -1117,7 +1187,7 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
                 float(sizing["estimated_loss_ngn"]), now, candle_time, lot_size,
                 float(sizing["estimated_margin_ngn"]), float(sizing["quote_to_ngn_rate"]),
                 contract_size, json.dumps([float(value) for value in targets[:4]]),
-                float(setup.get("confidence") or 0), len(targets) >= 3, entry,
+                float(setup.get("confidence") or 0), True, entry,
             ),
         )
         conn.commit()
@@ -1155,9 +1225,16 @@ def close_demo_trade(trade_id: int) -> dict[str, Any]:
         tp2_done = bool(trade.get("tp2_done"))
         remaining_fraction = 0.125 if trade.get("tp3_done") else 0.25 if tp2_done else 0.50 if tp1_done else 1.0
         partial_pnl = float(trade.get("partial_pnl") or 0)
-        remaining_pnl = float(trade["risk_amount"]) * remaining_fraction * (
-            ((exit_price - float(trade["entry"])) * direction / distance) if distance else 0
-        )
+        remaining_lot = float(trade.get("lot_size") or 0)
+        if remaining_lot > 0 and trade.get("contract_size") and trade.get("quote_to_account_rate"):
+            remaining_pnl = (
+                (exit_price - float(trade["entry"])) * direction * remaining_lot
+                * float(trade["contract_size"]) * float(trade["quote_to_account_rate"])
+            )
+        else:
+            remaining_pnl = float(trade["risk_amount"]) * remaining_fraction * (
+                ((exit_price - float(trade["entry"])) * direction / distance) if distance else 0
+            )
         pnl = partial_pnl + remaining_pnl
         conn.execute(
             """UPDATE goldsight_demo_trades
@@ -1168,6 +1245,12 @@ def close_demo_trade(trade_id: int) -> dict[str, Any]:
         conn.execute(
             "UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1",
             (remaining_pnl, now),
+        )
+        conn.execute(
+            """INSERT INTO goldsight_demo_trade_events
+               (trade_id,event_type,price,volume_closed,pnl,occurred_at)
+               VALUES (%s,'MANUAL',%s,%s,%s,%s)""",
+            (trade_id, exit_price, remaining_lot, remaining_pnl, now),
         )
         conn.commit()
     return get_demo_account()
@@ -1215,6 +1298,31 @@ def get_demo_account() -> dict[str, Any]:
         # independently so the 100-row display limit cannot distort totals.
         trades = conn.execute("SELECT * FROM goldsight_demo_trades ORDER BY opened_at DESC LIMIT 100").fetchall()
         pending_orders = conn.execute("SELECT * FROM goldsight_demo_pending_orders WHERE status='PENDING' ORDER BY created_at DESC LIMIT 100").fetchall()
+        local_now = datetime.now(ZoneInfo("Africa/Lagos"))
+        local_day_start_utc = local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+        today_realized_row = conn.execute(
+            "SELECT COALESCE(SUM(pnl),0) AS pnl FROM goldsight_demo_trade_events WHERE occurred_at >= %s",
+            (local_day_start_utc,),
+        ).fetchone()
+        trade_ids = [int(trade["id"]) for trade in trades]
+        trade_events = conn.execute(
+            """SELECT trade_id,event_type,price,volume_closed,pnl,occurred_at
+               FROM goldsight_demo_trade_events
+               WHERE trade_id = ANY(%s)
+               ORDER BY occurred_at,id""",
+            (trade_ids,),
+        ).fetchall() if trade_ids else []
+        events_by_trade: dict[int, list[dict[str, Any]]] = {}
+        for event in trade_events:
+            events_by_trade.setdefault(int(event["trade_id"]), []).append({
+                "event_type": event["event_type"],
+                "price": float(event["price"]) if event["price"] is not None else None,
+                "volume_closed": float(event["volume_closed"]) if event["volume_closed"] is not None else None,
+                "pnl": round(float(event["pnl"] or 0), 2),
+                "occurred_at": event["occurred_at"].isoformat(),
+            })
+        for trade in trades:
+            trade["tp_events"] = events_by_trade.get(int(trade["id"]), [])
         totals = conn.execute("""
           SELECT COUNT(*) FILTER (WHERE status='OPEN') AS open_count,
                  COALESCE(SUM(pnl) FILTER (WHERE status='CLOSED'), 0)
@@ -1225,11 +1333,13 @@ def get_demo_account() -> dict[str, Any]:
         return {
           "status":"ok","currency":"NGN","balance":round(float(account["balance"]),2),
           "starting_balance":float(account["starting_balance"]),
-          "realized_pnl":round(realized,2),"open_count":int(totals["open_count"] or 0),
+          "realized_pnl":round(realized,2),
+          "today_realized_pnl":round(float(today_realized_row["pnl"] or 0),2),
+          "open_count":int(totals["open_count"] or 0),
           "max_open_trades":MAX_OPEN_TRADES,"risk_per_trade_pct":float(account.get("risk_per_trade_pct") or DEFAULT_RISK_PCT),
           "max_margin_utilization_pct":MAX_MARGIN_UTILIZATION*100,
           "auto_trade":bool(account.get("auto_trade", False)),
-          "management":"Trades with four saved targets scale out 50% at TP1, 25% at TP2, 12.5% at TP3 and the final 12.5% at TP4; stop moves to breakeven after TP1. Three-target legacy trades still close at TP3. SL closes the remaining volume. If SL and TP are touched in the same candle, SL is prioritized.",
+          "management":"New demo trades require four validated targets and scale out 50% at TP1, 25% at TP2, 12.5% at TP3 and the final 12.5% at TP4. Stop moves to breakeven after TP1. SL closes remaining volume. When a completed candle touches both SL and a target, SL is prioritized because candle data cannot prove intrabar order.",
           "sizing_note":"Demo starts at ₦300,000. When Auto Trade is ON, eligible persisted BUY/SELL setups may open automatically subject to the account position cap. When OFF, new setups require explicit manual approval. Simulated P/L is not a broker statement. Live completed candles manage TP/SL outcomes.",
           "risk_engine":"SIGNAL_DRIVEN_PAPER_EXECUTION",
           "fx_rate_configured":_quote_to_ngn_demo_rate("XAUUSD")[0] is not None,
