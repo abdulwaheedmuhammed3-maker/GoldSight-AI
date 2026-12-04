@@ -564,7 +564,7 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
  const seriesRef=useRef<any>(null)
  const hasInitialData=useRef(false)
  const [candles,setCandles]=useState<Candle[]>([])
- const [note,setNote]=useState('Loading full market chart…')
+ const [,setNote]=useState('Loading full market chart…')
  const [chartTf,setChartTf]=useState<TF>(setup.tf)
  const [busy,setBusy]=useState(false)
  const zoomChart=(direction:number)=>{
