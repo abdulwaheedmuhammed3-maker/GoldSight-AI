@@ -8,6 +8,7 @@ import urllib.request
 import urllib.error
 from datetime import datetime, timezone
 from typing import Any
+from app.stock_intelligence import research_coverage
 
 BASE = "https://koboterminal.com"
 # Kobo refreshes NGX equities/market data about every 20 minutes. Cache longer
@@ -136,6 +137,7 @@ def _normalise_fundamentals(row: dict | None) -> dict[str, Any]:
         "beta": _num(row.get("beta")),
         "roe": _num(row.get("roe")),
         "roa": _num(row.get("roa")),
+        "current_ratio": _num(row.get("current_ratio")),
         "pb_ratio": _num(row.get("pb_ratio")),
         "debt_equity": _num(row.get("debt_equity")),
         "profit_margin": _num(row.get("profit_margin")),
@@ -239,6 +241,7 @@ def get_ngx_intelligence(force: bool = False) -> dict:
             "market_cap": _num(quote.get("market_cap", quote.get("marketCap"))),
             "pe_ratio": fundamentals.get("pe_ratio") if fundamentals else _num(quote.get("pe_ratio", quote.get("peRatio"))),
             "fundamentals": fundamentals,
+            "research_coverage": research_coverage(fundamentals, fundamentals_meta["status"]),
             "fundamental_status": "AVAILABLE" if fundamentals else "NOT_RETURNED" if fundamentals_meta["status"] == "AVAILABLE" else fundamentals_meta["status"],
             "fundamentals_updated_at": fundamentals.get("updated_at"),
             "next_dividend": next_dividend,
