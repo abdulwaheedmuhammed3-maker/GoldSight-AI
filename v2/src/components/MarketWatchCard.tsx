@@ -21,7 +21,6 @@ export default function MarketWatchCard({
 }: MarketWatchCardProps) {
   const state = useInstrumentMarketState(symbol);
   const quote = state.quote.quote;
-
   return (
     <article className={"market-card accent-" + accent}>
       <div className="market-card-head">
@@ -33,7 +32,7 @@ export default function MarketWatchCard({
       </div>
 
       <div className="market-card-price">
-        {quote ? formatPrice(quote.price, quote.digits) : "Waiting for first valid quote"}
+        {quote ? formatPrice(quote.price, quote.digits) : "Waiting for price"}
       </div>
 
     </article>
