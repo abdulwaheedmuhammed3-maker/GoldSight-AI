@@ -5,15 +5,15 @@ import type { CanonicalQuote, InstrumentQuoteState } from "./types";
 import { isSnapshotQuote } from "./types";
 import { isMarketSessionOpen } from "./market-session";
 import { QuoteStore } from "./quote-store";
+import {
+  candleBucketStartTimeMs,
+  candleCloseTimeMs,
+  MARKET_TIMEFRAME_SECONDS,
+  type MarketTimeframe,
+} from "./historical-candle-aggregation";
 
-export type SupportedTimeframe = "5m" | "15m" | "1h" | "4h" | "1w";
-const TIMEFRAME_SECONDS: Record<SupportedTimeframe, number> = {
-  "5m": 300,
-  "15m": 900,
-  "1h": 3_600,
-  "4h": 14_400,
-  "1w": 604_800,
-};
+export type SupportedTimeframe = MarketTimeframe;
+const TIMEFRAME_SECONDS: Record<SupportedTimeframe, number> = { ...MARKET_TIMEFRAME_SECONDS };
 
 export interface InstrumentMarketState {
   readonly quote: InstrumentQuoteState;
@@ -327,12 +327,14 @@ export class MarketDataEngine {
         const latest = completed[completed.length - 1];
         const timeframeSeconds = TIMEFRAME_SECONDS[timeframe];
         const latestAgeMs = latest
-          ? this.now() - (latest.time + timeframeSeconds) * 1_000
+          ? this.now() - candleCloseTimeMs(latest, timeframe)
           : Number.POSITIVE_INFINITY;
         const minimumBars = 40;
         const freshnessLimitMs = timeframe === "1w"
           ? 10 * 24 * 60 * 60 * 1_000
-          : timeframeSeconds * 2_000;
+          : timeframe === "1M"
+            ? 45 * 24 * 60 * 60 * 1_000
+            : timeframeSeconds * 2_000;
         const insufficient = completed.length < minimumBars;
         const stale = latestAgeMs > freshnessLimitMs;
         if (insufficient || stale) {
@@ -405,7 +407,7 @@ export class MarketDataEngine {
     ) {
       const seconds = TIMEFRAME_SECONDS[timeframe];
       const intervalMs = seconds * 1_000;
-      const bucketTimeMs = Math.floor(latestQuote.sourceTimeMs / intervalMs) * intervalMs;
+      const bucketTimeMs = candleBucketStartTimeMs(latestQuote.sourceTimeMs, timeframe);
       const historyBarTimeMs = activeBar.time * 1_000;
       if (bucketTimeMs === historyBarTimeMs) {
         const seed: ActiveCandle = {
