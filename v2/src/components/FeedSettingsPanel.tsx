@@ -61,7 +61,6 @@ function FeedInstrumentStatus({ symbol }: { symbol: FeedSymbol }) {
       <div>
         <strong>{symbol}</strong>
         <span>{quote ? formatPrice(quote.price, quote.digits) : "—"}</span>
-        {quote ? <small>{quote.provider} · {new Date(quote.sourceTimeMs).toLocaleTimeString()}</small> : null}
       </div>
     </div>
   );
@@ -84,11 +83,7 @@ export default function FeedSettingsPanel() {
         if (active) setHasSavedCredential(Boolean(savedKey));
       })
       .catch((error: unknown) => {
-        if (active) setMessage(
-          error instanceof Error
-            ? "Saved SiftingIO key could not be read: " + error.message
-            : "Saved SiftingIO key could not be read.",
-        );
+        if (active) setMessage("Saved market-data key could not be read. Re-enter the key to reconnect.");
       });
     return () => { active = false; };
   }, []);
@@ -128,10 +123,8 @@ export default function FeedSettingsPanel() {
     if (!key && secureStorageAvailable && hasSavedCredential) {
       try {
         key = (await readSiftingIoCredential())?.trim() ?? "";
-      } catch (error) {
-        setMessage(error instanceof Error
-          ? "Saved SiftingIO key could not be read: " + error.message
-          : "Saved SiftingIO key could not be read.");
+      } catch {
+        setMessage("Saved market-data key could not be read. Re-enter the key to reconnect.");
         return;
       }
     }
@@ -183,8 +176,8 @@ export default function FeedSettingsPanel() {
         "Feed connections started for " + streamingFx + " Forex and " + streamingCommodities +
         " commodity selections." + credentialNote,
       );
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not start the market-data feed.");
+    } catch {
+      setMessage("Could not start the selected market feeds. Check your key and try again.");
     } finally {
       setBusy(false);
     }
@@ -198,7 +191,7 @@ export default function FeedSettingsPanel() {
       setHasSavedCredential(false);
       setMessage("SiftingIO disconnected and the saved device key was deleted. Reopening TradeSight will not reconnect until you connect again.");
     } catch {
-      setMessage("SiftingIO disconnected, but the saved key could not be deleted. Please try Disconnect again.");
+      setMessage("Feeds were disconnected, but the saved key could not be deleted. Try Disconnect again.");
     }
   };
 
