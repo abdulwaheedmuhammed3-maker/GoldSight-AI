@@ -21,8 +21,16 @@ from time import monotonic
 
 from .supply_demand import detect_supply_demand_zones
 
-TIMEFRAME_SECONDS = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1w": 604800}
-BINANCE_INTERVAL = {"5m": "5m", "15m": "15m", "30m": "30m", "1h": "1h", "4h": "4h", "1w": "1w"}
+TIMEFRAME_SECONDS = {
+    "1m": 60, "5m": 300, "15m": 900, "30m": 1800, "45m": 2700,
+    "1h": 3600, "2h": 7200, "4h": 14400, "1d": 86400,
+    "1w": 604800, "1M": 2678400,
+}
+BINANCE_INTERVAL = {
+    "1m": "1m", "5m": "5m", "15m": "15m", "30m": "30m",
+    "1h": "1h", "2h": "2h", "4h": "4h", "1d": "1d",
+    "1w": "1w", "1M": "1M",
+}
 BINANCE_REST_HOSTS = ("https://api.binance.com", "https://data-api.binance.vision")
 BINANCE_HOST_CACHE_SECONDS = 900.0
 _BINANCE_HOST_CACHE_LOCK = Lock()
@@ -240,6 +248,69 @@ def normalize_candles(candles: list[dict[str, Any]]) -> list[dict[str, Any]]:
         by_time[stamp] = normalized
     return [by_time[stamp] for stamp in sorted(by_time)]
 
+def aggregate_45m_candles(
+    source_candles: list[dict[str, Any]],
+    *,
+    now_ts: float | None = None,
+    limit: int = 1000,
+) -> list[dict[str, Any]]:
+    """Build exact 45m bars from aligned 15m provider bars; never invent missing intervals."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise MarketUnavailable("45m candle limit must be a positive integer.")
+    now = datetime.now(timezone.utc).timestamp() if now_ts is None else now_ts
+    if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(float(now)):
+        raise MarketUnavailable("45m aggregation clock must be a finite timestamp.")
+
+    source_seconds = TIMEFRAME_SECONDS["15m"]
+    target_seconds = TIMEFRAME_SECONDS["45m"]
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for candle in normalize_candles(source_candles):
+        stamp = int(candle["time"])
+        bucket = (stamp // target_seconds) * target_seconds
+        grouped.setdefault(bucket, []).append(candle)
+
+    result: list[dict[str, Any]] = []
+    for bucket, unsorted in sorted(grouped.items()):
+        expected_count = min(
+            target_seconds // source_seconds,
+            math.floor((float(now) - bucket) / source_seconds) + 1,
+        )
+        if expected_count <= 0:
+            continue
+        expected_times = [bucket + index * source_seconds for index in range(expected_count)]
+        parts = sorted(unsorted, key=lambda item: int(item["time"]))
+        if len(parts) != expected_count or any(
+            int(part["time"]) != expected_times[index] for index, part in enumerate(parts)
+        ):
+            continue
+        result.append({
+            "time": bucket,
+            "open": float(parts[0]["open"]),
+            "high": max(float(part["high"]) for part in parts),
+            "low": min(float(part["low"]) for part in parts),
+            "close": float(parts[-1]["close"]),
+            "volume": sum(float(part.get("volume", 0) or 0) for part in parts),
+            "closed": (
+                expected_count == target_seconds // source_seconds
+                and all(part.get("closed") is not False for part in parts)
+            ),
+        })
+    return result[-limit:]
+
+
+def candle_close_timestamp(timestamp: int | float, timeframe: str) -> int:
+    """Return the UTC close boundary, including calendar-month boundaries."""
+    stamp = int(timestamp)
+    if timeframe == "1M":
+        opened = datetime.fromtimestamp(stamp, timezone.utc)
+        next_month = (opened.replace(day=28) + timedelta(days=4)).replace(day=1)
+        return int(next_month.timestamp())
+    seconds = TIMEFRAME_SECONDS.get(timeframe)
+    if seconds is None:
+        raise MarketUnavailable(f"Unsupported timeframe for candle close: {timeframe}.")
+    return stamp + seconds
+
+
 def completed_candles(
     candles: list[dict[str, Any]],
     timeframe: str,
@@ -260,7 +331,7 @@ def completed_candles(
     ordered = normalize_candles(candles)
     return [
         candle for candle in ordered
-        if int(candle["time"]) + seconds <= now
+        if candle_close_timestamp(int(candle["time"]), timeframe) <= now
         and candle.get("closed") is not False
     ]
 
@@ -378,8 +449,11 @@ def _mt5_market_locked(symbol: str, timeframe: str, limit: int = 240) -> dict[st
     try:
         actual = _mt5_symbol(mt5, symbol)
         tf_map = {
-            "5m": mt5.TIMEFRAME_M5, "15m": mt5.TIMEFRAME_M15,
-            "30m": mt5.TIMEFRAME_M30, "1h": mt5.TIMEFRAME_H1, "4h": mt5.TIMEFRAME_H4, "1w": mt5.TIMEFRAME_W1,
+            "1m": mt5.TIMEFRAME_M1, "5m": mt5.TIMEFRAME_M5,
+            "15m": mt5.TIMEFRAME_M15, "30m": mt5.TIMEFRAME_M30,
+            "1h": mt5.TIMEFRAME_H1, "2h": mt5.TIMEFRAME_H2,
+            "4h": mt5.TIMEFRAME_H4, "1d": mt5.TIMEFRAME_D1,
+            "1w": mt5.TIMEFRAME_W1, "1M": mt5.TIMEFRAME_MN1,
         }
         ticks = mt5.copy_rates_from_pos(actual, tf_map[timeframe], 0, limit)
         if ticks is None or len(ticks) < 40:
@@ -524,7 +598,11 @@ def binance_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
 
 
 
-OANDA_GRANULARITY = {"5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4", "1w": "W"}
+OANDA_GRANULARITY = {
+    "1m": "M1", "5m": "M5", "15m": "M15", "30m": "M30",
+    "1h": "H1", "2h": "H2", "4h": "H4", "1d": "D",
+    "1w": "W", "1M": "M",
+}
 
 def _oanda_base() -> str:
     env = os.getenv("OANDA_ENVIRONMENT", "practice").strip().lower()
@@ -1700,6 +1778,24 @@ def _quote_from_provider(symbol: str, provider: str) -> dict[str, Any]:
 
 def _market_from_provider(symbol: str, timeframe: str, limit: int, provider: str) -> dict[str, Any]:
     """Fetch one symbol/timeframe from a named provider."""
+    if timeframe == "45m":
+        source_limit = min(1000, max(135, limit * 3 + 6))
+        source = _market_from_provider(symbol, "15m", source_limit, provider)
+        candles = aggregate_45m_candles(source.get("candles") or [], limit=limit)
+        if len(candles) < 40:
+            raise MarketUnavailable(
+                f"{provider} returned only {len(candles)} valid 45m candles aggregated from 15m history for {symbol}."
+            )
+        history = source.get("history_diagnostics")
+        diagnostics = dict(history) if isinstance(history, dict) else {}
+        diagnostics["timeframe_aggregation"] = {
+            "source_timeframe": "15m", "target_timeframe": "45m",
+            "source_candles_requested": source_limit,
+            "target_candles_returned": len(candles),
+            "method": "three exact aligned provider 15m candles; missing intervals are omitted",
+        }
+        return {**source, "timeframe": "45m", "source_timeframe": "15m",
+                "candles": candles, "history_diagnostics": diagnostics}
     if provider == "exness" and symbol in {"XAUUSD", "BTCUSD"}:
         from app.exness import exness_market
         return exness_market(symbol, timeframe, limit=limit)
@@ -1806,7 +1902,7 @@ def _fetch_market_unchecked(symbol: str, timeframe: str, limit: int = 240) -> di
     if symbol not in supported:
         raise MarketUnavailable("Unsupported symbol.")
     if timeframe not in TIMEFRAME_SECONDS:
-        raise MarketUnavailable("Timeframe must be 5m, 15m, 30m, 1h, 4h, or 1w.")
+        raise MarketUnavailable("Unsupported chart timeframe.")
     if not isinstance(limit, int) or limit < 45 or limit > 1000:
         raise MarketUnavailable("Candle limit must be an integer between 45 and 1000.")
     primary = _primary_provider(symbol)
@@ -1860,7 +1956,8 @@ def validate_candle_continuity(
         gap = int(current["time"]) - int(previous["time"])
         if gap <= 0:
             raise MarketUnavailable("Candle timestamps are not strictly increasing.")
-        if gap == seconds:
+        expected_gap = candle_close_timestamp(int(previous["time"]), timeframe) - int(previous["time"]) if timeframe == "1M" else seconds
+        if (int(current["time"]) == candle_close_timestamp(int(previous["time"]), timeframe)) if timeframe == "1M" else (gap == expected_gap):
             continue
         if crypto:
             raise MarketUnavailable(

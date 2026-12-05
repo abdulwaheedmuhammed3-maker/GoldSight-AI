@@ -1,7 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import type { OutcomeEvent, OutcomeNotification } from "./outcome-monitor";
-import type { TradingSignal } from "./signal-engine";
+import { formatSignalTimeframe, type TradingSignal } from "./signal-engine";
 
 const CHANNEL_ID = "tradesight-trade-events";
 
@@ -47,16 +47,15 @@ function formatSignalPrice(instrumentId: string, value: number): string {
 }
 
 const TIMEFRAME_ORDER: Record<TradingSignal["timeframe"], number> = {
-  "4h": 0,
-  "1h": 1,
-  "15m": 2,
-  "5m": 3,
+  "1M": 0, "1w": 1, "1d": 2, "4h": 3,
+  "2h": 4, "1h": 5, "45m": 6, "30m": 7,
+  "15m": 8, "5m": 9, "1m": 10,
 };
 
 function signalSetupLine(signal: TradingSignal): string {
   const fmt = (value: number) => formatSignalPrice(signal.instrumentId, value);
   return [
-    signal.timeframe.toUpperCase() + " · " + signal.structure,
+    formatSignalTimeframe(signal.timeframe) + " · " + signal.structure,
     "Entry " + fmt(signal.entry) + " · SL " + fmt(signal.stopLoss),
     "TP1 " + fmt(signal.takeProfits.tp1) +
       " · TP2 " + fmt(signal.takeProfits.tp2) +
@@ -79,7 +78,7 @@ export async function notifySignalSetups(signals: readonly TradingSignal[]): Pro
     .sort((a, b) => TIMEFRAME_ORDER[a.timeframe] - TIMEFRAME_ORDER[b.timeframe]);
   if (grouped.length === 0) return;
 
-  const timeframes = grouped.map((signal) => signal.timeframe.toUpperCase());
+  const timeframes = grouped.map((signal) => formatSignalTimeframe(signal.timeframe));
   const title = first.instrumentId + " · " + first.side + " setup validated" +
     (timeframes.length > 1 ? " (" + timeframes.join(" / ") + ")" : "");
   const body = timeframes.length + " timeframe setup" + (timeframes.length === 1 ? "" : "s") +

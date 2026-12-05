@@ -23,7 +23,7 @@ function makeSignal(overrides: Partial<TradingSignal> = {}): TradingSignal {
     invalidationPrice: 98,
     confidence: 75,
     structure: "BOS",
-    trends: { "1w": "BULLISH", "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH", "5m": "BULLISH" },
+    trends: { "1M": "BULLISH", "1w": "BULLISH", "1d": "BULLISH", "4h": "BULLISH" },
     reasoning: ["test signal"],
     ...overrides,
   };

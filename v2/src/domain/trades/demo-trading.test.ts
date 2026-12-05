@@ -61,7 +61,7 @@ function makeSignal(
     invalidationPrice: buy ? 95 : 105,
     confidence: 75,
     structure: "BOS",
-    trends: { "1w": "BULLISH", "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH", "5m": "BULLISH" },
+    trends: { "1M": "BULLISH", "1w": "BULLISH", "1d": "BULLISH", "4h": "BULLISH" },
     reasoning: ["Confirmed structure break."],
   };
 }

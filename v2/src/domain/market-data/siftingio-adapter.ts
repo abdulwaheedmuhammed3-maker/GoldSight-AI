@@ -1,6 +1,11 @@
 import { COMMODITY_SYMBOLS, SIFTING_IO_FOREX_SYMBOLS } from "./instrument-catalog";
 import type { CanonicalQuote } from "./types";
 import type { FeedCallbacks, FeedConnection, HistoricalCandle, MarketFeedAdapter } from "./feed-adapter";
+import {
+  aggregateFixedTimeframeCandles,
+  aggregateMonthlyCandles,
+  MARKET_TIMEFRAME_SECONDS,
+} from "./historical-candle-aggregation";
 
 interface SiftingFrame {
   f?: string;
@@ -117,14 +122,7 @@ export function consumeSiftingIoInitialSnapshot(symbol: string, pendingSymbols: 
   return true;
 }
 
-const TIMEFRAME_SECONDS: Record<string, number> = {
-  "5m": 300,
-  "15m": 900,
-  "1h": 3_600,
-  "4h": 14_400,
-  "1d": 86_400,
-  "1w": 604_800,
-};
+const TIMEFRAME_SECONDS: Record<string, number> = { ...MARKET_TIMEFRAME_SECONDS };
 
 function positiveNumber(value: unknown): number | null {
   if (typeof value !== "string" && typeof value !== "number") return null;
@@ -268,42 +266,6 @@ function normalizeCandle(
     volume: rawVolume,
     closed: rawTime + timeframeSeconds * 1_000 <= nowMs,
   };
-}
-
-function aggregateFourHourCandles(
-  hourly: readonly HistoricalCandle[],
-  nowMs: number,
-): readonly HistoricalCandle[] {
-  const grouped = new Map<number, HistoricalCandle[]>();
-  for (const candle of hourly) {
-    const bucket = Math.floor(candle.time / 14_400) * 14_400;
-    const group = grouped.get(bucket) ?? [];
-    group.push(candle);
-    grouped.set(bucket, group);
-  }
-
-  const result: HistoricalCandle[] = [];
-  for (const [bucket, partsUnsorted] of [...grouped.entries()].sort((a, b) => a[0] - b[0])) {
-    const parts = [...partsUnsorted].sort((a, b) => a.time - b.time);
-    const expectedCount = Math.min(4, Math.floor((nowMs / 1_000 - bucket) / 3_600) + 1);
-    const expectedTimes = Array.from({ length: Math.max(0, expectedCount) }, (_, index) => bucket + index * 3_600);
-    if (
-      expectedTimes.length === 0 ||
-      parts.length !== expectedTimes.length ||
-      parts.some((part, index) => part.time !== expectedTimes[index])
-    ) continue;
-
-    result.push({
-      time: bucket,
-      open: parts[0].open,
-      high: Math.max(...parts.map((part) => part.high)),
-      low: Math.min(...parts.map((part) => part.low)),
-      close: parts[parts.length - 1].close,
-      volume: parts.reduce((sum, part) => sum + (part.volume ?? 0), 0),
-      closed: expectedCount === 4 && parts.every((part) => part.closed !== false),
-    });
-  }
-  return result;
 }
 
 export function aggregateWeeklyCandles(
@@ -791,15 +753,23 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     timeframe: string,
     limit: number,
   ): Promise<readonly HistoricalCandle[]> {
-    if (!(instrumentId in PRODUCT_BY_SYMBOL) || !["5m", "15m", "1h", "4h", "1w"].includes(timeframe)) {
+    if (!(instrumentId in PRODUCT_BY_SYMBOL) || !(timeframe in TIMEFRAME_SECONDS)) {
       throw new Error("SiftingIO candle history does not support this symbol/timeframe.");
     }
 
     // Weekly context needs 40 completed bars. Pull daily source candles instead
     // of capping an hourly source at 2,000 rows (roughly twelve weeks).
-    const sourceTimeframe = timeframe === "4h" ? "1h" : timeframe === "1w" ? "1d" : timeframe;
+    const sourceTimeframe = timeframe === "45m" ? "15m"
+      : timeframe === "2h" || timeframe === "4h" ? "1h"
+        : timeframe === "1w" || timeframe === "1M" ? "1d"
+          : timeframe;
     const sourceSeconds = TIMEFRAME_SECONDS[sourceTimeframe];
-    const multiplier = timeframe === "4h" ? 4 : timeframe === "1w" ? 7 : 1;
+    const multiplier = timeframe === "45m" ? 3
+      : timeframe === "2h" ? 2
+        : timeframe === "4h" ? 4
+          : timeframe === "1w" ? 7
+            : timeframe === "1M" ? 32
+              : 1;
     const sourceLimit = Math.min(2_000, Math.max(45, limit * multiplier + 8));
     const now = Date.now();
     const start = new Date(now - sourceSeconds * sourceLimit * 2_000).toISOString();
@@ -828,7 +798,15 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       .filter((bar): bar is HistoricalCandle => bar !== null)
       .sort((a, b) => a.time - b.time);
 
-    const candles = timeframe === "4h" ? aggregateFourHourCandles(sourceBars, now) : timeframe === "1w" ? aggregateWeeklyCandles(sourceBars, now) : sourceBars;
+    const candles = timeframe === "45m" || timeframe === "2h"
+      ? aggregateFixedTimeframeCandles(sourceBars, sourceSeconds, TIMEFRAME_SECONDS[timeframe], now)
+      : timeframe === "4h"
+        ? aggregateFixedTimeframeCandles(sourceBars, sourceSeconds, TIMEFRAME_SECONDS[timeframe], now)
+        : timeframe === "1w"
+          ? aggregateWeeklyCandles(sourceBars, now)
+          : timeframe === "1M"
+            ? aggregateMonthlyCandles(sourceBars, now)
+            : sourceBars;
     if (!candles.length) throw new Error("SiftingIO returned no valid candles for " + instrumentId + ".");
     return candles;
   }

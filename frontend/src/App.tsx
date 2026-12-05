@@ -11,6 +11,7 @@ import BrokerConnection from './BrokerConnection'
 import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
+import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
 
 const Education = lazy(() => import('./Education'))
 const StockPortfolio = lazy(() => import('./StockPortfolio'))
@@ -33,7 +34,17 @@ const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
 
 // All Render frontends use this one shared backend; do not allow per-site API overrides.
 const API = 'https://goldsight-ai-api.onrender.com'
-type TF = '5m' | '15m' | '1h' | '4h' | '1w'
+type TF = '1m' | '5m' | '15m' | '30m' | '45m' | '1h' | '2h' | '4h' | '1d' | '1w' | '1M'
+type ContextTF = '1M' | '1w' | '1d' | '4h'
+const CONTEXT_FRAME_SECONDS: Readonly<Record<ContextTF, number>> = { '1M': 2_678_400, '1w': 604_800, '1d': 86_400, '4h': 14_400 }
+function formatTimeframeLabel(value: string): string { return value.endsWith('m') ? value : value.toUpperCase() }
+function timeframeCloseSeconds(openTimeSeconds: number, timeframe: ContextTF): number {
+  if (timeframe === '1M') {
+    const opened = new Date(openTimeSeconds * 1000)
+    return Date.UTC(opened.getUTCFullYear(), opened.getUTCMonth() + 1, 1) / 1000
+  }
+  return openTimeSeconds + CONTEXT_FRAME_SECONDS[timeframe]
+}
 
 const STOCK_LOGO_DOMAINS: Record<string, string> = {
   GTCO: 'gtco.com',
@@ -117,7 +128,9 @@ type SetupHistoryEntry = {
 
 const mapSetupHistoryItem = (item: any): SetupHistoryEntry => {
   const symbol = String(item.symbol || '').toUpperCase();
-  const timeframe = String(item.timeframe || item.tf || '15m').toLowerCase() as TF;
+  const rawTimeframe = String(item.timeframe || item.tf || '15m').trim()
+  // Preserve the case-sensitive monthly key: 1M is monthly, while 1m is one minute.
+  const timeframe = (rawTimeframe === '1M' ? '1M' : rawTimeframe.toLowerCase()) as TF;
   const side = String(item.side || '').toUpperCase();
   const candleTime = item.signal_time || item.candleTime || item.time || '';
   return {
@@ -255,7 +268,7 @@ const readCachedQuote = (marketSymbol: Symbol): CachedQuote | null => {
   }
   try { addCandidate(JSON.parse(window.localStorage.getItem(quoteCacheKey(marketSymbol)) || 'null')) } catch {}
   // Older builds also stored the last price inside timeframe forecast snapshots.
-  for (const tf of ['1w', '4h', '1h', '15m', '5m'] as TF[]) {
+  for (const tf of ['1M', '1w', '1d', '4h', '2h', '1h', '45m', '30m', '15m', '5m', '1m'] as TF[]) {
     try { addCandidate(JSON.parse(window.localStorage.getItem(`${marketSymbol}:${tf}:forecastSnapshot`) || 'null')) } catch {}
   }
   candidates.sort((a, b) => {
@@ -311,7 +324,7 @@ const writeAppCache = (key: string, value: unknown) => {
 const readCachedMarkets = (marketSymbol: Symbol): Partial<Record<TF, Market>> => {
   const result: Partial<Record<TF, Market>> = {}
   const quote = readCachedQuote(marketSymbol)
-  for (const tf of ['1w', '4h', '1h', '15m', '5m'] as TF[]) {
+  for (const tf of ['1M', '1w', '1d', '4h', '2h', '1h', '45m', '30m', '15m', '5m', '1m'] as TF[]) {
     try {
       const snapshot = readAppCache<Market | null>(`${marketSymbol}:${tf}:forecastSnapshot`, null)
       const chart = readAppCache<{ candles?: Candle[]; updated_at?: string | null; provider?: string | null } | null>(chartCacheKey(marketSymbol, tf), null)
@@ -421,6 +434,24 @@ function trendDirectionLabel(value: unknown): 'BULLISH' | 'BEARISH' | 'RANGE' {
   return trend === 'BULLISH' || trend === 'BEARISH' ? trend : 'RANGE'
 }
 
+function currentChartTrend(candles: readonly Candle[] | undefined): 'BULLISH' | 'BEARISH' | 'RANGE' | '—' {
+  const closes = (candles || [])
+    .filter(candle => candle.closed !== false && Number.isFinite(candle.close) && candle.close > 0)
+    .slice(-120)
+    .map(candle => candle.close);
+  if (closes.length < 21) return '—';
+  const ema = (values: number[], period: number) => {
+    const alpha = 2 / (period + 1);
+    return values.slice(1).reduce((value, item) => alpha * item + (1 - alpha) * value, values[0]);
+  };
+  const fast = ema(closes, 9);
+  const slow = ema(closes, 21);
+  const separation = Math.abs(fast - slow);
+  const range = Math.max(...closes.slice(-21)) - Math.min(...closes.slice(-21));
+  if (range > 0 && separation / range < 0.015) return 'RANGE';
+  return fast > slow ? 'BULLISH' : fast < slow ? 'BEARISH' : 'RANGE';
+}
+
 function trendToneClass(value: unknown): 'bullish' | 'bearish' | 'neutral' {
   const trend = trendDirectionLabel(value)
   return trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'
@@ -432,7 +463,7 @@ function SignalCard({ signal, digits, symbol, signalTimeframe }: { signal: Signa
   const isTrade = signalFresh && (signal.status === 'BUY' || signal.status === 'SELL')
   const displayStatus = isTrade ? signal.status : 'NO SETUP'
   const timeframeLabel = signalTimeframe
-    ? `${signalTimeframe.toUpperCase()} SETUP${signal.trigger_timeframe && signal.trigger_timeframe !== signalTimeframe ? ` · TRIGGER ${signal.trigger_timeframe.toUpperCase()}` : ''}`
+    ? `${formatTimeframeLabel(signalTimeframe)} SETUP${signal.trigger_timeframe && signal.trigger_timeframe !== signalTimeframe ? ` · TRIGGER ${formatTimeframeLabel(signal.trigger_timeframe)}` : ''}`
     : 'ALL EXECUTION TIMEFRAMES'
   return <section className="panel signal-panel">
     <div className="panel-head"><div><p className="eyebrow">LATEST SETUP</p><h2>Signal</h2><p className="signal-market">{symbol} · {timeframeLabel}</p></div><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',justifyContent:'flex-end'}}>{isTrade && <><span className="signal-badge none">{signal.trade_type || 'TECHNICAL TRADE'}</span>{signal.entry_style === 'SNIPER' && <span className="signal-badge buy">SNIPER ENTRY</span>}</>}<span className={`signal-badge ${isTrade ? signal.status.toLowerCase() : 'none'}`}>{displayStatus}</span></div></div>
@@ -442,7 +473,7 @@ function SignalCard({ signal, digits, symbol, signalTimeframe }: { signal: Signa
     </div> : <div className="no-setup"><b>NO CONFIRMED SETUP</b></div>}
     <div className="signal-meta">{isTrade
       ? <span>Trend: <b className={trendToneClass(signal.trend)}>{trendDirectionLabel(signal.trend)}</b></span>
-      : <span>Scan scope: <b>4H · 1H · 15M · 5M</b></span>}</div>
+      : <span>Scan scope: <b>all 11 chart and setup timeframes</b></span>}</div>
   </section>
 }
 
@@ -717,8 +748,8 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
  },[candles])
 
  return <div className="setup-chart-backdrop" role="dialog" aria-modal="true" aria-label="Trade setup chart"><section className="setup-chart-modal">
-   <div className="panel-head"><div><p className="eyebrow">SAVED TRADE SETUP</p><h2>{setup.symbol} · {setup.side} · {String(setup.tf).toUpperCase()}</h2><p className="muted">{dateFmt(setup.time)}</p></div><button className="refresh" onClick={onClose}>Close ✕</button></div>
-   <div className="setup-chart-timeframes" role="group" aria-label="Chart timeframe">{(['5m','15m','1h','4h','1w'] as TF[]).map(tf=><button key={tf} className={chartTf===tf?'selected':''} onClick={()=>setChartTf(tf)} disabled={busy}>{tf.toUpperCase()}</button>)}</div>
+   <div className="panel-head"><div><p className="eyebrow">SAVED TRADE SETUP</p><h2>{setup.symbol} · {setup.side} · {formatTimeframeLabel(String(setup.tf))}</h2><p className="muted">{dateFmt(setup.time)}</p></div><button className="refresh" onClick={onClose}>Close ✕</button></div>
+   <div className="setup-chart-timeframes" role="group" aria-label="Chart timeframe">{(['1m','5m','15m','30m','45m','1h','2h','4h','1d','1w','1M'] as TF[]).map(tf=><button key={tf} className={chartTf===tf?'selected':''} onClick={()=>setChartTf(tf)} disabled={busy}>{formatTimeframeLabel(tf)}</button>)}</div>
    <div className="setup-chart-legend"><span className="entry-key">ENTRY</span><span className="sl-key">STOP LOSS</span>{(setup.take_profits||[]).map((_:number,index:number)=><span className="tp-key" key={index}>TP{index+1}</span>)}{setup.outcomePrice!=null&&<span style={{color:'#a78bfa'}}>RECORDED EXIT</span>}</div>
    <div className="setup-chart-controls" role="group" aria-label="Chart navigation">
      <button type="button" onClick={()=>zoomChart(1)} disabled={!candles.length} aria-label="Zoom in">＋</button>
@@ -903,7 +934,7 @@ export default function App() {
   }, [symbol, activeTab])
   const [timeframe, setTimeframe] = useState<TF>(() => {
     const saved = readAppCache<string>('goldsight-selected-timeframe-v1', '15m')
-    return (['5m','15m','1h','4h'] as string[]).includes(saved) ? saved as TF : '15m'
+    return (['1m','5m','15m','30m','45m','1h','2h','4h','1d','1w','1M'] as string[]).includes(saved) ? saved as TF : '15m'
   })
   const [data, setData] = useState<Market | null>(() => readCachedMarkets(symbol)[timeframe] || readCachedMarkets(symbol)['15m'] || null)
   const [liquidityDeliverySnapshots, setLiquidityDeliverySnapshots] = useState<Record<string, LiquidityDeliverySnapshot>>(
@@ -1072,6 +1103,21 @@ export default function App() {
   useEffect(() => { writeAppCache('goldsight-selected-symbol-v1', symbol) }, [symbol])
   useEffect(() => { writeAppCache('goldsight-selected-timeframe-v1', timeframe) }, [timeframe])
   useEffect(() => {
+    let active = true
+    void loadMarketSnapshots<Market>(symbol).then(restored => {
+      if (!active || Object.keys(restored).length === 0) return
+      setAllTf(current => {
+        const merged = { ...restored, ...current }
+        marketMemoryRef.current = { ...marketMemoryRef.current, [symbol]: merged }
+        return merged
+      })
+      setData(current => current?.symbol === symbol && current.timeframe === timeframe
+        ? current
+        : restored[timeframe] || current)
+    })
+    return () => { active = false }
+  }, [symbol, timeframe])
+  useEffect(() => {
     const usable = Object.fromEntries(Object.entries(homeMarkets).filter(([, value]) => value && typeof value.price === 'number' && Number.isFinite(value.price)))
     if (Object.keys(usable).length) writeAppCache('goldsight-home-markets-v1', usable)
   }, [homeMarkets])
@@ -1159,7 +1205,7 @@ export default function App() {
     if (marketLoadInFlight.current[symbol]) return false
     marketLoadInFlight.current[symbol] = true
     const requestId = ++marketRequestId.current
-    const tfs: TF[] = ['4h', '1h', '15m', '5m']
+    const tfs: TF[] = ['1M', '1w', '1d', '4h', '2h', '1h', '45m', '30m', '15m', '5m', '1m']
     // Restore the complete last-known market snapshots before waiting for the provider.
     // This combines candles with the saved signal/reasons instead of letting chart-cache
     // restoration overwrite the more complete forecast snapshot.
@@ -1275,7 +1321,7 @@ export default function App() {
       for (const tf of tfs) {
         const market = next[tf]
         const key = chartCacheKey(symbol, tf)
-        const retainMarketHistory = market.status === 'LIVE' || market.status === 'MARKET_CLOSED'
+        const retainMarketHistory = (Array.isArray(market.candles) && market.candles.length > 0) || (typeof market.price === 'number' && Number.isFinite(market.price) && market.price > 0)
         if (retainMarketHistory && typeof market.price === 'number' && Number.isFinite(market.price)) {
           try { window.localStorage.setItem(`${symbol}:${tf}:forecastSnapshot`, JSON.stringify(market)) } catch {}
         }
@@ -1335,6 +1381,7 @@ export default function App() {
         writeAppCache(quoteCacheKey(symbol), { price: primaryQuote.price, bid: primaryQuote.bid ?? null, ask: primaryQuote.ask ?? null, spread: getLastValidSpread(symbol, primaryQuote.spread), digits: primaryQuote.digits, updated_at: primaryQuote.updated_at || new Date().toISOString(), provider: primaryQuote.provider || null })
       }
       marketMemoryRef.current = { ...marketMemoryRef.current, [symbol]: next }
+      void saveMarketSnapshots<Market>(symbol, next)
       setAllTf(next)
       setData(next[timeframe])
       setUpdatedAt(next[timeframe].updated_at)
@@ -2284,18 +2331,17 @@ export default function App() {
   // from the already-cached candles. This fallback never creates DOL, POI,
   // entry, stop-loss or target prices.
   const localLiquidityDiagnostics = useMemo<LiquidityDeliveryResearch>(() => {
-    const seconds: Record<TF, number> = { '1w': 604800, '4h': 14400, '1h': 3600, '15m': 900, '5m': 300 }
     const nowSeconds = Date.now() / 1000
     const alignment: Record<string, {trend: string; status: string; candles: number; required_candles: number}> = {}
     const counts: Record<string, number> = {}
     const available: string[] = []
     const usable: string[] = []
     const missing: string[] = []
-    for (const tf of ['1w','4h','1h','15m','5m'] as TF[]) {
+    for (const tf of ['1M','1w','1d','4h'] as ContextTF[]) {
       const market = allTf[tf]?.symbol === symbol ? allTf[tf] : null
       const bars = (market?.candles || []).filter(candle =>
         Number.isFinite(Number(candle.time)) &&
-        Number(candle.time) + seconds[tf] <= nowSeconds &&
+        timeframeCloseSeconds(Number(candle.time), tf) <= nowSeconds &&
         candle.closed !== false &&
         [candle.open,candle.high,candle.low,candle.close].every(value => Number.isFinite(Number(value)) && Number(value) > 0)
       )
@@ -2319,7 +2365,7 @@ export default function App() {
       confirmation: { confirmed: false, reason: 'Server-side liquidity mapping has not returned. Cached candles are shown for diagnostics only.' },
       reasons: ['Local candle snapshots are being used for continuity only; no server-confirmed liquidity map is available.'],
       pending_conditions: missing.length
-        ? ['Waiting for fresh completed candles on: ' + missing.map(tf => tf.toUpperCase()).join(', ') + '.']
+        ? ['Waiting for fresh completed candles on: ' + missing.map(tf => formatTimeframeLabel(tf)).join(', ') + '.']
         : ['Waiting for the server-side liquidity analysis response.'],
     }
   }, [allTf, symbol])
@@ -2336,14 +2382,13 @@ export default function App() {
         analysis_time: quote.updated_at || '',
       }
     }
-    const seconds: Record<TF, number> = { '1w': 604800, '4h': 14400, '1h': 3600, '15m': 900, '5m': 300 }
     const nowSeconds = Date.now() / 1000
-    let latest: { close: number; closeTime: number; timeframe: TF } | null = null
-    for (const tf of ['1w','4h','1h','15m','5m'] as TF[]) {
+    let latest: { close: number; closeTime: number; timeframe: ContextTF } | null = null
+    for (const tf of ['1M','1w','1d','4h'] as ContextTF[]) {
       const market = allTf[tf]?.symbol === symbol ? allTf[tf] : null
       for (const candle of market?.candles || []) {
         const stamp = Number(candle.time)
-        const closeTime = stamp + seconds[tf]
+        const closeTime = timeframeCloseSeconds(stamp, tf)
         const close = Number(candle.close)
         if (!Number.isFinite(stamp) || !Number.isFinite(closeTime) || closeTime > nowSeconds || candle.closed === false || !Number.isFinite(close) || close <= 0) continue
         if (!latest || closeTime > latest.closeTime) latest = { close, closeTime, timeframe: tf }
@@ -2391,10 +2436,11 @@ export default function App() {
     ? `${mt5Account?.account_currency || ''} ${value.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`.trim()
     : '—'
   const digits = priceDigitsFor(symbol)
-  const trendRows = useMemo(() => (['1w', '4h', '1h', '15m', '5m'] as TF[]).map(tf => ({
-    tf,
-    trend: trendDirectionLabel(allTf[tf]?.signal?.trend),
-  })), [allTf])
+  const trendRows = useMemo(() => (['1M', '1w', '1d', '4h'] as TF[]).map(tf => {
+    const raw = String(allTf[tf]?.signal?.trend || 'UNKNOWN').trim().toUpperCase();
+    return { tf, trend: ['BULLISH', 'BEARISH', 'RANGE'].includes(raw) ? raw : '—' };
+  }), [allTf])
+  const selectedChartTrend = currentChartTrend(current?.candles)
 
 
   const latestSetupForUi = useMemo<{ signal: Signal; timeframe: TF | null }>(() => {
@@ -2412,7 +2458,7 @@ export default function App() {
     // The batch endpoint scans every execution timeframe and publishes the
     // validated trade on its selected trade timeframe. Do not bind this card
     // to the chart timeframe currently selected by the user.
-    const executionTimeframes: TF[] = ['4h', '1h', '15m', '5m']
+    const executionTimeframes: TF[] = ['1M', '1w', '1d', '4h', '2h', '1h', '45m', '30m', '15m', '5m', '1m']
     const candidates = executionTimeframes.flatMap((tf, priority) => {
       const market = allTf[tf]
       const signal = market?.signal
@@ -2434,7 +2480,7 @@ export default function App() {
         ...emptySignal,
         signal_fresh: true,
         trend: 'UNKNOWN',
-        reasons: ['No confirmed setup across the 4H, 1H, 15M or 5M execution timeframes.'],
+        reasons: ['No confirmed setup across the 11 chart and setup timeframes.'],
       },
       timeframe: null,
     }
@@ -2916,7 +2962,7 @@ export default function App() {
         {todaysTopSetups.length ? <div className="dashboard-top-setups-list">
           {todaysTopSetups.map(item => <button type="button" className="dashboard-top-setup-card" key={item.key} onClick={() => { setSelectedHistoryKey(item.key); setSelectedSetup(item) }}>
             <div className="dashboard-top-setup-top">
-              <div className="dashboard-top-setup-market"><span className={`dashboard-side-badge ${item.side.toLowerCase()}`}>{item.side}</span><div><b>{item.symbol}</b><small>{item.tf.toUpperCase()} · {dateFmt(item.time)}</small></div></div>
+              <div className="dashboard-top-setup-market"><span className={`dashboard-side-badge ${item.side.toLowerCase()}`}>{item.side}</span><div><b>{item.symbol}</b><small>{formatTimeframeLabel(item.tf)} · {dateFmt(item.time)}</small></div></div>
             </div>
             <div className="dashboard-top-setup-levels">
               <span>ENTRY <b>{fmt(item.entry, priceDigitsFor(item.symbol))}</b></span>
@@ -2935,7 +2981,7 @@ export default function App() {
           <b className="home-history-symbol">{item.symbol}</b>
           <span className="home-history-entry">{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</span>
           <span className={`history-outcome outcome-${(item.status || 'DETECTED').toLowerCase()}`}>{targetProgressLabel(item)}</span>
-          <span className="home-history-meta">{item.tf.toUpperCase()} · {dateFmt(item.time)} <span>View chart ↗</span></span>
+          <span className="home-history-meta">{formatTimeframeLabel(item.tf)} · {dateFmt(item.time)} <span>View chart ↗</span></span>
         </button>)}</div> : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
         {history.length > 5 && <button className="refresh history-toggle" onClick={() => setActiveTab('trade')}>View all</button>}
       </section>
@@ -2949,7 +2995,7 @@ export default function App() {
     <section className="intro" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}><div><p className="eyebrow">MARKET OVERVIEW / {symbol}</p><h1>Trade the evidence.<br/><em>Not the impulse.</em></h1><p className="muted">Confirmed-candle analysis with transparent entry, risk and invalidation levels.</p></div></section>
     <section className="metrics" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}>
       <article className="metric"><span>{isLive ? `PRICE · ${symbol}` : `LAST PRICE · ${symbol}`}</span><strong className="forecast-price-value">{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
-      <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(trendRows.find(row => row.tf === timeframe)?.trend)}`}>{trendRows.find(row => row.tf === timeframe)?.trend || 'RANGE'}</strong></article>
+      <article className="metric"><span>MARKET TREND · {formatTimeframeLabel(timeframe)}</span><strong className={`trend ${trendToneClass(selectedChartTrend)}`}>{selectedChartTrend}</strong></article>
       <article className="metric"><span>SPREAD</span><strong className="forecast-spread-value">{displayedSpread != null ? fmt(displayedSpread, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{dateFmt(lastProviderUpdateAt)}</strong></article>
     </section>
@@ -2961,16 +3007,16 @@ export default function App() {
     <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
         <div><p className="eyebrow">PRICE ACTION</p><h2>{`${({XAUUSD:'Gold',BTCUSD:'Bitcoin',EURGBP:'Euro / British Pound',EURUSD:'Euro / US Dollar',GBPUSD:'British Pound / US Dollar',USDJPY:'US Dollar / Japanese Yen',AUDUSD:'Australian Dollar / US Dollar',USDCAD:'US Dollar / Canadian Dollar',USDCHF:'US Dollar / Swiss Franc',NZDUSD:'New Zealand Dollar / US Dollar',USDNGN:'US Dollar / Nigerian Naira'} as Partial<Record<Symbol,string>>)[symbol] || symbol} candlestick chart`}</h2></div>
-        <div className="timeframes">{(['5m', '15m', '1h', '4h', '1w'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div>
+        <div className="timeframes">{(['1m', '5m', '15m', '30m', '45m', '1h', '2h', '4h', '1d', '1w', '1M'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{formatTimeframeLabel(tf)}</button>)}</div>
       </div>
-      <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {timeframe.toUpperCase()}</span></div>
+      <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {formatTimeframeLabel(timeframe)}</span></div>
       {current?.candles?.length ? <PriceChart data={current.candles} digits={digits} theme={theme} livePrice={displayedQuote?.price ?? null} livePriceState={isLive ? 'LIVE' : 'STALE'} livePriceProvider={displayedQuote?.provider} candleProvider={current?.provider} /> : <div className="chart" aria-label="Chart unavailable" />}
       {isLive && <p className="chart-foot">{`Last update: ${dateFmt(lastProviderUpdateAt)} · Source: ${displayedQuote?.provider || current?.provider}`}</p>}
     </section>
     
     <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} signalTimeframe={signalForUiTimeframe} />
       <section className="panel insight"><p className="eyebrow">MULTI-TIMEFRAME CONTEXT</p><h2>Trend alignment</h2>
-        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{row.tf.toUpperCase()}</span><b className={row.trend === 'RANGE' ? 'neutral' : row.trend.toLowerCase()}>{row.trend}</b></div>)}
+        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{formatTimeframeLabel(row.tf)}</span><b className={row.trend === 'RANGE' ? 'neutral' : row.trend.toLowerCase()}>{row.trend}</b></div>)}
         
         <div className="context-row"><span>Active signal method</span><b>Rule-based SMC baseline</b></div><div className="context-row"><span>Parallel research</span><b>Liquidity Delivery · non-executing</b></div><div className="context-row"><span>Order execution</span><b>Disabled</b></div>
         <details><summary>Analysis details</summary><p>Rule-based signal alignment is a scoring method, not a calibrated probability of profit.</p></details>
@@ -2999,18 +3045,18 @@ export default function App() {
         <span>{liveLiquidityReference
           ? (liveLiquidityReference.price_basis === 'LIVE_QUOTE'
             ? 'Current verified quote'
-            : `Last completed ${(liveLiquidityReference.reference_timeframe || String(liveLiquidityReference.price_basis).replace('LAST_COMPLETED_','').replace('_CLOSE','')).toUpperCase()} close · research only`)
+            : `Last completed ${(liveLiquidityReference.reference_timeframe ? formatTimeframeLabel(liveLiquidityReference.reference_timeframe) : String(liveLiquidityReference.price_basis).replace('LAST_COMPLETED_','').replace('_CLOSE','').toUpperCase())} close · research only`)
           : displayedLiquidityReference?.price_basis === 'SAVED_QUOTE_SNAPSHOT'
             ? 'Saved verified quote snapshot · context only, not a current quote'
             : displayedLiquidityReference?.price_basis === 'LAST_SAVED_COMPLETED_CANDLE'
-              ? `Last saved completed ${(displayedLiquidityReference.reference_timeframe || 'market').toUpperCase()} close · research only`
+              ? `Last saved completed ${formatTimeframeLabel(displayedLiquidityReference.reference_timeframe || 'market')} close · research only`
               : displayedLiquidityReference ? 'Retained reference · not a current quote' : 'Waiting for a valid completed candle or live quote'}</span>
       </div>
       <div className="liquidity-delivery-alignment">
-        {(['1w','4h','1h','15m','5m'] as const).map(tf => {
+        {(['1M','1w','1d','4h'] as const).map(tf => {
           const item = displayedLiquidityContext?.timeframe_alignment?.[tf]
           const trend = item?.trend && item.trend !== 'UNKNOWN' ? item.trend : '—'
-          return <div className="liquidity-delivery-frame" key={tf}><small>{tf.toUpperCase()}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b><span style={{display:'block',fontSize:8,opacity:0.7,marginTop:3}}>{item?.status || 'NO DATA'}{typeof item?.candles === 'number' ? ` · ${item.candles}/${item.required_candles || 40}` : ''}</span></div>
+          return <div className="liquidity-delivery-frame" key={tf}><small>{formatTimeframeLabel(tf)}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b><span style={{display:'block',fontSize:8,opacity:0.7,marginTop:3}}>{item?.status || 'NO DATA'}{typeof item?.candles === 'number' ? ` · ${item.candles}/${item.required_candles || 40}` : ''}</span></div>
         })}
       </div>
       <div className="liquidity-delivery-objectives">
@@ -3021,7 +3067,7 @@ export default function App() {
       </div>
       <div className="liquidity-delivery-poi">
         <small>POINT OF INTEREST</small>
-        {displayedLiquidityResearch?.poi ? <><b>{displayedLiquidityResearch.poi.type.replace(/_/g,' ')} · {displayedLiquidityResearch.poi.source_timeframe.toUpperCase()}</b><span>{fmt(displayedLiquidityResearch.poi.lower,digits)} – {fmt(displayedLiquidityResearch.poi.upper,digits)} · Strength {displayedLiquidityResearch.poi.strength_score}/100 · {displayedLiquidityResearch.poi.distance_atr} ATR away</span></> : <span>Waiting for a nearby confirmed supply/demand zone.</span>}
+        {displayedLiquidityResearch?.poi ? <><b>{displayedLiquidityResearch.poi.type.replace(/_/g,' ')} · {formatTimeframeLabel(displayedLiquidityResearch.poi.source_timeframe)}</b><span>{fmt(displayedLiquidityResearch.poi.lower,digits)} – {fmt(displayedLiquidityResearch.poi.upper,digits)} · Strength {displayedLiquidityResearch.poi.strength_score}/100 · {displayedLiquidityResearch.poi.distance_atr} ATR away</span></> : <span>Waiting for a nearby confirmed supply/demand zone.</span>}
       </div>
       <div className="liquidity-delivery-confirmation">
         <small>5M EXECUTION CONFIRMATION</small>
@@ -3252,7 +3298,7 @@ export default function App() {
               <h3>{heading}<span>{items.length} {items.length === 1 ? 'signal' : 'signals'}</span></h3>
               {items.map(item => <div className="history-entry-wrap" key={item.key}>
                 <button type="button" className="history-row history-row-button" aria-expanded={selectedHistoryKey === item.key} onClick={() => { const isOpen = selectedHistoryKey === item.key; setSelectedHistoryKey(isOpen ? null : item.key); if (!isOpen) setSelectedSetup(item) }}>
-                  <span className={item.side.toLowerCase()}>{item.side}</span>{item.entry_style === 'SNIPER' && <span className="signal-badge buy">SNIPER</span>}<b>{item.symbol}</b><span>{item.tf.toUpperCase()}</span>
+                  <span className={item.side.toLowerCase()}>{item.side}</span>{item.entry_style === 'SNIPER' && <span className="signal-badge buy">SNIPER</span>}<b>{item.symbol}</b><span>{formatTimeframeLabel(item.tf)}</span>
                   <span>{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</span><span className={`history-outcome outcome-${(item.status || 'DETECTED').toLowerCase()}`}>{targetProgressLabel(item)}</span>
                 </button>
                 {selectedHistoryKey === item.key && <div className="history-detail">
@@ -3329,7 +3375,7 @@ export default function App() {
         <p className="muted">Recorder: {demoRecorderStatus?.running ? 'RUNNING' : demoRecorderStatus?.enabled ? 'NOT RUNNING' : 'UNAVAILABLE'} · Last poll: {dateFmt(demoRecorderStatus?.last_poll_at || null)}</p>
         {latestDemoChecks.length ? <div className="demo-diagnostic-list">
           {latestDemoChecks.map((item: any, index: number) => <article className="demo-diagnostic-row" key={`${item.symbol}-${item.timeframe}-${item.last_completed_candle_time || index}`}>
-            <div className="demo-diagnostic-heading"><b>{item.symbol} · {String(item.timeframe || '').toUpperCase()}</b><span>{item.signal_status} · {item.demo_status}</span></div>
+            <div className="demo-diagnostic-heading"><b>{item.symbol} · {formatTimeframeLabel(String(item.timeframe || ''))}</b><span>{item.signal_status} · {item.demo_status}</span></div>
             <p>{item.demo_reason || 'No demo-entry reason was reported.'}</p>
           </article>)}
         </div> : <p className="muted">No BUY/SELL candidate was reported in the latest recorder poll.</p>}
@@ -3345,7 +3391,7 @@ export default function App() {
         return <div className="history-row demo-row" key={trade.id}>
           <span className={trade.side.toLowerCase()}>{trade.side}</span>
           <b>{trade.symbol}</b>
-          <span>{trade.timeframe.toUpperCase()}</span>
+          <span>{formatTimeframeLabel(trade.timeframe)}</span>
           <span>{fmt(trade.entry, priceDigitsFor(trade.symbol))}</span>
           <span className={trade.status === 'OPEN' ? 'history-count' : (trade.pnl >= 0 ? 'buy' : 'sell')}>{pnlLabel}</span>
           {trade.tp_events?.length > 0 && <small className="demo-quote-detail demo-tp-events">
@@ -3420,7 +3466,7 @@ export default function App() {
             <WorkspaceManager demoRiskPct={Number(demoAccount?.risk_per_trade_pct ?? 1)} onSaveDemoRisk={saveDemoRisk} />
       <div className="settings-group"><span>Appearance</span><div className="settings-actions"><button type="button" className={themePreference === 'system' ? 'selected' : ''} aria-pressed={themePreference === 'system'} onClick={() => setThemePreference('system')}>🖥️ System</button><button type="button" className={themePreference === 'light' ? 'selected' : ''} aria-pressed={themePreference === 'light'} onClick={() => setThemePreference('light')}>☀️ Light mode</button><button type="button" className={themePreference === 'dark' ? 'selected' : ''} aria-pressed={themePreference === 'dark'} onClick={() => setThemePreference('dark')}>🌙 Dark mode</button></div><p className="muted">{themePreference === 'system' ? 'Follows your phone’s system appearance and updates automatically.' : 'Your theme choice is saved on this device and applied across every tab.'}</p></div>
       <div className="settings-group"><span>Default market</span><div className="settings-actions"><button className={symbol === 'XAUUSD' ? 'selected' : ''} onClick={() => switchMarket('XAUUSD')}>Gold · XAUUSD</button><button className={symbol === 'BTCUSD' ? 'selected' : ''} onClick={() => switchMarket('BTCUSD')}>Bitcoin · BTCUSD</button><button className={symbol === 'EURUSD' ? 'selected' : ''} onClick={() => switchMarket('EURUSD')}>EUR/USD</button><button className={symbol === 'GBPUSD' ? 'selected' : ''} onClick={() => switchMarket('GBPUSD')}>GBP/USD</button><button className={symbol === 'EURGBP' ? 'selected' : ''} onClick={() => switchMarket('EURGBP')}>EUR/GBP</button><button className={symbol === 'USDNGN' ? 'selected' : ''} onClick={() => switchMarket('USDNGN')}>USD/NGN</button></div></div>
-      <div className="settings-group"><span>Analysis timeframe</span><div className="settings-actions">{(['5m','15m','1h','4h'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div></div>
+      <div className="settings-group"><span>Analysis timeframe</span><div className="settings-actions">{(['5m','15m','1h','4h'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{formatTimeframeLabel(tf)}</button>)}</div></div>
       
       <div className="settings-group">
         <span>Floating trading panel</span>

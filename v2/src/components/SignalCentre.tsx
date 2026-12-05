@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { analyzeTradingSignal } from "../domain/signals/signal-engine";
-import type { TradingSignal, SignalContextTimeframe, SignalTimeframe } from "../domain/signals/signal-engine";
+import { analyzeTradingSignal, SIGNAL_TIMEFRAMES } from "../domain/signals/signal-engine";
+import type { TradingSignal, SignalTimeframe } from "../domain/signals/signal-engine";
 import { isSnapshotQuote } from "../domain/market-data/types";
 import { isMarketSessionOpen } from "../domain/market-data/market-session";
 import type { VisibleInstrumentSymbol } from "../domain/market-data/feed-preferences";
@@ -23,15 +23,18 @@ import {
 } from "../native/market-monitor";
 
 type Instrument = VisibleInstrumentSymbol;
-const TIMEFRAMES: SignalTimeframe[] = ["4h", "1h", "15m", "5m"];
-const HISTORY_TIMEFRAMES: SignalContextTimeframe[] = ["1w", ...TIMEFRAMES];
-const TIMEFRAME_SECONDS: Record<SignalContextTimeframe, number> = {
-  "1w": 604_800,
-  "5m": 300,
-  "15m": 900,
-  "1h": 3_600,
-  "4h": 14_400,
+const TIMEFRAMES: SignalTimeframe[] = [...SIGNAL_TIMEFRAMES];
+const HISTORY_TIMEFRAMES: SignalTimeframe[] = [...SIGNAL_TIMEFRAMES];
+const TIMEFRAME_SECONDS: Record<SignalTimeframe, number> = {
+  "1m": 60, "5m": 300, "15m": 900, "30m": 1_800, "45m": 2_700,
+  "1h": 3_600, "2h": 7_200, "4h": 14_400, "1d": 86_400,
+  "1w": 604_800, "1M": 2_592_000,
 };
+
+function formatTimeframeLabel(timeframe: string): string {
+  return timeframe.endsWith("m") ? timeframe : timeframe.toUpperCase();
+}
+
 
 function formatPrice(value: number, digits: number): string {
   return new Intl.NumberFormat("en-US", {
@@ -51,7 +54,7 @@ function TrendPill({ label, value }: { label: string; value: string }) {
     ? "BULLISH"
     : value === "BEARISH" || value.startsWith("SELL_")
       ? "BEARISH"
-      : "—";
+      : value === "RANGE" ? "RANGE" : "—";
   const tone = trend === "BULLISH" ? "bullish" : trend === "BEARISH" ? "bearish" : "neutral";
   return (
     <div className="signal-trend-cell">
@@ -93,7 +96,7 @@ function SignalResultCard({ signal }: { signal: TradingSignal }) {
         <div><small>TP4 · 4R</small><b>{formatPrice(signal.takeProfits.tp4, digits)}</b></div>
       </div>
       <div className="signal-meta-row">
-        <span>{signal.timeframe.toUpperCase()} execution</span>
+        <span>{formatTimeframeLabel(signal.timeframe)} execution</span>
         <span>{signal.structure}</span>
         <span>{signal.source}</span>
       </div>
@@ -106,7 +109,16 @@ function SignalResultCard({ signal }: { signal: TradingSignal }) {
 
 export default function SignalCentre() {
   const visibleInstrumentSymbols = useVisibleInstrumentSymbols();
-  const [instrumentId, setInstrumentId] = useState<Instrument>("XAUUSD");
+  const [instrumentId, setInstrumentId] = useState<Instrument>(() => {
+    try {
+      const saved = window.localStorage.getItem("tradesight-v2-signal-instrument-v1");
+      return saved && visibleInstrumentSymbols.includes(saved as Instrument)
+        ? saved as Instrument
+        : "XAUUSD";
+    } catch {
+      return "XAUUSD";
+    }
+  });
   const [clock, setClock] = useState(() => Date.now());
   const [, setHistoryState] = useState<"IDLE" | "LOADING" | "READY" | "CACHED" | "ERROR">("IDLE");
   const [, setHistoryMessage] = useState<string | null>(null);
@@ -128,6 +140,12 @@ export default function SignalCentre() {
   useEffect(() => {
     if (!visibleInstrumentSymbols.includes(instrumentId)) {
       setInstrumentId("XAUUSD");
+      return;
+    }
+    try {
+      window.localStorage.setItem("tradesight-v2-signal-instrument-v1", instrumentId);
+    } catch {
+      // Keep signal scanning available when local storage is unavailable.
     }
   }, [instrumentId, visibleInstrumentSymbols]);
 
@@ -153,11 +171,17 @@ export default function SignalCentre() {
   const providerId = instrumentId === "BTCUSD" ? "Binance Spot" : "SiftingIO Market Data";
   const quoteSubscription = useCanonicalQuote(instrumentId);
 
+  const candles1M = useCandles(instrumentId, "1M", providerId);
   const candles1w = useCandles(instrumentId, "1w", providerId);
+  const candles1d = useCandles(instrumentId, "1d", providerId);
   const candles4h = useCandles(instrumentId, "4h", providerId);
+  const candles2h = useCandles(instrumentId, "2h", providerId);
   const candles1h = useCandles(instrumentId, "1h", providerId);
+  const candles45m = useCandles(instrumentId, "45m", providerId);
+  const candles30m = useCandles(instrumentId, "30m", providerId);
   const candles15m = useCandles(instrumentId, "15m", providerId);
   const candles5m = useCandles(instrumentId, "5m", providerId);
+  const candles1m = useCandles(instrumentId, "1m", providerId);
 
   // Re-evaluate quote freshness even when the upstream provider pauses briefly.
   useEffect(() => {
@@ -179,7 +203,7 @@ export default function SignalCentre() {
           timeframe: HISTORY_TIMEFRAMES[index],
           result,
         }))
-        .filter((item): item is { timeframe: SignalContextTimeframe; result: PromiseRejectedResult } =>
+        .filter((item): item is { timeframe: SignalTimeframe; result: PromiseRejectedResult } =>
           item.result.status === "rejected",
         );
       const historyIssues = results
@@ -187,20 +211,27 @@ export default function SignalCentre() {
           if (result.status !== "fulfilled") return null;
           const timeframe = HISTORY_TIMEFRAMES[index];
           const seconds = TIMEFRAME_SECONDS[timeframe];
-          const completed = result.value.filter((candle) =>
-            candle.closed !== false &&
-            candle.time * 1_000 + seconds * 1_000 <= Date.now(),
-          );
+          const completed = result.value.filter((candle) => {
+            const date = new Date(candle.time * 1_000);
+            const closeTime = timeframe === "1M"
+              ? Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1)
+              : (candle.time + seconds) * 1_000;
+            return candle.closed !== false && closeTime <= Date.now();
+          });
           if (completed.length < 40) {
-            return timeframe.toUpperCase() + " (" + completed.length + "/40 completed)";
+            return formatTimeframeLabel(timeframe) + " (" + completed.length + "/40 completed)";
           }
           const latest = completed[completed.length - 1];
-          const latestAgeMs = Date.now() - (latest.time + seconds) * 1_000;
+          const latestDate = new Date(latest.time * 1_000);
+          const latestCloseMs = timeframe === "1M"
+            ? Date.UTC(latestDate.getUTCFullYear(), latestDate.getUTCMonth() + 1, 1)
+            : (latest.time + seconds) * 1_000;
+          const latestAgeMs = Date.now() - latestCloseMs;
           const freshnessLimitMs = timeframe === "1w"
             ? 10 * 24 * 60 * 60 * 1_000
-            : seconds * 2_000;
+            : timeframe === "1M" ? 45 * 24 * 60 * 60 * 1_000 : seconds * 2_000;
           return latestAgeMs > freshnessLimitMs
-            ? timeframe.toUpperCase() + " candles delayed (" + formatAge(latestAgeMs) + ")"
+            ? formatTimeframeLabel(timeframe) + " candles delayed (" + formatAge(latestAgeMs) + ")"
             : null;
         })
         .filter((item): item is string => item !== null);
@@ -212,7 +243,7 @@ export default function SignalCentre() {
           : "Historical candle requests failed.");
       } else if (failures.length > 0 || historyIssues.length > 0) {
         setHistoryState("CACHED");
-        const failedLabels = failures.map((item) => item.timeframe.toUpperCase());
+        const failedLabels = failures.map((item) => formatTimeframeLabel(item.timeframe));
         const issues = [
           ...failedLabels.map((timeframe) => timeframe + " history request failed"),
           ...historyIssues,
@@ -241,18 +272,24 @@ export default function SignalCentre() {
       instrumentId,
       quoteState: analysisQuoteState,
       candles: {
+        "1M": candles1M,
         "1w": candles1w,
+        "1d": candles1d,
         "4h": candles4h,
+        "2h": candles2h,
         "1h": candles1h,
+        "45m": candles45m,
+        "30m": candles30m,
         "15m": candles15m,
         "5m": candles5m,
+        "1m": candles1m,
       },
       candleProvider: providerId,
       candlePriceBasis: quoteState.quote?.priceBasis ?? "last",
       nowMs: clock,
       targetTimeframe: timeframe,
     }),
-  })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles1w, candles4h, candles1h, candles15m, candles5m, providerId, clock]);
+  })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles1M, candles1w, candles1d, candles4h, candles2h, candles1h, candles45m, candles30m, candles15m, candles5m, candles1m, providerId, clock]);
 
   const result = timeframeResults.find((item) => item.timeframe === "5m")?.result ?? timeframeResults[0].result;
   const selectedQuote = quoteState.quote;
@@ -334,7 +371,7 @@ export default function SignalCentre() {
         <div>
           <span className="card-kicker">TRADE OPPORTUNITIES · MULTI-TIMEFRAME</span>
           <h2>Signal centre</h2>
-          <p>1W directional context · 4H · 1H · 15M · 5M execution scans</p>
+          <p>Setup scanner covers 1M, 1W, 1D, 4H, 2H, 1H, 45M, 30M, 15M, 5M and 1m.</p>
         </div>
       </div>
 
@@ -361,11 +398,10 @@ export default function SignalCentre() {
       </div>
 
       <div className="signal-trend-grid">
+        <TrendPill label="1M" value={result.diagnostics.trend1M} />
         <TrendPill label="1W" value={result.diagnostics.trend1w} />
+        <TrendPill label="1D" value={result.diagnostics.trend1d} />
         <TrendPill label="4H" value={result.diagnostics.trend4h} />
-        <TrendPill label="1H" value={result.diagnostics.trend1h} />
-        <TrendPill label="15M" value={result.diagnostics.trend15m} />
-        <TrendPill label="5M" value={result.diagnostics.trend5m} />
       </div>
 
       <div className="signal-timeframe-grid">
@@ -382,7 +418,7 @@ export default function SignalCentre() {
           return (
             <section className="signal-timeframe-card" key={timeframe}>
               <div className="signal-timeframe-heading">
-                <strong>{timeframe.toUpperCase()} candidate</strong>
+                <strong>{formatTimeframeLabel(timeframe)} candidate</strong>
                 <span className={"signal-scan-status " + (marketOpen && displayedSignal ? "has-signal" : "no-signal")}>
                   {!marketOpen ? "MARKET CLOSED" : registeredSetup ? "ACTIVE · LEVELS LOCKED" : displayedSignal ? "SETUP VALIDATED" : "NO SETUP"}
                 </span>
@@ -406,7 +442,7 @@ export default function SignalCentre() {
         </div>
         {activeSetups.length === 0 ? (
           <p className="outcome-history-empty">
-            No active setups right now. TradeSight adds a setup after a validated market tick, sufficient 1W/4H/1H/15M/5M history and a confirmed structure trigger.
+            No active setups right now. TradeSight adds a setup after a validated market tick, sufficient 1W/4H context, selected-timeframe history and a confirmed structure trigger.
           </p>
         ) : (
           <>

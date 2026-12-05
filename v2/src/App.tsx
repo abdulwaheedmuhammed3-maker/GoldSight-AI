@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import MarketWatchCard from "./components/MarketWatchCard";
 import MarketChartPanel from "./components/MarketChartPanel";
 import FeedSettingsPanel from "./components/FeedSettingsPanel";
@@ -134,10 +134,39 @@ function SectionHeading({
   );
 }
 
+function readSavedValue<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
+  try {
+    const saved = window.localStorage.getItem(key);
+    return saved && (allowed as readonly string[]).includes(saved) ? saved as T : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const SUPPORTED_CHART_TIMEFRAMES: readonly SupportedTimeframe[] = [
+  "1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M",
+];
+
 export default function App() {
-  const [theme, setTheme] = useState<"light" | "dark">("light");
-  const [activePage, setActivePage] = useState<string>("overview");
-  const [activeTimeframe, setActiveTimeframe] = useState<SupportedTimeframe>("15m");
+  const [theme, setTheme] = useState<"light" | "dark">(() =>
+    readSavedValue("tradesight-v2-theme-v1", ["light", "dark"], "light"),
+  );
+  const [activePage, setActivePage] = useState<string>(() =>
+    readSavedValue("tradesight-v2-active-page-v1", navigation.map((item) => item.id), "overview"),
+  );
+  const [activeTimeframe, setActiveTimeframe] = useState<SupportedTimeframe>(() =>
+    readSavedValue("tradesight-v2-chart-timeframe-v1", SUPPORTED_CHART_TIMEFRAMES, "15m"),
+  );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("tradesight-v2-theme-v1", theme);
+      window.localStorage.setItem("tradesight-v2-active-page-v1", activePage);
+      window.localStorage.setItem("tradesight-v2-chart-timeframe-v1", activeTimeframe);
+    } catch {
+      // The app remains usable when browser storage is unavailable.
+    }
+  }, [theme, activePage, activeTimeframe]);
   const visibleInstrumentSymbols = useVisibleInstrumentSymbols();
   const visibleMarketInstruments = visibleInstrumentSymbols
     .map((symbol) => instruments.find((instrument) => instrument.symbol === symbol))

@@ -276,7 +276,7 @@ describe("multi-timeframe signal engine", () => {
     expect(result.diagnostics.rejectionCodes).toContain("WEEKLY_TREND_CONFLICT");
   });
 
-  it("accepts a 4H candidate when three of five fresh directions align", () => {
+  it("accepts a 4H candidate when 1W and 4H align even if lower execution timeframes disagree", () => {
     const result = analyzeTradingSignal(createInput({
       targetTimeframe: "4h",
       candles: {
@@ -288,7 +288,7 @@ describe("multi-timeframe signal engine", () => {
       },
     }));
     expect(result.status).toBe("SIGNAL");
-    expect(result.diagnostics.alignmentCount).toBe(3);
+    expect(result.diagnostics.alignmentCount).toBe(2);
     expect(result.signal?.trends["1w"]).toBe("BULLISH");
   });
 
@@ -366,7 +366,7 @@ describe("multi-timeframe signal engine", () => {
     expect(result.signal?.structure).toBe("BOS");
   });
 
-  it("rejects a 5M entry when the 15M setup has no directional confirmation", () => {
+  it("validates a 5M entry independently of the 15M candidate", () => {
     const input = createInput({
       candles: {
         "5m": bars(300),
@@ -377,8 +377,9 @@ describe("multi-timeframe signal engine", () => {
       },
     });
     const result = analyzeTradingSignal(input);
-    expect(result.status).toBe("NO_SETUP");
-    expect(result.diagnostics.rejectionCodes).toContain("NO_15M_CONFIRMATION");
+    expect(result.status).toBe("SIGNAL");
+    expect(result.signal?.timeframe).toBe("5m");
+    expect(result.diagnostics.candles["15m"].required).toBe(false);
   });
 
   it("requires a confirmed 5M structure break, not a wick sweep alone", () => {
@@ -393,10 +394,10 @@ describe("multi-timeframe signal engine", () => {
     });
     const result = analyzeTradingSignal(input);
     expect(result.status).toBe("NO_SETUP");
-    expect(result.diagnostics.rejectionCodes).toContain("NO_5M_TRIGGER");
+    expect(result.diagnostics.rejectionCodes).toContain("NO_TIMEFRAME_TRIGGER");
   });
 
-  it("rejects lower-timeframe signals when 1H structure conflicts with 4H bias", () => {
+  it("does not treat 1H as directional context when validating a 5M setup", () => {
     const input = createInput({
       candles: {
         "5m": bars(300),
@@ -407,8 +408,9 @@ describe("multi-timeframe signal engine", () => {
       },
     });
     const result = analyzeTradingSignal(input);
-    expect(result.status).toBe("NO_SETUP");
-    expect(result.diagnostics.rejectionCodes).toContain("HIGHER_TIMEFRAME_CONFLICT");
+    expect(result.status).toBe("SIGNAL");
+    expect(result.signal?.timeframe).toBe("5m");
+    expect(result.diagnostics.candles["1h"].required).toBe(false);
   });
 
 });

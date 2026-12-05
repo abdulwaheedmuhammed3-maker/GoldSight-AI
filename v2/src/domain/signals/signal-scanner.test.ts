@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { SignalScanner } from "./signal-scanner";
 import type { CanonicalQuote, InstrumentQuoteState } from "../market-data/types";
-import type { SignalEngineInput, TradingSignal } from "./signal-engine";
+import type { SignalEngineInput, SignalTimeframe, TradingSignal } from "./signal-engine";
 import type { SignalEngineResult } from "./signal-engine";
 
 const now = 1_800_000_000_000;
@@ -23,7 +23,7 @@ function createQuote(): CanonicalQuote {
   };
 }
 
-function resultFor(timeframe: "4h" | "1h" | "15m" | "5m", signal: TradingSignal | null): SignalEngineResult {
+function resultFor(timeframe: SignalTimeframe, signal: TradingSignal | null): SignalEngineResult {
   return {
     status: signal ? "SIGNAL" : "NO_SETUP",
     signal,
@@ -45,24 +45,23 @@ function resultFor(timeframe: "4h" | "1h" | "15m" | "5m", signal: TradingSignal 
       quoteAgeMs: 0,
       provider: "feed-a",
       priceBasis: "last",
+      trend1M: "BULLISH",
       trend1w: "BULLISH",
+      trend1d: "BULLISH",
       trend4h: "BULLISH",
-      trend1h: "BULLISH",
-      trend15m: "BULLISH",
-      trend5m: "BULLISH",
-      alignedTimeframes: ["1w", "4h", "1h"],
-      alignmentCount: 3,
+      alignedTimeframes: ["1M", "1w", "1d", "4h"],
+      alignmentCount: 4,
       structure1h: "BUY_BOS",
       structure15m: "BUY_BOS",
       structure5m: "BUY_BOS",
       rejectionCodes: signal ? [] : ["NO_TIMEFRAME_TRIGGER"],
       rejected: !signal,
-    },
+    } as unknown as SignalEngineResult["diagnostics"],
   };
 }
 
 describe("SignalScanner", () => {
-  it("scans all four timeframes and registers a repeated setup only once", () => {
+  it("scans all eleven timeframes and registers a repeated setup only once", () => {
     const quote = createQuote();
     const signal = {
       id: "XAUUSD:BUY:5m:feed-a:1",
@@ -128,7 +127,7 @@ describe("SignalScanner", () => {
     const second = scanner.scanQuote(quote);
 
     expect(first?.status).toBe("SIGNAL");
-    expect(first?.timeframeResults.map((item) => item.timeframe)).toEqual(["4h", "1h", "15m", "5m"]);
+    expect(first?.timeframeResults.map((item) => item.timeframe)).toEqual(["1M", "1w", "1d", "4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m"]);
     expect(first?.timeframeResults.filter((item) => item.status === "SIGNAL")).toHaveLength(1);
     expect(second?.generatedCount).toBe(1);
     expect(outcomes.register).toHaveBeenCalledTimes(2);
@@ -136,7 +135,7 @@ describe("SignalScanner", () => {
     expect(notifySetup).toHaveBeenCalledWith([signal]);
     expect(scanner.getSnapshot().totalScans).toBe(2);
     expect(scanner.getSnapshot().totalSignals).toBe(1);
-    expect(analyze).toHaveBeenCalledTimes(8);
+    expect(analyze).toHaveBeenCalledTimes(22);
   });
 
 
@@ -295,7 +294,7 @@ describe("SignalScanner", () => {
     );
 
     expect(scanner.scanQuote(quote)?.status).toBe("NO_SETUP");
-    expect(analyze).toHaveBeenCalledTimes(4);
+    expect(analyze).toHaveBeenCalledTimes(11);
     expect(scanner.getSnapshot().totalScans).toBe(1);
   });
 

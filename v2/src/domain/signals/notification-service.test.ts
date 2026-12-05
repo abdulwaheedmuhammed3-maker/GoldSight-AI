@@ -67,7 +67,7 @@ describe("notifySignalSetups", () => {
     expect(LocalNotifications.schedule).toHaveBeenCalledOnce();
     const notification = vi.mocked(LocalNotifications.schedule).mock.calls[0][0].notifications[0];
     expect(notification.title).toContain("BTCUSD · SELL setup validated");
-    expect(notification.title).toContain("4H / 1H / 15M");
+    expect(notification.title).toContain("4H / 1H / 15m");
     expect(notification.body).toContain("3 timeframe setups");
     expect(notification.largeBody).toContain("Entry 58,035.62");
     expect(notification.largeBody).toContain("SL 58,388.87");
@@ -80,7 +80,7 @@ describe("notifySignalSetups", () => {
     expect(notification.extra).toEqual(expect.objectContaining({
       instrumentId: "BTCUSD",
       side: "SELL",
-      timeframes: ["4H", "1H", "15M"],
+      timeframes: ["4H", "1H", "15m"],
     }));
   });
 });

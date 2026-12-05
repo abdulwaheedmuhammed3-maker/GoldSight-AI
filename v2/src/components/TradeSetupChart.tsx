@@ -13,13 +13,27 @@ export interface TradeSetupChartProps {
 }
 
 /** Reusable market-move view for open demo positions and historical signal setups. */
+function formatTimeframeLabel(timeframe: string): string {
+  return timeframe.endsWith("m") ? timeframe : timeframe.toUpperCase();
+}
+
+
 export default function TradeSetupChart({
   signal,
   entryPrice = signal.entry,
   contextLabel = "TRADE VIEW",
   onClose,
 }: TradeSetupChartProps) {
-  const [timeframe, setTimeframe] = useState<SupportedTimeframe>(signal.timeframe);
+  const [timeframe, setTimeframe] = useState<SupportedTimeframe>(() => {
+    const key = "tradesight-v2-trade-chart-timeframe:" + signal.id;
+    try {
+      const saved = window.localStorage.getItem(key);
+      const allowed: readonly string[] = ["1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M"];
+      return saved && allowed.includes(saved) ? saved as SupportedTimeframe : signal.timeframe;
+    } catch {
+      return signal.timeframe;
+    }
+  });
   const [historyMessage, setHistoryMessage] = useState<string | null>(null);
   const providerId = signal.source;
 
@@ -40,6 +54,14 @@ export default function TradeSetupChart({
   ]);
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem("tradesight-v2-trade-chart-timeframe:" + signal.id, timeframe);
+    } catch {
+      // Keep the chart usable when device storage is unavailable.
+    }
+  }, [signal.id, timeframe]);
+
+  useEffect(() => {
     let active = true;
     setHistoryMessage(null);
     void marketEngine.loadHistory(signal.instrumentId, providerId, timeframe, 240)
@@ -58,21 +80,21 @@ export default function TradeSetupChart({
       <div className="demo-trade-chart-heading">
         <div>
           <span className="card-kicker">{contextLabel} · {signal.source}</span>
-          <h3>{signal.instrumentId} · {signal.side} · {signal.timeframe.toUpperCase()} SETUP</h3>
+          <h3>{signal.instrumentId} · {signal.side} · {formatTimeframeLabel(signal.timeframe)} SETUP</h3>
 
         </div>
         <button type="button" className="demo-chart-close" onClick={onClose} aria-label="Close setup chart">✕</button>
       </div>
 
       <div className="timeframe-list" role="group" aria-label="Chart timeframe">
-        {(["5m", "15m", "1h", "4h", "1w"] as const).map((item) => (
+        {(["1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M"] as const).map((item) => (
           <button
             key={item}
             type="button"
             className={timeframe === item ? "selected" : ""}
             onClick={() => setTimeframe(item)}
           >
-            {item.toUpperCase()}
+            {formatTimeframeLabel(item)}
           </button>
         ))}
       </div>

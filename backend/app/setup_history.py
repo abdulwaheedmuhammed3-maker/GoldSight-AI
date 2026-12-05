@@ -19,6 +19,16 @@ from psycopg.rows import dict_row
 _pool: ConnectionPool | None = None
 _pool_lock = threading.Lock()
 
+SUPPORTED_SETUP_TIMEFRAMES = frozenset({
+    "1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M",
+})
+
+
+def normalize_setup_timeframe(value: Any) -> str:
+    """Normalize timeframe identifiers without collapsing monthly 1M into 1m."""
+    raw = str(value or "").strip()
+    return "1M" if raw == "1M" else raw.lower()
+
 
 def _database_pool_settings() -> tuple[int, float]:
     """Return a bounded pool size and wait timeout for the API's concurrent recorder work."""
@@ -540,13 +550,19 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
     if not database_configured() or market_data.get("status") != "LIVE":
         return 0
     candles = market_data.get("candles") or []
-    seconds = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400}.get(timeframe)
-    if not candles or not seconds:
+    # Use the canonical timeframe calendar so every scanner timeframe is
+    # evaluated consistently. Monthly candles need calendar-month boundaries,
+    # not a fixed 30-day approximation.
+    from app.market import TIMEFRAME_SECONDS, candle_close_timestamp
+    seconds = TIMEFRAME_SECONDS.get(timeframe)
+    if not candles or seconds is None:
         return 0
     now_ts = datetime.now(timezone.utc).timestamp()
-    bars = sorted((bar for bar in candles if bar.get("closed") is not False
-                   and int(bar.get("time", 0)) + seconds <= now_ts),
-                  key=lambda bar: int(bar.get("time", 0)))
+    bars = sorted((
+        bar for bar in candles
+        if bar.get("closed") is not False
+        and candle_close_timestamp(int(bar.get("time", 0)), timeframe) <= now_ts
+    ), key=lambda bar: int(bar.get("time", 0)))
     updated = 0
     outcome_events: list[dict[str, Any]] = []
     with _get_pool().connection() as conn:
@@ -706,7 +722,7 @@ def import_local_setups(items: list[dict[str, Any]]) -> dict[str, int]:
     if not database_configured():
         raise RuntimeError("Persistent setup history is not configured.")
 
-    allowed_timeframes = {"5m", "15m", "30m", "1h", "4h"}
+    allowed_timeframes = SUPPORTED_SETUP_TIMEFRAMES
     allowed_statuses = {"DETECTED", "ACTIVE", "VOID", "SL_HIT", "TP1_HIT", "TP2_HIT", "TP3_HIT", "TP4_HIT"}
 
     def parse_stamp(value: Any) -> datetime | None:
@@ -735,7 +751,7 @@ def import_local_setups(items: list[dict[str, Any]]) -> dict[str, int]:
                 skipped += 1
                 continue
             symbol = str(item.get("symbol") or "").strip().upper()
-            timeframe = str(item.get("timeframe") or item.get("tf") or "").strip().lower()
+            timeframe = normalize_setup_timeframe(item.get("timeframe") or item.get("tf"))
             side = str(item.get("side") or "").strip().upper()
             signal_time = parse_stamp(item.get("signal_time") or item.get("candleTime") or item.get("time"))
             detected_at = parse_stamp(item.get("detected_at") or item.get("time")) or signal_time

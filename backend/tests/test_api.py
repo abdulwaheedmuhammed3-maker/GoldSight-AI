@@ -87,7 +87,7 @@ def test_gis_gci_shadow_report_endpoint_is_separate_from_trade_history(monkeypat
     assert response.json() == expected
 
 
-def test_batch_timeframe_context_requires_three_correlated_timeframes() -> None:
+def test_batch_timeframe_context_uses_only_monthly_weekly_daily_and_four_hour_context() -> None:
     from app.main import _apply_batch_timeframe_context
 
     signal = {
@@ -96,11 +96,9 @@ def test_batch_timeframe_context_requires_three_correlated_timeframes() -> None:
         "rr": [1.0, 2.0, 3.0], "confidence": 72,
         "reasons": ["Bullish structure and candle confirmation."],
     }
-    # Only 1W and 5M agree with BUY. The 15M, 1H and 4H readings
-    # do not provide the required third live directional confirmation.
     result = _apply_batch_timeframe_context(
         signal, "15m",
-        {"5m": "BULLISH", "15m": "BEARISH", "1h": "BEARISH", "4h": "UNKNOWN", "1w": "BULLISH"},
+        {"1M": "BULLISH", "1w": "BULLISH", "1d": "BEARISH", "4h": "UNKNOWN"},
     )
 
     assert result["status"] == "NO SETUP"
@@ -111,13 +109,17 @@ def test_batch_timeframe_context_requires_three_correlated_timeframes() -> None:
     assert result["take_profits"] == []
     assert result["confidence"] is None
     assert result["timeframe_confluence"]["aligned_count"] == 2
-    assert result["timeframe_confluence"]["minimum_required"] == 3
-    assert any("1h context alignment" in item for item in result["pending_conditions"])
+    assert result["timeframe_confluence"]["minimum_required"] == 2
+    assert result["timeframe_confluence"]["aligned_timeframes"] == ["1M", "1w"]
     assert any("4h context alignment" in item for item in result["pending_conditions"])
-    assert any("3 of 5 timeframes" in item for item in result["pending_conditions"])
+    assert result["higher_timeframe_alignment"] == [
+        {"timeframe": "1M", "trend": "BULLISH"},
+        {"timeframe": "1w", "trend": "BULLISH"},
+        {"timeframe": "1d", "trend": "BEARISH"},
+        {"timeframe": "4h", "trend": "UNKNOWN"},
+    ]
 
-
-def test_three_correlated_timeframes_allow_actionable_setup_when_weekly_agrees() -> None:
+def test_weekly_and_four_hour_context_allow_setup_when_monthly_daily_disagree() -> None:
     from app.main import _apply_batch_timeframe_context
 
     signal = {
@@ -127,16 +129,19 @@ def test_three_correlated_timeframes_allow_actionable_setup_when_weekly_agrees()
     }
     result = _apply_batch_timeframe_context(
         signal, "4h",
-        {"5m": "BEARISH", "15m": "BEARISH", "1h": "BULLISH", "4h": "BULLISH", "1w": "BULLISH"},
+        {"1M": "BEARISH", "1w": "BULLISH", "1d": "BEARISH", "4h": "BULLISH"},
     )
 
     assert result["status"] == "BUY"
     assert result["entry"] == 4050.0
-    assert result["timeframe_confluence"]["aligned_count"] == 3
-    assert result["timeframe_confluence"]["aligned_timeframes"] == ["1w", "4h", "1h"]
+    assert result["timeframe_confluence"]["aligned_count"] == 2
+    assert result["timeframe_confluence"]["minimum_required"] == 2
+    assert result["timeframe_confluence"]["aligned_timeframes"] == ["1w", "4h"]
+    assert [item["timeframe"] for item in result["higher_timeframe_alignment"]] == [
+        "1M", "1w", "1d", "4h",
+    ]
 
-
-def test_weekly_must_still_agree_even_when_three_lower_timeframes_align() -> None:
+def test_weekly_must_still_agree_even_when_monthly_daily_and_four_hour_align() -> None:
     from app.main import _apply_batch_timeframe_context
 
     signal = {
@@ -146,13 +151,13 @@ def test_weekly_must_still_agree_even_when_three_lower_timeframes_align() -> Non
     }
     result = _apply_batch_timeframe_context(
         signal, "1h",
-        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BULLISH", "4h": "BEARISH", "1w": "BEARISH"},
+        {"1M": "BULLISH", "1w": "BEARISH", "1d": "BULLISH", "4h": "BULLISH"},
     )
 
     assert result["status"] == "NO SETUP"
     assert result["entry"] is None
+    assert result["timeframe_confluence"]["aligned_count"] == 3
     assert any("1w context alignment" in item for item in result["pending_conditions"])
-
 
 def test_highest_aligned_execution_timeframe_becomes_trade_name() -> None:
     from app.main import _select_highest_correlated_trade_timeframe
@@ -232,6 +237,27 @@ def test_highest_native_execution_signal_keeps_its_own_trade_timeframe() -> None
     assert results["4h"]["signal"]["trigger_timeframe"] == "4h"
 
 
+def test_native_weekly_signal_keeps_its_own_trade_timeframe() -> None:
+    from app.main import _select_highest_correlated_trade_timeframe
+
+    results = {
+        "1M": {"signal": {"status": "NO SETUP", "side": "NO SETUP"}},
+        "1w": {"signal": {
+            "status": "BUY", "side": "BUY", "timeframe": "1w",
+            "timeframe_confluence": {"aligned_timeframes": ["1w", "4h"]},
+            "entry": 4050.0, "stop_loss": 4040.0,
+            "take_profits": [4060.0, 4070.0, 4080.0],
+        }},
+        "1d": {"signal": {"status": "NO SETUP", "side": "NO SETUP"}},
+        "4h": {"signal": {"status": "NO SETUP", "side": "NO SETUP"}},
+    }
+
+    selected = _select_highest_correlated_trade_timeframe(results)
+
+    assert selected == "1w"
+    assert results["1w"]["signal"]["trade_name"] == "1W BUY"
+    assert results["1w"]["signal"]["trigger_timeframe"] == "1w"
+
 def test_batch_timeframe_context_keeps_candidate_pending_until_entry_confirmation() -> None:
     from app.main import _apply_batch_timeframe_context
 
@@ -243,15 +269,14 @@ def test_batch_timeframe_context_keeps_candidate_pending_until_entry_confirmatio
     }
     result = _apply_batch_timeframe_context(
         signal, "15m",
-        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BULLISH", "4h": "BULLISH"},
+        {"1M": "BULLISH", "1w": "BULLISH", "1d": "BULLISH", "4h": "BULLISH"},
     )
 
     assert result["status"] == "NO SETUP"
     assert result["setup_state"] == "DEVELOPING"
     assert result["candidate_side"] == "BUY"
-    assert any("5M entry confirmation" in item for item in result["pending_conditions"])
+    assert "Wait for a completed bullish confirmation candle." in result["pending_conditions"]
     assert result["entry"] is None
-
 
 def test_batch_timeframe_context_preserves_aligned_actionable_signal() -> None:
     from app.main import _apply_batch_timeframe_context
@@ -262,17 +287,17 @@ def test_batch_timeframe_context_preserves_aligned_actionable_signal() -> None:
     }
     result = _apply_batch_timeframe_context(
         signal, "15m",
-        {"5m": "BULLISH", "15m": "BULLISH", "1h": "BULLISH", "4h": "BULLISH", "1w": "BULLISH"},
+        {"1M": "BULLISH", "1w": "BULLISH", "1d": "BULLISH", "4h": "BULLISH"},
     )
 
     assert result["status"] == "BUY"
     assert result["entry"] == 4050.0
     assert result["higher_timeframe_alignment"] == [
-        {"timeframe": "1h", "trend": "BULLISH"},
-        {"timeframe": "4h", "trend": "BULLISH"},
+        {"timeframe": "1M", "trend": "BULLISH"},
         {"timeframe": "1w", "trend": "BULLISH"},
+        {"timeframe": "1d", "trend": "BULLISH"},
+        {"timeframe": "4h", "trend": "BULLISH"},
     ]
-
 
 def test_only_supported_symbols_are_exposed() -> None:
     response = client.get("/api/v1/market/ETHUSD?timeframe=15m")
@@ -280,7 +305,7 @@ def test_only_supported_symbols_are_exposed() -> None:
 
 
 def test_invalid_timeframe_is_rejected() -> None:
-    response = client.get("/api/v1/market/XAUUSD?timeframe=1m")
+    response = client.get("/api/v1/market/XAUUSD?timeframe=3m")
     assert response.status_code == 422
 
 
