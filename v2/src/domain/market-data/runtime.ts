@@ -258,13 +258,13 @@ export function startMarketDataRuntime(): Promise<void> {
       console.error("TradeSight could not restore saved setup outcomes", error);
     }
 
-    marketEngine.connect("BTCUSD", "Binance Spot");
+    if (!runtimePaused) marketEngine.connect("BTCUSD", "Binance Spot");
 
     // The key is retrieved only from Android Keystore-backed storage.
     // Browser/PWA sessions intentionally do not persist this credential.
     try {
       const savedKey = await readSiftingIoCredential();
-      if (savedKey) {
+      if (savedKey && !runtimePaused) {
         connectSiftingIoFeeds(savedKey, readSavedSiftingIoSelection());
         console.info("TradeSight restored the saved SiftingIO feed connection.");
       }
