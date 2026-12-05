@@ -104,7 +104,16 @@ function SignalResultCard({ signal }: { signal: TradingSignal }) {
 
 export default function SignalCentre() {
   const visibleInstrumentSymbols = useVisibleInstrumentSymbols();
-  const [instrumentId, setInstrumentId] = useState<Instrument>("XAUUSD");
+  const [instrumentId, setInstrumentId] = useState<Instrument>(() => {
+    try {
+      const saved = window.localStorage.getItem("tradesight-v2-signal-instrument-v1");
+      return saved && visibleInstrumentSymbols.includes(saved as Instrument)
+        ? saved as Instrument
+        : "XAUUSD";
+    } catch {
+      return "XAUUSD";
+    }
+  });
   const [clock, setClock] = useState(() => Date.now());
   const [, setHistoryState] = useState<"IDLE" | "LOADING" | "READY" | "CACHED" | "ERROR">("IDLE");
   const [, setHistoryMessage] = useState<string | null>(null);
@@ -126,6 +135,12 @@ export default function SignalCentre() {
   useEffect(() => {
     if (!visibleInstrumentSymbols.includes(instrumentId)) {
       setInstrumentId("XAUUSD");
+      return;
+    }
+    try {
+      window.localStorage.setItem("tradesight-v2-signal-instrument-v1", instrumentId);
+    } catch {
+      // Keep signal scanning available when local storage is unavailable.
     }
   }, [instrumentId, visibleInstrumentSymbols]);
 
