@@ -192,6 +192,7 @@ async def _track_symbol(symbol: str) -> None:
     # generating repeated handshakes every polling cycle.
     retry_delay = POLL_SECONDS
     while _running:
+        cycle_started = asyncio.get_running_loop().time()
         try:
             if not _instrument_session_open(symbol):
                 # Keep the last verified snapshot intact and avoid repeatedly
@@ -231,7 +232,8 @@ async def _track_symbol(symbol: str) -> None:
                     previous_quote,
                 )
             retry_delay = POLL_SECONDS
-            await asyncio.sleep(POLL_SECONDS)
+            remaining = POLL_SECONDS - (asyncio.get_running_loop().time() - cycle_started)
+            await asyncio.sleep(max(0.0, remaining))
         except MarketUnavailable as exc:
             message = str(exc)
             _quotes[symbol] = _offline(symbol, message, _quotes.get(symbol))
