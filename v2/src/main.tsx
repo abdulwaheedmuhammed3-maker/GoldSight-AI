@@ -61,7 +61,7 @@ function handleVisibilityChange(): void {
       status.workerStatus !== "STOPPED" &&
       status.workerStatus !== "SERVICE_STOPPED" &&
       status.workerStatus !== "UNAVAILABLE");
-    if (status?.workerRunning || workerMayBeActive) {
+    if (status?.running && (status.workerRunning || workerMayBeActive)) {
       await stopNativeBackgroundWorker().catch((error: unknown) => {
         console.error("TradeSight could not stop the background worker cleanly.", error);
       });
