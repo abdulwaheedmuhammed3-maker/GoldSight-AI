@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from threading import Lock
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
@@ -48,6 +48,36 @@ _LOCK = Lock()
 _ACCESS_POINT: str | None = None
 _INSTRUMENT_CACHE: tuple[float, set[str]] | None = None
 _INSTRUMENT_CACHE_TTL_SECONDS = 300
+
+
+def _discovery_gateway() -> str:
+    """Require the account-specific Gateway host shown in Exness Key Management."""
+    configured = os.getenv("EXN_DISCOVERY_BASE_URL", "").strip()
+    if not configured:
+        raise MarketUnavailable(
+            "EXN_DISCOVERY_BASE_URL is missing. Copy the Gateway host from "
+            "Exness Key Management's DNS widget; do not use a documentation example host."
+        )
+    parsed = urlsplit(configured)
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+        or parsed.username
+        or parsed.password
+    ):
+        raise MarketUnavailable(
+            "EXN_DISCOVERY_BASE_URL must be the HTTPS Gateway base URL from the "
+            "Exness Key Management DNS widget, without a path or query."
+        )
+    if parsed.hostname.lower() in {"api.exness.com", "api.exness-api.com"}:
+        raise MarketUnavailable(
+            "EXN_DISCOVERY_BASE_URL is set to a documentation example host. "
+            "Copy the actual Gateway host from Exness Key Management's DNS widget."
+        )
+    return configured.rstrip("/")
 
 
 def _b64url(data: bytes) -> str:
@@ -224,7 +254,7 @@ def _access_point() -> str:
         if _ACCESS_POINT:
             return _ACCESS_POINT
         account_id = os.getenv("EXN_ACCOUNT_ID", "").strip()
-        gateway = os.getenv("EXN_DISCOVERY_BASE_URL", "https://api.exness.com").strip()
+        gateway = _discovery_gateway()
         if not account_id or not account_id.isdigit():
             raise MarketUnavailable("Exness API is not configured: EXN_ACCOUNT_ID is missing or invalid.")
         path = "/v1/trading/access-point?" + urlencode({"account_id": account_id})
