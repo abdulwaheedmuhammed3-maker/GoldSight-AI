@@ -244,12 +244,13 @@ const readCachedQuote = (marketSymbol: Symbol): CachedQuote | null => {
 
 const readCachedSharedProviderQuotes = (): Partial<Record<Symbol, SharedProviderQuote>> => {
   const symbols: Symbol[] = ['XAUUSD','BTCUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','USDNGN','EURGBP']
-  return Object.fromEntries(symbols.flatMap(marketSymbol => {
+  const quotes: Partial<Record<Symbol, SharedProviderQuote>> = {}
+  for (const marketSymbol of symbols) {
     const cached = readCachedQuote(marketSymbol)
-    if (!cached) return []
+    if (!cached) continue
     const stamp = cached.updated_at ? Date.parse(cached.updated_at) : Number.NaN
-    return [[marketSymbol, {
-      status: 'OFFLINE' as const,
+    quotes[marketSymbol] = {
+      status: 'OFFLINE',
       price: cached.price,
       bid: cached.bid ?? null,
       ask: cached.ask ?? null,
@@ -258,8 +259,9 @@ const readCachedSharedProviderQuotes = (): Partial<Record<Symbol, SharedProvider
       updated_at: cached.updated_at || null,
       provider: cached.provider || null,
       quote_age_seconds: Number.isFinite(stamp) ? Math.max(0, Math.floor((Date.now() - stamp) / 1000)) : null,
-    }]]
-  })) as Partial<Record<Symbol, SharedProviderQuote>>
+    }
+  }
+  return quotes
 }
 
 const getLastValidSpread = (marketSymbol: Symbol, ...candidates: unknown[]): number | null => {
