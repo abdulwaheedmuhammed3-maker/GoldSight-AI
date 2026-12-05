@@ -1293,7 +1293,8 @@ def demo_sizing_preview_endpoint(
 @app.get("/api/v1/demo/account")
 def demo_account(
     request: Request,
-x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
     x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
 ):
     _require_demo_write_token(
@@ -1310,8 +1311,10 @@ x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"
 
 @app.post("/api/v1/demo/trades/{setup_id}/take")
 def take_demo_trade(
+    setup_id: int,
     request: Request,
-setup_id: int, x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
     x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
 ):
     _require_demo_write_token(
@@ -1330,8 +1333,10 @@ setup_id: int, x_demo_write_token: str | None = Header(default=None, alias="X-De
 
 @app.post("/api/v1/demo/trades/{trade_id}/exit")
 def exit_demo_trade(
+    trade_id: int,
     request: Request,
-trade_id: int, x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
     x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
 ):
     _require_demo_write_token(
@@ -1351,7 +1356,9 @@ trade_id: int, x_demo_write_token: str | None = Header(default=None, alias="X-De
 @app.post("/api/v1/demo/risk")
 def demo_risk(
     request: Request,
-risk_pct: float = Query(..., ge=0.25, le=5.0), x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    risk_pct: float = Query(..., ge=0.25, le=5.0),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
     x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
 ):
     _require_demo_write_token(
@@ -1372,7 +1379,9 @@ risk_pct: float = Query(..., ge=0.25, le=5.0), x_demo_write_token: str | None = 
 @app.post("/api/v1/demo/automation")
 def demo_automation(
     request: Request,
-enabled: bool = Query(...), x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    enabled: bool = Query(...),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
     x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
 ):
     _require_demo_write_token(
@@ -1494,11 +1503,10 @@ def setup_recorder_status():
 @app.get("/api/v1/setups/history")
 def setup_history(
     request: Request,
-
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
-,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
     x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
 ):
     _require_demo_write_token(
@@ -1567,10 +1575,9 @@ def export_exness_setup_audit_candles(
 @app.get("/api/v1/setups/performance")
 def setup_performance(
     request: Request,
-
     limit: int = Query(200, ge=1, le=200),
-    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
-,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
     x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
 ):
     """Summarize tracked TP/SL outcomes among the most recent saved setups."""
