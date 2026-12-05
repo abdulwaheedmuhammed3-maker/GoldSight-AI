@@ -20,6 +20,15 @@ export const MARKET_TIMEFRAME_SECONDS: Readonly<Record<MarketTimeframe, number>>
   "1M": 2_678_400,
 };
 
+export function candleBucketStartTimeMs(timestampMs: number, timeframe: MarketTimeframe): number {
+  if (timeframe === "1M") {
+    const date = new Date(timestampMs);
+    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+  }
+  const intervalMs = MARKET_TIMEFRAME_SECONDS[timeframe] * 1_000;
+  return Math.floor(timestampMs / intervalMs) * intervalMs;
+}
+
 export function candleCloseTimeMs(candle: Pick<HistoricalCandle, "time">, timeframe: MarketTimeframe): number {
   if (timeframe === "1M") {
     const date = new Date(candle.time * 1_000);
