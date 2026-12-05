@@ -861,3 +861,12 @@ def test_batch_candle_feed_status_prioritizes_scheduled_market_closure() -> None
     assert _batch_candle_feed_status(
         ["LIVE", "LIVE", "LIVE", "LIVE"], session_closed=True,
     ) == "MARKET_CLOSED"
+
+
+def test_quote_tracker_session_gate_skips_weekend_forex_but_keeps_crypto_open() -> None:
+    from datetime import datetime, timezone
+    from app.market_data_manager import _instrument_session_open
+
+    saturday = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+    assert _instrument_session_open("EURUSD", now=saturday) is False
+    assert _instrument_session_open("BTCUSD", now=saturday) is True
