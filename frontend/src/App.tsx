@@ -189,6 +189,7 @@ type LiquidityDeliveryResearch = {
 }
 type LiquidityDeliverySnapshot = { data: LiquidityDeliveryResearch; saved_at: string }
 type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'STALE' | 'PARTIAL' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; schedule_source?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence; liquidity_delivery?: LiquidityDeliveryResearch }
+type MarketSessionSnapshot = { symbol: Symbol; market_status: 'OPEN' | 'MARKET_CLOSED'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; schedule_source?: string | null }
 const emptySignal: Signal = { status: 'NO SETUP', side: 'NO SETUP', entry: null, stop_loss: null, take_profits: [], rr: null, confidence: null, reasons: ['Waiting for market data.'], invalidation: 'No active setup.', signal_time: null, trend: 'UNKNOWN' }
 const decodeHtmlEntities = (value: string) => { const node = document.createElement('textarea'); let decoded = value; for (let i = 0; i < 2; i++) { node.innerHTML = decoded; if (node.value === decoded) break; decoded = node.value } return decoded }
 const fmt = (n: number | null | undefined, digits = 2) => n == null || !Number.isFinite(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
@@ -892,6 +893,9 @@ export default function App() {
     const saved = readAppCache<string>('goldsight-selected-symbol-v1', 'XAUUSD')
     return (['XAUUSD','BTCUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','USDNGN','EURGBP'] as string[]).includes(saved) ? saved as Symbol : 'XAUUSD'
   })
+  const [marketSessions, setMarketSessions] = useState<Partial<Record<Symbol, MarketSessionSnapshot>>>(() =>
+    readAppCache<Partial<Record<Symbol, MarketSessionSnapshot>>>('tradesight-instrument-market-sessions-v1', {})
+  )
   useEffect(() => {
     if (activeTab !== 'forecast') return
     const selected = document.querySelector<HTMLButtonElement>(`[data-market-symbol="${symbol}"]`)
@@ -1373,6 +1377,54 @@ export default function App() {
       setSettingsMarketRefreshing(false)
     }
   }
+
+  useEffect(() => {
+    // Refresh the schedule immediately on instrument switches and periodically
+    // so the closed banner clears at reopen even if candle feeds lag behind.
+    let active = true
+    let inFlight = false
+    let timer: number | undefined
+    const refreshSession = async () => {
+      if (!active || inFlight || document.visibilityState !== 'visible') return
+      inFlight = true
+      try {
+        const response = await fetch(`${API}/api/v1/market/${symbol}/session`, { cache: 'no-store' })
+        const session = await response.json() as MarketSessionSnapshot
+        if (!response.ok ||
+            session.symbol !== symbol ||
+            !['OPEN', 'MARKET_CLOSED'].includes(session.market_status)) return
+        if (!active) return
+        setMarketSessions(previous => {
+          const next = { ...previous, [symbol]: session }
+          writeAppCache('tradesight-instrument-market-sessions-v1', next)
+          return next
+        })
+      } catch {
+        // Keep the last known schedule until the API is reachable again.
+      } finally {
+        inFlight = false
+      }
+    }
+    const start = () => {
+      if (!active || document.visibilityState !== 'visible' || timer !== undefined) return
+      timer = window.setInterval(() => { void refreshSession() }, 30000)
+    }
+    const stop = () => {
+      if (timer !== undefined) { window.clearInterval(timer); timer = undefined }
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') { void refreshSession(); start() }
+      else stop()
+    }
+    void refreshSession()
+    start()
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      active = false
+      stop()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [symbol])
 
   useEffect(() => {
     // Keep the selected market and timeframe warm even while another dashboard
@@ -2155,8 +2207,12 @@ export default function App() {
   const demoTotalPnl = demoPnlAvailable
     ? demoEquity - Number(demoAccount?.starting_balance ?? 300000)
     : null
-  const current = data?.symbol === symbol && data?.timeframe === timeframe ? data : allTf[timeframe] ?? data
-  const marketState = marketDisplayState(current)
+  const current = data?.symbol === symbol && data?.timeframe === timeframe
+    ? data
+    : allTf[timeframe]?.symbol === symbol
+      ? allTf[timeframe]
+      : data?.symbol === symbol ? data : null
+  const marketState = marketDisplayState(current, marketSessions[symbol])
   const marketClosed = marketState === 'MARKET_CLOSED'
   const quoteAgeNow = useQuoteAgeClock()
   const sharedProviderQuote = sharedProviderQuotes[symbol]
@@ -2899,8 +2955,8 @@ export default function App() {
     </section>
     {marketClosed && <section className="market-session-banner" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}} role="status" aria-live="polite">
       <div className="market-session-banner-title"><span aria-hidden="true">⏸</span><strong>MARKET CLOSED</strong></div>
-      <span>{(current?.market_phase || 'SCHEDULED CLOSURE').replace(/_/g, ' ')}</span>
-      {current?.next_open_at && <span>Next open · {dateFmt(current.next_open_at)}</span>}
+      <span>{(marketSessions[symbol]?.market_phase || current?.market_phase || 'SCHEDULED CLOSURE').replace(/_/g, ' ')}</span>
+      {(marketSessions[symbol]?.next_open_at || current?.next_open_at) && <span>Next open · {dateFmt(marketSessions[symbol]?.next_open_at || current?.next_open_at || null)}</span>}
     </section>}
     <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">

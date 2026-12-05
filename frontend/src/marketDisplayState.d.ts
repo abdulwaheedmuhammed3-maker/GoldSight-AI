@@ -10,5 +10,5 @@ export interface MarketDisplaySnapshot {
   } | null;
 }
 
-export function marketDisplayState(market: MarketDisplaySnapshot | null | undefined): MarketDisplayStatus;
+export function marketDisplayState(market: MarketDisplaySnapshot | null | undefined, session?: { market_status?: string | null } | null): MarketDisplayStatus;
 export function marketHasActionableSetup(market: MarketDisplaySnapshot | null | undefined): boolean;

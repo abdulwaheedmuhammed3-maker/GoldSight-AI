@@ -2430,6 +2430,31 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
     }
 
 
+def _configured_market_session_provider(symbol: str, quote_snapshot: dict | None = None) -> str | None:
+    """Resolve the provider hint used by the instrument session calendar."""
+    quote_provider = (quote_snapshot or {}).get("provider")
+    return (
+        quote_provider
+        or os.getenv(f"MARKET_DATA_PROVIDER_{symbol}")
+        or (os.getenv("MARKET_DATA_PROVIDER", "exness") if symbol == "XAUUSD" else None)
+    )
+
+
+@app.get("/api/v1/market/{symbol}/session")
+def market_session(symbol: str):
+    """Return the scheduled session independently of quote/candle availability."""
+    symbol = symbol.strip().upper()
+    supported = {"XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP"}
+    if symbol not in supported:
+        raise HTTPException(status_code=404, detail="Unsupported market symbol.")
+    try:
+        quote_snapshot = get_tracked_quote(symbol)
+    except Exception:
+        quote_snapshot = {}
+    provider = _configured_market_session_provider(symbol, quote_snapshot)
+    return {"symbol": symbol, **instrument_market_status(symbol, provider=provider)}
+
+
 def market_batch(symbol: str):
     """Fetch the four supported signal timeframes once and return all analyses together."""
     symbol = symbol.upper()
@@ -2440,11 +2465,7 @@ def market_batch(symbol: str):
     # confirmed closure is a no-scan state: serve the last quote and let the
     # client retain completed historical candles from its validated cache.
     preflight_quote = get_tracked_quote(symbol)
-    configured_provider = (
-        preflight_quote.get("provider")
-        or os.getenv(f"MARKET_DATA_PROVIDER_{symbol}")
-        or (os.getenv("MARKET_DATA_PROVIDER", "exness") if symbol == "XAUUSD" else None)
-    )
+    configured_provider = _configured_market_session_provider(symbol, preflight_quote)
     preflight_session = instrument_market_status(symbol, provider=configured_provider)
     if preflight_session["market_status"] == "MARKET_CLOSED":
         return _closed_market_batch(symbol, preflight_session, preflight_quote)

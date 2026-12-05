@@ -989,6 +989,60 @@ def test_public_market_batch_route_returns_closed_session_payload(monkeypatch) -
     assert calls == ["EURUSD"]
 
 
+def test_all_forex_instruments_report_weekend_closure_consistently() -> None:
+    from datetime import datetime, timezone
+    from app.market_hours import instrument_market_status
+
+    saturday = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+    forex_symbols = (
+        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD",
+        "USDCHF", "NZDUSD", "USDNGN", "EURGBP",
+    )
+
+    for symbol in forex_symbols:
+        assert instrument_market_status(symbol, now=saturday)["market_status"] == "MARKET_CLOSED"
+
+    assert instrument_market_status("XAUUSD", provider="Exness Trader API", now=saturday)["market_status"] == "MARKET_CLOSED"
+    assert instrument_market_status("BTCUSD", now=saturday)["market_status"] == "OPEN"
+
+
+@pytest.mark.parametrize("symbol", [
+    "XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
+    "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP",
+])
+def test_market_session_endpoint_returns_symbol_schedule_without_candle_scan(monkeypatch, symbol) -> None:
+    from app import main
+    monkeypatch.delenv("MARKET_DATA_PROVIDER_XAUUSD", raising=False)
+    monkeypatch.delenv("MARKET_DATA_PROVIDER", raising=False)
+    monkeypatch.setattr(main, "get_tracked_quote", lambda requested_symbol: {})
+
+    expected = {
+        "market_status": "MARKET_CLOSED" if symbol != "BTCUSD" else "OPEN",
+        "market_phase": "WEEKEND" if symbol != "BTCUSD" else "CRYPTO_24_7",
+        "next_open_at": "2026-12-06T22:00:00Z" if symbol != "BTCUSD" else None,
+        "schedule_timezone": "America/New_York" if symbol != "BTCUSD" else "UTC",
+        "schedule_source": "test schedule",
+    }
+    calls = []
+    monkeypatch.setattr(
+        main,
+        "instrument_market_status",
+        lambda requested_symbol, provider=None: calls.append((requested_symbol, provider)) or expected,
+    )
+
+    response = client.get(f"/api/v1/market/{symbol}/session")
+
+    assert response.status_code == 200
+    assert response.json() == {"symbol": symbol, **expected}
+    assert calls == [(symbol, "exness" if symbol == "XAUUSD" else None)]
+
+
+def test_market_session_endpoint_rejects_unknown_symbol() -> None:
+    response = client.get("/api/v1/market/UNKNOWN/session")
+
+    assert response.status_code == 404
+
+
 def test_legacy_api_and_reset_tokens_cannot_authorize_shared_demo_access(monkeypatch) -> None:
     monkeypatch.delenv("DEMO_WRITE_TOKEN", raising=False)
     monkeypatch.setenv("DEMO_API_TOKEN", "legacy-api-secret-with-more-than-24-characters")
