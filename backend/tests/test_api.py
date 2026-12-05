@@ -959,10 +959,29 @@ def test_legacy_api_and_reset_tokens_cannot_authorize_shared_demo_access(monkeyp
     monkeypatch.setenv("DEMO_API_TOKEN", "legacy-api-secret-with-more-than-24-characters")
     monkeypatch.setenv("DEMO_RESET_TOKEN", "separate-reset-secret-with-more-than-24-chars")
 
-    response = client.get(
+    legacy_api_response = client.get(
         "/api/v1/demo/account",
         headers={"X-Demo-Write-Token": "legacy-api-secret-with-more-than-24-characters"},
     )
+    reset_response = client.get(
+        "/api/v1/demo/account",
+        headers={"X-Demo-Write-Token": "separate-reset-secret-with-more-than-24-chars"},
+    )
+
+    assert legacy_api_response.status_code == 503
+    assert reset_response.status_code == 503
+    assert "DEMO_WRITE_TOKEN" in legacy_api_response.json()["detail"]
+
+
+def test_demo_write_token_cannot_authorize_destructive_reset(monkeypatch) -> None:
+    write_token = "test-demo-write-token-with-more-than-24-chars"
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
+    monkeypatch.delenv("DEMO_RESET_TOKEN", raising=False)
+
+    response = client.post(
+        "/api/v1/demo/reset",
+        headers={"X-Demo-Reset-Token": write_token},
+    )
 
     assert response.status_code == 503
-    assert "DEMO_WRITE_TOKEN" in response.json()["detail"]
+    assert "DEMO_RESET_TOKEN" in response.json()["detail"]
