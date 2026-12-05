@@ -236,10 +236,32 @@ type SharedProviderQuote = {
   quote_age_seconds?: number | null;
 };
 const readCachedQuote = (marketSymbol: Symbol): CachedQuote | null => {
+  const candidates: CachedQuote[] = []
+  const addCandidate = (value: any) => {
+    if (!value || typeof value.price !== 'number' || !Number.isFinite(value.price) || value.price <= 0) return
+    candidates.push({
+      price: value.price,
+      bid: typeof value.bid === 'number' && Number.isFinite(value.bid) ? value.bid : null,
+      ask: typeof value.ask === 'number' && Number.isFinite(value.ask) ? value.ask : null,
+      spread: typeof value.spread === 'number' && Number.isFinite(value.spread) ? value.spread : null,
+      digits: typeof value.digits === 'number' && Number.isFinite(value.digits) ? value.digits : undefined,
+      updated_at: typeof value.updated_at === 'string' && Number.isFinite(Date.parse(value.updated_at)) ? value.updated_at : null,
+      provider: typeof value.provider === 'string' ? value.provider : null,
+    })
+  }
   try {
-    const saved = JSON.parse(window.localStorage.getItem(quoteCacheKey(marketSymbol)) || 'null') as CachedQuote | null
-    return saved && typeof saved.price === 'number' && Number.isFinite(saved.price) && saved.price > 0 ? saved : null
-  } catch { return null }
+    addCandidate(JSON.parse(window.localStorage.getItem(quoteCacheKey(marketSymbol)) || 'null'))
+    // Older builds also stored the last price inside timeframe forecast snapshots.
+    for (const tf of ['1w', '4h', '1h', '15m', '5m'] as TF[]) {
+      addCandidate(JSON.parse(window.localStorage.getItem(`${marketSymbol}:${tf}:forecastSnapshot`) || 'null'))
+    }
+  } catch { /* One unavailable or malformed cache must not hide other saved prices. */ }
+  candidates.sort((a, b) => {
+    const aTime = a.updated_at ? Date.parse(a.updated_at) : Number.NEGATIVE_INFINITY
+    const bTime = b.updated_at ? Date.parse(b.updated_at) : Number.NEGATIVE_INFINITY
+    return bTime - aTime
+  })
+  return candidates[0] || null
 }
 
 const readCachedSharedProviderQuotes = (): Partial<Record<Symbol, SharedProviderQuote>> => {
