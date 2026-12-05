@@ -2136,7 +2136,8 @@ def multi_asset_cycle_index():
             try:
                 results[symbol] = future.result()
             except Exception:
-                logger.exception("MCI calculation failed for %s", symbol)
+                import logging
+                logging.getLogger(__name__).exception("MCI calculation failed for %s", symbol)
                 results[symbol] = {
                     "symbol": symbol,
                     "asset_class": MCI_ASSET_PROFILES[symbol]["asset_class"],
