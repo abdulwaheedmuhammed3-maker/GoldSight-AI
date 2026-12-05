@@ -2897,7 +2897,7 @@ export default function App() {
       <article className="metric"><span>SPREAD</span><strong className="forecast-spread-value">{displayedSpread != null ? fmt(displayedSpread, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{dateFmt(lastProviderUpdateAt)}</strong></article>
     </section>
-    {marketClosed && <section className="market-session-banner" role="status" aria-live="polite">
+    {marketClosed && <section className="market-session-banner" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}} role="status" aria-live="polite">
       <div className="market-session-banner-title"><span aria-hidden="true">⏸</span><strong>MARKET CLOSED</strong></div>
       <span>{(current?.market_phase || 'SCHEDULED CLOSURE').replace(/_/g, ' ')}</span>
       {current?.next_open_at && <span>Next open · {dateFmt(current.next_open_at)}</span>}
