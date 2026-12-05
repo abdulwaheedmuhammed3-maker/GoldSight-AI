@@ -53,6 +53,44 @@ if (!manifest.includes("com.tradesight.mobile.MarketMonitorService")) {
   ].join("\n");
   manifest = manifest.replace("</application>", service + "\n    </application>");
 }
+
+// Upgrade an already-generated local Android project as well as fresh CI
+// projects. The service owns a user-visible continuous monitoring session,
+// not a finite data-transfer job.
+{
+  const serviceName = "com.tradesight.mobile.MarketMonitorService";
+  const nameIndex = manifest.indexOf('android:name="' + serviceName + '"');
+  if (nameIndex >= 0) {
+    const serviceStart = manifest.lastIndexOf("<service", nameIndex);
+    const selfClose = manifest.indexOf("/>", nameIndex);
+    const normalClose = manifest.indexOf("</service>", nameIndex);
+    const serviceEnd = selfClose >= 0 && (normalClose < 0 || selfClose < normalClose)
+      ? selfClose + 2
+      : normalClose >= 0 ? normalClose + "</service>".length : -1;
+    if (serviceStart < 0 || serviceEnd < 0) {
+      fail("Could not normalize the existing MarketMonitorService manifest entry.");
+      return;
+    }
+    let serviceBlock = manifest.slice(serviceStart, serviceEnd);
+    serviceBlock = serviceBlock.replace(
+      /android:foregroundServiceType="[^"]+"/,
+      'android:foregroundServiceType="specialUse"',
+    );
+    const specialUseProperty = [
+      "            <property",
+      '                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"',
+      '                android:value="User-initiated continuous trading-signal monitoring with live market data, setup detection and TP/SL alerts; shown with a persistent notification and user stop control." />',
+    ].join("\\n");
+    if (!serviceBlock.includes("android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE")) {
+      if (serviceBlock.trimEnd().endsWith("/>")) {
+        serviceBlock = serviceBlock.replace(/\\s*\\/>$/, ">\\n" + specialUseProperty + "\\n        </service>");
+      } else {
+        serviceBlock = serviceBlock.replace("</service>", specialUseProperty + "\\n        </service>");
+      }
+    }
+    manifest = manifest.slice(0, serviceStart) + serviceBlock + manifest.slice(serviceEnd);
+  }
+}
 // Generate native launcher icons from the TradeSight brand mark on every
 // fresh Capacitor Android project. Capacitor's default placeholder icon is
 // otherwise retained when the Android platform is generated in CI.
