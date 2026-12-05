@@ -2573,7 +2573,7 @@ def analyze(
         )
     if candidate_side is None or zone_context is None:
         return waiting_result(
-            "No active supply/demand or support/resistance zone is within 1.0 ATR.",
+            "No sufficiently strong matching supply/demand zone is within 1.0 ATR; wait for an active zone to form nearby.",
             pending=["Wait for price to approach a confirmed demand/support or supply/resistance zone."],
         )
 
@@ -2581,7 +2581,7 @@ def analyze(
     strength = zone.get("strength_score") if isinstance(zone, dict) else None
     if not _supply_demand_alignment_passes(zone_context):
         return waiting_result(
-            "The nearest zone is weak or too far away; no entry is allowed until zone quality improves.",
+            "No sufficiently strong matching supply/demand zone is within 1.0 ATR; wait for a stronger active zone.",
             pending=["Wait for a stronger, active matching zone within 1.0 ATR."],
         )
 
@@ -2678,7 +2678,7 @@ def analyze(
     if higher_trend not in {"NOT_REQUIRED", "BULLISH" if side == "BUY" else "BEARISH"}:
         reasons.append("Higher-timeframe trend is " + higher_trend + "; context conflict reduces confidence but does not suppress the zone setup.")
 
-    if not _validate_risk_levels(side, price, risk, sl, [tp1, tp2, tp3, tp4]):
+    if not _validate_risk_levels(side, price, sl, risk, [tp1, tp2, tp3, tp4]):
         return waiting_result(
             "Zone reaction is confirmed, but stop-loss or take-profit levels failed risk validation.",
             state="DEVELOPING",
