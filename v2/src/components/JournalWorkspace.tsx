@@ -114,13 +114,13 @@ export default function JournalWorkspace() {
     }
   };
 
-  const winCount = records.filter((record) => record.outcome === "WIN").length;
-  const netR = records.reduce((sum, record) => sum + record.resultR, 0);
+  const winCount = visibleRecords.filter((record) => record.outcome === "WIN").length;
+  const netR = visibleRecords.reduce((sum, record) => sum + record.resultR, 0);
 
   return (
     <div className="journal-workspace">
       <section className="journal-summary-strip">
-        <div><small>RECORDED TRADES</small><strong>{records.length}</strong></div>
+        <div><small>RECORDED TRADES</small><strong>{visibleRecords.length}</strong></div>
         <div><small>WIN RATE</small><strong>{records.length ? (winCount / records.length * 100).toFixed(1) + "%" : "—"}</strong></div>
         <div><small>NET RESULT</small><strong className={netR > 0 ? "is-positive" : netR < 0 ? "is-negative" : ""}>{records.length ? (netR > 0 ? "+" : "") + netR.toFixed(2) + "R" : "—"}</strong></div>
       </section>
