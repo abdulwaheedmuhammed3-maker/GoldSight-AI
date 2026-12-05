@@ -1,29 +1,37 @@
-const SESSION_TOKEN_KEY = 'tradesight-demo-write-token-v1';
+const PERSISTENT_TOKEN_KEY = 'tradesight-demo-write-token-v1';
+const LEGACY_SESSION_TOKEN_KEY = PERSISTENT_TOKEN_KEY;
 
 let memoryToken: string | null = null;
 let tokenPromptAttempted = false;
 let tokenRejected = false;
 
-function readSessionToken(): string | null {
+function readPersistentToken(): string | null {
   try {
-    return window.sessionStorage.getItem(SESSION_TOKEN_KEY);
+    const saved = window.localStorage.getItem(PERSISTENT_TOKEN_KEY);
+    if (saved) return saved;
+
+    // Migrate a token saved by an older session-only build.
+    const legacy = window.sessionStorage.getItem(LEGACY_SESSION_TOKEN_KEY);
+    if (legacy) {
+      window.localStorage.setItem(PERSISTENT_TOKEN_KEY, legacy);
+      window.sessionStorage.removeItem(LEGACY_SESSION_TOKEN_KEY);
+      return legacy;
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-function clearSessionToken(): void {
+function clearStoredToken(): void {
   memoryToken = null;
-  try {
-    window.sessionStorage.removeItem(SESSION_TOKEN_KEY);
-  } catch {
-    // Private browsing can disable session storage; the in-memory token still works.
-  }
+  try { window.localStorage.removeItem(PERSISTENT_TOKEN_KEY); } catch {}
+  try { window.sessionStorage.removeItem(LEGACY_SESSION_TOKEN_KEY); } catch {}
 }
 
 function getDemoWriteToken(): string {
   if (memoryToken) return memoryToken;
-  const saved = readSessionToken();
+  const saved = readPersistentToken();
   if (saved) {
     memoryToken = saved;
     return saved;
@@ -44,9 +52,9 @@ function getDemoWriteToken(): string {
 
   memoryToken = token;
   try {
-    window.sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+    window.localStorage.setItem(PERSISTENT_TOKEN_KEY, token);
   } catch {
-    // Keep the key in memory for this open app session only.
+    // If storage is disabled, keep the key in memory for this app session only.
   }
   return token;
 }
@@ -58,7 +66,7 @@ export async function demoApiFetch(input: RequestInfo | URL, init: RequestInit =
   headers.set('X-Demo-Write-Token', token);
   const response = await fetch(input, { ...init, headers });
   if (response.status === 403) {
-    clearSessionToken();
+    clearStoredToken();
     tokenRejected = true;
   }
   return response;
