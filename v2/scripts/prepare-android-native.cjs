@@ -62,28 +62,37 @@ if (!manifest.includes("com.tradesight.mobile.MarketMonitorService")) {
   const nameIndex = manifest.indexOf('android:name="' + serviceName + '"');
   if (nameIndex >= 0) {
     const serviceStart = manifest.lastIndexOf("<service", nameIndex);
-    const selfClose = manifest.indexOf("/>", nameIndex);
-    const normalClose = manifest.indexOf("</service>", nameIndex);
-    const serviceEnd = selfClose >= 0 && (normalClose < 0 || selfClose < normalClose)
-      ? selfClose + 2
-      : normalClose >= 0 ? normalClose + "</service>".length : -1;
-    if (serviceStart < 0 || serviceEnd < 0) {
+    const serviceTagEnd = manifest.indexOf(">", serviceStart) + 1;
+    const serviceTag = manifest.slice(serviceStart, serviceTagEnd);
+    const selfClosingService = serviceTag.trimEnd().endsWith("/>");
+    const closingTagIndex = selfClosingService
+      ? -1
+      : manifest.indexOf("</service>", serviceTagEnd);
+    const serviceEnd = selfClosingService
+      ? serviceTagEnd
+      : closingTagIndex >= 0 ? closingTagIndex + "</service>".length : -1;
+
+    if (serviceStart < 0 || serviceTagEnd <= 0 || serviceEnd < 0) {
       fail("Could not normalize the existing MarketMonitorService manifest entry.");
       return;
     }
+
     let serviceBlock = manifest.slice(serviceStart, serviceEnd);
     serviceBlock = serviceBlock.replace(
       /android:foregroundServiceType="[^"]+"/,
       'android:foregroundServiceType="specialUse"',
     );
+
     const specialUseProperty = [
       "            <property",
       '                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"',
       '                android:value="User-initiated continuous trading-signal monitoring with live market data, setup detection and TP/SL alerts; shown with a persistent notification and user stop control." />',
     ].join("\n");
+
     if (!serviceBlock.includes("android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE")) {
-      if (serviceBlock.trimEnd().endsWith("/>")) {
-        serviceBlock = serviceBlock.replace(/\s*\/>$/, ">\n" + specialUseProperty + "\n        </service>");
+      if (selfClosingService) {
+        serviceBlock = serviceBlock.replace(/\s*\/>$/, ">");
+        serviceBlock += "\n" + specialUseProperty + "\n        </service>";
       } else {
         serviceBlock = serviceBlock.replace("</service>", specialUseProperty + "\n        </service>");
       }
