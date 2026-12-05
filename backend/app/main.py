@@ -6,9 +6,11 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
 import os
 import hmac
+import hashlib
+import secrets
 from threading import Lock
 from time import monotonic, perf_counter
-from fastapi import FastAPI, HTTPException, Query, Header, Body
+from fastapi import FastAPI, HTTPException, Query, Header, Body, Request, Response
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -70,24 +72,92 @@ def _log_closed_market_history_failure(symbol: str, timeframe: str, detail: str)
 LIVE_QUOTE_MAX_AGE_SECONDS = 60
 
 DEMO_WRITE_TOKEN_MIN_LENGTH = 24
+DEMO_SESSION_COOKIE_NAME = "tradesight_demo_session"
+DEMO_SESSION_TTL_SECONDS = 90 * 24 * 60 * 60
 
 
-def _require_demo_write_token(supplied_token: str | None) -> None:
-    """Protect shared demo-account state and private setup history.
-
-    DEMO_WRITE_TOKEN is the dedicated key for shared demo reads and writes.
-    DEMO_RESET_TOKEN remains a separate key for destructive account resets.
-    DEMO_API_TOKEN is intentionally not accepted as a fallback.
-    """
-    # The write key must never grant permission to reset the account.
+def _configured_demo_write_token() -> str:
+    """Return the private master key or fail closed when it is not configured."""
     configured_token = os.getenv("DEMO_WRITE_TOKEN", "").strip()
     if len(configured_token) < DEMO_WRITE_TOKEN_MIN_LENGTH:
         raise HTTPException(
             status_code=503,
             detail="Shared demo access is locked. Configure DEMO_WRITE_TOKEN in the backend environment.",
         )
-    if not supplied_token or not hmac.compare_digest(supplied_token, configured_token):
-        raise HTTPException(status_code=403, detail="Demo write authorization failed.")
+    return configured_token
+
+
+def _demo_session_signing_key(configured_token: str) -> bytes:
+    return hmac.new(
+        configured_token.encode("utf-8"),
+        b"tradesight-demo-session-cookie-v1",
+        hashlib.sha256,
+    ).digest()
+
+
+def _issue_demo_session_token(configured_token: str, now: int | None = None) -> str:
+    issued_at = int(now if now is not None else datetime.now(timezone.utc).timestamp())
+    expires_at = issued_at + DEMO_SESSION_TTL_SECONDS
+    nonce = secrets.token_urlsafe(18)
+    payload = f"v1.{issued_at}.{expires_at}.{nonce}"
+    signature = hmac.new(
+        _demo_session_signing_key(configured_token),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return f"{payload}.{signature}"
+
+
+def _valid_demo_session_token(
+    supplied_token: str | None,
+    configured_token: str,
+    now: int | None = None,
+) -> bool:
+    if not supplied_token:
+        return False
+    try:
+        version, issued_raw, expires_raw, nonce, supplied_signature = supplied_token.split(".", 4)
+        issued_at = int(issued_raw)
+        expires_at = int(expires_raw)
+        current_time = int(now if now is not None else datetime.now(timezone.utc).timestamp())
+    except (TypeError, ValueError):
+        return False
+    if (
+        version != "v1" or not nonce or issued_at > current_time + 60
+        or expires_at <= current_time
+        or expires_at <= issued_at
+        or expires_at - issued_at > DEMO_SESSION_TTL_SECONDS
+    ):
+        return False
+    payload = f"{version}.{issued_at}.{expires_at}.{nonce}"
+    expected_signature = hmac.new(
+        _demo_session_signing_key(configured_token),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(supplied_signature, expected_signature)
+
+
+def _require_demo_write_token(
+    supplied_token: str | None,
+    supplied_session_token: str | None = None,
+    session_cookie: str | None = None,
+) -> None:
+    """Protect shared demo state with the master key or a signed device session.
+
+    DEMO_WRITE_TOKEN remains server-side. Browser sessions use a signed,
+    HTTP-only cookie; Android stores the same scoped session token encrypted
+    with Android Keystore and sends it in X-Demo-Session-Token.
+    DEMO_RESET_TOKEN remains separate and is never accepted here.
+    """
+    configured_token = _configured_demo_write_token()
+    if supplied_token and hmac.compare_digest(supplied_token, configured_token):
+        return
+    if _valid_demo_session_token(supplied_session_token, configured_token):
+        return
+    if _valid_demo_session_token(session_cookie, configured_token):
+        return
+    raise HTTPException(status_code=403, detail="Demo write authorization failed.")
 
 
 # Coalesce concurrent internal V1 scanner requests for the same instrument.
@@ -614,6 +684,61 @@ def _require_live_spread(signal: dict, market_data: dict) -> dict:
 app = FastAPI(title="GoldSight AI API", version="0.3.0", description="Live market data and explainable rule-based signals. No order execution.")
 app.include_router(siftingio_direct_feed_router)
 
+@app.get("/api/v1/demo/session")
+def demo_session_status(
+    request: Request,
+    x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
+):
+    """Check whether this browser or native device already has a valid demo session."""
+    configured_token = _configured_demo_write_token()
+    cookie_token = request.cookies.get(DEMO_SESSION_COOKIE_NAME)
+    if _valid_demo_session_token(x_demo_session_token, configured_token) or _valid_demo_session_token(cookie_token, configured_token):
+        return {"authenticated": True}
+    raise HTTPException(status_code=401, detail="A demo session is required.")
+
+
+@app.post("/api/v1/demo/session")
+def create_demo_session(
+    request: Request,
+    response: Response,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_native_client: str | None = Header(default=None, alias="X-TradeSight-Native-Client"),
+):
+    """Exchange the private master key for a persistent, scoped device session."""
+    configured_token = _configured_demo_write_token()
+    _require_demo_write_token(x_demo_write_token)
+    session_token = _issue_demo_session_token(configured_token)
+    # The web app and API are separate Render subdomains. A partitioned
+    # cookie survives browser restarts even where unpartitioned third-party
+    # cookies are restricted; Android uses its own Android-Keystore token.
+    response.headers.append(
+        "set-cookie",
+        f"{DEMO_SESSION_COOKIE_NAME}={session_token}; Max-Age={DEMO_SESSION_TTL_SECONDS}; "
+        "Path=/; Secure; HttpOnly; SameSite=None; Partitioned",
+    )
+    payload = {"authenticated": True, "expires_in_seconds": DEMO_SESSION_TTL_SECONDS}
+    # Native apps store this scoped credential with Android Keystore, not WebView storage.
+    if (x_native_client or "").strip().lower() == "true":
+        payload["session_token"] = session_token
+    return payload
+
+
+@app.post("/api/v1/demo/session/revoke")
+def revoke_demo_session(
+    request: Request,
+    response: Response,
+    x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
+):
+    """Revoke the browser cookie; Android removes its encrypted token locally."""
+    _require_demo_write_token(None, x_demo_session_token, request.cookies.get(DEMO_SESSION_COOKIE_NAME))
+    response.headers.append(
+        "set-cookie",
+        f"{DEMO_SESSION_COOKIE_NAME}=; Max-Age=0; Path=/; "
+        "Secure; HttpOnly; SameSite=None; Partitioned",
+    )
+    return {"authenticated": False}
+
+
 @app.get("/api/v1/providers/exness/diagnostics")
 def exness_auth_diagnostics():
     """Perform fresh, read-only Exness signed requests; bypass discovery and instrument caches."""
@@ -765,10 +890,10 @@ def instrument_health():
         "note": "LIVE requires a validated fresh provider tick. Retained cached prices are shown only with their OFFLINE/STALE state and are not tradable quotes.",
     }
 
-# The API is public/read-only, so allow the deployed static frontend even if a
-# Render environment variable has not yet been synced from render.yaml.
-# CORS_ORIGINS may add explicit origins; credentials are intentionally disabled.
-configured_origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "").split(",") if x.strip()]
+# Credentialed CORS is restricted to known TradeSight web/native origins.
+# A wildcard is deliberately ignored because browsers reject wildcard origins
+# when cookies are enabled and it would broaden access to the shared demo account.
+configured_origins = [x.strip() for x in os.getenv("CORS_ORIGINS", "").split(",") if x.strip() and x.strip() != "*"]
 default_origins = [
     "https://goldsight-ai-web.onrender.com",
     "https://goldsight-web-82yp.onrender.com",
@@ -781,11 +906,11 @@ default_origins = [
     "https://localhost",
     "capacitor://localhost",
 ]
-origins = ["*"] if "*" in configured_origins else list(dict.fromkeys(default_origins + configured_origins))
+origins = list(dict.fromkeys(default_origins + configured_origins))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
-    allow_credentials=False,
+    allow_credentials=True,
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
@@ -1163,8 +1288,17 @@ def demo_sizing_preview_endpoint(
 
 
 @app.get("/api/v1/demo/account")
-def demo_account(x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+def demo_account(
+    request: Request,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
+):
+    _require_demo_write_token(
+        x_demo_write_token or x_legacy_demo_api_token,
+        x_demo_session_token,
+        request.cookies.get(DEMO_SESSION_COOKIE_NAME),
+    )
     from app.demo_trading import get_demo_account
     try:
         return get_demo_account()
@@ -1173,8 +1307,18 @@ def demo_account(x_demo_write_token: str | None = Header(default=None, alias="X-
 
 
 @app.post("/api/v1/demo/trades/{setup_id}/take")
-def take_demo_trade(setup_id: int, x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+def take_demo_trade(
+    setup_id: int,
+    request: Request,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
+):
+    _require_demo_write_token(
+        x_demo_write_token or x_legacy_demo_api_token,
+        x_demo_session_token,
+        request.cookies.get(DEMO_SESSION_COOKIE_NAME),
+    )
     from app.demo_trading import take_demo_setup
     try:
         return take_demo_setup(setup_id)
@@ -1185,8 +1329,18 @@ def take_demo_trade(setup_id: int, x_demo_write_token: str | None = Header(defau
 
 
 @app.post("/api/v1/demo/trades/{trade_id}/exit")
-def exit_demo_trade(trade_id: int, x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+def exit_demo_trade(
+    trade_id: int,
+    request: Request,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
+):
+    _require_demo_write_token(
+        x_demo_write_token or x_legacy_demo_api_token,
+        x_demo_session_token,
+        request.cookies.get(DEMO_SESSION_COOKIE_NAME),
+    )
     from app.demo_trading import close_demo_trade
     try:
         return close_demo_trade(trade_id)
@@ -1197,8 +1351,18 @@ def exit_demo_trade(trade_id: int, x_demo_write_token: str | None = Header(defau
 
 
 @app.post("/api/v1/demo/risk")
-def demo_risk(risk_pct: float = Query(..., ge=0.25, le=5.0), x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+def demo_risk(
+    request: Request,
+    risk_pct: float = Query(..., ge=0.25, le=5.0),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
+):
+    _require_demo_write_token(
+        x_demo_write_token or x_legacy_demo_api_token,
+        x_demo_session_token,
+        request.cookies.get(DEMO_SESSION_COOKIE_NAME),
+    )
     """Update the account-wide demo risk cap; this never sends broker orders."""
     from app.demo_trading import set_demo_risk
     try:
@@ -1210,8 +1374,18 @@ def demo_risk(risk_pct: float = Query(..., ge=0.25, le=5.0), x_demo_write_token:
 
 
 @app.post("/api/v1/demo/automation")
-def demo_automation(enabled: bool = Query(...), x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+def demo_automation(
+    request: Request,
+    enabled: bool = Query(...),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
+):
+    _require_demo_write_token(
+        x_demo_write_token or x_legacy_demo_api_token,
+        x_demo_session_token,
+        request.cookies.get(DEMO_SESSION_COOKIE_NAME),
+    )
     """Turn demo auto-execution on or off; this never sends broker orders."""
     from app.demo_trading import set_demo_automation
     try:
@@ -1325,11 +1499,18 @@ def setup_recorder_status():
 
 @app.get("/api/v1/setups/history")
 def setup_history(
+    request: Request,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    _require_demo_write_token(
+        x_demo_write_token or x_legacy_demo_api_token,
+        x_demo_session_token,
+        request.cookies.get(DEMO_SESSION_COOKIE_NAME),
+    )
     if not database_configured():
         raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
     try:
@@ -1390,11 +1571,18 @@ def export_exness_setup_audit_candles(
 
 @app.get("/api/v1/setups/performance")
 def setup_performance(
+    request: Request,
     limit: int = Query(200, ge=1, le=200),
-    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
 ):
     """Summarize tracked TP/SL outcomes among the most recent saved setups."""
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    _require_demo_write_token(
+        x_demo_write_token or x_legacy_demo_api_token,
+        x_demo_session_token,
+        request.cookies.get(DEMO_SESSION_COOKIE_NAME),
+    )
     if not database_configured():
         raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
     try:
