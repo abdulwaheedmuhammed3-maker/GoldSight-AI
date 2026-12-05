@@ -6,11 +6,17 @@ that symbol's loop, so one failed feed cannot stop other trackers.
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime, timezone
 from math import isfinite
 from typing import Any
 
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
 from app.market import MarketUnavailable, fetch_live_quote
+from app.setup_history import database_configured, _database_url, _get_pool
 
 SUPPORTED_SYMBOLS = ("XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP")
 # Backward-compatible alias used by quote monitoring and market-data diagnostics.
@@ -29,6 +35,110 @@ _quotes: dict[str, dict[str, Any]] = {
     for symbol in SYMBOLS
 }
 _running = False
+LOGGER = logging.getLogger("tradesight.market_data")
+QUOTE_CACHE_TABLE = "tradesight_market_quote_cache"
+
+
+def _parse_provider_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if stamp.tzinfo is None or stamp.utcoffset() is None:
+            return None
+        return stamp.astimezone(timezone.utc)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _restore_persisted_quote(symbol: str, payload: Any) -> bool:
+    """Restore a previously validated provider quote as OFFLINE display data."""
+    if symbol not in SYMBOLS or not isinstance(payload, dict):
+        return False
+    price = payload.get("price")
+    bid = payload.get("bid")
+    ask = payload.get("ask")
+    stamp = _parse_provider_timestamp(payload.get("updated_at"))
+    if (
+        isinstance(price, bool) or not isinstance(price, (int, float))
+        or isinstance(bid, bool) or not isinstance(bid, (int, float))
+        or isinstance(ask, bool) or not isinstance(ask, (int, float))
+        or not all(isfinite(float(value)) and float(value) > 0 for value in (price, bid, ask))
+        or float(ask) < float(bid)
+        or stamp is None
+    ):
+        return False
+    restored = _offline(
+        symbol,
+        "Restored last-known provider quote; waiting for a fresh provider tick.",
+        payload,
+    )
+    restored["last_known"] = True
+    restored["restored_from_persistent_cache"] = True
+    _quotes[symbol] = restored
+    return True
+
+
+def _initialize_persistent_quote_cache() -> int:
+    """Create the shared quote table and restore last-known prices after restarts."""
+    if not database_configured():
+        LOGGER.warning("Persistent quote cache disabled: DATABASE_URL is not configured.")
+        return 0
+    with psycopg.connect(_database_url(), connect_timeout=8) as conn:
+        conn.execute(
+            f"""
+            CREATE TABLE IF NOT EXISTS {QUOTE_CACHE_TABLE} (
+                symbol TEXT PRIMARY KEY,
+                quote_payload JSONB NOT NULL,
+                provider_updated_at TIMESTAMPTZ NOT NULL,
+                saved_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+        conn.execute(
+            f"""
+            CREATE INDEX IF NOT EXISTS tradesight_market_quote_cache_saved_idx
+            ON {QUOTE_CACHE_TABLE} (saved_at DESC)
+            """
+        )
+    restored = 0
+    with _get_pool().connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cursor:
+            cursor.execute(
+                f"SELECT symbol, quote_payload FROM {QUOTE_CACHE_TABLE}"
+            )
+            rows = cursor.fetchall()
+    for row in rows:
+        if _restore_persisted_quote(str(row.get("symbol") or "").upper(), row.get("quote_payload")):
+            restored += 1
+    LOGGER.info(
+        "PERSISTENT_QUOTE_CACHE_RESTORED count=%s configured_symbols=%s",
+        restored, len(SYMBOLS),
+    )
+    return restored
+
+
+def _persist_verified_quote(symbol: str, quote: dict[str, Any]) -> None:
+    """Persist only a provider quote that passed get_tracked_quote validation."""
+    if not database_configured():
+        return
+    provider_timestamp = _parse_provider_timestamp(quote.get("updated_at"))
+    if provider_timestamp is None:
+        return
+    with _get_pool().connection() as conn:
+        conn.execute(
+            f"""
+            INSERT INTO {QUOTE_CACHE_TABLE}
+                (symbol, quote_payload, provider_updated_at, saved_at)
+            VALUES (%s, %s, %s, NOW())
+            ON CONFLICT (symbol) DO UPDATE SET
+                quote_payload = EXCLUDED.quote_payload,
+                provider_updated_at = EXCLUDED.provider_updated_at,
+                saved_at = NOW()
+            WHERE EXCLUDED.provider_updated_at >= {QUOTE_CACHE_TABLE}.provider_updated_at
+            """,
+            (symbol, Jsonb(quote), provider_timestamp),
+        )
 
 
 def _offline(symbol: str, detail: str, last_quote: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -59,7 +169,23 @@ async def _track_symbol(symbol: str) -> None:
             quote = dict(quote)
             quote["tracker"] = "independent"
             quote["tracker_updated_at"] = datetime.now(timezone.utc).isoformat()
+            previous_quote = _quotes.get(symbol)
             _quotes[symbol] = quote
+            validated_quote = get_tracked_quote(symbol)
+            if validated_quote.get("status") == "LIVE":
+                _quotes[symbol] = validated_quote
+                try:
+                    await asyncio.to_thread(_persist_verified_quote, symbol, validated_quote)
+                except Exception:
+                    LOGGER.exception("Could not persist verified quote for %s.", symbol)
+            else:
+                # An invalid/newly stale provider response must not erase the
+                # last verified price already held by this tracker.
+                _quotes[symbol] = _offline(
+                    symbol,
+                    str(validated_quote.get("detail") or "Provider quote failed validation."),
+                    previous_quote,
+                )
             retry_delay = POLL_SECONDS
             await asyncio.sleep(POLL_SECONDS)
         except MarketUnavailable as exc:
@@ -92,6 +218,11 @@ async def start_market_data_manager() -> None:
     global _running
     if _running:
         return
+    try:
+        await asyncio.to_thread(_initialize_persistent_quote_cache)
+    except Exception:
+        # A database outage must not prevent live market tracking from starting.
+        LOGGER.exception("Could not initialize or restore the persistent quote cache.")
     _running = True
     for symbol in SYMBOLS:
         task = _tasks.get(symbol)
