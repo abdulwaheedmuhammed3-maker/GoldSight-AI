@@ -12,6 +12,8 @@ import {
   readSelectedSiftingIoSymbols,
 } from "./feed-preferences";
 import { readSiftingIoCredential } from "./secure-credentials";
+import { isMarketSessionOpen } from "./market-session";
+import { shouldRecoverFeed } from "./feed-recovery";
 import { SIFTING_IO_INSTRUMENTS, type SiftingIoInstrument } from "./instrument-catalog";
 import { DemoTradingEngine } from "../trades/demo-trading";
 export { SIFTING_IO_INSTRUMENTS };
@@ -108,16 +110,22 @@ export function disconnectSiftingIoFeeds(): void {
   announceFeedConnectionChanged();
 }
 
-function feedNeedsRecovery(instrumentId: string, maxQuoteAgeMs: number): boolean {
+function feedNeedsRecovery(
+  instrumentId: string,
+  maxLiveQuoteAgeMs: number,
+  noQuoteGraceMs: number,
+  snapshotGraceMs: number,
+): boolean {
+  const now = Date.now();
+  // Closed FX and commodity sessions should retain their last accepted price
+  // without reconnect loops. BTCUSD remains checked continuously.
+  if (!isMarketSessionOpen(instrumentId, now)) return false;
   const state = marketEngine.getState(instrumentId);
-  if (state.feedStatus === "CONNECTING") return false;
-  return !(
-    state.feedStatus === "CONNECTED" &&
-    state.quote.freshness === "LIVE" &&
-    state.quote.quote !== null &&
-    state.quote.quoteAgeMs !== null &&
-    state.quote.quoteAgeMs <= maxQuoteAgeMs
-  );
+  return shouldRecoverFeed(state.feedStatus, state.quote, now, {
+    maxLiveQuoteAgeMs,
+    noQuoteGraceMs,
+    snapshotGraceMs,
+  });
 }
 
 /**
@@ -138,14 +146,19 @@ export function recoverMarketDataConnections(reason = "app resumed"): Promise<vo
   runtimeRecoveryInFlight = (async () => {
     const restarted: string[] = [];
 
-    if (marketEngine.reconnectIfNeeded("BTCUSD", "Binance Spot", 5_000)) {
+    if (feedNeedsRecovery("BTCUSD", 5_000, 15_000, 20_000)) {
+      marketEngine.connect("BTCUSD", "Binance Spot");
       restarted.push("BTCUSD");
     }
 
     const selectedSymbols = [...appliedSiftingIoSymbols];
-    if (selectedSymbols.some((symbol) =>
-      feedNeedsRecovery(symbol, 30_000),
-    )) {
+    if (selectedSymbols.some((symbol) => {
+      const state = marketEngine.getState(symbol);
+      const snapshotGrace = state.quote.quote?.transport === "REST_SNAPSHOT"
+        ? 6 * 60_000 + 30_000
+        : 45_000;
+      return feedNeedsRecovery(symbol, 30_000, 30_000, snapshotGrace);
+    })) {
       try {
         const savedKey = await readSiftingIoCredential();
         if (savedKey && selectedSymbols.length > 0) {
@@ -177,6 +190,13 @@ function installRuntimeRecoveryListeners(): void {
     if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
     void recoverMarketDataConnections("app foregrounded");
   };
+
+  // WebSockets can remain technically connected after ticks stop arriving.
+  // Recheck freshness while the app is in use, not only after a resume event.
+  window.setInterval(() => {
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    void recoverMarketDataConnections("feed freshness watchdog");
+  }, 5_000);
 
   window.addEventListener("offline", () => {
     // Stop retry loops while the device has no network. The cached last-known-good
