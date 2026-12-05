@@ -1,5 +1,17 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 
+export interface BackgroundMarketBridge {
+  getSiftingIoKey(): string | null;
+  notifyTradeEvent(title: string, body: string, eventId: string): void;
+  reportWorkerStatus(status: string): void;
+}
+
+declare global {
+  interface Window {
+    TradeSightBackground?: BackgroundMarketBridge;
+  }
+}
+
 interface SecureCredentialsPlugin {
   saveSiftingIoKey(options: { apiKey: string }): Promise<{ saved: boolean }>;
   getSiftingIoKey(): Promise<{ apiKey: string | null }>;
@@ -22,7 +34,13 @@ export async function saveSiftingIoCredential(apiKey: string): Promise<void> {
 }
 
 export async function readSiftingIoCredential(): Promise<string | null> {
-  if (!canPersistMarketCredentials()) return null;
+  if (!canPersistMarketCredentials()) {
+    // The isolated Android background WebView receives the same Keystore-backed
+    // credential through its private, packaged-content-only native bridge.
+    return typeof window !== "undefined"
+      ? window.TradeSightBackground?.getSiftingIoKey() ?? null
+      : null;
+  }
   const result = await SecureCredentials.getSiftingIoKey();
   return typeof result.apiKey === "string" && result.apiKey.trim()
     ? result.apiKey

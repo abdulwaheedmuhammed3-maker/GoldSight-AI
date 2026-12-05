@@ -29,6 +29,7 @@ let appliedSiftingIoSymbols: SiftingIoInstrument[] = [];
 let runtimeRecoveryListenersInstalled = false;
 let runtimeRecoveryInFlight: Promise<void> | null = null;
 let lastRuntimeRecoveryAtMs = 0;
+let runtimePaused = false;
 
 export function getAppliedSiftingIoSymbols(): SiftingIoInstrument[] {
   return [...appliedSiftingIoSymbols];
@@ -140,6 +141,7 @@ function feedNeedsRecovery(
  * CONNECTED flag. Cached quotes remain visible but cannot be used as live input.
  */
 export function recoverMarketDataConnections(reason = "app resumed"): Promise<void> {
+  if (runtimePaused) return Promise.resolve();
   if (typeof window === "undefined" || typeof navigator !== "undefined" && navigator.onLine === false) {
     return Promise.resolve();
   }
@@ -256,13 +258,13 @@ export function startMarketDataRuntime(): Promise<void> {
       console.error("TradeSight could not restore saved setup outcomes", error);
     }
 
-    marketEngine.connect("BTCUSD", "Binance Spot");
+    if (!runtimePaused) marketEngine.connect("BTCUSD", "Binance Spot");
 
     // The key is retrieved only from Android Keystore-backed storage.
     // Browser/PWA sessions intentionally do not persist this credential.
     try {
       const savedKey = await readSiftingIoCredential();
-      if (savedKey) {
+      if (savedKey && !runtimePaused) {
         connectSiftingIoFeeds(savedKey, readSavedSiftingIoSelection());
         console.info("TradeSight restored the saved SiftingIO feed connection.");
       }
@@ -273,4 +275,33 @@ export function startMarketDataRuntime(): Promise<void> {
     installRuntimeRecoveryListeners();
   })();
   return startup;
+}
+
+
+/**
+ * Hand feed ownership to the Android headless WebView before the app is hidden.
+ * Closing every active connection here prevents two V2 runtimes from sharing
+ * the account's single SiftingIO WebSocket allowance.
+ */
+export function pauseMarketDataRuntime(): void {
+  if (runtimePaused) return;
+  runtimePaused = true;
+  marketEngine.disconnectAll();
+}
+
+/** Reclaim feed ownership after the Android background WebView has stopped. */
+export async function resumeMarketDataRuntime(): Promise<void> {
+  if (!startup) await startMarketDataRuntime();
+  if (!runtimePaused) return;
+  runtimePaused = false;
+
+  marketEngine.connect("BTCUSD", "Binance Spot");
+  try {
+    const savedKey = await readSiftingIoCredential();
+    if (savedKey) {
+      connectSiftingIoFeeds(savedKey, readSavedSiftingIoSelection());
+    }
+  } catch (error) {
+    console.warn("TradeSight could not reclaim its SiftingIO connection after background monitoring.", error);
+  }
 }
