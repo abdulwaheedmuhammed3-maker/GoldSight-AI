@@ -20,6 +20,10 @@ interface MarketChartPanelProps {
 
 type ChartInstrument = VisibleInstrumentSymbol;
 
+const CHART_TIMEFRAMES: readonly SupportedTimeframe[] = [
+  "1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M",
+];
+
 function formatTimeframeLabel(timeframe: string): string {
   return timeframe.endsWith("m") ? timeframe : timeframe.toUpperCase();
 }
@@ -74,6 +78,7 @@ export default function MarketChartPanel({
   const quote = useCanonicalQuote(instrumentId);
   const chartCandles = useCandles(instrumentId, timeframe, providerId);
   const selectedTrend = currentTrend(chartCandles);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -95,6 +100,8 @@ export default function MarketChartPanel({
 
   useEffect(() => {
     let active = true;
+    setHistoryLoading(true);
+    setHistoryError(null);
     marketEngine.loadHistory(instrumentId, providerId, timeframe, 240)
       .then(() => {
         if (active) setHistoryError(null);
@@ -103,9 +110,23 @@ export default function MarketChartPanel({
         if (active) {
           setHistoryError(error instanceof Error ? error.message : "Candle history is temporarily unavailable.");
         }
+      })
+      .finally(() => {
+        if (active) setHistoryLoading(false);
       });
     return () => { active = false; };
   }, [instrumentId, providerId, timeframe]);
+
+  const retryHistory = () => {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    void marketEngine.loadHistory(instrumentId, providerId, timeframe, 240)
+      .then(() => setHistoryError(null))
+      .catch((error: unknown) => {
+        setHistoryError(error instanceof Error ? error.message : "Candle history is temporarily unavailable.");
+      })
+      .finally(() => setHistoryLoading(false));
+  };
 
   const price = quote.quote;
   const session = getMarketSessionStatus(instrumentId, clock);
@@ -147,7 +168,7 @@ export default function MarketChartPanel({
       <div className="chart-tools">
         <label className="symbol-select">
           <span className={"symbol-dot " + (instrumentId === "BTCUSD" ? "blue" : "gold")} />
-          <select value={instrumentId} onChange={(event) => setInstrumentId(event.target.value as ChartInstrument)}>
+          <select aria-label="Chart instrument" value={instrumentId} onChange={(event) => setInstrumentId(event.target.value as ChartInstrument)}>
             {visibleForexSymbols.length > 0 ? (
               <optgroup label="Forex">
                 {visibleForexSymbols.map((symbol) => (
@@ -167,23 +188,29 @@ export default function MarketChartPanel({
             </optgroup>
           </select>
         </label>
-        <div className="timeframe-list">
-          {(["1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M"] as const).map((item) => (
-            <button
-              className={timeframe === item ? "selected" : ""}
-              onClick={() => onTimeframeChange(item)}
-              key={item}
-              type="button"
-            >
-              {formatTimeframeLabel(item)}
-            </button>
-          ))}
-        </div>
+        <label className="chart-timeframe-select">
+          <span>TIMEFRAME</span>
+          <select
+            aria-label="Chart timeframe"
+            value={timeframe}
+            onChange={(event) => onTimeframeChange(event.target.value as SupportedTimeframe)}
+          >
+            {CHART_TIMEFRAMES.map((item) => (
+              <option key={item} value={item}>{formatTimeframeLabel(item)}</option>
+            ))}
+          </select>
+          <i aria-hidden="true">⌄</i>
+        </label>
       </div>
 
-      <PriceChart instrumentId={instrumentId} timeframe={timeframe} providerId={providerId} />
-
-      {historyError ? <details><summary>Chart history details</summary><p>{historyError}</p></details> : null}
+      <PriceChart
+        instrumentId={instrumentId}
+        timeframe={timeframe}
+        providerId={providerId}
+        historyLoading={historyLoading}
+        historyError={historyError}
+        onRetryHistory={retryHistory}
+      />
 
       <div className="chart-footer">
         <span>TIMEFRAME <b>{formatTimeframeLabel(timeframe)}</b></span>
