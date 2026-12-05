@@ -91,7 +91,88 @@ function createInput(overrides: Partial<Parameters<typeof analyzeTradingSignal>[
   };
 }
 
-describe("multi-timeframe signal engine", () => {
+
+
+function quoteStateAt(price: number): InstrumentQuoteState {
+  const state = quoteState();
+  return {
+    ...state,
+    quote: {
+      ...state.quote!,
+      price,
+      bid: price - 0.1,
+      ask: price + 0.1,
+      last: price,
+      sourceTimeMs: now - 100,
+      receivedTimeMs: now,
+    },
+  };
+}
+
+function zoneBars(
+  timeframeSeconds: number,
+  side: "BUY" | "SELL",
+  reaction = true,
+): HistoricalCandle[] {
+  const pattern = [
+    { open: 100.5, high: 102, low: 99.5, close: 101 },
+    { open: 101, high: 103, low: 100.5, close: 102 },
+    { open: 102, high: 103, low: 100, close: 101.5 },
+    { open: 101.5, high: 102, low: 99, close: 100.5 },
+    { open: 100.5, high: 101, low: 98, close: 99.5 },
+    { open: 99.5, high: 101, low: 98.8, close: 100.5 },
+    { open: 100.5, high: 102, low: 100, close: 101.5 },
+    { open: 101.5, high: 104, low: 101, close: 102.5 },
+    { open: 102.5, high: 103, low: 100.5, close: 101.5 },
+    { open: 101.5, high: 102, low: 99, close: 100.5 },
+  ];
+  const output: HistoricalCandle[] = Array.from({ length: 6 }, (_, cycle) =>
+    pattern.map((bar, index) => {
+      const offset = cycle * pattern.length + index;
+      return {
+        ...bar,
+        time: Math.floor((now - (61 - offset) * timeframeSeconds * 1_000) / 1_000),
+        closed: true,
+      };
+    }),
+  ).flat();
+  const index = output.length;
+  const finalBar = side === "BUY"
+    ? reaction
+      ? { open: 98.6, high: 100.3, low: 97.7, close: 100.1 }
+      : { open: 100.2, high: 101.2, low: 99.6, close: 100.4 }
+    : reaction
+      ? { open: 103.4, high: 104.5, low: 101.7, close: 102.0 }
+      : { open: 101, high: 102, low: 100.4, close: 100.8 };
+  output.push({
+    ...finalBar,
+    time: Math.floor((now - timeframeSeconds * 1_000) / 1_000),
+    closed: true,
+  });
+  return output;
+}
+
+function zoneInput(
+  timeframe: "4h" | "1h" | "15m" | "5m",
+  side: "BUY" | "SELL",
+  overrides: Partial<Parameters<typeof analyzeTradingSignal>[0]> = {},
+) {
+  const timeframeSeconds = { "4h": 14_400, "1h": 3_600, "15m": 900, "5m": 300 }[timeframe];
+  const candles = {
+    "1w": bars(604_800),
+    "4h": bars(14_400),
+    [timeframe]: zoneBars(timeframeSeconds, side),
+    ...(overrides.candles ?? {}),
+  };
+  return createInput({
+    targetTimeframe: timeframe,
+    quoteState: quoteStateAt(side === "BUY" ? 99.5 : 102.5),
+    ...overrides,
+    candles,
+  });
+}
+
+describe("zone-first multi-timeframe signal engine", () => {
   it("rejects direct signal analysis when the instrument market is closed", () => {
     const weekendNow = Date.parse("2026-11-28T12:00:00Z");
     const input = createInput({
@@ -262,42 +343,39 @@ describe("multi-timeframe signal engine", () => {
     expect(result.diagnostics.candles["1w"].fresh).toBe(false);
   });
 
-  it("requires weekly direction to agree with the 4H bias", () => {
-    const result = analyzeTradingSignal(createInput({
+  it("keeps a zone-confirmed SELL when 1W is bullish and 4H is bearish", () => {
+    const result = analyzeTradingSignal(zoneInput("5m", "SELL", {
       candles: {
-        "1w": bars(604_800, 96, 100, -1),
-        "4h": bars(14_400),
-        "1h": bars(3_600),
-        "15m": bars(900),
-        "5m": bars(300),
-      },
-    }));
-    expect(result.status).toBe("NO_SETUP");
-    expect(result.diagnostics.rejectionCodes).toContain("WEEKLY_TREND_CONFLICT");
-  });
-
-  it("accepts a 4H candidate when 1W and 4H align even if lower execution timeframes disagree", () => {
-    const result = analyzeTradingSignal(createInput({
-      targetTimeframe: "4h",
-      candles: {
-        "1w": bars(604_800),
-        "4h": bars(14_400),
-        "1h": bars(3_600),
-        "15m": bars(900, 96, 100, -1),
-        "5m": bars(300, 96, 100, -1),
+        "1w": bars(604_800, 96, 100, 1),
+        "4h": bars(14_400, 96, 100, -1),
       },
     }));
     expect(result.status).toBe("SIGNAL");
-    expect(result.diagnostics.alignmentCount).toBe(2);
-    expect(result.signal?.trends["1w"]).toBe("BULLISH");
+    expect(result.signal?.side).toBe("SELL");
+    expect(result.signal?.zone.kind).toBe("SUPPLY_RESISTANCE");
+    expect(result.diagnostics.rejectionCodes).not.toContain("WEEKLY_TREND_CONFLICT");
   });
 
-  it("generates a structured 5M signal when all five timeframe directions confirm", () => {
-    const input = createInput();
-    const result = analyzeTradingSignal(input);
+  it("accepts a 4H demand-zone rejection without requiring lower execution timeframes", () => {
+    const result = analyzeTradingSignal(zoneInput("4h", "BUY", {
+      candles: {
+        "1w": bars(604_800),
+        "15m": [],
+        "5m": [],
+      },
+    }));
+    expect(result.status).toBe("SIGNAL");
+    expect(result.signal?.timeframe).toBe("4h");
+    expect(result.signal?.zone.kind).toBe("DEMAND_SUPPORT");
+    expect(result.diagnostics.candles["1h"].required).toBe(false);
+  });
+
+  it("generates a 5M BUY from a completed demand/support rejection", () => {
+    const result = analyzeTradingSignal(zoneInput("5m", "BUY"));
     expect(result.status).toBe("SIGNAL");
     expect(result.signal?.side).toBe("BUY");
     expect(result.signal?.timeframe).toBe("5m");
+    expect(result.signal?.zone.kind).toBe("DEMAND_SUPPORT");
     expect(result.signal?.takeProfits.tp2).toBeGreaterThan(result.signal!.entry);
     expect(result.signal?.takeProfits.tp4).toBeGreaterThan(result.signal!.takeProfits.tp3);
     expect(result.signal?.stopLoss).toBeLessThan(result.signal!.entry);
@@ -322,92 +400,53 @@ describe("multi-timeframe signal engine", () => {
     expect(result.diagnostics.structure1h).toBe("BUY_BOS");
   });
 
-  it("can validate a 1H opportunity without requiring 15M or 5M history", () => {
-    const input = createInput({
-      targetTimeframe: "1h",
-      candles: { "1w": bars(604_800), "4h": bars(14_400), "1h": bars(3_600), "15m": [], "5m": [] },
+  it("can validate a 1H demand-zone rejection without requiring 15M or 5M history", () => {
+    const input = zoneInput("1h", "BUY", {
+      candles: { "15m": [], "5m": [] },
     });
     const result = analyzeTradingSignal(input);
     expect(result.status).toBe("SIGNAL");
     expect(result.signal?.timeframe).toBe("1h");
-    expect(result.diagnostics.structure15m).toBe("NOT_REQUIRED");
   });
 
-  it("can validate a 15M opportunity without requiring 5M history", () => {
-    const input = createInput({
-      targetTimeframe: "15m",
-      candles: { "1w": bars(604_800), "4h": bars(14_400), "1h": bars(3_600), "15m": bars(900), "5m": [] },
-    });
+  it("can validate a 15M supply-zone rejection without requiring 5M history", () => {
+    const input = zoneInput("15m", "SELL", { candles: { "5m": [] } });
     const result = analyzeTradingSignal(input);
     expect(result.status).toBe("SIGNAL");
     expect(result.signal?.timeframe).toBe("15m");
-    expect(result.diagnostics.structure5m).toBe("NOT_REQUIRED");
+    expect(result.signal?.side).toBe("SELL");
+    expect(result.signal?.zone.kind).toBe("SUPPLY_RESISTANCE");
   });
-  it("labels a confirmed 5M BOS as BOS when the same candle also sweeps liquidity", () => {
-    const fiveMinute = bars(300);
-    const priorStructure = analyzeStructure(fiveMinute);
-    const last = fiveMinute[fiveMinute.length - 1];
-    fiveMinute[fiveMinute.length - 1] = {
-      ...last,
-      low: priorStructure.swingLow!.price - 1,
-    };
-
-    const result = analyzeTradingSignal(createInput({
-      candles: {
-        "5m": fiveMinute,
-        "15m": bars(900),
-        "1h": bars(3_600),
-        "4h": bars(14_400),
-        "1w": bars(604_800),
-      },
-    }));
-
+  it("uses the zone sweep-and-reclaim as a valid supporting trigger", () => {
+    const result = analyzeTradingSignal(zoneInput("5m", "BUY"));
     expect(result.status).toBe("SIGNAL");
-    expect(result.signal?.structure).toBe("BOS");
+    expect(result.signal?.structure).toBe("LIQUIDITY_SWEEP");
   });
 
-  it("validates a 5M entry independently of the 15M candidate", () => {
-    const input = createInput({
-      candles: {
-        "5m": bars(300),
-        "15m": bars(900, 96, 100, 1, false),
-        "1h": bars(3_600),
-        "4h": bars(14_400),
-        "1w": bars(604_800),
-      },
-    });
-    const result = analyzeTradingSignal(input);
+  it("keeps 15M history independent when validating a 5M zone reaction", () => {
+    const result = analyzeTradingSignal(zoneInput("5m", "BUY", {
+      candles: { "15m": bars(900, 96, 100, -1, false) },
+    }));
     expect(result.status).toBe("SIGNAL");
     expect(result.signal?.timeframe).toBe("5m");
     expect(result.diagnostics.candles["15m"].required).toBe(false);
   });
 
-  it("requires a confirmed 5M structure break, not a wick sweep alone", () => {
-    const input = createInput({
-      candles: {
-        "5m": bars(300, 96, 100, 1, false),
-        "15m": bars(900),
-        "1h": bars(3_600),
-        "4h": bars(14_400),
-        "1w": bars(604_800),
-      },
-    });
-    const result = analyzeTradingSignal(input);
+  it("shows a watching candidate at a demand zone until a completed rejection forms", () => {
+    const result = analyzeTradingSignal(zoneInput("5m", "BUY", {
+      candles: { "5m": zoneBars(300, "BUY", false) },
+    }));
     expect(result.status).toBe("NO_SETUP");
-    expect(result.diagnostics.rejectionCodes).toContain("NO_TIMEFRAME_TRIGGER");
+    expect(result.candidate?.side).toBe("BUY");
+    expect(result.candidate?.state).toBe("WATCHING");
+    expect(result.candidate?.zone.kind).toBe("DEMAND_SUPPORT");
+    expect(result.diagnostics.rejectionCodes).toContain("ZONE_REJECTION_PENDING");
   });
 
-  it("does not treat 1H as directional context when validating a 5M setup", () => {
-    const input = createInput({
-      candles: {
-        "5m": bars(300),
-        "15m": bars(900),
-        "1h": bars(3_600, 96, 100, -1),
-        "4h": bars(14_400),
-        "1w": bars(604_800),
-      },
-    });
-    const result = analyzeTradingSignal(input);
+  it("does not let an opposing 1H structure erase a confirmed 5M zone reaction", () => {
+    const result = analyzeTradingSignal(zoneInput("5m", "BUY", {
+      candles: { "1h": bars(3_600, 96, 100, -1) },
+    }));
     expect(result.status).toBe("SIGNAL");
     expect(result.signal?.timeframe).toBe("5m");
     expect(result.diagnostics.candles["1h"].required).toBe(false);
