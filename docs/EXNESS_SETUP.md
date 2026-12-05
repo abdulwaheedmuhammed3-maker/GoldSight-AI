@@ -6,13 +6,13 @@ This adapter is read-only. It fetches candles and live ticks; it does not place 
 
 - `MARKET_DATA_PROVIDER=exness`
 - `EXN_API_KEY`: API key identifier from Exness Key Management
-- `EXN_PRIVATE_KEY`: Ed25519 signing key in PEM format or base64url-encoded 32-byte seed
+- `EXN_PRIVATE_KEY`: the Exness-generated 128-character hexadecimal private key (64 bytes: 32-byte seed + matching 32-byte public key), or the PKCS#8 Ed25519 PEM when you register your own public key
 - `EXN_ACCOUNT_ID`: numeric trading account ID linked to the key
-- `EXN_DISCOVERY_BASE_URL=https://api.exness.com`: gateway host shown in the Exness DNS widget
+- `EXN_DISCOVERY_BASE_URL`: copy the exact HTTPS Gateway host shown in **Key Management → DNS widget**. Do not use `https://api.exness.com` or `https://api.exness-api.com`; current Exness documentation identifies those as review/example hosts, not production Gateway fallbacks.
 - Optional: `EXN_INSTRUMENT_XAUUSD=XAUUSD`
 - Optional: `EXN_INSTRUMENT_BTCUSD=BTCUSD`
 
-Store credentials only in Render environment variables. Never commit them to GitHub, place them in frontend code, or send them in chat. The gateway host is not the account Access Point: the backend discovers the Access Point before account-scoped requests.
+Store credentials only in Render environment variables. Never commit them to GitHub, place them in frontend code, or send them in chat. The DNS widget Gateway host is not the account Access Point: the backend discovers the Access Point before account-scoped requests. Keep the API key identifier and its matching private signing key from the same Key Management key pair.
 
 ## Data flow
 
