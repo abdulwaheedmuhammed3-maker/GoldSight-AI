@@ -11,7 +11,16 @@ import "@fontsource/manrope/600.css";
 import "@fontsource/manrope/700.css";
 import "@fontsource/manrope/800.css";
 import App from "./App";
-import { startMarketDataRuntime } from "./domain/market-data/runtime";
+import {
+  pauseMarketDataRuntime,
+  resumeMarketDataRuntime,
+  startMarketDataRuntime,
+} from "./domain/market-data/runtime";
+import {
+  getNativeMarketMonitorStatus,
+  stopNativeBackgroundWorker,
+  startNativeBackgroundWorker,
+} from "./native/market-monitor";
 import "./styles.css";
 
 const rootElement = document.getElementById("root");
@@ -19,7 +28,53 @@ if (!rootElement) {
   throw new Error("TradeSight root element was not found.");
 }
 
-void startMarketDataRuntime();
+let lifecycleTransition: Promise<void> = Promise.resolve();
+
+function handleVisibilityChange(): void {
+  lifecycleTransition = lifecycleTransition.then(async () => {
+    if (document.visibilityState === "hidden") {
+      const status = await getNativeMarketMonitorStatus().catch(() => null);
+      if (!status?.running) return;
+
+      // Release the foreground runtime's provider sockets before the service
+      // creates its headless runtime. This is essential for SiftingIO accounts
+      // with a single-connection allowance.
+      pauseMarketDataRuntime();
+      if (!status.workerRunning) {
+        try {
+          await startNativeBackgroundWorker();
+        } catch (error) {
+          await resumeMarketDataRuntime();
+          console.error("TradeSight could not hand monitoring to Android.", error);
+        }
+      }
+      return;
+    }
+
+    const status = await getNativeMarketMonitorStatus().catch(() => null);
+    if (status?.workerRunning) {
+      await stopNativeBackgroundWorker().catch((error: unknown) => {
+        console.error("TradeSight could not stop the background worker cleanly.", error);
+      });
+    }
+    await resumeMarketDataRuntime();
+  }).catch((error: unknown) => {
+    console.error("TradeSight app lifecycle handoff failed.", error);
+  });
+}
+
+document.addEventListener("visibilitychange", handleVisibilityChange);
+window.addEventListener("pageshow", handleVisibilityChange);
+
+async function initializeForegroundRuntime(): Promise<void> {
+  // If Android recreated the Activity while the service worker survived, stop
+  // that worker first so the visible app never competes for live provider feeds.
+  const status = await getNativeMarketMonitorStatus().catch(() => null);
+  if (status?.workerRunning) await stopNativeBackgroundWorker();
+  await startMarketDataRuntime();
+}
+
+void initializeForegroundRuntime();
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
