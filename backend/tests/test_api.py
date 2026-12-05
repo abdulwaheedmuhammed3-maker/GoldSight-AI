@@ -1014,6 +1014,7 @@ def test_market_session_endpoint_returns_symbol_schedule_without_candle_scan(mon
     from app import main
     monkeypatch.delenv("MARKET_DATA_PROVIDER_XAUUSD", raising=False)
     monkeypatch.delenv("MARKET_DATA_PROVIDER", raising=False)
+    monkeypatch.setattr(main, "get_tracked_quote", lambda requested_symbol: {})
 
     expected = {
         "market_status": "MARKET_CLOSED" if symbol != "BTCUSD" else "OPEN",
