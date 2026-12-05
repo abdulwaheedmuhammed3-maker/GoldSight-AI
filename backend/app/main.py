@@ -1377,8 +1377,8 @@ def setup_performance(
     limit: int = Query(200, ge=1, le=200),
     x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
 ):
-    _require_demo_api_token(x_demo_api_token)
     """Summarize tracked TP/SL outcomes among the most recent saved setups."""
+    _require_demo_api_token(x_demo_api_token)
     if not database_configured():
         raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
     try:
@@ -1713,6 +1713,19 @@ def verify_exness_provider():
         "live_count": live_count, "instrument_count": len(symbols), "results": results,
         "note": "Read-only verification from cached quote trackers. This endpoint opens no WebSocket connections, helping avoid extra Exness/Cloudflare handshakes. MARKET_CLOSED is expected on weekends; tracker states reflect actual quote availability."
     }
+
+@app.get("/api/v1/health/storage")
+def storage_health():
+    """Verify persistent history storage without exposing private rows."""
+    if not database_configured():
+        raise HTTPException(status_code=503, detail="Persistent storage is not initialized.")
+    try:
+        # Read at most one row only to verify a real PostgreSQL query succeeds.
+        list_setups(1)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Persistent storage health check failed.") from exc
+    return {"status": "ok", "storage": "available"}
+
 
 @app.get("/api/v1/health")
 async def health():
