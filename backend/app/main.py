@@ -368,7 +368,7 @@ def _apply_required_timeframe_context(
         for frame in CONTEXT_TIMEFRAMES
     }
     result["higher_timeframe_alignment"] = [
-        {"timeframe": frame, "trend": diagnostics[frame]["trend"], "status": diagnostics[frame]["status"]}
+        {"timeframe": frame, "trend": diagnostics[frame]["trend"]}
         for frame in CONTEXT_TIMEFRAMES
     ]
     status = str(result.get("status") or result.get("side") or "NO SETUP").upper()
