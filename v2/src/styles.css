@@ -1757,3 +1757,10 @@ body,
   line-height: 1.35;
 }
 .market-card-foot .state-pill { flex: 0 0 auto; }
+
+.market-card-foot .quote-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
