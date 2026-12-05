@@ -9,7 +9,7 @@ import {
   readVisibleInstrumentSymbols,
 } from "../market-data/feed-preferences";
 import type { OutcomeMonitor } from "./outcome-monitor";
-import { notifySignalSetups } from "./notification-service";
+import { notifyActiveSetups, notifySignalSetups } from "./notification-service";
 import {
   analyzeTradingSignal,
   SIGNAL_TIMEFRAMES,
@@ -78,6 +78,7 @@ export class SignalScanner {
     private readonly now: () => number = Date.now,
     private readonly analyze: SignalAnalyzer = analyzeTradingSignal,
     private readonly notifySetup: SetupNotifier = notifySignalSetups,
+    private readonly notifyActiveSetup: SetupNotifier = notifyActiveSetups,
   ) {}
 
   private alertNewSetups(signals: readonly TradingSignal[]): void {
@@ -88,6 +89,17 @@ export class SignalScanner {
       });
     } catch (error) {
       console.error("TradeSight could not notify newly validated setups", error);
+    }
+  }
+
+  private alertActiveSetups(signals: readonly TradingSignal[]): void {
+    if (signals.length === 0) return;
+    try {
+      void Promise.resolve(this.notifyActiveSetup(signals)).catch((error: unknown) => {
+        console.error("TradeSight could not notify newly active setups", error);
+      });
+    } catch (error) {
+      console.error("TradeSight could not notify newly active setups", error);
     }
   }
 
@@ -288,6 +300,7 @@ export class SignalScanner {
     }
     for (const group of bySide.values()) {
       this.alertNewSetups(group);
+      this.alertActiveSetups(group);
     }
 
     const timeframeResults: SignalTimeframeScan[] = results.map(({ timeframe, result }) => ({
