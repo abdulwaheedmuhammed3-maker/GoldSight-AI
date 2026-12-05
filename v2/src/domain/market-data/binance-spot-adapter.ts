@@ -68,7 +68,7 @@ export async function fetchBinanceJson(
       }
       return await response.json();
     } catch (error) {
-      if (signal?.aborted) throw error;
+      if (signal?.aborted) throw new Error("Binance request was cancelled.");
       failures.push(
         (requestController.signal.aborted
           ? "Request timed out at "
