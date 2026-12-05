@@ -12,7 +12,7 @@ import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
 import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
-import { calculateDemoPositionMark, summarizeDemoPnl } from './demoPnl.js'
+import { calculateDemoPositionMark, summarizeDemoPnl, resolveDemoCloseLabel, demoPnlTone } from './demoPnl.js'
 
 const Education = lazy(() => import('./Education'))
 const StockPortfolio = lazy(() => import('./StockPortfolio'))
@@ -3511,14 +3511,8 @@ export default function App() {
         const exitPrice = trade.exit_price == null ? null : fmt(trade.exit_price, priceDigitsFor(trade.symbol))
         const totalPnl = Number(trade.pnl ?? 0)
         const hasRealisedPnl = trade.pnl != null && Number.isFinite(totalPnl)
-        const isProfitable = hasRealisedPnl && totalPnl >= 0
-        // A stop at entry after profitable scale-outs is a profitable trade,
-        // even though the mechanical final exit trigger was the stop.
-        const closeLabel = closeReason === 'SL' && isProfitable ? 'PROFIT'
-          : closeReason.startsWith('TP') ? closeReason + ' HIT'
-          : closeReason === 'SL' ? 'SL HIT'
-          : closeReason === 'MANUAL' ? 'MANUAL EXIT'
-          : closeReason.replace(/_/g, ' ')
+        const resultTone = demoPnlTone(hasRealisedPnl ? totalPnl : null)
+        const closeLabel = resolveDemoCloseLabel(closeReason, hasRealisedPnl ? totalPnl : null)
         return <div className="history-row demo-row demo-row-compact" key={trade.id}>
           <div className="demo-summary-heading">
             <span className={trade.side.toLowerCase()}>{trade.side}</span>
@@ -3532,7 +3526,7 @@ export default function App() {
           {isOpen ? <div className="demo-summary-outcome">
             {highestReached > 0 && <b className="buy">TP{highestReached} HIT · {signedAmount(partialPnl)}</b>}
             <span>SL {fmt(trade.stop_loss, priceDigitsFor(trade.symbol))}{nextTarget != null ? ' · TP' + (nextTargetIndex + 1) + ' ' + fmt(nextTarget, priceDigitsFor(trade.symbol)) : ''}</span>
-          </div> : <div className={`demo-summary-outcome ${isProfitable ? 'buy' : hasRealisedPnl ? 'sell' : ''}`}>
+          </div> : <div className={`demo-summary-outcome ${resultTone === 'profit' ? 'buy' : resultTone === 'loss' ? 'sell' : ''}`}>
             <b>{closeLabel}{exitPrice ? ' · ' + exitPrice : ''} · {signedAmount(totalPnl)}</b>
           </div>}
           <div className="demo-summary-footer">
