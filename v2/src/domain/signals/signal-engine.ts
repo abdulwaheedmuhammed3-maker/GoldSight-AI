@@ -19,7 +19,7 @@ export const SIGNAL_TIMEFRAMES: readonly SignalTimeframe[] = [
 ];
 export const SIGNAL_CONTEXT_TIMEFRAMES: readonly SignalContextTimeframe[] = ["1M", "1w", "1d", "4h"];
 
-export type SignalCandles = Readonly<Record<SignalTimeframe, readonly HistoricalCandle[]>>;
+export type SignalCandles = Readonly<Partial<Record<SignalTimeframe, readonly HistoricalCandle[]>>>;
 
 export interface SignalEngineInput {
   readonly instrumentId: string;
@@ -243,7 +243,7 @@ function buildDiagnostics(
       return [timeframe, {
         timeframe,
         required: needed.includes(timeframe),
-        receivedCount: input.candles[timeframe].length,
+        receivedCount: input.candles[timeframe]?.length ?? 0,
         completedCount: completed.length,
         minimumRequired: MIN_HISTORY,
         latestCloseTimeMs,
@@ -300,7 +300,7 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
   const bars = Object.fromEntries(
     SIGNAL_TIMEFRAMES.map((timeframe) => [
       timeframe,
-      completedCandles(input.candles[timeframe], timeframe, input.nowMs),
+      completedCandles(input.candles[timeframe] ?? [], timeframe, input.nowMs),
     ]),
   ) as Record<SignalTimeframe, HistoricalCandle[]>;
 
