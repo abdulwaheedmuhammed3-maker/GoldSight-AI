@@ -105,3 +105,8 @@ Portfolio includes a local paper-trading account. The user chooses the starting 
 Risk per entry is configurable from 0.25% up to a hard 5% of the account cash balance at entry. No more than three demo positions can be open at once, and only one open position per instrument is permitted to prevent multiple timeframe signals stacking on the same symbol. A position exits in thirds at TP1 (1R), TP2 (2R) and TP3 (3R); any remaining fraction closes at the original stop loss. Turning automatic trading off prevents new entries but does not stop management of existing positions.
 
 This is simulation only. No broker orders are sent. The simulator uses R-multiple cash accounting in NGN rather than broker contract sizes; spread, commission, swap, slippage and currency-conversion differences are not modeled. Automatic demo management requires the app to be running and receiving fresh live WebSocket ticks. Demo account balances and positions are included in newly created encrypted backups. Export a new backup after demo trading activity and store it separately from the phone before reinstalling or clearing app data.
+
+
+## V2 signal timeframe validation
+
+The V2 signal engine uses completed 1W candles as mandatory directional context and 4H, 1H, 15M and 5M as execution frames. A valid setup requires at least 40 completed weekly bars, a latest completed weekly close no older than ten days, and 1W direction aligned with the 4H bias. At least three fresh directions among 1W/4H/1H/15M/5M must align; missing or stale readings do not count. SiftingIO weekly candles are aggregated from daily bars to retain enough weekly history.
