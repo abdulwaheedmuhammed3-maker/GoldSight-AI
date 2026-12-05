@@ -867,3 +867,60 @@ def test_demo_position_replays_same_provider_finer_candles_to_recover_tp4_after_
     ]
     assert len(tp4_events) == 1
     assert tp4_events[0][1][2] == 43254.50
+
+
+def test_demo_slice_pnl_treats_stop_at_entry_as_zero_residual_loss():
+    from app.demo_trading import _demo_slice_pnl
+
+    trade = {
+        "entry": 0.83389,
+        "stop_loss": 0.83389,  # Stop has already been moved to breakeven.
+        "side": "SELL",
+        "risk_amount": 5000.0,
+    }
+    assert _demo_slice_pnl(trade, lot=0.06, exit_price=0.83389, original_lot=0.12) == 0.0
+
+
+def test_demo_slice_pnl_preserves_signed_profit_and_loss_on_risk_based_fallback():
+    from app.demo_trading import _demo_slice_pnl
+
+    trade = {
+        "entry": 0.83389,
+        "stop_loss": 0.83889,
+        "side": "SELL",
+        "risk_amount": 5000.0,
+    }
+    profit = _demo_slice_pnl(trade, lot=0.06, exit_price=0.82889, original_lot=0.12)
+    loss = _demo_slice_pnl(trade, lot=0.06, exit_price=0.83889, original_lot=0.12)
+    assert profit == 2500.0
+    assert loss == -2500.0
+
+
+def test_demo_result_classifies_non_negative_sl_close_as_profit():
+    from app.demo_trading import _demo_result_reason
+
+    assert _demo_result_reason("SL", 4253.24) == "PROFIT"
+    assert _demo_result_reason("SL", 0.0) == "PROFIT"
+    assert _demo_result_reason("SL", -1470.15) == "SL"
+    assert _demo_result_reason("TP4", 10174.60) == "TP4"
+
+
+def test_demo_store_migrates_historical_non_loss_sl_rows_to_profit():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    startup = code[code.index("def initialize_demo_store"):code.index("\ndef _account")]
+    assert "SET close_reason='PROFIT'" in startup
+    assert "WHERE status='CLOSED' AND UPPER(COALESCE(close_reason,''))='SL'" in startup
+    assert "AND COALESCE(pnl,0) >= 0" in startup
+
+
+def test_demo_settlement_keeps_mechanical_sl_event_but_persists_net_result():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    management = code[code.index("def _manage_demo_market"):code.index("\ndef _drain_demo_setup_queue")]
+    assert "_demo_result_reason(reason, total_pnl)" in management
+    assert "(trade[\"id\"], reason, exit_price, final_lot, final_pnl, now)" in management
