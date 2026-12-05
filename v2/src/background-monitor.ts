@@ -1,10 +1,13 @@
 import { startMarketDataRuntime } from "./domain/market-data/runtime";
 import type { BackgroundMarketBridge } from "./domain/market-data/secure-credentials";
 
-const bridge: BackgroundMarketBridge | undefined = window.TradeSightBackground;
-if (!bridge) {
-  throw new Error("TradeSight native background bridge is unavailable.");
+function requireBackgroundBridge(): BackgroundMarketBridge {
+  const bridge = window.TradeSightBackground;
+  if (!bridge) throw new Error("TradeSight native background bridge is unavailable.");
+  return bridge;
 }
+
+const bridge = requireBackgroundBridge();
 
 // Capacitor LocalNotifications belongs to the visible Activity WebView. This
 // Notification shim routes the same V2 setup/TP/SL alerts through Android's
