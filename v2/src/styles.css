@@ -928,6 +928,85 @@ button { cursor: pointer; }
 .signal-timeframe-rejection .signal-rejection-item {
   font-size: 8px;
 }
+
+.signal-timeframe-rejection {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.signal-timeframe-rejection p { margin: 0; }
+.signal-timeframe-rejection small {
+  display: block;
+  margin-top: 6px;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: .35px;
+  text-transform: uppercase;
+}
+.signal-scan-status.has-candidate {
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.signal-scan-status.has-candidate.buy { color: #16a36a; }
+.signal-scan-status.has-candidate.sell { color: #e45463; }
+.signal-candidate-card {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.signal-candidate-zone-heading,
+.signal-candidate-zone-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .3px;
+}
+.signal-candidate-zone-range {
+  color: var(--ink);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.signal-candidate-pending {
+  display: grid;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.signal-candidate-pending p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.signal-zone-summary {
+  display: grid;
+  gap: 4px;
+  margin: 9px 0;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper);
+}
+.signal-zone-summary small,
+.signal-zone-summary span {
+  color: var(--muted);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: .35px;
+}
+.signal-zone-summary strong {
+  color: var(--ink);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
 .theme-dark .signal-timeframe-card {
   border-color: var(--line);
   background: var(--paper);
