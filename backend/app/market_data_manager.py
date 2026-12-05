@@ -195,11 +195,24 @@ async def _track_symbol(symbol: str) -> None:
             _quotes[symbol] = quote
             validated_quote = get_tracked_quote(symbol)
             if validated_quote.get("status") == "LIVE":
+                previous_price = None
+                if previous_quote and previous_quote.get("status") == "LIVE":
+                    try:
+                        previous_price = float(previous_quote.get("price"))
+                    except (TypeError, ValueError, OverflowError):
+                        previous_price = None
                 _quotes[symbol] = validated_quote
                 try:
                     await asyncio.to_thread(_persist_verified_quote, symbol, validated_quote)
                 except Exception:
                     LOGGER.exception("Could not persist verified quote for %s.", symbol)
+                try:
+                    from app.setup_history import refresh_setup_outcomes_from_quote
+                    await asyncio.to_thread(
+                        refresh_setup_outcomes_from_quote, symbol, validated_quote, previous_price
+                    )
+                except Exception:
+                    LOGGER.exception("Live quote outcome monitoring failed for %s.", symbol)
             else:
                 # An invalid/newly stale provider response must not erase the
                 # last verified price already held by this tracker.
