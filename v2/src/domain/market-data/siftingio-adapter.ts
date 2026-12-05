@@ -327,6 +327,10 @@ export function aggregateWeeklyCandles(
   }
 
   return [...grouped.entries()]
+    // FX and commodity sessions normally contribute five daily bars per week.
+    // Accept four-bar holiday weeks, but never count a one-to-three-day partial
+    // provider response as a complete weekly directional candle.
+    .filter(([, parts]) => parts.length >= 4)
     .sort((a, b) => a[0] - b[0])
     .map(([time, unsorted]) => {
       const parts = [...unsorted].sort((a, b) => a.time - b.time);
