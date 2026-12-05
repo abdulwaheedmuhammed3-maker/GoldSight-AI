@@ -40,8 +40,13 @@ function handleVisibilityChange(): void {
       // creates its headless runtime. This is essential for SiftingIO accounts
       // with a single-connection allowance.
       pauseMarketDataRuntime();
-      if (!status.workerRunning) {
+      const workerStarting = status.workerStatus === "STARTING" || status.workerStatus === "INITIALIZING";
+      if (!status.workerRunning && !workerStarting) {
         try {
+          if (status.workerStatus === "FAILED" || status.workerStatus === "ERROR" ||
+              status.workerStatus === "RENDERER_STOPPED") {
+            await stopNativeBackgroundWorker();
+          }
           await startNativeBackgroundWorker();
         } catch (error) {
           await resumeMarketDataRuntime();
@@ -52,7 +57,11 @@ function handleVisibilityChange(): void {
     }
 
     const status = await getNativeMarketMonitorStatus().catch(() => null);
-    if (status?.workerRunning) {
+    const workerMayBeActive = Boolean(status &&
+      status.workerStatus !== "STOPPED" &&
+      status.workerStatus !== "SERVICE_STOPPED" &&
+      status.workerStatus !== "UNAVAILABLE");
+    if (status?.workerRunning || workerMayBeActive) {
       await stopNativeBackgroundWorker().catch((error: unknown) => {
         console.error("TradeSight could not stop the background worker cleanly.", error);
       });
@@ -70,7 +79,11 @@ async function initializeForegroundRuntime(): Promise<void> {
   // If Android recreated the Activity while the service worker survived, stop
   // that worker first so the visible app never competes for live provider feeds.
   const status = await getNativeMarketMonitorStatus().catch(() => null);
-  if (status?.workerRunning) await stopNativeBackgroundWorker();
+  const workerMayBeActive = Boolean(status &&
+    status.workerStatus !== "STOPPED" &&
+    status.workerStatus !== "SERVICE_STOPPED" &&
+    status.workerStatus !== "UNAVAILABLE");
+  if (status?.workerRunning || workerMayBeActive) await stopNativeBackgroundWorker();
   await startMarketDataRuntime();
 }
 
