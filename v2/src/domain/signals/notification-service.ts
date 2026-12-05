@@ -80,7 +80,7 @@ export async function notifySignalSetups(signals: readonly TradingSignal[]): Pro
   if (grouped.length === 0) return;
 
   const timeframes = grouped.map((signal) => signal.timeframe.toUpperCase());
-  const title = first.instrumentId + " · " + first.side + " setup validated" +
+  const title = first.instrumentId + " · " + first.side + " setup detected" +
     (timeframes.length > 1 ? " (" + timeframes.join(" / ") + ")" : "");
   const body = timeframes.length + " timeframe setup" + (timeframes.length === 1 ? "" : "s") +
     " · Expand for Entry, SL and TP1–TP4";
@@ -125,7 +125,67 @@ export async function notifySignalSetups(signals: readonly TradingSignal[]): Pro
   }
 }
 
-export class DeviceOutcomeNotification implements OutcomeNotification {
+
+
+/** Send one separate alert when newly detected setups enter ACTIVE monitoring. */
+export async function notifyActiveSetups(signals: readonly TradingSignal[]): Promise<void> {
+  if (signals.length === 0) return;
+  const first = signals[0];
+  const grouped = signals
+    .filter((signal) =>
+      signal.instrumentId === first.instrumentId && signal.side === first.side,
+    )
+    .slice()
+    .sort((a, b) => TIMEFRAME_ORDER[a.timeframe] - TIMEFRAME_ORDER[b.timeframe]);
+  if (grouped.length === 0) return;
+
+  const timeframes = grouped.map((signal) => signal.timeframe.toUpperCase());
+  const title = first.instrumentId + " · " + first.side + " setup ACTIVE" +
+    (timeframes.length > 1 ? " (" + timeframes.join(" / ") + ")" : "");
+  const body = timeframes.length + " timeframe setup" + (timeframes.length === 1 ? "" : "s") +
+    " · Live price monitoring started";
+  const largeBody = grouped.map(signalSetupLine).join("\\n\\n");
+  const groupId = "active:" + first.instrumentId + ":" + first.side;
+
+  if (Capacitor.isNativePlatform()) {
+    const permission = await LocalNotifications.checkPermissions();
+    if (permission.display !== "granted") return;
+    await LocalNotifications.createChannel({
+      id: CHANNEL_ID,
+      name: "TradeSight signal alerts",
+      description: "Setup detection, activation, TP1–TP4 and Stop Loss events.",
+      importance: 4,
+      vibration: true,
+    });
+    await LocalNotifications.schedule({
+      notifications: [{
+        id: notificationId(groupId + ":" + grouped.map((signal) => signal.id).join("|")),
+        title,
+        body,
+        largeBody,
+        summaryText: timeframes.length + " active timeframe setups",
+        schedule: { at: new Date(Date.now() + 100) },
+        channelId: CHANNEL_ID,
+        autoCancel: true,
+        foreground: true,
+        isExactNotification: false,
+        extra: {
+          stage: "ACTIVE",
+          signalIds: grouped.map((signal) => signal.id),
+          instrumentId: first.instrumentId,
+          side: first.side,
+          timeframes,
+        },
+      }],
+    });
+    return;
+  }
+
+  if (typeof Notification !== "undefined" && Notification.permission === "granted") {
+    new Notification(title, { body: largeBody, tag: groupId });
+  }
+}
+\nexport class DeviceOutcomeNotification implements OutcomeNotification {
   async notify(event: OutcomeEvent): Promise<void> {
     const title = eventTitle(event);
     const body = eventBody(event);
