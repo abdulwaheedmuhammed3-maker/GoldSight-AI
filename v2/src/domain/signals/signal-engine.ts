@@ -1,6 +1,7 @@
 import type { CanonicalQuote, InstrumentQuoteState, PriceBasis } from "../market-data/types";
 import type { HistoricalCandle } from "../market-data/feed-adapter";
 import { analyzeStructure } from "./structure-analysis";
+import { analyzeZoneContext, type PriceActionZone, type ZoneAnalysis } from "./zone-analysis";
 import { isMarketSessionOpen } from "../market-data/market-session";
 import {
   candleCloseTimeMs,
@@ -52,7 +53,10 @@ export type SignalRejectionCode =
   | "NO_5M_TRIGGER"
   | "INVALID_RISK"
   | "RISK_TOO_LARGE"
-  | "INVALID_TARGETS";
+  | "INVALID_TARGETS"
+  | "NO_ACTIVE_ZONE"
+  | "ZONE_REJECTION_PENDING"
+  | "AMBIGUOUS_ZONE";
 
 export interface SignalCandleDiagnostics {
   readonly timeframe: SignalTimeframe;
@@ -89,6 +93,10 @@ export interface SignalDiagnostics {
   readonly structure5m: string;
   readonly rejectionCodes: readonly SignalRejectionCode[];
   readonly rejected: boolean;
+  readonly zoneAnalysis?: ZoneAnalysis;
+  readonly candidateSide?: SignalSide | null;
+  readonly candidateState?: "WATCHING" | "DEVELOPING" | null;
+  readonly pendingConditions?: readonly string[];
 }
 
 export interface TradingSignal {
@@ -112,7 +120,8 @@ export interface TradingSignal {
   readonly riskReward: { readonly tp1: 1; readonly tp2: 2; readonly tp3: 3; readonly tp4: 4 };
   readonly invalidationPrice: number;
   readonly confidence: number;
-  readonly structure: "BOS" | "CHoCH" | "LIQUIDITY_SWEEP";
+  readonly structure: "BOS" | "CHoCH" | "LIQUIDITY_SWEEP" | "ZONE_REJECTION";
+  readonly zone: PriceActionZone;
   readonly trends: Readonly<Record<SignalContextTimeframe, SignalTrend>>;
   readonly reasoning: readonly string[];
 }
@@ -121,6 +130,14 @@ export interface SignalEngineResult {
   readonly status: "SIGNAL" | "NO_SETUP";
   readonly signal: TradingSignal | null;
   readonly diagnostics: SignalDiagnostics;
+  readonly candidate?: {
+    readonly side: SignalSide;
+    readonly timeframe: SignalTimeframe;
+    readonly state: "WATCHING" | "DEVELOPING";
+    readonly zone: PriceActionZone;
+    readonly distanceAtr: number;
+    readonly pendingConditions: readonly string[];
+  } | null;
 }
 
 const TF_SECONDS: Record<SignalTimeframe, number> = { ...MARKET_TIMEFRAME_SECONDS };
@@ -175,21 +192,6 @@ function structureOf(bars: readonly HistoricalCandle[]): StructureEvidence {
   };
 }
 
-function averageTrueRange(bars: readonly HistoricalCandle[], period = 14): number {
-  if (bars.length < period + 1) return 0;
-  const ranges: number[] = [];
-  for (let index = bars.length - period; index < bars.length; index += 1) {
-    const current = bars[index];
-    const previous = bars[index - 1];
-    ranges.push(Math.max(
-      current.high - current.low,
-      Math.abs(current.high - previous.close),
-      Math.abs(current.low - previous.close),
-    ));
-  }
-  return ranges.length ? ranges.reduce((sum, value) => sum + value, 0) / ranges.length : 0;
-}
-
 function addReason(codes: SignalRejectionCode[], code: SignalRejectionCode): void {
   if (!codes.includes(code)) codes.push(code);
 }
@@ -234,14 +236,16 @@ function buildDiagnostics(
   bars: Readonly<Record<SignalTimeframe, readonly HistoricalCandle[]>>,
   needed: readonly SignalTimeframe[],
   alignedTimeframes: readonly SignalContextTimeframe[],
+  zoneAnalysis?: ZoneAnalysis,
+  candidateSide: SignalSide | null = null,
+  candidateState: "WATCHING" | "DEVELOPING" | null = null,
+  pendingConditions: readonly string[] = [],
 ): SignalDiagnostics {
   const candleDiagnostics = Object.fromEntries(
     SIGNAL_TIMEFRAMES.map((timeframe) => {
       const completed = bars[timeframe];
       const latest = completed[completed.length - 1] ?? null;
-      const latestCloseTimeMs = latest
-        ? candleCloseTimeMs(latest, timeframe)
-        : null;
+      const latestCloseTimeMs = latest ? candleCloseTimeMs(latest, timeframe) : null;
       const latestAgeMs = latestCloseTimeMs === null
         ? null
         : Math.max(0, input.nowMs - latestCloseTimeMs);
@@ -282,18 +286,17 @@ function buildDiagnostics(
     structure5m: structures["5m"],
     rejectionCodes: [...rejectionCodes],
     rejected: rejectionCodes.length > 0,
+    zoneAnalysis,
+    candidateSide,
+    candidateState,
+    pendingConditions: [...pendingConditions],
   };
 }
 
 /**
- * One independent candidate scan for the requested execution timeframe.
- *
- * 4H candidates need 4H context/structure; 1H candidates need 4H context and
- * a 1H trigger; 15M candidates need 4H/1H context plus a 15M trigger; 5M
- * candidates need 4H/1H bias, 15M confirmation and a 5M trigger.
- *
- * Each candidate retains the same provider/source checks and structural ATR
- * risk controls. This does not force every valid opportunity to be a 5M setup.
+ * Supply/demand and support/resistance are the location model.
+ * BOS, CHoCH and liquidity sweeps are supporting price-action evidence;
+ * EMA or weekly/4H direction never overrides a confirmed zone rejection.
  */
 export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResult {
   const targetTimeframe = input.targetTimeframe ?? "5m";
@@ -330,11 +333,9 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
   };
   const hasContext = (timeframe: SignalContextTimeframe): boolean =>
     bars[timeframe].length >= MIN_HISTORY && isFresh(timeframe);
-  const hasExecutionFrame = (timeframe: SignalTimeframe): boolean =>
-    bars[timeframe].length >= MIN_HISTORY && isFresh(timeframe);
 
-  // Weekly context is mandatory for every entry. Earlier execution frames are
-  // also mandatory; other fresh frames are counted as confluence, not blockers.
+  // 1W and 4H remain mandatory context inputs, but disagreement is descriptive,
+  // not a veto. A valid reversal from supply/resistance can oppose 1W direction.
   for (const timeframe of needed) {
     if (bars[timeframe].length < MIN_HISTORY) {
       addReason(rejectionCodes, "INSUFFICIENT_HISTORY");
@@ -347,9 +348,9 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
   const weekly = hasContext("1w") ? structureOf(bars["1w"]) : null;
   const daily = hasContext("1d") ? structureOf(bars["1d"]) : null;
   const fourHour = hasContext("4h") ? structureOf(bars["4h"]) : null;
-  const oneHour = hasExecutionFrame("1h") ? structureOf(bars["1h"]) : null;
-  const fifteenMinute = hasExecutionFrame("15m") ? structureOf(bars["15m"]) : null;
-  const fiveMinute = hasExecutionFrame("5m") ? structureOf(bars["5m"]) : null;
+  const oneHour = bars["1h"].length >= MIN_HISTORY && isFresh("1h") ? structureOf(bars["1h"]) : null;
+  const fifteenMinute = bars["15m"].length >= MIN_HISTORY && isFresh("15m") ? structureOf(bars["15m"]) : null;
+  const fiveMinute = bars["5m"].length >= MIN_HISTORY && isFresh("5m") ? structureOf(bars["5m"]) : null;
 
   const trends: TrendContext = {
     "1M": monthly?.trend ?? "UNKNOWN",
@@ -363,79 +364,141 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     "5m": describeStructure(fiveMinute),
   };
 
-  if (rejectionCodes.length > 0 || !weekly || !fourHour) {
-    return {
-      status: "NO_SETUP",
-      signal: null,
-      diagnostics: buildDiagnostics(input, targetTimeframe, quote, trends, structures, rejectionCodes, bars, needed, []),
-    };
-  }
-
-  const bias = toSignalSide(fourHour.trend);
-  const weeklyBias = toSignalSide(weekly.trend);
-  const alignedTimeframes = bias
-    ? SIGNAL_CONTEXT_TIMEFRAMES.filter((timeframe) =>
-        hasContext(timeframe) && toSignalSide(trends[timeframe] as MarketTrend) === bias,
-      )
-    : [];
-
-  let structure: TradingSignal["structure"] = "BOS";
-  const contextReasons: string[] = [
-    "1M context: " + trends["1M"],
-    "1W mandatory directional context: " + weekly.trend,
-    "1D context: " + trends["1d"],
-    "4H structural bias: " + fourHour.trend,
-  ];
-
-  if (!bias) addReason(rejectionCodes, "HIGHER_TIMEFRAME_CONFLICT");
-  if (!bias || weeklyBias !== bias) addReason(rejectionCodes, "WEEKLY_TREND_CONFLICT");
-  // 1W and 4H are the mandatory directional pair. Monthly and daily context
-  // enrich alignment/confidence when available; they do not delay an entry.
-  if (alignedTimeframes.length < 2) addReason(rejectionCodes, "INSUFFICIENT_TIMEFRAME_ALIGNMENT");
-
-  const trigger = hasExecutionFrame(targetTimeframe)
-    ? structureOf(bars[targetTimeframe])
-    : null;
-  if (trigger && bias) {
-    const triggerSide = structureEventSide(trigger);
-    if (triggerSide !== bias) addReason(rejectionCodes, "NO_TIMEFRAME_TRIGGER");
-  } else {
-    addReason(rejectionCodes, "NO_TIMEFRAME_TRIGGER");
-  }
-
-  if (rejectionCodes.length > 0 || !bias || !trigger || !quote) {
-    return {
-      status: "NO_SETUP",
-      signal: null,
-      diagnostics: buildDiagnostics(input, targetTimeframe, quote, trends, structures, rejectionCodes, bars, needed, alignedTimeframes),
-    };
-  }
-
   const triggerBars = bars[targetTimeframe];
-  const atr = averageTrueRange(triggerBars);
-  const entry = bias === "BUY" ? quote.ask ?? quote.price : quote.bid ?? quote.price;
-  const recent = triggerBars.slice(-4);
-  const rawStop = bias === "BUY"
-    ? Math.min(...recent.map((bar) => bar.low)) - atr * 0.2
-    : Math.max(...recent.map((bar) => bar.high)) + atr * 0.2;
-  const risk = Math.abs(entry - rawStop);
-  const spread = quote.bid !== null && quote.ask !== null ? quote.ask - quote.bid : 0;
+  const quotePrice = quote && isFinitePositive(quote.price)
+    ? quote.price
+    : triggerBars[triggerBars.length - 1]?.close ?? 0;
+  const zoneAnalysis = analyzeZoneContext(triggerBars, quotePrice);
+  const selectedZone = zoneAnalysis.selected;
+  const candidateSide = zoneAnalysis.candidateSide;
+  const candidatePending = [...zoneAnalysis.pendingConditions];
+  const candidateHasZoneReaction = Boolean(
+    selectedZone && (selectedZone.rejectionConfirmed || selectedZone.sweepReclaimConfirmed),
+  );
+  const candidateState: "WATCHING" | "DEVELOPING" | null = candidateSide
+    ? candidateHasZoneReaction ? "DEVELOPING" : "WATCHING"
+    : null;
 
+  if (!candidateSide || !selectedZone) {
+    addReason(rejectionCodes, zoneAnalysis.ambiguous ? "AMBIGUOUS_ZONE" : "NO_ACTIVE_ZONE");
+    const diagnostics = buildDiagnostics(
+      input, targetTimeframe, quote, trends, structures, rejectionCodes,
+      bars, needed, [], zoneAnalysis, null, null, zoneAnalysis.pendingConditions,
+    );
+    return { status: "NO_SETUP", signal: null, diagnostics, candidate: null };
+  }
+
+  if (!weekly || !fourHour) {
+    candidatePending.push("Wait for fresh 1W and 4H context candles; directional agreement is not mandatory.");
+  }
+  const blockerMessages: Partial<Record<SignalRejectionCode, string>> = {
+    MARKET_CLOSED: "Wait for this instrument's market session to open.",
+    NO_LIVE_QUOTE: "Wait for a fresh live quote before confirming an entry.",
+    SOURCE_MISMATCH: "Wait for candle history and live quote to use the same provider and price basis.",
+    INVALID_QUOTE: "Wait for a valid, current provider quote.",
+    INSUFFICIENT_HISTORY: "Wait for at least 40 completed candles on each required timeframe.",
+    STALE_CANDLES: "Wait for fresh completed candles on the required timeframes.",
+  };
+  for (const code of rejectionCodes) {
+    const message = blockerMessages[code];
+    if (message && !candidatePending.includes(message)) candidatePending.push(message);
+  }
+  if (!candidateHasZoneReaction) {
+    addReason(rejectionCodes, "ZONE_REJECTION_PENDING");
+  }
+  if (selectedZone.status === "WEAK_ZONE" || selectedZone.status === "DISTANT") {
+    addReason(rejectionCodes, "NO_ACTIVE_ZONE");
+  }
+
+  const trigger = triggerBars.length >= MIN_HISTORY ? structureOf(triggerBars) : null;
+  const supportingStructure = structureEventSide(trigger);
+  const contextAvailable = Boolean(weekly && fourHour);
+  const marketChecksPassed = rejectionCodes.every((code) =>
+    code === "ZONE_REJECTION_PENDING" || code === "NO_ACTIVE_ZONE" || code === "AMBIGUOUS_ZONE",
+  );
+  const canConfirm = candidateHasZoneReaction &&
+    selectedZone.status !== "WEAK_ZONE" &&
+    selectedZone.status !== "DISTANT" &&
+    contextAvailable &&
+    marketChecksPassed &&
+    quote !== null &&
+    input.quoteState.freshness === "LIVE";
+
+  const contextReasons: string[] = [
+    "Primary location: " + (candidateSide === "BUY" ? "DEMAND / SUPPORT" : "SUPPLY / RESISTANCE") +
+      " zone " + selectedZone.zone!.lower + "–" + selectedZone.zone!.upper +
+      " (strength " + selectedZone.zone!.strengthScore + "/100; " +
+      (selectedZone.distanceAtr ?? 0).toFixed(2) + " ATR away).",
+    "Completed-candle zone reaction: " +
+      (selectedZone.rejectionConfirmed ? "rejection" : selectedZone.sweepReclaimConfirmed ? "sweep and reclaim" : "not yet confirmed") + ".",
+    "1M context: " + trends["1M"],
+    "1W context: " + trends["1w"],
+    "1D context: " + trends["1d"],
+    "4H context: " + trends["4h"],
+  ];
+  if (supportingStructure === candidateSide && trigger) {
+    contextReasons.push("Supporting " + describeStructure(trigger) + " aligns with the zone reaction.");
+  } else {
+    contextReasons.push("Zone reaction is the primary trigger; BOS/CHoCH is supporting context, not a mandatory direction gate.");
+  }
+  if (weekly && fourHour && toSignalSide(weekly.trend) !== toSignalSide(fourHour.trend)) {
+    contextReasons.push("1W and 4H disagree; the zone-based candidate is retained as a counter-context opportunity.");
+  }
+
+  if (!canConfirm) {
+    if (!quote || input.quoteState.freshness !== "LIVE") {
+      candidatePending.push("Wait for a fresh live quote from the same provider and price basis as the candles.");
+    }
+    if (!weekly || !fourHour) {
+      candidatePending.push("Wait for completed 1W and 4H context history before confirming the entry.");
+    }
+    const candidate = {
+      side: candidateSide,
+      timeframe: targetTimeframe,
+      state: candidateState ?? "WATCHING",
+      zone: selectedZone.zone!,
+      distanceAtr: selectedZone.distanceAtr ?? 0,
+      pendingConditions: candidatePending,
+    };
+    const diagnostics = buildDiagnostics(
+      input, targetTimeframe, quote, trends, structures, rejectionCodes,
+      bars, needed, [], zoneAnalysis, candidateSide, candidate.state, candidatePending,
+    );
+    return { status: "NO_SETUP", signal: null, diagnostics, candidate };
+  }
+
+  const atr = zoneAnalysis.atr;
+  const entry = candidateSide === "BUY" ? quote!.ask ?? quote!.price : quote!.bid ?? quote!.price;
+  const direction = candidateSide === "BUY" ? 1 : -1;
+  const rawStop = candidateSide === "BUY"
+    ? Math.min(triggerBars[triggerBars.length - 1].low, selectedZone.zone!.lower) - atr * 0.2
+    : Math.max(triggerBars[triggerBars.length - 1].high, selectedZone.zone!.upper) + atr * 0.2;
+  const risk = Math.abs(entry - rawStop);
+  const spread = quote!.bid !== null && quote!.ask !== null ? quote!.ask - quote!.bid : 0;
+
+  let riskFailure = false;
   if (!isFinitePositive(atr) || !isFinitePositive(risk) || rawStop <= 0 || rawStop === entry) {
     addReason(rejectionCodes, "INVALID_RISK");
+    riskFailure = true;
   } else if (risk > atr * 6 || (spread > 0 && risk < spread * 1.5)) {
     addReason(rejectionCodes, "RISK_TOO_LARGE");
+    riskFailure = true;
   }
-
-  if (rejectionCodes.length > 0) {
-    return {
-      status: "NO_SETUP",
-      signal: null,
-      diagnostics: buildDiagnostics(input, targetTimeframe, quote, trends, structures, rejectionCodes, bars, needed, alignedTimeframes),
+  if (riskFailure) {
+    candidatePending.push("The zone reaction is present, but the stop distance or spread does not pass risk controls.");
+    const candidate = {
+      side: candidateSide, timeframe: targetTimeframe,
+      state: "DEVELOPING" as const, zone: selectedZone.zone!,
+      distanceAtr: selectedZone.distanceAtr ?? 0,
+      pendingConditions: candidatePending,
     };
+    const diagnostics = buildDiagnostics(
+      input, targetTimeframe, quote, trends, structures, rejectionCodes,
+      bars, needed, [], zoneAnalysis, candidateSide, candidate.state, candidatePending,
+    );
+    return { status: "NO_SETUP", signal: null, diagnostics, candidate };
   }
 
-  const direction = bias === "BUY" ? 1 : -1;
   const takeProfits = {
     tp1: entry + direction * risk,
     tp2: entry + direction * risk * 2,
@@ -443,43 +506,61 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     tp4: entry + direction * risk * 4,
   };
   if (!Object.values(takeProfits).every(isFinitePositive)) addReason(rejectionCodes, "INVALID_TARGETS");
-
   if (rejectionCodes.length > 0) {
-    return {
-      status: "NO_SETUP",
-      signal: null,
-      diagnostics: buildDiagnostics(input, targetTimeframe, quote, trends, structures, rejectionCodes, bars, needed, alignedTimeframes),
+    const candidate = {
+      side: candidateSide, timeframe: targetTimeframe,
+      state: "DEVELOPING" as const, zone: selectedZone.zone!,
+      distanceAtr: selectedZone.distanceAtr ?? 0,
+      pendingConditions: [...candidatePending, "Take-profit prices failed validation."],
     };
+    const diagnostics = buildDiagnostics(
+      input, targetTimeframe, quote, trends, structures, rejectionCodes,
+      bars, needed, [], zoneAnalysis, candidateSide, candidate.state, candidate.pendingConditions,
+    );
+    return { status: "NO_SETUP", signal: null, diagnostics, candidate };
   }
 
-  if (trigger.choch === bias) structure = "CHoCH";
-  else if (trigger.bos === bias) structure = "BOS";
-  else structure = "LIQUIDITY_SWEEP";
+  let structure: TradingSignal["structure"] = "ZONE_REJECTION";
+  if (trigger?.choch === candidateSide) structure = "CHoCH";
+  else if (trigger?.bos === candidateSide) structure = "BOS";
+  else if (trigger?.sweep === candidateSide || selectedZone.sweepReclaimConfirmed) structure = "LIQUIDITY_SWEEP";
 
-  const alignmentBonus = Math.max(0, alignedTimeframes.length - 3) * 4;
-  const structureBonus = trigger.bos === bias ? 6 : trigger.choch === bias ? 4 : 2;
-  const reversalPenalty = structure === "CHoCH" ? 4 : 0;
-  const confidence = Math.max(50, Math.min(88, 62 + alignmentBonus + structureBonus - reversalPenalty));
+  const alignedTimeframes = SIGNAL_CONTEXT_TIMEFRAMES.filter((timeframe) =>
+    hasContext(timeframe) && toSignalSide(trends[timeframe] as MarketTrend) === candidateSide,
+  );
+  const zoneStrengthBonus = Math.min(12, Math.floor(selectedZone.zone!.strengthScore / 10));
+  const reactionBonus = selectedZone.sweepReclaimConfirmed ? 8 : 6;
+  const weeklySide = trends["1w"] === "UNKNOWN" ? null : toSignalSide(trends["1w"]);
+  const fourHourSide = trends["4h"] === "UNKNOWN" ? null : toSignalSide(trends["4h"]);
+  const counterWeeklyPenalty = weeklySide && weeklySide !== candidateSide ? 8 : 0;
+  const counterFourHourPenalty = fourHourSide && fourHourSide !== candidateSide ? 4 : 0;
+  const structureBonus = supportingStructure === candidateSide ? 4 : 0;
+  const confidence = Math.max(45, Math.min(
+    90,
+    58 + zoneStrengthBonus + reactionBonus + structureBonus +
+      Math.max(0, alignedTimeframes.length - 1) * 3 -
+      counterWeeklyPenalty - counterFourHourPenalty,
+  ));
 
   const signal: TradingSignal = Object.freeze({
     id: [
       input.instrumentId,
-      bias,
+      candidateSide,
       targetTimeframe,
-      quote.provider,
+      quote!.provider,
       Math.floor(triggerBars[triggerBars.length - 1].time),
     ].join(":"),
     instrumentId: input.instrumentId,
-    side: bias,
+    side: candidateSide,
     timeframe: targetTimeframe,
     generatedAt: input.nowMs,
-    source: quote.provider,
-    priceBasis: quote.priceBasis,
-    quoteTimeMs: quote.sourceTimeMs,
+    source: quote!.provider,
+    priceBasis: quote!.priceBasis,
+    quoteTimeMs: quote!.sourceTimeMs,
     entry,
     entryZone: {
-      low: Math.min(entry, entry + direction * atr * 0.1),
-      high: Math.max(entry, entry + direction * atr * 0.1),
+      low: Math.min(selectedZone.zone!.lower, entry),
+      high: Math.max(selectedZone.zone!.upper, entry),
     },
     stopLoss: rawStop,
     takeProfits,
@@ -487,20 +568,26 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     invalidationPrice: rawStop,
     confidence,
     structure,
+    zone: selectedZone.zone!,
     trends,
     reasoning: [
       ...contextReasons,
-      "Higher-timeframe alignment: " + alignedTimeframes.length + "/4 (" + alignedTimeframes.map(formatSignalTimeframe).join(", ") + ")",
-      formatSignalTimeframe(targetTimeframe) + " trigger: " + describeStructure(trigger),
-      "Entry uses the current " + (bias === "BUY" ? "ask" : "bid") + " when supplied by the provider.",
-      "Targets use 1R, 2R, 3R and 4R from the " + formatSignalTimeframe(targetTimeframe) + " structural stop.",
+      "Confluence context: " + alignedTimeframes.length + "/4 (" +
+        alignedTimeframes.map(formatSignalTimeframe).join(", ") + ").",
+      "Entry uses the current " + (candidateSide === "BUY" ? "ask" : "bid") + " from the validated provider.",
+      "Stop is placed beyond the " + (candidateSide === "BUY" ? "demand/support" : "supply/resistance") +
+        " boundary; targets use 1R, 2R, 3R and 4R.",
     ],
   });
 
   return {
     status: "SIGNAL",
     signal,
-    diagnostics: buildDiagnostics(input, targetTimeframe, quote, trends, structures, [], bars, needed, alignedTimeframes),
+    diagnostics: buildDiagnostics(
+      input, targetTimeframe, quote, trends, structures, [], bars, needed,
+      alignedTimeframes, zoneAnalysis, candidateSide, null, [],
+    ),
+    candidate: null,
   };
 }
 

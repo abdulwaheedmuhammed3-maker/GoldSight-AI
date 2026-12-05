@@ -84,25 +84,40 @@ def _candles_with_trend(count, start_time, seconds, rising):
     return candles
 
 
-def test_lower_timeframe_requires_higher_timeframe_confirmation():
-    entry_candles = _candles_with_trend(60, 1_800_000_000, 900, rising=True)
-    result = analyze(entry_candles, "XAUUSD", "15m", 0.1)
+def test_lower_timeframe_requires_higher_timeframe_context_after_zone_reaction(monkeypatch):
+    context = {
+        "side": "DEMAND", "status": "NEAR_ZONE",
+        "nearest_zone": {"lower": 110.0, "upper": 111.0, "strength_score": 60},
+        "distance_atr": 0.5,
+    }
+    _patch_signal_candidate(monkeypatch, context)
+    result = analyze(
+        _signal_candidate_candles(), "XAUUSD", "15m", 0.1,
+        include_last_completed=True,
+    )
     assert result["status"] == "NO SETUP"
-    assert "Higher-timeframe confirmation is unavailable" in result["reasons"][0]
-
-
-def test_higher_timeframe_disagreement_is_exposed_as_developing_not_hidden():
-    entry_candles = _candles_with_trend(60, 1_800_000_000, 900, rising=True)
-    higher_candles = _candles_with_trend(60, 1_800_000_000, 3600, rising=False)
-    result = analyze(entry_candles, "XAUUSD", "15m", 0.1, higher_candles)
-    assert result["status"] == "NO SETUP"
-    assert result["setup_state"] == "DEVELOPING"
+    assert "higher-timeframe candles are not available" in result["reasons"][0].lower()
     assert result["candidate_side"] == "BUY"
+    assert result["setup_state"] == "DEVELOPING"
+
+
+def test_higher_timeframe_disagreement_is_context_not_zone_signal_veto(monkeypatch):
+    context = {
+        "side": "DEMAND", "status": "NEAR_ZONE",
+        "nearest_zone": {"lower": 110.0, "upper": 111.0, "strength_score": 60},
+        "distance_atr": 0.5,
+    }
+    _patch_signal_candidate(monkeypatch, context)
+    higher_candles = _candles_with_trend(60, 1_800_000_000, 3600, rising=False)
+    result = analyze(
+        _signal_candidate_candles(), "XAUUSD", "15m", 0.1, higher_candles,
+        include_last_completed=True,
+    )
+    assert result["status"] == "BUY"
     assert result["higher_timeframe_trend"] == "BEARISH"
-    assert any("higher-timeframe alignment" in item.lower() for item in result["pending_conditions"])
-    assert result["entry"] is None
-    assert result["stop_loss"] is None
-    assert result["take_profits"] == []
+    assert result["entry"] is not None
+    assert any("counter to the local" in item.lower() or "higher-timeframe trend is bearish" in item.lower() for item in result["reasons"])
+    assert result.get("pending_conditions", []) == []
 
 
 def test_four_hour_analysis_does_not_require_unavailable_higher_timeframe():
@@ -1152,6 +1167,7 @@ def test_supply_demand_context_reports_nearest_confirmed_demand_zone(monkeypatch
             "lower": 1999.0, "upper": 2001.0, "midpoint": 2000.0,
             "pivot_count": 2, "touch_count": 1, "strength_score": 50,
             "last_seen": 1000.0, "last_reaction": 1100.0,
+            "zone_status": "ACTIVE", "invalidated": False, "freshness": "TESTED",
         }],
         "supply": [], "evidence_label": "Historical zone-strength ranking; not win probability",
     }
@@ -1196,14 +1212,9 @@ def test_supply_demand_alignment_requires_matching_strong_nearby_zone(context, e
 
 
 def _signal_candidate_candles():
-    """Create rising completed bars with a final bullish displacement candle."""
+    """Create completed bars ending in a rejection at the demand/support zone."""
     candles = _candles_with_trend(60, 1_800_000_000, 14_400, rising=True)
-    previous = candles[-2]
-    last = candles[-1]
-    last["open"] = previous["high"] + 0.02
-    last["low"] = last["open"] - 0.1
-    last["close"] = previous["high"] + 0.8
-    last["high"] = last["close"] + 0.1
+    candles[-1].update({"open": 110.1, "high": 111.0, "low": 110.0, "close": 110.9})
     return candles
 
 
@@ -1219,7 +1230,15 @@ def _patch_signal_candidate(monkeypatch, zone_context):
         "bearish_choch": False,
         "prior_bias": "BULLISH",
     })
-    monkeypatch.setattr(market, "_supply_demand_context", lambda *args, **kwargs: zone_context)
+
+    def zone_for_side(bars, *, price, side, atr):
+        expected = "DEMAND" if side == "BUY" else "SUPPLY"
+        if zone_context.get("side") == expected:
+            return zone_context
+        return {"side": expected, "status": "NO_CONFIRMED_ZONE", "nearest_zone": None,
+                "distance_atr": None, "evidence_label": "test"}
+
+    monkeypatch.setattr(market, "_supply_demand_context", zone_for_side)
     monkeypatch.setattr(market, "_structure_retest_evidence", lambda *args, **kwargs: {
         "confirmed": True, "reason": "test retest accepted",
     })
@@ -1240,13 +1259,13 @@ def test_analyze_blocks_structure_confirmed_buy_when_zone_is_weak(monkeypatch):
 
     assert result["status"] == "NO SETUP"
     assert result["entry"] is None
-    assert "no sufficiently strong matching supply/demand zone" in result["reasons"][0]
+    assert "no sufficiently strong matching supply/demand zone" in result["reasons"][0].lower().lower().lower()
 
 
 def test_analyze_blocks_structure_confirmed_buy_when_zone_is_distant(monkeypatch):
     context = {
         "side": "DEMAND", "status": "DISTANT",
-        "nearest_zone": {"lower": 100.0, "upper": 101.0, "strength_score": 85},
+        "nearest_zone": {"lower": 110.0, "upper": 111.0, "strength_score": 85},
         "distance_atr": 1.5, "evidence_label": "Historical zone-strength ranking; not win probability",
     }
     _patch_signal_candidate(monkeypatch, context)
@@ -1258,18 +1277,13 @@ def test_analyze_blocks_structure_confirmed_buy_when_zone_is_distant(monkeypatch
 
     assert result["status"] == "NO SETUP"
     assert result["entry"] is None
-    assert "no sufficiently strong matching supply/demand zone" in result["reasons"][0]
+    assert "no sufficiently strong matching supply/demand zone" in result["reasons"][0].lower()
 
 
 def _signal_candidate_sell_candles():
-    """Create falling completed bars with a final bearish displacement candle."""
+    """Create completed bars ending in a rejection at the supply/resistance zone."""
     candles = _candles_with_trend(60, 1_800_000_000, 14_400, rising=False)
-    previous = candles[-2]
-    last = candles[-1]
-    last["open"] = previous["low"] - 0.02
-    last["high"] = last["open"] + 0.1
-    last["close"] = previous["low"] - 0.8
-    last["low"] = last["close"] - 0.1
+    candles[-1].update({"open": 88.9, "high": 89.4, "low": 88.2, "close": 88.3})
     return candles
 
 
@@ -1285,7 +1299,14 @@ def _patch_sell_signal_candidate(monkeypatch, zone_context):
         "bearish_choch": False,
         "prior_bias": "BEARISH",
     })
-    monkeypatch.setattr(market, "_supply_demand_context", lambda *args, **kwargs: zone_context)
+    def zone_for_side(bars, *, price, side, atr):
+        expected = "DEMAND" if side == "BUY" else "SUPPLY"
+        if zone_context.get("side") == expected:
+            return zone_context
+        return {"side": expected, "status": "NO_CONFIRMED_ZONE", "nearest_zone": None,
+                "distance_atr": None, "evidence_label": "test"}
+
+    monkeypatch.setattr(market, "_supply_demand_context", zone_for_side)
     monkeypatch.setattr(market, "_structure_retest_evidence", lambda *args, **kwargs: {
         "confirmed": True, "reason": "test retest accepted",
     })
@@ -1312,7 +1333,7 @@ def test_late_displacement_filter_rejects_oversized_candle_and_accepts_normal_ra
 def test_analyze_blocks_late_entry_after_oversized_displacement(monkeypatch):
     context = {
         "side": "DEMAND", "status": "NEAR_ZONE",
-        "nearest_zone": {"lower": 111.0, "upper": 112.0, "strength_score": 60},
+        "nearest_zone": {"lower": 110.0, "upper": 111.0, "strength_score": 60},
         "distance_atr": 0.5, "evidence_label": "Historical zone-strength ranking; not win probability",
     }
     _patch_signal_candidate(monkeypatch, context)
@@ -1333,7 +1354,7 @@ def test_breakout_extension_filter_blocks_entry_far_beyond_confirmed_pivot(monke
 
     context = {
         "side": "DEMAND", "status": "NEAR_ZONE",
-        "nearest_zone": {"lower": 111.0, "upper": 112.0, "strength_score": 60},
+        "nearest_zone": {"lower": 109.5, "upper": 110.5, "strength_score": 60},
         "distance_atr": 0.5, "evidence_label": "Historical zone-strength ranking; not win probability",
     }
     _patch_signal_candidate(monkeypatch, context)
@@ -1352,8 +1373,9 @@ def test_breakout_extension_filter_blocks_entry_far_beyond_confirmed_pivot(monke
 
     assert result["status"] == "NO SETUP"
     assert result["entry"] is None
-    assert "Breakout entry is extended" in result["reasons"][0]
-    assert "pullback/retest" in result["reasons"][0]
+    assert result["candidate_side"] == "BUY"
+    assert result["setup_state"] == "WATCHING"
+    assert any("reject" in item.lower() or "revisit" in item.lower() for item in result["pending_conditions"])
 
 
 def test_analyze_allows_structure_confirmed_sell_with_aligned_supply_zone(monkeypatch):
@@ -1377,13 +1399,13 @@ def test_analyze_allows_structure_confirmed_sell_with_aligned_supply_zone(monkey
     assert result["structure_evidence"]["bearish_bos"] is True
     assert result["liquidity_sweep_evidence"]["lookback"] == 10
     assert "bullish" in result["liquidity_sweep_evidence"]
-    assert any("Supply/demand alignment filter passed" in reason for reason in result["reasons"])
+    assert any("Primary location" in reason for reason in result["reasons"])
 
 
 def test_analyze_allows_structure_confirmed_buy_with_aligned_zone(monkeypatch):
     context = {
         "side": "DEMAND", "status": "NEAR_ZONE",
-        "nearest_zone": {"lower": 111.0, "upper": 112.0, "strength_score": 60},
+        "nearest_zone": {"lower": 109.5, "upper": 110.5, "strength_score": 60},
         "distance_atr": 0.5, "evidence_label": "Historical zone-strength ranking; not win probability",
     }
     _patch_signal_candidate(monkeypatch, context)
@@ -1397,7 +1419,7 @@ def test_analyze_allows_structure_confirmed_buy_with_aligned_zone(monkeypatch):
     assert result["entry"] is not None
     assert result["stop_loss"] < result["entry"]
     assert len(result["take_profits"]) == 4
-    assert any("Supply/demand alignment filter passed" in reason for reason in result["reasons"])
+    assert any("Primary location" in reason for reason in result["reasons"])
 
 
 @pytest.mark.parametrize("raw_price,expected", [
@@ -1637,7 +1659,7 @@ def test_structure_retest_requires_a_recent_breakout():
     assert result["confirmed"] is False
 
 
-def test_analyze_keeps_bos_candidate_watching_until_retest_is_confirmed(monkeypatch):
+def test_analyze_keeps_zone_candidate_watching_until_completed_rejection(monkeypatch):
     from app import market as market_module
 
     context = {
@@ -1655,9 +1677,11 @@ def test_analyze_keeps_bos_candidate_watching_until_retest_is_confirmed(monkeypa
     monkeypatch.setattr(market_module, "_structure_retest_evidence", lambda *args, **kwargs: {
         "confirmed": False, "reason": "no completed retest found",
     })
+    candles = _signal_candidate_candles()
+    candles[-1].update({"open": 113.0, "high": 114.0, "low": 113.0, "close": 113.8})
 
     result = analyze(
-        _signal_candidate_candles(), "XAUUSD", "4h", 0.1,
+        candles, "XAUUSD", "4h", 0.1,
         include_last_completed=True,
     )
 
@@ -1665,7 +1689,7 @@ def test_analyze_keeps_bos_candidate_watching_until_retest_is_confirmed(monkeypa
     assert result["setup_state"] == "WATCHING"
     assert result["candidate_side"] == "BUY"
     assert result["entry"] is None
-    assert any("retest" in item.lower() for item in result["pending_conditions"])
+    assert any("zone" in item.lower() or "revisit" in item.lower() for item in result["pending_conditions"])
 
 
 

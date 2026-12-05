@@ -87,31 +87,32 @@ def test_gis_gci_shadow_report_endpoint_is_separate_from_trade_history(monkeypat
     assert response.json() == expected
 
 
-def test_batch_timeframe_context_uses_only_monthly_weekly_daily_and_four_hour_context() -> None:
+def test_zone_confirmed_signal_survives_missing_or_conflicting_weekly_and_four_hour_context() -> None:
     from app.main import _apply_batch_timeframe_context
 
     signal = {
         "status": "BUY", "side": "BUY", "entry": 4050.0,
         "stop_loss": 4040.0, "take_profits": [4060.0, 4070.0, 4080.0],
         "rr": [1.0, 2.0, 3.0], "confidence": 72,
-        "reasons": ["Bullish structure and candle confirmation."],
+        "reasons": ["Completed demand/support rejection."],
     }
     result = _apply_batch_timeframe_context(
         signal, "15m",
         {"1M": "BULLISH", "1w": "BULLISH", "1d": "BEARISH", "4h": "UNKNOWN"},
     )
 
-    assert result["status"] == "NO SETUP"
-    assert result["setup_state"] == "DEVELOPING"
-    assert result["candidate_side"] == "BUY"
-    assert result["entry"] is None
-    assert result["stop_loss"] is None
-    assert result["take_profits"] == []
-    assert result["confidence"] is None
+    assert result["status"] == "BUY"
+    assert result["side"] == "BUY"
+    assert result["entry"] == 4050.0
+    assert result["stop_loss"] == 4040.0
+    assert result["take_profits"] == [4060.0, 4070.0, 4080.0]
+    assert result["confidence"] < 72
     assert result["timeframe_confluence"]["aligned_count"] == 2
-    assert result["timeframe_confluence"]["minimum_required"] == 2
-    assert result["timeframe_confluence"]["aligned_timeframes"] == ["1M", "1w"]
-    assert any("4h context alignment" in item for item in result["pending_conditions"])
+    assert result["timeframe_confluence"]["minimum_required"] == 0
+    assert result["timeframe_confluence"]["passed"] is False
+    assert result["timeframe_confluence"]["role"] == "CONTEXT_ONLY"
+    assert result["pending_conditions"] == []
+    assert any("4h context is UNKNOWN (OFFLINE)" in reason for reason in result["reasons"])
     assert result["higher_timeframe_alignment"] == [
         {"timeframe": "1M", "trend": "BULLISH"},
         {"timeframe": "1w", "trend": "BULLISH"},
@@ -135,29 +136,33 @@ def test_weekly_and_four_hour_context_allow_setup_when_monthly_daily_disagree() 
     assert result["status"] == "BUY"
     assert result["entry"] == 4050.0
     assert result["timeframe_confluence"]["aligned_count"] == 2
-    assert result["timeframe_confluence"]["minimum_required"] == 2
+    assert result["timeframe_confluence"]["minimum_required"] == 0
     assert result["timeframe_confluence"]["aligned_timeframes"] == ["1w", "4h"]
     assert [item["timeframe"] for item in result["higher_timeframe_alignment"]] == [
         "1M", "1w", "1d", "4h",
     ]
 
-def test_weekly_must_still_agree_even_when_monthly_daily_and_four_hour_align() -> None:
+def test_counter_weekly_context_does_not_veto_zone_confirmed_sell() -> None:
     from app.main import _apply_batch_timeframe_context
 
     signal = {
-        "status": "BUY", "side": "BUY", "trend": "BULLISH",
-        "entry": 4050.0, "stop_loss": 4040.0,
-        "take_profits": [4060.0, 4070.0, 4080.0],
+        "status": "SELL", "side": "SELL", "trend": "BEARISH",
+        "entry": 4050.0, "stop_loss": 4060.0,
+        "take_profits": [4040.0, 4030.0, 4020.0],
+        "confidence": 78, "reasons": ["Completed supply/resistance rejection."],
     }
     result = _apply_batch_timeframe_context(
         signal, "1h",
-        {"1M": "BULLISH", "1w": "BEARISH", "1d": "BULLISH", "4h": "BULLISH"},
+        {"1M": "BULLISH", "1w": "BULLISH", "1d": "BULLISH", "4h": "BEARISH"},
     )
 
-    assert result["status"] == "NO SETUP"
-    assert result["entry"] is None
-    assert result["timeframe_confluence"]["aligned_count"] == 3
-    assert any("1w context alignment" in item for item in result["pending_conditions"])
+    assert result["status"] == "SELL"
+    assert result["entry"] == 4050.0
+    assert result["stop_loss"] == 4060.0
+    assert result["timeframe_confluence"]["aligned_count"] == 1
+    assert result["timeframe_confluence"]["passed"] is False
+    assert result["pending_conditions"] == []
+    assert any("1w context is BULLISH against this SELL" in reason for reason in result["reasons"])
 
 def test_highest_aligned_execution_timeframe_becomes_trade_name() -> None:
     from app.main import _select_highest_correlated_trade_timeframe
@@ -598,22 +603,25 @@ def test_health_reports_btc_analysis_and_demo_provider_separately(monkeypatch):
     assert "Exness CFD only" in btc["demo_execution"]
 
 
-def test_batch_timeframe_context_rejects_actionable_signal_when_weekly_context_missing():
+def test_batch_timeframe_context_does_not_veto_zone_signal_when_weekly_context_missing():
     from app.main import _apply_batch_timeframe_context
 
     signal = {
         "status": "BUY", "side": "BUY", "entry": 4050.0,
         "stop_loss": 4040.0, "take_profits": [4060.0, 4070.0, 4080.0],
+        "reasons": ["Completed demand/support rejection."],
     }
     result = _apply_batch_timeframe_context(
         signal, "15m",
         {"1h": "BULLISH", "4h": "BULLISH", "1w": "UNKNOWN"},
     )
 
-    assert result["status"] == "NO SETUP"
-    assert result["candidate_side"] == "BUY"
-    assert result["entry"] is None
-    assert any("1w context alignment" in item for item in result["pending_conditions"])
+    assert result["status"] == "BUY"
+    assert result.get("candidate_side") is None
+    assert result["entry"] == 4050.0
+    assert result["timeframe_confluence"]["passed"] is False
+    assert any("1w context is UNKNOWN (OFFLINE)" in reason for reason in result["reasons"])
+    assert result["pending_conditions"] == []
 
 
 def test_context_frame_diagnostics_accepts_fresh_completed_weekly_history():
@@ -1137,3 +1145,90 @@ def test_demo_write_token_cannot_authorize_destructive_reset(monkeypatch) -> Non
 
     assert response.status_code == 503
     assert "DEMO_RESET_TOKEN" in response.json()["detail"]
+
+
+def test_low_timeframe_zone_signal_keeps_native_timeframe_when_weekly_four_hour_conflict():
+    from app.main import _select_highest_correlated_trade_timeframe
+
+    results = {
+        "1w": {"signal": {"status": "NO SETUP", "side": "NO SETUP"}},
+        "4h": {"signal": {"status": "NO SETUP", "side": "NO SETUP"}},
+        "1h": {"signal": {"status": "NO SETUP", "side": "NO SETUP"}},
+        "15m": {"signal": {"status": "NO SETUP", "side": "NO SETUP"}},
+        "5m": {"signal": {
+            "status": "SELL", "side": "SELL", "timeframe": "5m",
+            "timeframe_confluence": {"aligned_timeframes": [], "passed": False},
+            "entry": 4050.0, "stop_loss": 4060.0,
+            "take_profits": [4040.0, 4030.0, 4020.0],
+        }},
+    }
+
+    selected = _select_highest_correlated_trade_timeframe(results)
+
+    assert selected == "5m"
+    assert results["5m"]["signal"]["status"] == "SELL"
+    assert results["5m"]["signal"]["trigger_timeframe"] == "5m"
+
+
+def test_market_endpoint_exposes_zone_candidates_for_all_eleven_timeframes(monkeypatch):
+    from app import main as main_module
+
+    execution_timeframes = (
+        "1M", "1w", "1d", "4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m",
+    )
+    frames = {
+        timeframe: {
+            "symbol": "BTCUSD",
+            "timeframe": timeframe,
+            "status": "LIVE",
+            "candle_status": "LIVE",
+            "candles": [],
+            "signal": {
+                "status": "NO SETUP",
+                "side": "NO SETUP",
+                "setup_state": "WATCHING",
+                "candidate_side": "SELL" if timeframe == "1h" else None,
+                "supply_demand_context": ({
+                    "side": "SUPPLY",
+                    "status": "NEAR_ZONE",
+                    "nearest_zone": {
+                        "lower": 100.0, "upper": 102.0, "midpoint": 101.0,
+                        "pivot_count": 3, "touch_count": 2, "strength_score": 80,
+                        "last_seen": 1_800_000_000, "last_reaction": 1_800_000_000,
+                    },
+                    "distance_atr": 0.3,
+                } if timeframe == "1h" else None),
+                "pending_conditions": ["Wait for a completed rejection at supply/resistance."],
+                "reasons": ["Zone reaction is not yet confirmed."],
+                "signal_time": "2026-12-05T12:00:00Z",
+                "trend": "BEARISH",
+            },
+        }
+        for timeframe in execution_timeframes
+    }
+    fake_batch = {
+        "symbol": "BTCUSD",
+        "timeframes": frames,
+        "selected_trade_timeframe": None,
+        "liquidity_delivery": None,
+        "gci_context": None,
+    }
+    fake_chart = {
+        "symbol": "BTCUSD", "timeframe": "30m", "status": "LIVE",
+        "provider": "test-provider", "price": 101.0, "bid": 100.9, "ask": 101.1,
+        "spread": 0.2, "updated_at": "2026-12-05T12:00:00Z",
+        "candles": [],
+    }
+    monkeypatch.setattr(main_module, "_cached_market_batch", lambda symbol: fake_batch)
+    monkeypatch.setattr(main_module, "fetch_timeframe_market", lambda symbol, timeframe: fake_chart)
+
+    response = client.get("/api/v1/market/BTCUSD?timeframe=30m")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload["timeframe_candidates"]) == 11
+    candidate = next(item for item in payload["timeframe_candidates"] if item["timeframe"] == "1h")
+    assert candidate["candidate_side"] == "SELL"
+    assert candidate["setup_state"] == "WATCHING"
+    assert candidate["supply_demand_context"]["side"] == "SUPPLY"
+    assert candidate["is_confirmed"] is False

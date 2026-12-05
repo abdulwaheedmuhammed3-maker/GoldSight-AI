@@ -24,6 +24,7 @@ export interface SignalTimeframeScan {
   readonly timeframe: SignalTimeframe;
   readonly status: "SIGNAL" | "NO_SETUP";
   readonly signalId: string | null;
+  readonly candidate?: SignalEngineResult["candidate"];
   readonly rejectionCodes: readonly SignalRejectionCode[];
 }
 
@@ -326,6 +327,7 @@ export class SignalScanner {
       timeframe,
       status: result.status,
       signalId: result.signal?.id ?? null,
+      candidate: result.candidate ?? null,
       rejectionCodes: result.diagnostics.rejectionCodes,
     }));
     const rejectionCodes = [...new Set(timeframeResults.flatMap((item) => item.rejectionCodes))];

@@ -38,6 +38,8 @@ export default function TradeSetupChart({
   const providerId = signal.source;
 
   const levels = useMemo<readonly PriceChartLevel[]>(() => [
+    { label: signal.zone.kind === "DEMAND_SUPPORT" ? "DEMAND LOWER" : "SUPPLY LOWER", price: signal.zone.lower, color: "#e4a34a" },
+    { label: signal.zone.kind === "DEMAND_SUPPORT" ? "DEMAND UPPER" : "SUPPLY UPPER", price: signal.zone.upper, color: "#e4a34a" },
     { label: "ENTRY", price: entryPrice, color: "#8b83f6" },
     { label: "STOP LOSS", price: signal.stopLoss, color: "#f06b78" },
     { label: "TP1", price: signal.takeProfits.tp1, color: "#41bb93" },
@@ -45,6 +47,9 @@ export default function TradeSetupChart({
     { label: "TP3", price: signal.takeProfits.tp3, color: "#218c79" },
     { label: "TP4", price: signal.takeProfits.tp4, color: "#16715f" },
   ], [
+    signal.zone.kind,
+    signal.zone.lower,
+    signal.zone.upper,
     entryPrice,
     signal.stopLoss,
     signal.takeProfits.tp1,

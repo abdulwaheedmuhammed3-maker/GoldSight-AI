@@ -2136,24 +2136,132 @@ def _supply_demand_alignment_passes(context: dict[str, Any]) -> bool:
 
 
 def _supply_demand_context(bars: list[dict[str, Any]], *, price: float, side: str, atr: float) -> dict[str, Any]:
-    """Summarize nearest confirmed zone on the signal side; context only, not a trigger."""
+    """Summarize the nearest active supply/demand zone for a side."""
     detected = detect_supply_demand_zones(bars, atr=atr, left=3, right=3, tolerance_atr=0.5)
     key = "demand" if side == "BUY" else "supply"
-    zones = detected[key]
+    zones = [
+        zone for zone in detected[key]
+        if zone.get("zone_status") == "ACTIVE" and not zone.get("invalidated")
+    ]
     if not zones:
-        return {"side": key.upper(), "status": "NO_CONFIRMED_ZONE", "nearest_zone": None, "distance_atr": None, "evidence_label": detected["evidence_label"]}
+        return {
+            "side": key.upper(), "status": "NO_CONFIRMED_ZONE", "nearest_zone": None,
+            "distance_atr": None, "evidence_label": detected["evidence_label"],
+        }
+
     def distance(zone: dict[str, Any]) -> float:
         if zone["lower"] <= price <= zone["upper"]:
             return 0.0
         return min(abs(price - zone["lower"]), abs(price - zone["upper"]))
+
     nearest = min(zones, key=distance)
     distance_atr = distance(nearest) / atr
     status = "IN_ZONE" if distance_atr == 0 else "NEAR_ZONE" if distance_atr <= 1.0 else "DISTANT"
     return {
         "side": key.upper(), "status": status,
-        "nearest_zone": {"lower": nearest["lower"], "upper": nearest["upper"], "midpoint": nearest["midpoint"], "pivot_count": nearest["pivot_count"], "touch_count": nearest["touch_count"], "strength_score": nearest["strength_score"], "last_seen": nearest["last_seen"], "last_reaction": nearest["last_reaction"]},
+        "nearest_zone": {
+            "lower": nearest["lower"], "upper": nearest["upper"],
+            "midpoint": nearest["midpoint"], "pivot_count": nearest["pivot_count"],
+            "touch_count": nearest["touch_count"], "strength_score": nearest["strength_score"],
+            "last_seen": nearest["last_seen"], "last_reaction": nearest["last_reaction"],
+            "zone_status": nearest["zone_status"], "freshness": nearest["freshness"],
+        },
         "distance_atr": round(distance_atr, 4), "evidence_label": detected["evidence_label"],
     }
+
+
+def _select_primary_zone_context(
+    demand: dict[str, Any], supply: dict[str, Any], *, ambiguity_atr: float = 0.2,
+) -> tuple[str | None, dict[str, Any] | None, bool]:
+    """Choose the closest active zone; do not guess when both sides are equally close."""
+    eligible = [
+        ("BUY", demand), ("SELL", supply),
+    ]
+    eligible = [
+        item for item in eligible
+        if item[1].get("status") in {"IN_ZONE", "NEAR_ZONE"}
+        and isinstance(item[1].get("nearest_zone"), dict)
+    ]
+    eligible.sort(key=lambda item: float(item[1].get("distance_atr") or 0.0))
+    if not eligible:
+        return None, None, False
+    if len(eligible) > 1:
+        first_distance = float(eligible[0][1].get("distance_atr") or 0.0)
+        second_distance = float(eligible[1][1].get("distance_atr") or 0.0)
+        if abs(first_distance - second_distance) < ambiguity_atr:
+            return None, None, True
+    return eligible[0][0], eligible[0][1], False
+
+
+def _zone_reaction_evidence(
+    candle: dict[str, Any], zone_context: dict[str, Any], side: str,
+) -> dict[str, Any]:
+    """Confirm a completed rejection or sweep-and-reclaim at an active zone."""
+    zone = zone_context.get("nearest_zone")
+    result: dict[str, Any] = {
+        "side": side,
+        "confirmed": False,
+        "rejection_confirmed": False,
+        "sweep_reclaim_confirmed": False,
+        "candle_touched": False,
+        "reason": "Waiting for price to revisit the active zone.",
+    }
+    if (
+        side not in {"BUY", "SELL"} or not isinstance(zone, dict)
+        or zone_context.get("status") not in {"IN_ZONE", "NEAR_ZONE"}
+    ):
+        result["reason"] = "No active matching zone is close enough to confirm a reaction."
+        return result
+    try:
+        opening, high, low, close = (
+            float(candle[key]) for key in ("open", "high", "low", "close")
+        )
+        lower = float(zone["lower"])
+        upper = float(zone["upper"])
+        midpoint = float(zone.get("midpoint", (lower + upper) / 2))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        result["reason"] = "Zone or completed candle data is invalid."
+        return result
+    values = (opening, high, low, close, lower, upper, midpoint)
+    if not all(math.isfinite(value) for value in values) or high <= low or upper < lower:
+        result["reason"] = "Zone or completed candle data is invalid."
+        return result
+    touched = low <= upper and high >= lower
+    candle_range = high - low
+    body_ratio = abs(close - opening) / candle_range
+    close_location = (close - low) / candle_range
+    rejected = (
+        touched and close > opening and close >= midpoint
+        and body_ratio >= 0.2 and close_location >= 0.6
+        if side == "BUY" else
+        touched and close < opening and close <= midpoint
+        and body_ratio >= 0.2 and close_location <= 0.4
+    )
+    swept = (
+        low < lower and close > midpoint
+        if side == "BUY" else
+        high > upper and close < midpoint
+    )
+    result.update({
+        "candle_touched": touched,
+        "rejection_confirmed": rejected,
+        "sweep_reclaim_confirmed": swept,
+        "confirmed": rejected or swept,
+        "reason": (
+            "Completed candle rejected the demand/support zone."
+            if rejected and side == "BUY" else
+            "Completed candle rejected the supply/resistance zone."
+            if rejected and side == "SELL" else
+            "Completed candle swept and reclaimed the demand/support zone."
+            if swept and side == "BUY" else
+            "Completed candle swept and reclaimed the supply/resistance zone."
+            if swept and side == "SELL" else
+            "Price reached the zone but has not closed with a confirmed rejection or sweep-and-reclaim."
+            if touched else
+            "Waiting for a completed candle to revisit the active zone."
+        ),
+    })
+    return result
 
 
 def _breakout_candle_has_conviction(candle: dict[str, Any], side: str, min_body_ratio: float = 0.45) -> bool:
@@ -2399,15 +2507,20 @@ def analyze(
     *,
     include_last_completed: bool = False,
 ) -> dict[str, Any]:
-    """Conservative setup detector. Live callers may pass only timestamp-verified closed bars."""
-    # Backtests preserve the historical convention of excluding the final forming bar.
-    # Live API callers explicitly pass a timestamp-filtered completed-bar series.
+    """Zone-first setup detector: supply/demand is the location, candle reaction is the trigger."""
     bars = normalize_candles(candles) if include_last_completed else normalize_candles(candles)[:-1]
     if len(bars) < 40:
-        return no_setup("Not enough completed candles to evaluate structure.")
-    closes = [x["close"] for x in bars]
-    highs = [x["high"] for x in bars]
-    lows = [x["low"] for x in bars]
+        return no_setup("Not enough completed candles to map reliable supply/demand and support/resistance zones.")
+
+    closes = [bar["close"] for bar in bars]
+    highs = [bar["high"] for bar in bars]
+    lows = [bar["low"] for bar in bars]
+    last = bars[-1]
+    previous = bars[-2]
+    price = float(last["close"])
+    atr = _average_true_range(bars, 14)
+    if not math.isfinite(atr) or atr <= 0:
+        return no_setup("ATR is unavailable; waiting for reliable completed-candle range data.")
 
     def ema(values: list[float], period: int) -> float:
         alpha = 2 / (period + 1)
@@ -2417,35 +2530,103 @@ def analyze(
         return value
 
     ema_window = closes[-120:]
-    previous_ema_window = closes[:-1][-120:]
     fast, slow = ema(ema_window, 9), ema(ema_window, 21)
-    prev_fast, prev_slow = ema(previous_ema_window, 9), ema(previous_ema_window, 21)
     trend = "BULLISH" if fast > slow else "BEARISH" if fast < slow else "RANGE"
-    previous_trend = "BULLISH" if prev_fast > prev_slow else "BEARISH" if prev_fast < prev_slow else "RANGE"
+
+    demand_context = _supply_demand_context(bars, price=price, side="BUY", atr=atr)
+    supply_context = _supply_demand_context(bars, price=price, side="SELL", atr=atr)
+    candidate_side, zone_context, ambiguous_zone = _select_primary_zone_context(
+        demand_context, supply_context,
+    )
+
+    def waiting_result(
+        reason: str,
+        *,
+        state: str = "WATCHING",
+        pending: list[str] | None = None,
+        reaction: dict[str, Any] | None = None,
+        higher_trend: str = "UNKNOWN",
+    ) -> dict[str, Any]:
+        result = no_setup(reason)
+        result.update({
+            "setup_state": state,
+            "candidate_side": candidate_side,
+            "pending_conditions": list(pending or []),
+            "supply_demand_context": zone_context,
+            "support_resistance_context": zone_context,
+            "zone_candidates": {
+                "demand_support": demand_context,
+                "supply_resistance": supply_context,
+                "ambiguous": ambiguous_zone,
+            },
+            "zone_reaction_evidence": reaction or {},
+            "signal_time": _utc_iso(last["time"]),
+            "trend": trend,
+            "higher_timeframe_trend": higher_trend,
+        })
+        return result
+
+    if ambiguous_zone:
+        return waiting_result(
+            "Price is similarly close to demand/support and supply/resistance; waiting for a clearer zone reaction.",
+            pending=["Wait for price to distinguish the nearest active zone before assigning a direction."],
+        )
+    if candidate_side is None or zone_context is None:
+        return waiting_result(
+            "No sufficiently strong matching supply/demand zone is within 1.0 ATR; wait for an active zone to form nearby.",
+            pending=["Wait for price to approach a confirmed demand/support or supply/resistance zone."],
+        )
+
+    zone = zone_context.get("nearest_zone")
+    strength = zone.get("strength_score") if isinstance(zone, dict) else None
+    if not _supply_demand_alignment_passes(zone_context):
+        return waiting_result(
+            "No sufficiently strong matching supply/demand zone is within 1.0 ATR; wait for a stronger active zone.",
+            pending=["Wait for a stronger, active matching zone within 1.0 ATR."],
+        )
+
+    reaction = _zone_reaction_evidence(last, zone_context, candidate_side)
+    if not reaction["confirmed"]:
+        return waiting_result(
+            reaction["reason"],
+            state="WATCHING",
+            pending=[
+                "Wait for a completed candle to reject or sweep-and-reclaim the selected zone.",
+            ],
+            reaction=reaction,
+        )
 
     higher_trend = "NOT_REQUIRED"
+    higher_bars: list[dict[str, float]] = []
     if timeframe != "4h":
-        if not higher_timeframe_candles or len(higher_timeframe_candles) < 41:
-            return no_setup("Higher-timeframe confirmation is unavailable; no trade until it can be checked.")
-        higher_bars = normalize_candles(higher_timeframe_candles) if include_last_completed else normalize_candles(higher_timeframe_candles)[:-1]
+        if not higher_timeframe_candles:
+            return waiting_result(
+                "Zone reaction is developing; higher-timeframe candles are not available for context.",
+                state="DEVELOPING",
+                pending=["Wait for fresh higher-timeframe candles. Their direction is contextual, not a hard veto."],
+                reaction=reaction,
+                higher_trend="UNKNOWN",
+            )
+        higher_bars = (
+            normalize_candles(higher_timeframe_candles)
+            if include_last_completed else normalize_candles(higher_timeframe_candles)[:-1]
+        )
         if len(higher_bars) < 40:
-            return no_setup("Not enough completed higher-timeframe candles for trend confirmation.")
-        higher_closes = [x["close"] for x in higher_bars]
-        def higher_ema(values: list[float], period: int) -> float:
-            alpha = 2 / (period + 1)
-            value = values[0]
-            for item in values[1:]:
-                value = alpha * item + (1 - alpha) * value
-            return value
-        higher_ema_window = higher_closes[-120:]
-        higher_fast = higher_ema(higher_ema_window, 9)
-        higher_slow = higher_ema(higher_ema_window, 21)
+            return waiting_result(
+                "Zone reaction is developing; higher-timeframe history is insufficient.",
+                state="DEVELOPING",
+                pending=["Wait for at least 40 completed higher-timeframe candles."],
+                reaction=reaction,
+                higher_trend="UNKNOWN",
+            )
+        higher_closes = [bar["close"] for bar in higher_bars]
+        higher_fast = ema(higher_closes[-120:], 9)
+        higher_slow = ema(higher_closes[-120:], 21)
         higher_trend = "BULLISH" if higher_fast > higher_slow else "BEARISH" if higher_fast < higher_slow else "RANGE"
+
     structure = _confirmed_swing_structure(bars)
     recent_high = structure["swing_high"]
     recent_low = structure["swing_low"]
-    prev = bars[-2]
-    last = bars[-1]
     bullish_bos = structure["bullish_bos"]
     bearish_bos = structure["bearish_bos"]
     bullish_choch = structure["bullish_choch"]
@@ -2453,195 +2634,77 @@ def analyze(
     sweep_evidence = _liquidity_sweep_evidence(bars, lookback=10)
     bullish_sweep = sweep_evidence["bullish"]
     bearish_sweep = sweep_evidence["bearish"]
-    bullish_candle = last["close"] > last["open"] and last["close"] > prev["high"]
-    bearish_candle = last["close"] < last["open"] and last["close"] < prev["low"]
-    atr = _average_true_range(bars, 14)
-    price = last["close"]
     bullish_retest = _structure_retest_evidence(bars, "BUY", recent_high, atr)
     bearish_retest = _structure_retest_evidence(bars, "SELL", recent_low, atr)
-    bullish_confirmation = bullish_candle or bullish_retest["confirmed"]
-    bearish_confirmation = bearish_candle or bearish_retest["confirmed"]
-    # For BOS/CHoCH triggers, avoid entries already extended far beyond the
-    # confirmed pivot; favor waiting for a pullback/retest near that level.
-    breakout_level = recent_high if trend == "BULLISH" else recent_low
-    breakout_distance_atr = (
-        (price - breakout_level) / atr if trend == "BULLISH"
-        else (breakout_level - price) / atr
-    )
-    directional_bos = (
-        (bullish_bos or bullish_choch) if trend == "BULLISH"
-        else (bearish_bos or bearish_choch) if trend == "BEARISH"
-        else False
-    )
-    directional_sweep = bullish_sweep if trend == "BULLISH" else bearish_sweep if trend == "BEARISH" else False
-    directional_retest = bullish_retest if trend == "BULLISH" else bearish_retest if trend == "BEARISH" else {"confirmed": False}
-    if directional_bos and breakout_distance_atr > 1.5:
-        return no_setup(
-            f"Breakout entry is extended {breakout_distance_atr:.2f} ATR beyond the confirmed structure level; "
-            "wait for a pullback/retest near the breakout level."
-        )
-    # Prioritize the late-entry risk reason when the candle is oversized;
-    # conviction is checked afterward for ordinary BOS/CHoCH breakout candles.
-    # Avoid chasing a completed displacement candle that has already expanded
-    # beyond a conservative ATR-based range. Wait for a pullback/retest instead.
+
     if _is_late_displacement(last, atr):
-        return no_setup(
-            "Late entry blocked: the completed displacement candle is at least 2.5 ATR wide; "
-            "wait for a pullback or retest before considering a setup."
+        return waiting_result(
+            "Late entry blocked: the completed zone-rejection candle is at least 2.5 ATR wide; wait for a controlled revisit.",
+            state="DEVELOPING",
+            pending=["Wait for price to revisit the same zone with a smaller completed rejection candle."],
+            reaction=reaction,
+            higher_trend=higher_trend,
         )
-    if directional_bos and not directional_retest.get("confirmed") and not directional_sweep:
-        candidate_side = "BUY" if trend == "BULLISH" else "SELL"
-        waiting = no_setup(
-            "BOS/CHoCH detected, but no confirmed retest rejection yet; wait for price to revisit "
-            "the broken structure level and close back in the trade direction."
-        )
-        waiting.update({
-            "setup_state": "WATCHING",
-            "candidate_side": candidate_side,
-            "pending_conditions": [
-                "Wait for a shallow retest of the broken structure level.",
-                "Require a completed rejection candle before an actionable entry.",
-            ],
-            "signal_time": _utc_iso(last["time"]),
-            "trend": trend,
-            "higher_timeframe_trend": higher_trend,
-            "structure_evidence": {
-                "confirmed_swing_high": recent_high, "confirmed_swing_low": recent_low,
-                "prior_bias": structure["prior_bias"],
-                "bullish_bos": bullish_bos, "bearish_bos": bearish_bos,
-                "bullish_choch": bullish_choch, "bearish_choch": bearish_choch,
-            },
-            "liquidity_sweep_evidence": sweep_evidence,
-            "structure_retest_evidence": directional_retest,
-        })
-        return waiting
-    if directional_bos and not directional_retest.get("confirmed") and not _breakout_candle_has_conviction(last, "BUY" if trend == "BULLISH" else "SELL"):
-        return no_setup(
-            "Breakout candle lacks decisive body/close confirmation; possible false break. "
-            "Wait for a stronger close or retest."
-        )
-    # Reject range-bound churn unless the completed candle delivers a confirmed
-    # BOS/CHoCH. Sweeps alone are not enough to bypass this quality filter.
-    has_confirmed_break = bullish_bos or bearish_bos or bullish_choch or bearish_choch
-    if _is_choppy_market(bars) and not has_confirmed_break:
-        return no_setup(
-            "Recent price action is choppy (low directional efficiency); wait for a confirmed BOS/CHoCH."
-        )
-    zone_context = _supply_demand_context(bars, price=price, side=("BUY" if trend == "BULLISH" else "SELL"), atr=atr)
-    reasons: list[str] = []
-    side = None
-    if trend == "BULLISH" and (bullish_bos or bullish_sweep or bullish_choch) and bullish_confirmation:
-        side = "BUY"
-        if bullish_bos: reasons.append("Confirmed-candle bullish break of a confirmed swing high (BOS).")
-        if bullish_sweep: reasons.append("Recent sell-side liquidity sweep and close back above the swept low.")
-        if bullish_choch: reasons.append("Confirmed bullish break against prior bearish swing structure (CHoCH).")
-        if bullish_retest["confirmed"]:
-            reasons.append("Bullish BOS retest held the broken swing high and closed with a rejection candle.")
-        else:
-            reasons.append("Bullish candle confirmation closes above the prior candle high.")
-        reasons.append("9-period EMA is above 21-period EMA on completed candles.")
-        sl = min(last["low"], recent_low) - 0.15 * atr
+
+    side = candidate_side
+    reasons: list[str] = [
+        (
+            "Primary location: confirmed demand/support zone "
+            if side == "BUY" else
+            "Primary location: confirmed supply/resistance zone "
+        ) + f"{zone['lower']:.5f}–{zone['upper']:.5f} "
+        + f"(strength {strength}/100, {zone_context['distance_atr']:.2f} ATR away).",
+        reaction["reason"],
+    ]
+
+    if side == "BUY":
+        if bullish_bos: reasons.append("Supporting bullish break of structure (BOS) is present.")
+        if bullish_choch: reasons.append("Supporting bullish change of character (CHoCH) is present.")
+        if bullish_sweep: reasons.append("Supporting sell-side liquidity sweep is present.")
+        sl = min(float(last["low"]), float(zone["lower"])) - 0.15 * atr
         risk = price - sl
-        tp1, tp2, tp3, tp4 = price + risk, price + 2*risk, price + 3*risk, price + 4*risk
-    elif trend == "BEARISH" and (bearish_bos or bearish_sweep or bearish_choch) and bearish_confirmation:
-        side = "SELL"
-        if bearish_bos: reasons.append("Confirmed-candle bearish break of a confirmed swing low (BOS).")
-        if bearish_sweep: reasons.append("Recent buy-side liquidity sweep and close back below the swept high.")
-        if bearish_choch: reasons.append("Confirmed bearish break against prior bullish swing structure (CHoCH).")
-        if bearish_retest["confirmed"]:
-            reasons.append("Bearish BOS retest rejected the broken swing low and closed with a rejection candle.")
-        else:
-            reasons.append("Bearish candle confirmation closes below the prior candle low.")
-        reasons.append("9-period EMA is below 21-period EMA on completed candles.")
-        sl = max(last["high"], recent_high) + 0.15 * atr
-        risk = sl - price
-        tp1, tp2, tp3, tp4 = price - risk, price - 2*risk, price - 3*risk, price - 4*risk
+        tp1, tp2, tp3, tp4 = price + risk, price + 2 * risk, price + 3 * risk, price + 4 * risk
     else:
-        candidate_side = "BUY" if trend == "BULLISH" else "SELL" if trend == "BEARISH" else None
-        pending = []
-        if candidate_side:
-            aligned_structure = bullish_bos or bullish_choch or bullish_sweep if candidate_side == "BUY" else bearish_bos or bearish_choch or bearish_sweep
-            aligned_candle = bullish_candle if candidate_side == "BUY" else bearish_candle
-            if not aligned_structure:
-                pending.append("Wait for a confirmed 15m/entry-timeframe BOS, CHoCH, or liquidity sweep.")
-            if not aligned_candle:
-                pending.append("Wait for a completed candle to confirm beyond the previous candle high/low.")
-            if higher_trend not in {"NOT_REQUIRED", trend}:
-                pending.append(f"Wait for higher-timeframe alignment: current {timeframe} bias is {trend}, higher timeframe is {higher_trend}.")
-            if timeframe == "15m":
-                pending.append("After 15m structure confirms, wait for 5m entry confirmation.")
-            elif timeframe == "5m":
-                pending.append("Confirm that the 15m structure supports the 5m entry direction.")
-        else:
-            pending.append("Wait for a clear directional trend before evaluating an entry.")
-        return {
-            "status": "NO SETUP", "side": "NO SETUP",
-            "setup_state": "DEVELOPING" if candidate_side else "WATCHING",
-            "candidate_side": candidate_side, "pending_conditions": pending,
-            "entry": None, "stop_loss": None, "take_profits": [], "rr": None, "confidence": None,
-            "reasons": ["No completed-candle structure and confirmation trigger yet."],
-            "invalidation": "No active trade; candidate remains informational until all entry conditions pass.",
-            "signal_time": _utc_iso(last["time"]), "trend": trend,
-            "higher_timeframe_trend": higher_trend,
-            "structure_evidence": {
-                "confirmed_swing_high": recent_high, "confirmed_swing_low": recent_low,
-                "prior_bias": structure["prior_bias"],
-                "bullish_bos": bullish_bos, "bearish_bos": bearish_bos,
-                "bullish_choch": bullish_choch, "bearish_choch": bearish_choch,
-            },
-            "liquidity_sweep_evidence": sweep_evidence,
-            "candle_confirmation": {"bullish": bullish_candle, "bearish": bearish_candle},
-        }
-    if timeframe != "4h" and higher_trend != trend:
-        return {
-            "status": "NO SETUP", "side": "NO SETUP",
-            "setup_state": "DEVELOPING", "candidate_side": side,
-            "pending_conditions": [
-                f"Wait for higher-timeframe alignment: {timeframe} is {trend}, higher timeframe is {higher_trend}.",
-                "Wait for 4H/1H context and 5M entry confirmation before an actionable trade.",
-            ],
-            "entry": None, "stop_loss": None, "take_profits": [], "rr": None,
-            "confidence": None, "reasons": reasons + [
-                "Lower-timeframe structure and candle confirmation are present, but this is not an actionable trade."
-            ],
-            "invalidation": "Candidate is cancelled if completed-candle structure breaks against the candidate direction.",
-            "signal_time": _utc_iso(last["time"]), "trend": trend,
-            "higher_timeframe_trend": higher_trend,
-            "structure_evidence": {
-                "confirmed_swing_high": recent_high, "confirmed_swing_low": recent_low,
-                "prior_bias": structure["prior_bias"],
-                "bullish_bos": bullish_bos, "bearish_bos": bearish_bos,
-                "bullish_choch": bullish_choch, "bearish_choch": bearish_choch,
-            },
-            "liquidity_sweep_evidence": sweep_evidence,
-            "candle_confirmation": {"bullish": bullish_candle, "bearish": bearish_candle},
-        }
-    # Supply/demand is a setup filter, not merely card decoration: only take
-    # structure-confirmed entries at/near a meaningful matching zone.
-    zone = zone_context.get("nearest_zone")
-    zone_aligned = _supply_demand_alignment_passes(zone_context)
-    if not zone_aligned:
-        return no_setup(
-            "Structure and candle confirmation appeared, but no sufficiently strong "
-            "matching supply/demand zone is within 1.0 ATR; wait for zone alignment."
-        )
-    reasons.append(
-        f"Supply/demand alignment filter passed: matching {zone_context['side'].lower()} "
-        f"zone strength {zone['strength_score']}/100 at {zone_context['distance_atr']:.2f} ATR."
-    )
+        if bearish_bos: reasons.append("Supporting bearish break of structure (BOS) is present.")
+        if bearish_choch: reasons.append("Supporting bearish change of character (CHoCH) is present.")
+        if bearish_sweep: reasons.append("Supporting buy-side liquidity sweep is present.")
+        sl = max(float(last["high"]), float(zone["upper"])) + 0.15 * atr
+        risk = sl - price
+        tp1, tp2, tp3, tp4 = price - risk, price - 2 * risk, price - 3 * risk, price - 4 * risk
+
+    reasons.append("EMA trend and higher-timeframe direction are confluence context; neither overrides the zone reaction.")
+    if trend != ("BULLISH" if side == "BUY" else "BEARISH"):
+        reasons.append("Zone reaction is counter to the local EMA trend; it remains valid only because the completed zone rejection is confirmed.")
+    if higher_trend not in {"NOT_REQUIRED", "BULLISH" if side == "BUY" else "BEARISH"}:
+        reasons.append("Higher-timeframe trend is " + higher_trend + "; context conflict reduces confidence but does not suppress the zone setup.")
+
     if not _validate_risk_levels(side, price, sl, risk, [tp1, tp2, tp3, tp4]):
-        return no_setup("Stop-loss or take-profit levels failed risk/reward validation.")
+        return waiting_result(
+            "Zone reaction is confirmed, but stop-loss or take-profit levels failed risk validation.",
+            state="DEVELOPING",
+            pending=["Wait for a valid stop beyond the selected zone and positive risk distance."],
+            reaction=reaction,
+            higher_trend=higher_trend,
+        )
     if not _validate_spread_risk(risk, spread):
-        return no_setup("Spread is invalid or too large relative to the proposed stop distance; no trade.")
-    # Fixed weighted evidence score; explanation wording/count cannot inflate it.
+        return waiting_result(
+            "Zone reaction is confirmed, but spread is too large or unavailable for the proposed stop distance.",
+            state="DEVELOPING",
+            pending=["Wait for spread to fall within the risk limit."],
+            reaction=reaction,
+            higher_trend=higher_trend,
+        )
+
     selected_retest = bullish_retest if side == "BUY" else bearish_retest
     confidence = _rule_alignment_score(
         side, timeframe, trend, higher_trend, structure, sweep_evidence,
         last, zone_context, risk, spread, selected_retest,
     )
-    # Sniper is a deliberately rare sub-class: same-candle liquidity sweep,
-    # structural break, displacement confirmation, aligned higher trend and
-    # enough room between spread and stop. Missing spread data cannot qualify.
+    if trend != ("BULLISH" if side == "BUY" else "BEARISH"):
+        confidence = max(45, confidence - 8)
+    if higher_trend not in {"NOT_REQUIRED", "BULLISH" if side == "BUY" else "BEARISH"}:
+        confidence = max(45, confidence - 6)
+
     candle_range = max(float(last["high"]) - float(last["low"]), 1e-12)
     candle_body_ratio = abs(float(last["close"]) - float(last["open"])) / candle_range
     sniper_sweep = bullish_sweep if side == "BUY" else bearish_sweep
@@ -2652,18 +2715,26 @@ def analyze(
         and risk >= spread * 4
     )
     if sniper:
-        reasons.append("SNIPER qualification: liquidity sweep + structure break + strong displacement candle, aligned higher timeframe, and minimum 4:1 stop-distance-to-spread buffer.")
-    if zone_context["status"] in {"IN_ZONE", "NEAR_ZONE"}:
-        zone = zone_context["nearest_zone"]
-        reasons.append(
-            f"Supply/demand context: price is {zone_context['status'].lower().replace('_', ' ')} "
-            f"the confirmed {zone_context['side'].lower()} zone {zone['lower']:.5f}–{zone['upper']:.5f} "
-            f"({zone_context['distance_atr']:.2f} ATR away; evidence score {zone['strength_score']}/100, "
-            "not a win probability)."
-        )
+        reasons.append("SNIPER qualification: zone rejection + liquidity sweep + structure break + strong displacement and an adequate spread buffer.")
+
+    reasons.append(
+        "Support/resistance and supply/demand zone reaction is the primary setup trigger; BOS/CHoCH and trend are supporting evidence."
+    )
     return {
-        "status": side, "side": side, "entry_style": "SNIPER" if sniper else "STANDARD",
+        "status": side,
+        "side": side,
+        "setup_state": "CONFIRMED",
+        "candidate_side": None,
+        "pending_conditions": [],
+        "entry_style": "SNIPER" if sniper else "STANDARD",
         "supply_demand_context": zone_context,
+        "support_resistance_context": zone_context,
+        "zone_reaction_evidence": reaction,
+        "zone_candidates": {
+            "demand_support": demand_context,
+            "supply_resistance": supply_context,
+            "ambiguous": False,
+        },
         "structure_evidence": {
             "confirmed_swing_high": recent_high, "confirmed_swing_low": recent_low,
             "prior_bias": structure["prior_bias"],
@@ -2674,14 +2745,15 @@ def analyze(
         "structure_retest_evidence": selected_retest,
         "entry": price, "stop_loss": sl,
         "take_profits": [tp1, tp2, tp3, tp4], "rr": [1.0, 2.0, 3.0, 4.0],
-        "confidence": confidence, "confidence_label": "Rule-alignment score; not win probability",
-        "confidence_components": _rule_alignment_components(
-            side, timeframe, trend, higher_trend, structure, sweep_evidence,
-            last, zone_context, risk, spread, selected_retest,
-        ),
+        "confidence": confidence,
+        "confidence_label": "Rule-alignment score; not win probability",
         "reasons": reasons,
-        "invalidation": f"Setup invalid if a completed {timeframe} candle closes beyond stop-loss {sl:.5f}.",
-        "signal_time": _utc_iso(last["time"]), "trend": trend,
+        "invalidation": (
+            f"Setup invalid if a completed {timeframe} candle closes beyond stop-loss {sl:.5f}, "
+            "or the selected zone is invalidated by a completed close through its far edge."
+        ),
+        "signal_time": _utc_iso(last["time"]),
+        "trend": trend,
         "higher_timeframe_trend": higher_trend,
         "spread": spread,
     }

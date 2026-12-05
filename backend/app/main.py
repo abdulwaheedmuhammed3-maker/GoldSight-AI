@@ -1,4 +1,5 @@
 from datetime import datetime, timezone, timedelta
+import math
 import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -352,7 +353,11 @@ def _apply_required_timeframe_context(
     *,
     timeframe: str,
 ) -> dict:
-    """Gate signals with weekly and 4H context; 1M/1D add context without blocking entries."""
+    """Attach M/W/D/4H confluence without vetoing a confirmed zone reaction.
+
+    Supply/demand and support/resistance define setup location and entry trigger.
+    The higher-timeframe trends remain context and confidence inputs only.
+    """
     result = dict(signal)
     diagnostics = {
         frame: {
@@ -371,6 +376,20 @@ def _apply_required_timeframe_context(
     candidate_side = status if status in {"BUY", "SELL"} else result.get("candidate_side")
     if candidate_side not in {"BUY", "SELL"}:
         result.setdefault("setup_state", "WATCHING")
+        result["timeframe_confluence"] = {
+            "direction": None,
+            "aligned_count": 0,
+            "minimum_required": 0,
+            "aligned_timeframes": [],
+            "required_timeframes": [],
+            "weekly_required": False,
+            "weekly_status": diagnostics["1w"]["status"],
+            "weekly_trend": diagnostics["1w"]["trend"],
+            "four_hour_status": diagnostics["4h"]["status"],
+            "four_hour_trend": diagnostics["4h"]["trend"],
+            "passed": False,
+            "role": "CONTEXT_ONLY",
+        }
         return result
 
     expected = "BULLISH" if candidate_side == "BUY" else "BEARISH"
@@ -386,55 +405,46 @@ def _apply_required_timeframe_context(
     result["timeframe_confluence"] = {
         "direction": candidate_side,
         "aligned_count": len(aligned_frames),
-        "minimum_required": 2,
+        "minimum_required": 0,
         "aligned_timeframes": aligned_frames,
-        "required_timeframes": ["1w", "4h"],
-        "weekly_required": True,
+        "required_timeframes": [],
+        "weekly_required": False,
         "weekly_status": weekly["status"],
         "weekly_trend": weekly["trend"],
         "four_hour_status": four_hour["status"],
         "four_hour_trend": four_hour["trend"],
         "passed": passed,
+        "role": "CONTEXT_ONLY",
     }
 
-    pending = list(result.get("pending_conditions") or [])
+    context_notes: list[str] = []
     for frame in ("1w", "4h"):
         item = diagnostics[frame]
-        if item["status"] == "LIVE" and item["trend"] == expected:
-            continue
-        note = (
-            f'Wait for {frame} context alignment; current trend is '
-            f'{item["trend"]} ({item["status"]}).'
-        )
-        if note not in pending:
-            pending.append(note)
+        if item["status"] != "LIVE":
+            context_notes.append(
+                f"{frame} context is {item['trend']} ({item['status']}); the confirmed zone reaction remains primary while this context is unavailable."
+            )
+        elif item["trend"] != expected:
+            context_notes.append(
+                f"{frame} context is {item['trend']} against this {candidate_side} zone reaction; retained as counter-context, not vetoed."
+            )
 
-    if status in {"BUY", "SELL"} and not passed:
-        result.update({
-            "status": "NO SETUP",
-            "side": "NO SETUP",
-            "setup_state": "DEVELOPING",
-            "candidate_side": candidate_side,
-            "pending_conditions": pending,
-            "entry": None,
-            "stop_loss": None,
-            "take_profits": [],
-            "rr": None,
-            "confidence": None,
-            "trade_type": "NO TRADE",
-            "reasons": (result.get("reasons") or []) + [
-                "Candidate held until both weekly and 4H directional context align."
-            ],
-            "invalidation": (
-                "Candidate is cancelled if completed-candle structure breaks "
-                "against the candidate direction."
-            ),
-            "news_context": None,
-            "news_context_status": "NO_ACTIVE_SETUP",
-        })
-    elif status in {"BUY", "SELL"}:
+    if status in {"BUY", "SELL"}:
         result["pending_conditions"] = []
+        if context_notes:
+            reasons = list(result.get("reasons") or [])
+            reasons.extend(note for note in context_notes if note not in reasons)
+            result["reasons"] = reasons
+            try:
+                confidence = float(result.get("confidence"))
+                if math.isfinite(confidence):
+                    penalty = (8 if not weekly_aligned else 0) + (4 if not four_hour_aligned else 0)
+                    result["confidence"] = max(45, confidence - penalty)
+            except (TypeError, ValueError, OverflowError):
+                pass
     else:
+        pending = list(result.get("pending_conditions") or [])
+        pending.extend(note for note in context_notes if note not in pending)
         result.update({
             "setup_state": result.get("setup_state") or "DEVELOPING",
             "candidate_side": candidate_side,
@@ -504,7 +514,7 @@ def _select_highest_correlated_trade_timeframe(results: dict[str, dict]) -> str 
     # Lower-timeframe triggers must not be relabelled by context-only M/W/D.
     selected_timeframe = (
         source_timeframe if source_timeframe in {"1M", "1w", "1d"}
-        else next((frame for frame in TRADE_TIMEFRAMES if frame in aligned), None)
+        else (next((frame for frame in TRADE_TIMEFRAMES if frame in aligned), None) or source_timeframe)
     )
     if selected_timeframe is None:
         return None
@@ -2748,6 +2758,42 @@ def market_batch(symbol: str):
         analysis_timings_ms[timeframe] = round((perf_counter() - analysis_started) * 1000, 1)
 
     selected_trade_timeframe = _select_highest_correlated_trade_timeframe(results)
+    timeframe_candidates = []
+    for candidate_timeframe in EXECUTION_TIMEFRAMES:
+        candidate_market = results.get(candidate_timeframe) or {}
+        candidate_signal = candidate_market.get("signal") if isinstance(candidate_market.get("signal"), dict) else {}
+        candidate_status = str(
+            candidate_signal.get("status") or candidate_signal.get("side") or "NO SETUP"
+        ).upper()
+        if candidate_status not in {"BUY", "SELL"}:
+            candidate_status = "NO SETUP"
+        zone_context = (
+            candidate_signal.get("supply_demand_context")
+            or candidate_signal.get("support_resistance_context")
+        )
+        timeframe_candidates.append({
+            "timeframe": candidate_timeframe,
+            "status": candidate_status,
+            "setup_state": str(candidate_signal.get("setup_state") or (
+                "CONFIRMED" if candidate_status in {"BUY", "SELL"} else "WATCHING"
+            )),
+            "candidate_side": (
+                candidate_status if candidate_status in {"BUY", "SELL"}
+                else candidate_signal.get("candidate_side")
+            ),
+            "supply_demand_context": zone_context,
+            "support_resistance_context": candidate_signal.get("support_resistance_context") or zone_context,
+            "zone_reaction_evidence": candidate_signal.get("zone_reaction_evidence"),
+            "pending_conditions": list(candidate_signal.get("pending_conditions") or []),
+            "reasons": list(candidate_signal.get("reasons") or []),
+            "signal_time": candidate_signal.get("signal_time"),
+            "trend": candidate_signal.get("trend"),
+            "higher_timeframe_trend": candidate_signal.get("higher_timeframe_trend"),
+            "is_confirmed": candidate_status in {"BUY", "SELL"},
+        })
+    for candidate_market in results.values():
+        if isinstance(candidate_market, dict):
+            candidate_market["timeframe_candidates"] = timeframe_candidates
     candle_states = [results[tf].get("candle_status", "OFFLINE") for tf in timeframes]
     candle_status = _batch_candle_feed_status(candle_states, session_closed=session_closed)
 
@@ -2800,6 +2846,7 @@ def market_batch(symbol: str):
         "schedule_source": session["schedule_source"],
         "market_session": dict(session),
         "timeframes": results,
+        "timeframe_candidates": timeframe_candidates,
         "context_timeframes": context_diagnostics,
         "selected_trade_timeframe": selected_trade_timeframe,
         "liquidity_delivery": liquidity_delivery,
@@ -2914,6 +2961,39 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
     selected_timeframe = batch.get("selected_trade_timeframe")
     chosen_timeframe = selected_timeframe or timeframe
     frames = batch.get("timeframes") or {}
+    timeframe_candidates = []
+    for candidate_timeframe in EXECUTION_TIMEFRAMES:
+        candidate_market = frames.get(candidate_timeframe) or {}
+        candidate_signal = candidate_market.get("signal") if isinstance(candidate_market.get("signal"), dict) else {}
+        candidate_status = str(
+            candidate_signal.get("status") or candidate_signal.get("side") or "NO SETUP"
+        ).upper()
+        if candidate_status not in {"BUY", "SELL"}:
+            candidate_status = "NO SETUP"
+        zone_context = (
+            candidate_signal.get("supply_demand_context")
+            or candidate_signal.get("support_resistance_context")
+        )
+        timeframe_candidates.append({
+            "timeframe": candidate_timeframe,
+            "status": candidate_status,
+            "setup_state": str(candidate_signal.get("setup_state") or (
+                "CONFIRMED" if candidate_status in {"BUY", "SELL"} else "WATCHING"
+            )),
+            "candidate_side": (
+                candidate_status if candidate_status in {"BUY", "SELL"}
+                else candidate_signal.get("candidate_side")
+            ),
+            "supply_demand_context": zone_context,
+            "support_resistance_context": candidate_signal.get("support_resistance_context") or zone_context,
+            "zone_reaction_evidence": candidate_signal.get("zone_reaction_evidence"),
+            "pending_conditions": list(candidate_signal.get("pending_conditions") or []),
+            "reasons": list(candidate_signal.get("reasons") or []),
+            "signal_time": candidate_signal.get("signal_time"),
+            "trend": candidate_signal.get("trend"),
+            "higher_timeframe_trend": candidate_signal.get("higher_timeframe_trend"),
+            "is_confirmed": candidate_status in {"BUY", "SELL"},
+        })
 
     if selected_timeframe is None and timeframe == "30m":
         # Retain 30M chart compatibility, but keep it outside the approved
@@ -2947,6 +3027,7 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
     data["timeframe"] = chosen_timeframe
     data["requested_timeframe"] = timeframe
     data["selected_trade_timeframe"] = selected_timeframe
+    data["timeframe_candidates"] = timeframe_candidates
     data["liquidity_delivery"] = batch.get("liquidity_delivery")
     data["gci_context"] = batch.get("gci_context")
     if not scan_setups:

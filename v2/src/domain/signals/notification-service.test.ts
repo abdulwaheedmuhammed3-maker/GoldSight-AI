@@ -58,6 +58,7 @@ describe("notifySignalSetups", () => {
       invalidationPrice: 58388.87,
       confidence: 74,
       structure: "BOS",
+      zone: { kind: "SUPPLY_RESISTANCE", lower: 58300, upper: 58400, midpoint: 58350, pivotCount: 3, touchCount: 2, strengthScore: 80, lastSeen: 1_800_000_000_000 - 300, lastReaction: 1_800_000_000_000 - 300, invalidated: false },
       trends: { "4h": "BEARISH", "1h": "BEARISH", "15m": "BEARISH", "5m": "BEARISH" },
       reasoning: [],
     } as unknown as TradingSignal);

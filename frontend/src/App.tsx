@@ -185,7 +185,33 @@ const fetchCompleteServerHistory = async (): Promise<SetupHistoryEntry[]> => {
 };
 type Symbol = 'XAUUSD' | 'BTCUSD' | 'EURUSD' | 'GBPUSD' | 'USDJPY' | 'AUDUSD' | 'USDCAD' | 'USDCHF' | 'NZDUSD' | 'USDNGN' | 'EURGBP'
 type Candle = CandlestickData<Time> & { volume?: number; closed?: boolean }
-type Signal = { status: string; side: string; timeframe?: TF; trigger_timeframe?: TF; trade_timeframe?: TF; setup_state?: 'FORMING' | 'DEVELOPING' | 'WATCHING' | 'INVALIDATED' | 'CONFIRMED'; candidate_currently_valid?: boolean; candidate_side?: 'BUY' | 'SELL' | null; pending_conditions?: string[]; signal_fresh?: boolean; signal_age_seconds?: number | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; confidence_label?: string; reasons: string[]; invalidation: string; signal_time: string | null; trend: string; trade_type?: string; entry_style?: string; supply_demand_context?: {side: string; status: 'IN_ZONE' | 'NEAR_ZONE' | 'DISTANT' | 'NO_CONFIRMED_ZONE'; nearest_zone: {lower: number; upper: number; midpoint: number; pivot_count: number; touch_count: number; strength_score: number; last_seen: number; last_reaction: number | null} | null; distance_atr: number | null; evidence_label: string} | null; news_context?: {title?: string; url?: string; source?: string; published_at?: string; impact?: string; minutes_before_signal?: number; causality_confirmed?: boolean} | null; news_context_status?: string; news_context_note?: string }
+type ZoneMarketContext = {
+  side: string;
+  status: 'IN_ZONE' | 'NEAR_ZONE' | 'DISTANT' | 'NO_CONFIRMED_ZONE' | 'WEAK_ZONE';
+  nearest_zone: {
+    lower: number; upper: number; midpoint: number; pivot_count: number;
+    touch_count: number; strength_score: number; last_seen: number;
+    last_reaction: number | null; zone_status?: string; freshness?: string;
+  } | null;
+  distance_atr: number | null;
+  evidence_label?: string;
+}
+type TimeframeCandidate = {
+  timeframe: TF;
+  status: string;
+  setup_state?: string;
+  candidate_side?: 'BUY' | 'SELL' | null;
+  supply_demand_context?: ZoneMarketContext | null;
+  support_resistance_context?: ZoneMarketContext | null;
+  zone_reaction_evidence?: { confirmed?: boolean; reason?: string; rejection_confirmed?: boolean; sweep_reclaim_confirmed?: boolean } | null;
+  pending_conditions?: string[];
+  reasons?: string[];
+  signal_time?: string | null;
+  trend?: string;
+  higher_timeframe_trend?: string;
+  is_confirmed?: boolean;
+}
+type Signal = { status: string; side: string; timeframe?: TF; trigger_timeframe?: TF; trade_timeframe?: TF; setup_state?: 'FORMING' | 'DEVELOPING' | 'WATCHING' | 'INVALIDATED' | 'CONFIRMED'; candidate_currently_valid?: boolean; candidate_side?: 'BUY' | 'SELL' | null; pending_conditions?: string[]; signal_fresh?: boolean; signal_age_seconds?: number | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; confidence_label?: string; reasons: string[]; invalidation: string; signal_time: string | null; trend: string; trade_type?: string; entry_style?: string; supply_demand_context?: ZoneMarketContext | null; support_resistance_context?: ZoneMarketContext | null; zone_reaction_evidence?: TimeframeCandidate['zone_reaction_evidence']; news_context?: {title?: string; url?: string; source?: string; published_at?: string; impact?: string; minutes_before_signal?: number; causality_confirmed?: boolean} | null; news_context_status?: string; news_context_note?: string }
 type MarketIntelligence = { state: string; headline: string; message: string; action: string; technical_reason?: string | null };
 type LiquidityPool = { side: string; lower: number; upper: number; level: number; pivot_count: number; pool_type: string; distance: number }
 type LiquidityDeliveryResearch = {
@@ -201,7 +227,7 @@ type LiquidityDeliveryResearch = {
   reasons: string[]; pending_conditions: string[]; method_note?: string;
 }
 type LiquidityDeliverySnapshot = { data: LiquidityDeliveryResearch; saved_at: string }
-type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'STALE' | 'PARTIAL' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; context_trend?: string; context_status?: string; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; schedule_source?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence; liquidity_delivery?: LiquidityDeliveryResearch }
+type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'STALE' | 'PARTIAL' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; context_trend?: string; context_status?: string; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; schedule_source?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; timeframe_candidates?: TimeframeCandidate[]; market_intelligence?: MarketIntelligence; liquidity_delivery?: LiquidityDeliveryResearch }
 type MarketSessionSnapshot = { symbol: Symbol; market_status: 'OPEN' | 'MARKET_CLOSED'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; schedule_source?: string | null }
 const emptySignal: Signal = { status: 'NO SETUP', side: 'NO SETUP', entry: null, stop_loss: null, take_profits: [], rr: null, confidence: null, reasons: ['Waiting for market data.'], invalidation: 'No active setup.', signal_time: null, trend: 'UNKNOWN' }
 const decodeHtmlEntities = (value: string) => { const node = document.createElement('textarea'); let decoded = value; for (let i = 0; i < 2; i++) { node.innerHTML = decoded; if (node.value === decoded) break; decoded = node.value } return decoded }
@@ -457,26 +483,86 @@ function trendToneClass(value: unknown): 'bullish' | 'bearish' | 'neutral' {
   return trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'
 }
 
-function SignalCard({ signal, digits, symbol, signalTimeframe }: { signal: Signal; digits: number; symbol: string; signalTimeframe: TF | null }) {
+function SignalCard({
+  signal, digits, symbol, signalTimeframe, timeframeCandidates = [],
+}: {
+  signal: Signal;
+  digits: number;
+  symbol: string;
+  signalTimeframe: TF | null;
+  timeframeCandidates?: TimeframeCandidate[];
+}) {
   const priceDigits = digits
   const signalFresh = signal.signal_fresh !== false
   const isTrade = signalFresh && (signal.status === 'BUY' || signal.status === 'SELL')
   const displayStatus = isTrade ? signal.status : 'NO SETUP'
   const timeframeLabel = signalTimeframe
-    ? `${formatTimeframeLabel(signalTimeframe)} SETUP${signal.trigger_timeframe && signal.trigger_timeframe !== signalTimeframe ? ` · TRIGGER ${formatTimeframeLabel(signal.trigger_timeframe)}` : ''}`
+    ? formatTimeframeLabel(signalTimeframe) + ' SETUP' + (signal.trigger_timeframe && signal.trigger_timeframe !== signalTimeframe ? ' · TRIGGER ' + formatTimeframeLabel(signal.trigger_timeframe) : '')
     : 'ALL EXECUTION TIMEFRAMES'
+  const developing = timeframeCandidates.filter(item =>
+    !item.is_confirmed && item.candidate_side && (
+      item.setup_state === 'WATCHING' || item.setup_state === 'DEVELOPING' || item.setup_state === 'FORMING'
+    ),
+  )
+  const zoneLabel = (context?: ZoneMarketContext | null) =>
+    context?.side?.toUpperCase() === 'DEMAND' || context?.side?.toUpperCase() === 'DEMAND_SUPPORT'
+      ? 'DEMAND / SUPPORT'
+      : context?.side?.toUpperCase() === 'SUPPLY' || context?.side?.toUpperCase() === 'SUPPLY_RESISTANCE'
+        ? 'SUPPLY / RESISTANCE' : 'ZONE'
+  const zoneRange = (context?: ZoneMarketContext | null) => {
+    const zone = context?.nearest_zone
+    return zone ? fmt(zone.lower, priceDigits) + ' – ' + fmt(zone.upper, priceDigits) : 'Zone not yet mapped'
+  }
   return <section className="panel signal-panel">
-    <div className="panel-head"><div><p className="eyebrow">LATEST SETUP</p><h2>Signal</h2><p className="signal-market">{symbol} · {timeframeLabel}</p></div><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',justifyContent:'flex-end'}}>{isTrade && <><span className="signal-badge none">{signal.trade_type || 'TECHNICAL TRADE'}</span>{signal.entry_style === 'SNIPER' && <span className="signal-badge buy">SNIPER ENTRY</span>}</>}<span className={`signal-badge ${isTrade ? signal.status.toLowerCase() : 'none'}`}>{displayStatus}</span></div></div>
+    <div className="panel-head"><div><p className="eyebrow">LATEST SETUP</p><h2>Signal</h2><p className="signal-market">{symbol} · {timeframeLabel}</p></div><div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',justifyContent:'flex-end'}}>{isTrade && <><span className="signal-badge none">{signal.trade_type || 'TECHNICAL TRADE'}</span>{signal.entry_style === 'SNIPER' && <span className="signal-badge buy">SNIPER ENTRY</span>}</>}<span className={'signal-badge ' + (isTrade ? signal.status.toLowerCase() : 'none')}>{displayStatus}</span></div></div>
     {isTrade ? <div className="signal-levels">
       <div><span>ENTRY</span><b>{fmt(signal.entry, priceDigits)}</b></div><div><span>STOP LOSS</span><b className="red">{fmt(signal.stop_loss, priceDigits)}</b></div>
       {signal.take_profits.map((tp, i) => <div key={i}><span>TP{i + 1} · 1:{signal.rr?.[i] ?? i + 1}</span><b className="green">{fmt(tp, priceDigits)}</b></div>)}
     </div> : <div className="no-setup"><b>NO CONFIRMED SETUP</b></div>}
+    {isTrade && signal.supply_demand_context?.nearest_zone && <div className="v1-zone-summary">
+      <span>{zoneLabel(signal.supply_demand_context)} · CONFIRMED LOCATION</span>
+      <b>{zoneRange(signal.supply_demand_context)}</b>
+      <small>Strength {signal.supply_demand_context.nearest_zone.strength_score}/100 · {signal.supply_demand_context.distance_atr ?? '—'} ATR away</small>
+    </div>}
+    {!isTrade && developing.length > 0 && <div className="v1-zone-candidates">
+      <div className="v1-zone-candidates-heading"><b>DEVELOPING ZONE OPPORTUNITIES</b><span>{developing.length} timeframes</span></div>
+      {developing.map(item => {
+        const context = item.supply_demand_context || item.support_resistance_context
+        const side = item.candidate_side!
+        return <div className={'v1-zone-candidate ' + side.toLowerCase()} key={item.timeframe}>
+          <div className="v1-zone-candidate-head">
+            <b>{formatTimeframeLabel(item.timeframe)} · {side}</b>
+            <span>{(item.setup_state || 'WATCHING').replace(/_/g, ' ')}</span>
+          </div>
+          <strong>{zoneLabel(context)} · {zoneRange(context)}</strong>
+          {context?.nearest_zone && <small>Strength {context.nearest_zone.strength_score}/100 · {context.distance_atr ?? '—'} ATR away</small>}
+          {(item.pending_conditions || []).slice(0, 2).map((pending, index) =>
+            <p key={index}>{pending}</p>
+          )}
+        </div>
+      })}
+    </div>}
+    <details className="v1-timeframe-scan-details">
+      <summary>11 timeframe zone scan</summary>
+      <div className="v1-timeframe-scan-list">
+        {timeframeCandidates.map(item => {
+          const context = item.supply_demand_context || item.support_resistance_context
+          const side = item.candidate_side || (item.status === 'BUY' || item.status === 'SELL' ? item.status : null)
+          return <div key={item.timeframe} className="v1-timeframe-scan-item">
+            <div><b>{formatTimeframeLabel(item.timeframe)}</b><span className={side === 'BUY' ? 'bullish' : side === 'SELL' ? 'bearish' : 'neutral'}>{side ? side + ' · ' + (item.setup_state || (item.is_confirmed ? 'CONFIRMED' : 'WATCHING')) : 'NO ZONE CANDIDATE'}</span></div>
+            {context?.nearest_zone
+              ? <small>{zoneLabel(context)} · {zoneRange(context)} · {context.nearest_zone.strength_score}/100</small>
+              : <small>{(item.pending_conditions || item.reasons || ['Waiting for an active zone.'])[0]}</small>}
+          </div>
+        })}
+        {timeframeCandidates.length === 0 && <p>Waiting for all timeframe zone scans.</p>}
+      </div>
+    </details>
     <div className="signal-meta">{isTrade
       ? <span>Trend: <b className={trendToneClass(signal.trend)}>{trendDirectionLabel(signal.trend)}</b></span>
-      : <span>Scan scope: <b>all 11 chart and setup timeframes</b></span>}</div>
+      : <span>Scan scope: <b>all 11 chart and setup timeframes · zone-first</b></span>}</div>
   </section>
 }
-
 
 function PipCalculator({ symbol }: { symbol: Symbol }) {
   const [direction, setDirection] = useState<'BUY' | 'SELL'>('BUY')
@@ -3018,7 +3104,7 @@ export default function App() {
       {isLive && <p className="chart-foot">{`Last update: ${dateFmt(lastProviderUpdateAt)} · Source: ${displayedQuote?.provider || current?.provider}`}</p>}
     </section>
     
-    <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} signalTimeframe={signalForUiTimeframe} />
+    <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} signalTimeframe={signalForUiTimeframe} timeframeCandidates={current?.timeframe_candidates} />
       <section className="panel insight"><p className="eyebrow">MULTI-TIMEFRAME CONTEXT</p><h2>Trend alignment</h2>
         {trendRows.map(row => <div className="context-row" key={row.tf}><span>{formatTimeframeLabel(row.tf)}</span><b className={row.trend === 'RANGE' ? 'neutral' : row.trend.toLowerCase()}>{row.trend}</b></div>)}
         
