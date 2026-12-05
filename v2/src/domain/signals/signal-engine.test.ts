@@ -82,6 +82,7 @@ function createInput(overrides: Partial<Parameters<typeof analyzeTradingSignal>[
       "15m": bars(900),
       "1h": bars(3600),
       "4h": bars(14400),
+      "1w": bars(604_800),
     },
     candleProvider: "feed-a",
     candlePriceBasis: "last" as const,
@@ -145,6 +146,7 @@ describe("multi-timeframe signal engine", () => {
         "15m": bars(900),
         "1h": bars(3_600),
         "4h": bars(14_400),
+        "1w": bars(604_800),
       },
       candleProvider: "Binance Spot",
       nowMs: saturday,
@@ -172,6 +174,7 @@ describe("multi-timeframe signal engine", () => {
         "15m": bars(900),
         "1h": bars(3_600),
         "4h": bars(14_400),
+        "1w": bars(604_800),
       },
     });
     const result = analyzeTradingSignal(input);
@@ -216,6 +219,7 @@ describe("multi-timeframe signal engine", () => {
         "15m": bars(900),
         "1h": bars(3600),
         "4h": bars(14400),
+        "1w": bars(604_800),
       },
     });
     const result = analyzeTradingSignal(input);
@@ -223,7 +227,71 @@ describe("multi-timeframe signal engine", () => {
     expect(result.diagnostics.rejectionCodes).toContain("INSUFFICIENT_HISTORY");
   });
 
-  it("generates a structured 5M signal when all four timeframes confirm", () => {
+  it("requires at least 40 completed weekly candles for directional context", () => {
+    const result = analyzeTradingSignal(createInput({
+      candles: {
+        "1w": bars(604_800, 20),
+        "4h": bars(14_400),
+        "1h": bars(3_600),
+        "15m": bars(900),
+        "5m": bars(300),
+      },
+    }));
+    expect(result.status).toBe("NO_SETUP");
+    expect(result.diagnostics.rejectionCodes).toContain("INSUFFICIENT_HISTORY");
+    expect(result.diagnostics.candles["1w"].required).toBe(true);
+  });
+
+  it("rejects weekly context older than ten days", () => {
+    const staleWeekly = bars(604_800).map((candle) => ({
+      ...candle,
+      time: candle.time - 11 * 24 * 60 * 60,
+    }));
+    const result = analyzeTradingSignal(createInput({
+      candles: {
+        "1w": staleWeekly,
+        "4h": bars(14_400),
+        "1h": bars(3_600),
+        "15m": bars(900),
+        "5m": bars(300),
+      },
+    }));
+    expect(result.status).toBe("NO_SETUP");
+    expect(result.diagnostics.rejectionCodes).toContain("STALE_CANDLES");
+    expect(result.diagnostics.candles["1w"].fresh).toBe(false);
+  });
+
+  it("requires weekly direction to agree with the 4H bias", () => {
+    const result = analyzeTradingSignal(createInput({
+      candles: {
+        "1w": bars(604_800, 96, 100, -1),
+        "4h": bars(14_400),
+        "1h": bars(3_600),
+        "15m": bars(900),
+        "5m": bars(300),
+      },
+    }));
+    expect(result.status).toBe("NO_SETUP");
+    expect(result.diagnostics.rejectionCodes).toContain("WEEKLY_TREND_CONFLICT");
+  });
+
+  it("accepts a 4H candidate when three of five fresh directions align", () => {
+    const result = analyzeTradingSignal(createInput({
+      targetTimeframe: "4h",
+      candles: {
+        "1w": bars(604_800),
+        "4h": bars(14_400),
+        "1h": bars(3_600),
+        "15m": bars(900, 96, 100, -1),
+        "5m": bars(300, 96, 100, -1),
+      },
+    }));
+    expect(result.status).toBe("SIGNAL");
+    expect(result.diagnostics.alignmentCount).toBe(3);
+    expect(result.signal?.trends["1w"]).toBe("BULLISH");
+  });
+
+  it("generates a structured 5M signal when all five timeframe directions confirm", () => {
     const input = createInput();
     const result = analyzeTradingSignal(input);
     expect(result.status).toBe("SIGNAL");
@@ -238,7 +306,13 @@ describe("multi-timeframe signal engine", () => {
   it("can validate a 4H opportunity without requiring lower-timeframe candles", () => {
     const input = createInput({
       targetTimeframe: "4h",
-      candles: { "4h": bars(14_400), "1h": [], "15m": [], "5m": [] },
+      candles: {
+        "1w": bars(604_800),
+        "4h": bars(14_400),
+        "1h": bars(3_600),
+        "15m": [],
+        "5m": [],
+      },
     });
     const result = analyzeTradingSignal(input);
     expect(result.status).toBe("SIGNAL");
@@ -282,6 +356,7 @@ describe("multi-timeframe signal engine", () => {
         "15m": bars(900),
         "1h": bars(3_600),
         "4h": bars(14_400),
+        "1w": bars(604_800),
       },
     }));
 
@@ -296,6 +371,7 @@ describe("multi-timeframe signal engine", () => {
         "15m": bars(900, 96, 100, 1, false),
         "1h": bars(3_600),
         "4h": bars(14_400),
+        "1w": bars(604_800),
       },
     });
     const result = analyzeTradingSignal(input);
@@ -310,6 +386,7 @@ describe("multi-timeframe signal engine", () => {
         "15m": bars(900),
         "1h": bars(3_600),
         "4h": bars(14_400),
+        "1w": bars(604_800),
       },
     });
     const result = analyzeTradingSignal(input);
@@ -324,6 +401,7 @@ describe("multi-timeframe signal engine", () => {
         "15m": bars(900),
         "1h": bars(3_600, 96, 100, -1),
         "4h": bars(14_400),
+        "1w": bars(604_800),
       },
     });
     const result = analyzeTradingSignal(input);
