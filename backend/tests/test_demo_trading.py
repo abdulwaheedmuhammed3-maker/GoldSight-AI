@@ -585,7 +585,9 @@ def test_demo_position_management_fast_path_skips_legacy_entry_queries(monkeypat
 
     assert changed is False
     assert len(connection.queries) == 1
-    assert "SELECT * FROM goldsight_demo_trades WHERE status='OPEN'" in connection.queries[0]
+    assert "SELECT d.*, h.provider AS setup_provider" in connection.queries[0]
+    assert "LEFT JOIN goldsight_setup_history h" in connection.queries[0]
+    assert "WHERE d.status='OPEN'" in connection.queries[0]
 
 
 def test_demo_pending_result_reports_rejection_and_expiry_reasons() -> None:
