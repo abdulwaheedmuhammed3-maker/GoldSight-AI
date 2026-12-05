@@ -202,6 +202,7 @@ describe("multi-timeframe signal engine", () => {
         "15m": bars(900),
         "1h": bars(3_600),
         "4h": oldFourHourBars,
+        "1w": bars(604_800),
       },
     }));
 
@@ -323,7 +324,7 @@ describe("multi-timeframe signal engine", () => {
   it("can validate a 1H opportunity without requiring 15M or 5M history", () => {
     const input = createInput({
       targetTimeframe: "1h",
-      candles: { "4h": bars(14_400), "1h": bars(3_600), "15m": [], "5m": [] },
+      candles: { "1w": bars(604_800), "4h": bars(14_400), "1h": bars(3_600), "15m": [], "5m": [] },
     });
     const result = analyzeTradingSignal(input);
     expect(result.status).toBe("SIGNAL");
@@ -334,7 +335,7 @@ describe("multi-timeframe signal engine", () => {
   it("can validate a 15M opportunity without requiring 5M history", () => {
     const input = createInput({
       targetTimeframe: "15m",
-      candles: { "4h": bars(14_400), "1h": bars(3_600), "15m": bars(900), "5m": [] },
+      candles: { "1w": bars(604_800), "4h": bars(14_400), "1h": bars(3_600), "15m": bars(900), "5m": [] },
     });
     const result = analyzeTradingSignal(input);
     expect(result.status).toBe("SIGNAL");
