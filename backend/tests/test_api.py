@@ -896,3 +896,44 @@ def test_storage_health_checks_database_without_returning_private_setup_rows(mon
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "storage": "available"}
     assert "PRIVATE-SYMBOL" not in response.text
+
+
+def test_closed_batch_skips_all_candle_fetches_and_preserves_last_quote(monkeypatch) -> None:
+    from app import main
+
+    quote = {
+        "symbol": "EURUSD",
+        "status": "OFFLINE",
+        "price": 1.08765,
+        "bid": 1.08760,
+        "ask": 1.08770,
+        "spread": 0.00010,
+        "provider": "test provider",
+        "updated_at": "2026-12-04T21:00:00Z",
+        "detail": "Weekend closure",
+    }
+    session = {
+        "market_status": "MARKET_CLOSED",
+        "market_phase": "WEEKEND",
+        "next_open_at": "2026-12-06T22:00:00Z",
+        "schedule_timezone": "America/New_York",
+        "schedule_source": "test weekly session",
+    }
+    monkeypatch.setattr(main, "get_tracked_quote", lambda symbol: dict(quote))
+    monkeypatch.setattr(main, "instrument_market_status", lambda symbol, provider=None: dict(session))
+
+    def unexpected_fetch(*args, **kwargs):
+        raise AssertionError("Candle fetch must not run while market is closed.")
+
+    monkeypatch.setattr(main, "fetch_timeframe_market", unexpected_fetch)
+
+    payload = main.market_batch("EURUSD")
+
+    assert payload["status"] == "MARKET_CLOSED"
+    assert payload["provider_fetches"] == 0
+    assert payload["live_market_watch_quote"]["price"] == quote["price"]
+    assert payload["timeframes"]["5m"]["price"] == quote["price"]
+    assert payload["timeframes"]["5m"]["status"] == "MARKET_CLOSED"
+    assert payload["timeframes"]["1w"]["status"] == "MARKET_CLOSED"
+    assert payload["selected_trade"] is None
+    assert payload["timeframes"]["5m"]["signal"]["signal_fresh"] is False
