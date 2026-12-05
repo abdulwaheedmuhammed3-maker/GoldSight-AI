@@ -7,7 +7,7 @@ type Profile = {
   weights:{range_position:number;momentum:number;cycle_phase:number}
 }
 export type MciReading = {
-  status:'READY'|'INSUFFICIENT_HISTORY'
+  status:string
   symbol:MciSymbol
   asset_class:string
   timeframe:'1w'
