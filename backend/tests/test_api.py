@@ -760,3 +760,104 @@ def test_single_instrument_mci_endpoint_returns_only_requested_symbol(monkeypatc
     assert payload["research_only"] is True
     assert payload["trade_signal"] is False
     assert client.get("/api/v1/mci/XAUUSD").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/api/v1/demo/account"),
+        ("POST", "/api/v1/demo/automation?enabled=true"),
+        ("POST", "/api/v1/demo/risk?risk_pct=1"),
+        ("POST", "/api/v1/demo/trades/1/take"),
+        ("POST", "/api/v1/demo/trades/1/exit"),
+        ("GET", "/api/v1/setups/history"),
+        ("GET", "/api/v1/setups/performance"),
+    ],
+)
+def test_shared_demo_and_private_setup_routes_reject_missing_access_key(
+    monkeypatch, method, path
+) -> None:
+    monkeypatch.setenv("DEMO_API_TOKEN", "test-demo-api-token-with-more-than-24-chars")
+    monkeypatch.delenv("DEMO_RESET_TOKEN", raising=False)
+
+    response = client.request(method, path)
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Demo API authorization failed."
+
+
+def test_shared_demo_route_accepts_configured_access_key(monkeypatch) -> None:
+    from app import demo_trading
+
+    monkeypatch.setenv("DEMO_API_TOKEN", "test-demo-api-token-with-more-than-24-chars")
+    monkeypatch.setattr(demo_trading, "get_demo_account", lambda: {"status": "ok"})
+
+    response = client.get(
+        "/api/v1/demo/account",
+        headers={"X-Demo-API-Token": "test-demo-api-token-with-more-than-24-chars"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_internal_market_batch_cache_coalesces_concurrent_scans_and_returns_copies(monkeypatch) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    import time
+    from app import main
+
+    main._MARKET_SCAN_BATCH_CACHE.clear()
+    main._MARKET_SCAN_BATCH_LOCKS.clear()
+    calls = []
+
+    def fake_market_batch(symbol):
+        calls.append(symbol)
+        time.sleep(0.03)
+        return {"symbol": symbol, "timeframes": {"5m": {"status": "LIVE"}}}
+
+    monkeypatch.setattr(main, "market_batch", fake_market_batch)
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(lambda _: main._cached_market_scan_batch("eurusd"), range(8)))
+
+    assert calls == ["EURUSD"]
+    results[0]["timeframes"]["5m"]["status"] = "OFFLINE"
+    assert results[1]["timeframes"]["5m"]["status"] == "LIVE"
+
+
+def test_instrument_market_sessions_distinguish_crypto_forex_and_weekend_closure() -> None:
+    from datetime import datetime, timezone
+    from app.market_hours import instrument_market_status
+
+    saturday = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+    assert instrument_market_status("BTCUSD", now=saturday)["market_status"] == "OPEN"
+    assert instrument_market_status("EURUSD", now=saturday)["market_status"] == "MARKET_CLOSED"
+
+    forex_before_open = datetime(2026, 12, 6, 21, 59, tzinfo=timezone.utc)
+    closed = instrument_market_status("GBPUSD", now=forex_before_open)
+    assert closed["market_status"] == "MARKET_CLOSED"
+    assert closed["market_phase"] == "WEEKEND"
+    assert closed["next_open_at"] == "2026-12-06T22:00:00Z"
+
+    forex_open = datetime(2026, 12, 6, 22, 0, tzinfo=timezone.utc)
+    assert instrument_market_status("EURUSD", now=forex_open)["market_status"] == "OPEN"
+
+
+def test_non_exness_gold_session_reports_daily_maintenance_break() -> None:
+    from datetime import datetime, timezone
+    from app.market_hours import instrument_market_status
+
+    maintenance = datetime(2026, 12, 7, 22, 30, tzinfo=timezone.utc)
+    result = instrument_market_status("XAUUSD", provider="OANDA v20 API", now=maintenance)
+
+    assert result["market_status"] == "MARKET_CLOSED"
+    assert result["market_phase"] == "DAILY_BREAK"
+    assert result["schedule_timezone"] == "America/New_York"
+    assert result["next_open_at"] == "2026-12-07T23:00:00Z"
+
+
+def test_batch_candle_feed_status_prioritizes_scheduled_market_closure() -> None:
+    from app.main import _batch_candle_feed_status
+
+    assert _batch_candle_feed_status(
+        ["LIVE", "LIVE", "LIVE", "LIVE"], session_closed=True,
+    ) == "MARKET_CLOSED"
