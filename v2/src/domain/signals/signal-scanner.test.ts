@@ -115,6 +115,7 @@ describe("SignalScanner", () => {
         : resultFor(input.targetTimeframe ?? "5m", null),
     );
     const notifySetup = vi.fn();
+    const notifyActive = vi.fn();
     const scanner = new SignalScanner(
       market as never,
       quotes as never,
@@ -122,6 +123,7 @@ describe("SignalScanner", () => {
       () => now,
       analyze,
       notifySetup,
+      notifyActive,
     );
 
     const first = scanner.scanQuote(quote);
@@ -134,6 +136,8 @@ describe("SignalScanner", () => {
     expect(outcomes.register).toHaveBeenCalledTimes(2);
     expect(notifySetup).toHaveBeenCalledTimes(1);
     expect(notifySetup).toHaveBeenCalledWith([signal]);
+    expect(notifyActive).toHaveBeenCalledTimes(1);
+    expect(notifyActive).toHaveBeenCalledWith([signal]);
     expect(scanner.getSnapshot().totalScans).toBe(2);
     expect(scanner.getSnapshot().totalSignals).toBe(1);
     expect(analyze).toHaveBeenCalledTimes(8);
@@ -167,6 +171,7 @@ describe("SignalScanner", () => {
     const byTimeframe = new Map(signals.map((signal) => [signal.timeframe, signal]));
     const outcomes = { register: vi.fn(() => true) };
     const notifySetup = vi.fn();
+    const notifyActive = vi.fn();
     const published: TradingSignal[] = [];
     const scanner = new SignalScanner(
       { getCandles: vi.fn(() => []) } as never,
@@ -177,6 +182,7 @@ describe("SignalScanner", () => {
         resultFor(input.targetTimeframe ?? "4h", byTimeframe.get(input.targetTimeframe ?? "4h") ?? null),
       ),
       notifySetup,
+      notifyActive,
     );
     scanner.subscribeNewSignals((signal) => published.push(signal));
 
@@ -185,6 +191,8 @@ describe("SignalScanner", () => {
     expect(record.generatedCount).toBe(3);
     expect(notifySetup).toHaveBeenCalledOnce();
     expect(notifySetup).toHaveBeenCalledWith(signals);
+    expect(notifyActive).toHaveBeenCalledOnce();
+    expect(notifyActive).toHaveBeenCalledWith(signals);
     expect(published).toEqual(signals);
   });
 
