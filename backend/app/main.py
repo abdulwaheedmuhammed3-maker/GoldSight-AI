@@ -2293,7 +2293,6 @@ def gis_gci_shadow_report():
     return get_gis_gci_shadow_summary()
 
 
-@app.get("/api/v1/market/{symbol}/batch")
 def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> dict:
     """Return a no-scan session snapshot while preserving the last validated quote."""
     market_name = symbol
@@ -2827,6 +2826,12 @@ def market_history(
 
 def _cached_market_batch(symbol: str) -> dict:
     return _cached_market_scan_batch(symbol)
+
+
+@app.get("/api/v1/market/{symbol}/batch")
+def market_batch_endpoint(symbol: str):
+    """Return the complete multi-timeframe analysis and scheduled session state."""
+    return _cached_market_batch(symbol)
 
 
 @app.get("/api/v1/market/{symbol}")
