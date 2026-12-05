@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.setup_history import record_setup, _target_reached_before_entry
 
@@ -463,9 +463,10 @@ def _outcome_quote(stamp, bid, ask, **overrides):
 def test_live_quote_activates_buy_setup_only_after_executable_entry_crossing():
     from app.setup_history import _evaluate_setup_quote_row, _validated_outcome_quote
 
-    signal_time = datetime.now(timezone.utc) - timedelta(minutes=3)
-    previous_time = signal_time + timedelta(seconds=30)
-    current_time = previous_time + timedelta(seconds=15)
+    now = datetime.now(timezone.utc)
+    signal_time = now - timedelta(minutes=2)
+    previous_time = now - timedelta(seconds=20)
+    current_time = now - timedelta(seconds=10)
     row = _quote_outcome_row(signal_time=signal_time)
     previous = _outcome_quote(previous_time, 4000.2, 4000.4)
     current = _outcome_quote(current_time, 3999.8, 3999.9)
@@ -482,13 +483,14 @@ def test_live_quote_activates_buy_setup_only_after_executable_entry_crossing():
 def test_live_quote_uses_bid_for_buy_take_profit_and_emits_each_crossed_target():
     from app.setup_history import _evaluate_setup_quote_row, _validated_outcome_quote
 
-    signal_time = datetime.now(timezone.utc) - timedelta(minutes=3)
-    quote_time = signal_time + timedelta(minutes=2)
+    now = datetime.now(timezone.utc)
+    signal_time = now - timedelta(minutes=2)
+    quote_time = now - timedelta(seconds=10)
     row = _quote_outcome_row(
         signal_time=signal_time,
         status="ACTIVE",
-        entered_at=signal_time + timedelta(minutes=1),
-        last_quote_at=signal_time + timedelta(minutes=1),
+        entered_at=now - timedelta(minutes=1),
+        last_quote_at=now - timedelta(minutes=1),
     )
     quote = _validated_outcome_quote(
         "XAUUSD", _outcome_quote(quote_time, 4020.2, 4020.4)
@@ -506,9 +508,10 @@ def test_live_quote_uses_bid_for_buy_take_profit_and_emits_each_crossed_target()
 def test_live_quote_uses_ask_for_sell_take_profit_and_bid_for_entry():
     from app.setup_history import _evaluate_setup_quote_row, _validated_outcome_quote
 
-    signal_time = datetime.now(timezone.utc) - timedelta(minutes=3)
-    previous_time = signal_time + timedelta(minutes=1)
-    entry_time = previous_time + timedelta(seconds=15)
+    now = datetime.now(timezone.utc)
+    signal_time = now - timedelta(minutes=2)
+    previous_time = now - timedelta(seconds=20)
+    entry_time = now - timedelta(seconds=10)
     row = _quote_outcome_row(
         side="SELL",
         entry=4000.0,
@@ -539,8 +542,9 @@ def test_live_quote_uses_ask_for_sell_take_profit_and_bid_for_entry():
 def test_live_quote_sell_tp_uses_ask_not_bid():
     from app.setup_history import _evaluate_setup_quote_row, _validated_outcome_quote
 
-    signal_time = datetime.now(timezone.utc) - timedelta(minutes=3)
-    quote_time = signal_time + timedelta(minutes=2)
+    now = datetime.now(timezone.utc)
+    signal_time = now - timedelta(minutes=2)
+    quote_time = now - timedelta(seconds=10)
     row = _quote_outcome_row(
         side="SELL",
         entry=4000.0,
@@ -548,8 +552,8 @@ def test_live_quote_sell_tp_uses_ask_not_bid():
         take_profits=[3990.0, 3980.0, 3970.0, 3960.0],
         signal_time=signal_time,
         status="ACTIVE",
-        entered_at=signal_time + timedelta(minutes=1),
-        last_quote_at=signal_time + timedelta(minutes=1),
+        entered_at=now - timedelta(minutes=1),
+        last_quote_at=now - timedelta(minutes=1),
         provider="OANDA v20 API",
     )
     quote = _validated_outcome_quote(
@@ -572,9 +576,10 @@ def test_live_quote_sell_tp_uses_ask_not_bid():
 def test_live_quote_stop_loss_event_is_once_only_and_preserves_prior_tp_history():
     from app.setup_history import _evaluate_setup_quote_row, _validated_outcome_quote
 
-    signal_time = datetime.now(timezone.utc) - timedelta(minutes=4)
-    prior_tp_time = signal_time + timedelta(minutes=2)
-    stop_time = prior_tp_time + timedelta(seconds=15)
+    now = datetime.now(timezone.utc)
+    signal_time = now - timedelta(minutes=2)
+    prior_tp_time = now - timedelta(seconds=20)
+    stop_time = now - timedelta(seconds=10)
     row = _quote_outcome_row(
         status="TP1_HIT",
         entered_at=signal_time + timedelta(minutes=1),
@@ -622,8 +627,9 @@ def test_live_quote_rejects_stale_snapshot_and_cross_provider_data():
 def test_live_quote_marks_target_reached_before_entry_as_void():
     from app.setup_history import _evaluate_setup_quote_row, _validated_outcome_quote
 
-    signal_time = datetime.now(timezone.utc) - timedelta(minutes=3)
-    quote_time = signal_time + timedelta(minutes=2)
+    now = datetime.now(timezone.utc)
+    signal_time = now - timedelta(minutes=2)
+    quote_time = now - timedelta(seconds=10)
     row = _quote_outcome_row(signal_time=signal_time)
     quote = _validated_outcome_quote(
         "XAUUSD", _outcome_quote(quote_time, 4011.0, 4011.2)
