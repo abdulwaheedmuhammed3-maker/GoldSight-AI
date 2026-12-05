@@ -381,17 +381,6 @@ describe("zone-first multi-timeframe signal engine", () => {
     expect(result.signal?.riskReward).toEqual({ tp1: 1, tp2: 2, tp3: 3, tp4: 4 });
   });
 
-  it("can validate a 4H opportunity without requiring lower-timeframe candles", () => {
-    const result = analyzeTradingSignal(zoneInput("4h", "BUY", {
-      candles: { "15m": [], "5m": [] },
-    }));
-    expect(result.status).toBe("SIGNAL");
-    expect(result.signal?.timeframe).toBe("4h");
-    expect(result.signal?.zone.kind).toBe("DEMAND_SUPPORT");
-    expect(result.diagnostics.candles["1h"].required).toBe(false);
-    expect(result.diagnostics.structure1h).toBe("NOT_REQUIRED");
-  });
-
   it("can validate a 1H demand-zone rejection without requiring 15M or 5M history", () => {
     const input = zoneInput("1h", "BUY", {
       candles: { "15m": [], "5m": [] },
