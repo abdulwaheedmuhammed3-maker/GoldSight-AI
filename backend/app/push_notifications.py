@@ -269,6 +269,7 @@ def _send_setup_notification_once(symbol: str, timeframe: str, signal: dict[str,
             WHERE push_sent_at IS NOT NULL
               AND payload->>'symbol' = %s
               AND event_key NOT LIKE 'news:'
+              AND event_key NOT LIKE 'trade-outcome:%'
             """,
             (symbol,),
         ).fetchone()
