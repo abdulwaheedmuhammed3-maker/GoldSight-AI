@@ -4,21 +4,16 @@ import { analyzeStructure } from "./structure-analysis";
 import { isMarketSessionOpen } from "../market-data/market-session";
 
 export type SignalSide = "BUY" | "SELL";
-export type SignalTimeframe = "5m" | "15m" | "1h" | "4h";
-export type SignalContextTimeframe = "1w" | SignalTimeframe;
+export type SignalTimeframe = "1m" | "5m" | "15m" | "30m" | "45m" | "1h" | "2h" | "4h" | "1d" | "1w" | "1M";
+export type SignalContextTimeframe = SignalTimeframe;
 export type MarketTrend = "BULLISH" | "BEARISH" | "RANGE";
 export type SignalTrend = MarketTrend | "UNKNOWN";
 
-export const SIGNAL_TIMEFRAMES: readonly SignalTimeframe[] = ["4h", "1h", "15m", "5m"];
-export const SIGNAL_CONTEXT_TIMEFRAMES: readonly SignalContextTimeframe[] = ["1w", ...SIGNAL_TIMEFRAMES];
+export const SIGNAL_TIMEFRAMES: readonly SignalTimeframe[] = ["1M", "1w", "1d", "4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m"];
+export const SIGNAL_CONTEXT_TIMEFRAMES: readonly SignalContextTimeframe[] = SIGNAL_TIMEFRAMES;
 
-export interface SignalCandles {
-  readonly "1w": readonly HistoricalCandle[];
-  readonly "5m": readonly HistoricalCandle[];
-  readonly "15m": readonly HistoricalCandle[];
-  readonly "1h": readonly HistoricalCandle[];
-  readonly "4h": readonly HistoricalCandle[];
-}
+// Missing history stays unavailable; no candles are synthesized to fill gaps.
+export type SignalCandles = Readonly<Partial<Record<SignalContextTimeframe, readonly HistoricalCandle[]>>>;
 
 export interface SignalEngineInput {
   readonly instrumentId: string;
@@ -72,7 +67,9 @@ export interface SignalDiagnostics {
   readonly quoteAgeMs: number | null;
   readonly provider: string | null;
   readonly priceBasis: PriceBasis | null;
+  readonly trend1M: SignalTrend;
   readonly trend1w: SignalTrend;
+  readonly trend1d: SignalTrend;
   readonly trend4h: SignalTrend;
   readonly trend1h: SignalTrend;
   readonly trend15m: SignalTrend;
@@ -108,13 +105,7 @@ export interface TradingSignal {
   readonly invalidationPrice: number;
   readonly confidence: number;
   readonly structure: "BOS" | "CHoCH" | "LIQUIDITY_SWEEP";
-  readonly trends: {
-    readonly "1w": SignalTrend;
-    readonly "4h": SignalTrend;
-    readonly "1h": SignalTrend;
-    readonly "15m": SignalTrend;
-    readonly "5m": SignalTrend;
-  };
+  readonly trends: Readonly<Record<SignalContextTimeframe, SignalTrend>>;
   readonly reasoning: readonly string[];
 }
 
@@ -125,12 +116,17 @@ export interface SignalEngineResult {
 }
 
 const TF_SECONDS: Record<SignalContextTimeframe, number> = {
-  "1w": 604_800,
-  "5m": 300,
-  "15m": 900,
-  "1h": 3_600,
-  "4h": 14_400,
+  "1m": 60, "5m": 300, "15m": 900, "30m": 1_800,
+  "45m": 2_700, "1h": 3_600, "2h": 7_200, "4h": 14_400,
+  "1d": 86_400, "1w": 604_800, "1M": 2_592_000,
 };
+function candleCloseTimeMs(timeframe: SignalContextTimeframe, openTimeSeconds: number): number {
+  if (timeframe === "1M") {
+    const date = new Date(openTimeSeconds * 1_000);
+    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  }
+  return (openTimeSeconds + TF_SECONDS[timeframe]) * 1_000;
+}
 
 const MIN_HISTORY = 40;
 
@@ -164,7 +160,7 @@ function completedCandles(
       candle.high < Math.max(candle.open, candle.close, candle.low) ||
       candle.low > Math.min(candle.open, candle.close) ||
       candle.closed === false ||
-      candle.time * 1_000 + seconds * 1_000 > nowMs
+      candleCloseTimeMs(timeframe, candle.time) > nowMs
     ) continue;
     byTime.set(candle.time, candle);
   }
@@ -216,7 +212,8 @@ function structureEventSide(evidence: StructureEvidence | null): SignalSide | nu
 
 function requiredTimeframes(target: SignalTimeframe): readonly SignalContextTimeframe[] {
   const index = SIGNAL_TIMEFRAMES.indexOf(target);
-  return ["1w", ...SIGNAL_TIMEFRAMES.slice(0, index + 1)];
+  const pathToTarget = SIGNAL_TIMEFRAMES.slice(0, index + 1);
+  return [...new Set<SignalContextTimeframe>(["1w", "4h", ...pathToTarget])];
 }
 
 function toSignalSide(trend: MarketTrend): SignalSide | null {
@@ -226,9 +223,9 @@ function toSignalSide(trend: MarketTrend): SignalSide | null {
 type TrendContext = Readonly<Record<SignalContextTimeframe, SignalTrend>>;
 
 function freshnessLimitMs(timeframe: SignalContextTimeframe): number {
-  return timeframe === "1w"
-    ? 10 * 24 * 60 * 60 * 1_000
-    : TF_SECONDS[timeframe] * 2_000;
+  if (timeframe === "1M") return 45 * 24 * 60 * 60 * 1_000;
+  if (timeframe === "1w") return 10 * 24 * 60 * 60 * 1_000;
+  return TF_SECONDS[timeframe] * 2_000;
 }
 
 function buildDiagnostics(
@@ -247,7 +244,7 @@ function buildDiagnostics(
       const completed = bars[timeframe];
       const latest = completed[completed.length - 1] ?? null;
       const latestCloseTimeMs = latest
-        ? (latest.time + TF_SECONDS[timeframe]) * 1_000
+        ? candleCloseTimeMs(timeframe, latest.time)
         : null;
       const latestAgeMs = latestCloseTimeMs === null
         ? null
@@ -255,7 +252,7 @@ function buildDiagnostics(
       return [timeframe, {
         timeframe,
         required: needed.includes(timeframe),
-        receivedCount: input.candles[timeframe].length,
+        receivedCount: input.candles[timeframe]?.length ?? 0,
         completedCount: completed.length,
         minimumRequired: MIN_HISTORY,
         latestCloseTimeMs,
@@ -278,7 +275,9 @@ function buildDiagnostics(
     quoteAgeMs: quote ? Math.max(0, input.nowMs - quote.sourceTimeMs) : null,
     provider: quote?.provider ?? null,
     priceBasis: quote?.priceBasis ?? null,
+    trend1M: trends["1M"],
     trend1w: trends["1w"],
+    trend1d: trends["1d"],
     trend4h: trends["4h"],
     trend1h: trends["1h"],
     trend15m: trends["15m"],
@@ -311,11 +310,10 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
   if (!isMarketSessionOpen(input.instrumentId, input.nowMs)) addReason(rejectionCodes, "MARKET_CLOSED");
 
   const bars: Record<SignalContextTimeframe, HistoricalCandle[]> = {
-    "1w": completedCandles(input.candles["1w"], "1w", input.nowMs),
-    "4h": completedCandles(input.candles["4h"], "4h", input.nowMs),
-    "1h": completedCandles(input.candles["1h"], "1h", input.nowMs),
-    "15m": completedCandles(input.candles["15m"], "15m", input.nowMs),
-    "5m": completedCandles(input.candles["5m"], "5m", input.nowMs),
+    ...Object.fromEntries(SIGNAL_CONTEXT_TIMEFRAMES.map((timeframe) => [
+      timeframe,
+      completedCandles(input.candles[timeframe] ?? [], timeframe, input.nowMs),
+    ])),
   };
 
   if (input.quoteState.freshness !== "LIVE" || !quote) addReason(rejectionCodes, "NO_LIVE_QUOTE");
@@ -334,7 +332,7 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
   const isFresh = (timeframe: SignalContextTimeframe): boolean => {
     const latest = bars[timeframe][bars[timeframe].length - 1];
     if (!latest) return false;
-    const ageMs = input.nowMs - (latest.time + TF_SECONDS[timeframe]) * 1_000;
+    const ageMs = input.nowMs - candleCloseTimeMs(timeframe, latest.time);
     return ageMs >= 0 && ageMs <= freshnessLimitMs(timeframe);
   };
   const hasContext = (timeframe: SignalContextTimeframe): boolean =>
@@ -356,13 +354,10 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
   const fifteenMinute = hasContext("15m") ? structureOf(bars["15m"]) : null;
   const fiveMinute = hasContext("5m") ? structureOf(bars["5m"]) : null;
 
-  const trends: TrendContext = {
-    "1w": weekly?.trend ?? "UNKNOWN",
-    "4h": fourHour?.trend ?? "UNKNOWN",
-    "1h": oneHour?.trend ?? "UNKNOWN",
-    "15m": fifteenMinute?.trend ?? "UNKNOWN",
-    "5m": fiveMinute?.trend ?? "UNKNOWN",
-  };
+  const trends = Object.fromEntries(SIGNAL_CONTEXT_TIMEFRAMES.map((timeframe) => [
+    timeframe,
+    hasContext(timeframe) ? structureOf(bars[timeframe]).trend : "UNKNOWN",
+  ])) as TrendContext;
   const structures = {
     "1h": describeStructure(oneHour),
     "15m": describeStructure(fifteenMinute),
@@ -404,13 +399,9 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     }
   }
 
-  const trigger = targetTimeframe === "4h"
-    ? fourHour
-    : targetTimeframe === "1h"
-      ? oneHour
-      : targetTimeframe === "15m"
-        ? fifteenMinute
-        : fiveMinute;
+  const trigger = hasContext(targetTimeframe)
+    ? structureOf(bars[targetTimeframe])
+    : null;
 
   if (targetTimeframe === "5m" && bias) {
     if (!fifteenMinute || structureEventSide(fifteenMinute) !== bias) {
