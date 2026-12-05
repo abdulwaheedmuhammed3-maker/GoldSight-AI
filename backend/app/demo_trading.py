@@ -74,6 +74,65 @@ def _candle_started_after_trade_open(candle_open_time: int, opened_at: Any) -> b
         return False
 
 
+def _demo_timeframe_can_manage(trade_timeframe: str, candle_timeframe: str) -> bool:
+    """A trade may be managed by equal or finer completed candles, never coarser ones."""
+    from app.market import TIMEFRAME_SECONDS
+
+    trade_seconds = TIMEFRAME_SECONDS.get(str(trade_timeframe))
+    candle_seconds = TIMEFRAME_SECONDS.get(str(candle_timeframe))
+    return bool(
+        isinstance(trade_seconds, (int, float))
+        and isinstance(candle_seconds, (int, float))
+        and candle_seconds <= trade_seconds
+    )
+
+
+def _demo_history_target_indices(trade: dict[str, Any]) -> set[int]:
+    """Recover 0-based TP indices already recorded by this trade's exact setup."""
+    raw = trade.get("setup_targets_hit") or []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            raw = []
+    indices: set[int] = set()
+    if isinstance(raw, (list, tuple, set)):
+        for value in raw:
+            try:
+                index = int(value)
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if index in {0, 1, 2, 3}:
+                indices.add(index)
+    try:
+        reached = int(trade.get("setup_reached_target") or 0)
+    except (TypeError, ValueError, OverflowError):
+        reached = 0
+    if 1 <= reached <= 4:
+        indices.update(range(reached))
+    status = str(trade.get("setup_status") or "").upper()
+    if status in {"TP1_HIT", "TP2_HIT", "TP3_HIT", "TP4_HIT"}:
+        indices.update(range(int(status[2])))
+    return indices
+
+
+def _demo_quote_level_crossed(previous: Any, current: Any, level: float, side: str, kind: str) -> bool:
+    """Detect TP/SL crossing between successive same-provider quotes."""
+    try:
+        previous_price, current_price = float(previous), float(current)
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not all(math.isfinite(value) and value > 0 for value in (previous_price, current_price, level)):
+        return False
+    if previous_price == current_price:
+        return False
+    if kind == "TP":
+        return previous_price < level <= current_price if side == "BUY" else previous_price > level >= current_price
+    if kind == "SL":
+        return previous_price > level >= current_price if side == "BUY" else previous_price < level <= current_price
+    return False
+
+
 
 def _demo_signal_key(symbol: str, timeframe: str, side: str, signal_time: str) -> str:
     """Build the same canonical UTC key used by Setup History."""
