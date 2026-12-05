@@ -641,3 +641,79 @@ def test_live_quote_marks_target_reached_before_entry_as_void():
     assert result["status"] == "VOID"
     assert result["outcome_price"] == 4010.0
     assert result["events"] == []
+
+
+def test_live_quote_monitor_persists_state_and_dispatches_outcome_outbox(monkeypatch):
+    import app.push_notifications as notifications
+    import app.setup_history as history
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test")
+    now = datetime.now(timezone.utc)
+    row = _quote_outcome_row(
+        signal_time=now - timedelta(minutes=2),
+        status="ACTIVE",
+        entered_at=now - timedelta(minutes=1),
+        last_quote_at=now - timedelta(seconds=20),
+    )
+    quote = _outcome_quote(now - timedelta(seconds=5), 4010.2, 4010.4)
+    statements = []
+    queued = []
+    sent = []
+
+    class FakeCursor:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, sql, params=None):
+            statements.append((sql, params))
+
+        def fetchall(self):
+            return [row]
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def cursor(self, **kwargs):
+            return FakeCursor()
+
+        def execute(self, sql, params=None):
+            statements.append((sql, params))
+
+        def commit(self):
+            statements.append(("COMMIT", None))
+
+    class FakePool:
+        def connection(self):
+            return FakeConnection()
+
+    monkeypatch.setattr(history, "_get_pool", lambda: FakePool())
+    monkeypatch.setattr(
+        notifications,
+        "queue_trade_outcome_notification",
+        lambda connection, event: queued.append(dict(event)),
+    )
+    monkeypatch.setattr(
+        notifications,
+        "send_trade_outcome_notification",
+        lambda event: sent.append(dict(event)) or 1,
+    )
+
+    updated = history.refresh_setup_outcomes_from_quote("XAUUSD", quote)
+
+    assert updated == 1
+    update = next(item for item in statements if "UPDATE goldsight_setup_history" in item[0])
+    assert update[1][0] == "TP1_HIT"
+    assert update[1][4] == 1
+    assert update[1][5] == "[0]"
+    assert update[1][7] == row["id"]
+    assert "last_quote_at" in update[0]
+    assert [event["event_type"] for event in queued] == ["TP1"]
+    assert [event["event_type"] for event in sent] == ["TP1"]
+    assert statements[-1][0] == "COMMIT"
