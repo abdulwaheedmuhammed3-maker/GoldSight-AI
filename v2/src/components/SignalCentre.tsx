@@ -442,7 +442,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
                       className="primary-btn signal-take-trade"
                       disabled={!demoAccountSnapshot.account}
                       title={!demoAccountSnapshot.account ? "Create your demo account below the setups first." : undefined}
-                      onClick={() => void demoTradingEngine.takeTrade(signal).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "Could not open this demo trade."))}
+                      onClick={() => void demoTradingEngine.takeTrade(signal, quoteStore.getSnapshot(signal.instrumentId)).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "Could not open this demo trade."))}
                     >Take This Trade</button>
                   )}
                   {selected && selectedActiveSetupId === signal.id ? (
