@@ -202,7 +202,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         })
         .filter((item): item is string => item !== null);
 
-      if (failures.length === TIMEFRAMES.length) {
+      if (failures.length === HISTORY_TIMEFRAMES.length) {
         setHistoryState("ERROR");
         setHistoryMessage(failures[0].result.reason instanceof Error
           ? failures[0].result.reason.message
