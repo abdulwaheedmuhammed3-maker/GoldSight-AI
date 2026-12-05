@@ -26,6 +26,36 @@ export function buildBinanceWebSocketUrls(instrumentId: string): string[] {
   ];
 }
 
+const REST_BASE_URLS = [
+  "https://data-api.binance.vision",
+  "https://api.binance.com",
+] as const;
+
+async function fetchBinanceJson(
+  path: string,
+  params: URLSearchParams,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const failures: string[] = [];
+  for (const baseUrl of REST_BASE_URLS) {
+    try {
+      const url = new URL(path, baseUrl);
+      params.forEach((value, key) => url.searchParams.set(key, value));
+      const response = await fetch(url, {
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        ...(signal ? { signal } : {}),
+      });
+      if (!response.ok) throw new Error("HTTP " + response.status + " from " + new URL(baseUrl).hostname + ".");
+      return await response.json();
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      failures.push(error instanceof Error ? error.message : "Unknown Binance request failure.");
+    }
+  }
+  throw new Error("All official Binance REST hosts failed: " + failures.join(" · "));
+}
+
 function parsePrice(value: unknown): number | null {
   if (typeof value !== "string" || !value.trim()) return null;
   const price = Number(value);
@@ -186,15 +216,11 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
       restRequest = controller;
 
       try {
-        const url = new URL("/api/v3/ticker/24hr", "https://data-api.binance.vision");
-        url.searchParams.set("symbol", providerSymbol);
-        const response = await fetch(url, {
-          headers: { Accept: "application/json" },
-          cache: "no-store",
-          signal: controller.signal,
-        });
-        if (!response.ok) throw new Error("Binance public REST quote returned HTTP " + response.status + ".");
-        const payload: unknown = await response.json();
+        const payload = await fetchBinanceJson(
+          "/api/v3/ticker/24hr",
+          new URLSearchParams({ symbol: providerSymbol }),
+          controller.signal,
+        );
         if (!payload || typeof payload !== "object") throw new Error("Binance returned an invalid ticker snapshot.");
         const quote = normalizeBinanceRestTicker(instrumentId, payload as BinanceRestTicker, Date.now());
         if (!quote) throw new Error("Binance returned an invalid or stale BTC ticker snapshot.");
