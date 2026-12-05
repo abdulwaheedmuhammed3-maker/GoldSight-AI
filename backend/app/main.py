@@ -572,6 +572,84 @@ def _select_highest_correlated_trade_timeframe(results: dict[str, dict]) -> str 
     return selected_timeframe
 
 
+def _rank_developing_zone_opportunities(
+    candidates: list[dict],
+    limit: int = 3,
+) -> list[dict]:
+    """Keep the strongest distinct supply/demand zones for one instrument.
+
+    This is a shortlist, not a probability score. All scanner timeframes remain
+    available in timeframe_candidates for diagnostics and chart inspection.
+    """
+    timeframe_priority = {frame: index for index, frame in enumerate(EXECUTION_TIMEFRAMES)}
+    ranked: list[dict] = []
+    for raw in candidates:
+        if raw.get("is_confirmed"):
+            continue
+        side = str(raw.get("candidate_side") or "").upper()
+        state = str(raw.get("setup_state") or "").upper()
+        if side not in {"BUY", "SELL"} or state not in {"WATCHING", "DEVELOPING", "FORMING"}:
+            continue
+        context = raw.get("supply_demand_context") or raw.get("support_resistance_context") or {}
+        zone = context.get("nearest_zone") if isinstance(context, dict) else None
+        if not isinstance(zone, dict):
+            continue
+        try:
+            lower, upper = float(zone.get("lower")), float(zone.get("upper"))
+            if not (math.isfinite(lower) and math.isfinite(upper) and 0 < lower < upper):
+                continue
+            strength = max(0.0, min(100.0, float(zone.get("strength_score") or 0.0)))
+            touches = max(0.0, min(6.0, float(zone.get("touch_count") or 0.0)))
+            pivots = max(0.0, min(6.0, float(zone.get("pivot_count") or 0.0)))
+            distance = context.get("distance_atr")
+            distance = max(0.0, float(distance)) if distance is not None else 3.0
+        except (TypeError, ValueError, OverflowError):
+            continue
+        evidence = raw.get("zone_reaction_evidence") or {}
+        reaction_bonus = 8.0 if evidence.get("rejection_confirmed") or evidence.get("sweep_reclaim_confirmed") else 0.0
+        higher_trend = str(raw.get("higher_timeframe_trend") or "").upper()
+        trend_bonus = 5.0 if (side == "BUY" and higher_trend == "BULLISH") or (side == "SELL" and higher_trend == "BEARISH") else 0.0
+        trend_penalty = 4.0 if (side == "BUY" and higher_trend == "BEARISH") or (side == "SELL" and higher_trend == "BULLISH") else 0.0
+        quality = max(0.0, min(100.0, round(
+            strength * 0.75 + touches * 1.5 + pivots
+            + reaction_bonus + trend_bonus - trend_penalty
+            - min(distance, 6.0) * 4.0
+        )))
+        item = dict(raw)
+        item["quality_score"] = quality
+        item["zone_bounds"] = {"lower": lower, "upper": upper}
+        item["_zone_side"] = side
+        ranked.append(item)
+
+    ranked.sort(key=lambda item: (
+        -int(item.get("quality_score") or 0),
+        timeframe_priority.get(str(item.get("timeframe")), 999),
+        str(item.get("signal_time") or ""),
+    ))
+
+    selected: list[dict] = []
+    for candidate in ranked:
+        zone = candidate["zone_bounds"]
+        width = zone["upper"] - zone["lower"]
+        duplicate = False
+        for existing in selected:
+            if candidate["_zone_side"] != existing["_zone_side"]:
+                continue
+            other = existing["zone_bounds"]
+            intersection = max(0.0, min(zone["upper"], other["upper"]) - max(zone["lower"], other["lower"]))
+            smaller_width = min(width, other["upper"] - other["lower"])
+            if smaller_width > 0 and intersection / smaller_width >= 0.65:
+                duplicate = True
+                break
+        if duplicate:
+            continue
+        candidate.pop("_zone_side", None)
+        selected.append(candidate)
+        if len(selected) >= max(1, min(3, int(limit))):
+            break
+    return selected
+
+
 def _live_quote_age_seconds(market_data: dict, now: datetime | None = None) -> float | None:
     """Return age of the provider tick timestamp; unknown/malformed age stays unavailable."""
     updated_at = market_data.get("updated_at")
@@ -2757,6 +2835,47 @@ def market_batch(symbol: str):
         results[timeframe] = data
         analysis_timings_ms[timeframe] = round((perf_counter() - analysis_started) * 1000, 1)
 
+    from app.setup_history import active_setup_count, MAX_ACTIVE_SETUPS_PER_SYMBOL
+    active_count = active_setup_count(symbol)
+    capacity_blocked = active_count >= MAX_ACTIVE_SETUPS_PER_SYMBOL
+    if capacity_blocked:
+        # Once two setups for this symbol are unresolved, suppress every fresh
+        # directional trigger until one reaches SL or TP3. Other instruments
+        # continue scanning independently.
+        for frame_data in results.values():
+            current_signal = frame_data.get("signal") if isinstance(frame_data.get("signal"), dict) else {}
+            current_side = str(current_signal.get("status") or current_signal.get("side") or "").upper()
+            if current_side not in {"BUY", "SELL"}:
+                continue
+            locked_signal = dict(current_signal)
+            locked_signal.update({
+                "status": "NO SETUP",
+                "side": "NO SETUP",
+                "setup_state": "CAPACITY_LOCKED",
+                "candidate_side": None,
+                "entry": None,
+                "stop_loss": None,
+                "take_profits": [],
+                "rr": None,
+                "confidence": None,
+                "trade_type": "NO TRADE",
+                "pending_conditions": [
+                    f"{symbol} already has {active_count} unresolved setups. A new setup can appear after one reaches SL or TP3."
+                ],
+                "reasons": [
+                    f"Per-instrument capacity reached: {active_count}/{MAX_ACTIVE_SETUPS_PER_SYMBOL} unresolved setups."
+                ],
+                "news_context": None,
+                "news_context_status": "NO_ACTIVE_SETUP",
+            })
+            frame_data["signal"] = locked_signal
+    setup_capacity = {
+        "maximum_per_instrument": MAX_ACTIVE_SETUPS_PER_SYMBOL,
+        "active_count": active_count,
+        "available_slots": max(0, MAX_ACTIVE_SETUPS_PER_SYMBOL - active_count),
+        "blocked": capacity_blocked,
+        "scope": "PER_INSTRUMENT",
+    }
     selected_trade_timeframe = _select_highest_correlated_trade_timeframe(results)
     timeframe_candidates = []
     for candidate_timeframe in EXECUTION_TIMEFRAMES:
@@ -2847,6 +2966,8 @@ def market_batch(symbol: str):
         "market_session": dict(session),
         "timeframes": results,
         "timeframe_candidates": timeframe_candidates,
+        "developing_zone_opportunities": _rank_developing_zone_opportunities(timeframe_candidates, limit=3),
+        "setup_capacity": setup_capacity,
         "context_timeframes": context_diagnostics,
         "selected_trade_timeframe": selected_trade_timeframe,
         "liquidity_delivery": liquidity_delivery,
@@ -3028,6 +3149,8 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
     data["requested_timeframe"] = timeframe
     data["selected_trade_timeframe"] = selected_timeframe
     data["timeframe_candidates"] = timeframe_candidates
+    data["developing_zone_opportunities"] = _rank_developing_zone_opportunities(timeframe_candidates, limit=3)
+    data["setup_capacity"] = batch.get("setup_capacity")
     data["liquidity_delivery"] = batch.get("liquidity_delivery")
     data["gci_context"] = batch.get("gci_context")
     if not scan_setups:
