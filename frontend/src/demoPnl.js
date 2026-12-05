@@ -111,8 +111,10 @@ export function calculateDemoPositionMark(trade, quote, nowMs = Date.now()) {
   }
 
   if (!Number.isFinite(pnl)) {
-    return { price: closePrice, pnl: null, reason: "POSITION SIZING UNAVAILABLE", reference };
+    return { price: closePrice, pnl: null, reason: "POSITION SIZING UNAVAILABLE", reference, fresh };
   }
+  // Avoid rendering a mathematical -0 as a loss at exact breakeven.
+  if (Math.abs(pnl) < 1e-10) pnl = 0;
 
   return {
     price: closePrice,
