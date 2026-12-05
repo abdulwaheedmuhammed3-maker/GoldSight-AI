@@ -2,6 +2,8 @@ package com.tradesight.mobile;
 
 import android.content.Intent;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -28,7 +30,14 @@ public final class MarketMonitorPlugin extends Plugin {
             } else {
                 getContext().startService(intent);
             }
-            call.resolve(status());
+            Handler handler = new Handler(Looper.getMainLooper());
+            handler.postDelayed(() -> {
+                if (MarketMonitorService.isRunning(getContext())) {
+                    call.resolve(status());
+                } else {
+                    call.reject("Android did not confirm that background monitoring started.");
+                }
+            }, 200);
         } catch (RuntimeException error) {
             call.reject("Could not start the Android monitoring service: " + error.getMessage(), error);
         }
@@ -40,10 +49,13 @@ public final class MarketMonitorPlugin extends Plugin {
             call.reject("Start background monitoring before minimizing TradeSight.");
             return;
         }
-        Intent intent = new Intent(getContext(), MarketMonitorService.class);
-        intent.setAction(MarketMonitorService.ACTION_START_WORKER);
+        MarketMonitorService service = MarketMonitorService.getInstance();
+        if (service == null) {
+            call.reject("Android's monitoring service is not available.");
+            return;
+        }
         try {
-            getContext().startService(intent);
+            service.startWorkerNow();
             call.resolve(status());
         } catch (RuntimeException error) {
             call.reject("Could not start the background market engine: " + error.getMessage(), error);
@@ -52,10 +64,13 @@ public final class MarketMonitorPlugin extends Plugin {
 
     @PluginMethod
     public void stopWorker(PluginCall call) {
-        Intent intent = new Intent(getContext(), MarketMonitorService.class);
-        intent.setAction(MarketMonitorService.ACTION_STOP_WORKER);
+        MarketMonitorService service = MarketMonitorService.getInstance();
+        if (service == null) {
+            call.resolve(status());
+            return;
+        }
         try {
-            getContext().startService(intent);
+            service.stopWorkerNow();
             call.resolve(status());
         } catch (RuntimeException error) {
             call.reject("Could not stop the background market engine: " + error.getMessage(), error);
