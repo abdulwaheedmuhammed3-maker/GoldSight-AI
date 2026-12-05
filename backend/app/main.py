@@ -2323,14 +2323,17 @@ def market_batch(symbol: str):
             finally:
                 fetch_timings_ms[tf] = round((perf_counter() - fetch_started[tf]) * 1000, 1)
 
-    session_provider = (
-        (fetched.get("5m") or fetched.get("4h") or {}).get("provider")
-    )
-    session = instrument_market_status(symbol, provider=session_provider)
-    session_closed = session["market_status"] == "MARKET_CLOSED"
     # The independent quote tracker retains the last verified quote while
     # candle scans are paused or providers are between sessions.
     quote_snapshot = get_tracked_quote(symbol)
+    session_provider = (
+        (fetched.get("5m") or fetched.get("4h") or {}).get("provider")
+        or quote_snapshot.get("provider")
+        or os.getenv(f"MARKET_DATA_PROVIDER_{symbol}")
+        or (os.getenv("MARKET_DATA_PROVIDER", "exness") if symbol == "XAUUSD" else None)
+    )
+    session = instrument_market_status(symbol, provider=session_provider)
+    session_closed = session["market_status"] == "MARKET_CLOSED"
 
     context_diagnostics = {
         tf: _context_frame_diagnostics(fetched.get(tf), tf)
