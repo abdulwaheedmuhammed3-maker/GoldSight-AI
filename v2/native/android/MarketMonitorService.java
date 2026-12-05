@@ -241,7 +241,7 @@ public final class MarketMonitorService extends Service {
                 @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                     Uri uri = request.getUrl();
-                    if ("http".equalsIgnoreCase(uri.getScheme()) && "localhost".equalsIgnoreCase(uri.getHost())) {
+                    if ("https".equalsIgnoreCase(uri.getScheme()) && "localhost".equalsIgnoreCase(uri.getHost())) {
                         return packagedAsset(uri.getPath());
                     }
                     return super.shouldInterceptRequest(view, request);
@@ -275,7 +275,7 @@ public final class MarketMonitorService extends Service {
                 }
             });
             webView.resumeTimers();
-            webView.loadUrl("http://localhost/background-monitor.html");
+            webView.loadUrl("https://localhost/background-monitor.html");
         } catch (RuntimeException error) {
             stopBackgroundWorker("FAILED");
         }
@@ -294,7 +294,7 @@ public final class MarketMonitorService extends Service {
             AssetManager assets = getAssets();
             InputStream stream = assets.open("public/" + path, AssetManager.ACCESS_STREAMING);
             Map<String, String> headers = new HashMap<>();
-            headers.put("Access-Control-Allow-Origin", "http://localhost");
+            headers.put("Access-Control-Allow-Origin", "https://localhost");
             headers.put("Cache-Control", "no-store");
             return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers, stream);
         } catch (Exception error) {
