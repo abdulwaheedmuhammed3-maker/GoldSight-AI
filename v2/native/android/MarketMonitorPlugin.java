@@ -15,7 +15,7 @@ public final class MarketMonitorPlugin extends Plugin {
     @PluginMethod
     public void start(PluginCall call) {
         String title = call.getString("title", "TradeSight monitoring active");
-        String body = call.getString("body", "Live market monitoring session is active.");
+        String body = call.getString("body", "Background market engine is ready when TradeSight is minimized.");
 
         Intent intent = new Intent(getContext(), MarketMonitorService.class);
         intent.setAction(MarketMonitorService.ACTION_START);
@@ -31,6 +31,34 @@ public final class MarketMonitorPlugin extends Plugin {
             call.resolve(status());
         } catch (RuntimeException error) {
             call.reject("Could not start the Android monitoring service: " + error.getMessage(), error);
+        }
+    }
+
+    @PluginMethod
+    public void startWorker(PluginCall call) {
+        if (!MarketMonitorService.isRunning(getContext())) {
+            call.reject("Start background monitoring before minimizing TradeSight.");
+            return;
+        }
+        Intent intent = new Intent(getContext(), MarketMonitorService.class);
+        intent.setAction(MarketMonitorService.ACTION_START_WORKER);
+        try {
+            getContext().startService(intent);
+            call.resolve(status());
+        } catch (RuntimeException error) {
+            call.reject("Could not start the background market engine: " + error.getMessage(), error);
+        }
+    }
+
+    @PluginMethod
+    public void stopWorker(PluginCall call) {
+        Intent intent = new Intent(getContext(), MarketMonitorService.class);
+        intent.setAction(MarketMonitorService.ACTION_STOP_WORKER);
+        try {
+            getContext().startService(intent);
+            call.resolve(status());
+        } catch (RuntimeException error) {
+            call.reject("Could not stop the background market engine: " + error.getMessage(), error);
         }
     }
 
@@ -56,8 +84,9 @@ public final class MarketMonitorPlugin extends Plugin {
         result.put("running", MarketMonitorService.isRunning(getContext()));
         long startedAt = MarketMonitorService.getStartedAt(getContext());
         result.put("startedAtMs", startedAt > 0 ? startedAt : null);
-        String stopReason = MarketMonitorService.getStopReason(getContext());
-        result.put("stopReason", stopReason);
+        result.put("stopReason", MarketMonitorService.getStopReason(getContext()));
+        result.put("workerRunning", MarketMonitorService.isWorkerRunning(getContext()));
+        result.put("workerStatus", MarketMonitorService.getWorkerStatus(getContext()));
         return result;
     }
 }
