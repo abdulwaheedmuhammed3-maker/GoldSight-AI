@@ -1379,10 +1379,14 @@ export default function App() {
   }
 
   useEffect(() => {
-    // Refresh the schedule immediately on instrument switches, independently
-    // from quote/candle scan locks and provider response times.
+    // Refresh the schedule immediately on instrument switches and periodically
+    // so the closed banner clears at reopen even if candle feeds lag behind.
     let active = true
+    let inFlight = false
+    let timer: number | undefined
     const refreshSession = async () => {
+      if (!active || inFlight || document.visibilityState !== 'visible') return
+      inFlight = true
       try {
         const response = await fetch(`${API}/api/v1/market/${symbol}/session`, { cache: 'no-store' })
         const session = await response.json() as MarketSessionSnapshot
@@ -1397,10 +1401,29 @@ export default function App() {
         })
       } catch {
         // Keep the last known schedule until the API is reachable again.
+      } finally {
+        inFlight = false
       }
     }
+    const start = () => {
+      if (!active || document.visibilityState !== 'visible' || timer !== undefined) return
+      timer = window.setInterval(() => { void refreshSession() }, 30000)
+    }
+    const stop = () => {
+      if (timer !== undefined) { window.clearInterval(timer); timer = undefined }
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') { void refreshSession(); start() }
+      else stop()
+    }
     void refreshSession()
-    return () => { active = false }
+    start()
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      active = false
+      stop()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
   }, [symbol])
 
   useEffect(() => {
