@@ -356,6 +356,176 @@ def _setup_activation_notification_event(
     }
 
 
+def _quote_crosses_level(previous_price: float | None, current_price: float, level: float, side: str, kind: str) -> bool:
+    """Detect a directional level crossing from consecutive validated quotes."""
+    if previous_price is None or previous_price == current_price:
+        return False
+    if kind == "ENTRY":
+        return previous_price > level >= current_price if side == "BUY" else previous_price < level <= current_price
+    if kind == "TP":
+        return previous_price < level <= current_price if side == "BUY" else previous_price > level >= current_price
+    if kind == "SL":
+        return previous_price > level >= current_price if side == "BUY" else previous_price < level <= current_price
+    return False
+
+
+def refresh_setup_outcomes_from_quote(
+    symbol: str,
+    quote: dict[str, Any],
+    previous_price: float | None = None,
+) -> int:
+    """Advance open setup outcomes from each independently validated live quote.
+
+    This is a fast path for entry/TP/SL detection. Completed-candle history remains
+    the recovery path after restarts or missed provider updates.
+    """
+    if not database_configured() or quote.get("status") != "LIVE":
+        return 0
+    try:
+        current_price = float(quote.get("price"))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    if not math.isfinite(current_price) or current_price <= 0:
+        return 0
+
+    quote_stamp = quote.get("updated_at")
+    try:
+        outcome_at = datetime.fromisoformat(str(quote_stamp).replace("Z", "+00:00"))
+        if outcome_at.tzinfo is None or outcome_at.utcoffset() is None:
+            return 0
+        outcome_at = outcome_at.astimezone(timezone.utc)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+    updated = 0
+    outcome_events: list[dict[str, Any]] = []
+    with _get_pool().connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cursor:
+            cursor.execute(
+                """SELECT id, timeframe, side, signal_time, entry, stop_loss, take_profits,
+                          status, entered_at, reached_target, targets_hit, outcome_at
+                   FROM goldsight_setup_history
+                   WHERE symbol=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')
+                   ORDER BY signal_time""",
+                (symbol,),
+            )
+            rows = cursor.fetchall()
+
+        for row in rows:
+            side = str(row["side"]).upper()
+            timeframe = str(row["timeframe"])
+            entry = float(row["entry"])
+            stop = float(row["stop_loss"])
+            targets = [float(value) for value in (row.get("take_profits") or [])]
+            hit_indices = set(int(value) for value in (row.get("targets_hit") or []))
+            entered_at = row.get("entered_at")
+            if outcome_at <= row["signal_time"]:
+                continue
+
+            activation_event = None
+            if entered_at is None:
+                if not _quote_crosses_level(previous_price, current_price, entry, side, "ENTRY"):
+                    continue
+                entered_at = outcome_at
+                activation_event = _setup_activation_notification_event(row, symbol, timeframe, entered_at)
+                conn.execute(
+                    """UPDATE goldsight_setup_history
+                       SET status='ACTIVE', entered_at=%s
+                       WHERE id=%s AND status='DETECTED' AND entered_at IS NULL""",
+                    (entered_at, row["id"]),
+                )
+                updated += 1
+                if activation_event:
+                    outcome_events.append(activation_event)
+                # Do not infer a target/stop from the same sparse quote that
+                # first confirms entry; the next quote establishes progression.
+                continue
+
+            touched = [
+                index for index, target in enumerate(targets)
+                if index not in hit_indices and _quote_crosses_level(
+                    previous_price, current_price, target, side, "TP"
+                )
+            ]
+            stop_hit = _quote_crosses_level(previous_price, current_price, stop, side, "SL")
+            new_events = _new_outcome_events(hit_indices, touched, stop_hit)
+            for event_kind, target_number in new_events:
+                outcome_events.append({
+                    "setup_id": row["id"],
+                    "signal_key": f"{symbol}:{timeframe}:{side}:{row['signal_time'].isoformat()}",
+                    "symbol": symbol,
+                    "timeframe": timeframe,
+                    "side": side,
+                    "signal_time": row["signal_time"].isoformat(),
+                    "entry": entry,
+                    "stop_loss": stop,
+                    "take_profits": targets,
+                    "event_type": f"TP{target_number}" if event_kind == "TP" else "SL",
+                    "target_number": target_number,
+                    "target_price": targets[target_number - 1] if target_number else None,
+                    "outcome_at": outcome_at.isoformat(),
+                })
+
+            if touched:
+                hit_indices.update(touched)
+            if not new_events:
+                continue
+
+            reached_target = max(hit_indices) + 1 if hit_indices else row.get("reached_target")
+            final_status = None
+            final_price = None
+            if stop_hit:
+                if hit_indices:
+                    highest = max(hit_indices)
+                    final_status = f"TP{highest + 1}_HIT"
+                    final_price = targets[highest]
+                else:
+                    final_status = "SL_HIT"
+                    final_price = stop
+            elif targets and len(hit_indices) == len(targets):
+                final_status = f"TP{max(hit_indices) + 1}_HIT"
+                final_price = targets[max(hit_indices)]
+            elif hit_indices:
+                final_status = f"TP{max(hit_indices) + 1}_HIT"
+
+            if final_status in {"SL_HIT"} or (targets and len(hit_indices) == len(targets)):
+                conn.execute(
+                    """UPDATE goldsight_setup_history
+                       SET status=%s, outcome_at=%s, outcome_price=%s,
+                           reached_target=%s, targets_hit=%s::jsonb
+                       WHERE id=%s AND status IN ('ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')""",
+                    (final_status, outcome_at, final_price, reached_target, json.dumps(sorted(hit_indices)), row["id"]),
+                )
+            else:
+                conn.execute(
+                    """UPDATE goldsight_setup_history
+                       SET status=%s, outcome_at=%s, outcome_price=%s,
+                           reached_target=%s, targets_hit=%s::jsonb
+                       WHERE id=%s AND status IN ('ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')""",
+                    (final_status, outcome_at, final_price, reached_target, json.dumps(sorted(hit_indices)), row["id"]),
+                )
+            updated += 1
+
+        if outcome_events:
+            outcome_events.sort(key=lambda event: 0 if event.get("event_type") == "ACTIVE" else 1)
+            from app.push_notifications import queue_trade_outcome_notification
+            for event in outcome_events:
+                queue_trade_outcome_notification(conn, event)
+        conn.commit()
+
+    if outcome_events:
+        from app.push_notifications import send_trade_outcome_notification
+        for event in outcome_events:
+            try:
+                send_trade_outcome_notification(event)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception(
+                    "Live quote outcome notification failed for setup %s", event.get("setup_id")
+                )
+    return updated
+
+
 def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, Any]) -> int:
     """Track entry, TP progression, and final SL/TP outcome from completed candles.
 
