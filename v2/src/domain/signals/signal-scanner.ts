@@ -241,6 +241,7 @@ export class SignalScanner {
     }
 
     const candles = {
+      "1w": this.market.getCandles(quote.instrumentId, "1w", quote.provider),
       "4h": this.market.getCandles(quote.instrumentId, "4h", quote.provider),
       "1h": this.market.getCandles(quote.instrumentId, "1h", quote.provider),
       "15m": this.market.getCandles(quote.instrumentId, "15m", quote.provider),

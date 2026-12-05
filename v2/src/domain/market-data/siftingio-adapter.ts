@@ -122,6 +122,7 @@ const TIMEFRAME_SECONDS: Record<string, number> = {
   "15m": 900,
   "1h": 3_600,
   "4h": 14_400,
+  "1d": 86_400,
   "1w": 604_800,
 };
 
@@ -305,12 +306,12 @@ function aggregateFourHourCandles(
   return result;
 }
 
-function aggregateWeeklyCandles(
-  hourly: readonly HistoricalCandle[],
+export function aggregateWeeklyCandles(
+  daily: readonly HistoricalCandle[],
   nowMs: number,
 ): readonly HistoricalCandle[] {
   const grouped = new Map<number, HistoricalCandle[]>();
-  for (const candle of hourly) {
+  for (const candle of daily) {
     if (candle.closed === false) continue;
     const date = new Date(candle.time * 1_000);
     const mondayUtc = Date.UTC(
@@ -326,6 +327,10 @@ function aggregateWeeklyCandles(
   }
 
   return [...grouped.entries()]
+    // FX and commodity sessions normally contribute five daily bars per week.
+    // Accept four-bar holiday weeks, but never count a one-to-three-day partial
+    // provider response as a complete weekly directional candle.
+    .filter(([, parts]) => parts.length >= 4)
     .sort((a, b) => a[0] - b[0])
     .map(([time, unsorted]) => {
       const parts = [...unsorted].sort((a, b) => a.time - b.time);
@@ -767,13 +772,15 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     timeframe: string,
     limit: number,
   ): Promise<readonly HistoricalCandle[]> {
-    if (!(instrumentId in PRODUCT_BY_SYMBOL) || !(timeframe in TIMEFRAME_SECONDS)) {
+    if (!(instrumentId in PRODUCT_BY_SYMBOL) || !["5m", "15m", "1h", "4h", "1w"].includes(timeframe)) {
       throw new Error("SiftingIO candle history does not support this symbol/timeframe.");
     }
 
-    const sourceTimeframe = timeframe === "4h" || timeframe === "1w" ? "1h" : timeframe;
+    // Weekly context needs 40 completed bars. Pull daily source candles instead
+    // of capping an hourly source at 2,000 rows (roughly twelve weeks).
+    const sourceTimeframe = timeframe === "4h" ? "1h" : timeframe === "1w" ? "1d" : timeframe;
     const sourceSeconds = TIMEFRAME_SECONDS[sourceTimeframe];
-    const multiplier = timeframe === "4h" ? 4 : timeframe === "1w" ? 168 : 1;
+    const multiplier = timeframe === "4h" ? 4 : timeframe === "1w" ? 7 : 1;
     const sourceLimit = Math.min(2_000, Math.max(45, limit * multiplier + 8));
     const now = Date.now();
     const start = new Date(now - sourceSeconds * sourceLimit * 2_000).toISOString();

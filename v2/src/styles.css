@@ -576,7 +576,7 @@ button { cursor: pointer; }
 .signal-market-reference span { color: #8089a2; font-size: 8px; overflow-wrap: anywhere; }
 .signal-quote-time { text-align: right; }
 .signal-quote-time strong { font-size: 13px; }
-.signal-trend-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 7px; margin: 10px 0; }
+.signal-trend-grid { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 7px; margin: 10px 0; }
 .signal-trend-cell {
   display: grid;
   min-width: 0;
