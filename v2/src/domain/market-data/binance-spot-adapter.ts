@@ -244,26 +244,6 @@ function normalizeHistoryRow(row: unknown): HistoricalCandle | null {
   };
 }
 
-
-function aggregateBinance45m(source: readonly HistoricalCandle[], nowMs: number): readonly HistoricalCandle[] {
-  const grouped = new Map<number, HistoricalCandle[]>();
-  for (const candle of source) {
-    const bucket = Math.floor(candle.time / 2_700) * 2_700;
-    const group = grouped.get(bucket) ?? [];
-    group.push(candle);
-    grouped.set(bucket, group);
-  }
-  return [...grouped.entries()].sort((a, b) => a[0] - b[0]).flatMap(([time, unsorted]) => {
-    const parts = [...unsorted].sort((a, b) => a.time - b.time);
-    if (parts.length !== 3 || parts.some((part, index) => part.time !== time + index * 900)) return [];
-    return [{
-      time, open: parts[0].open, high: Math.max(...parts.map((part) => part.high)),
-      low: Math.min(...parts.map((part) => part.low)), close: parts[2].close,
-      volume: parts.reduce((sum, part) => sum + (part.volume ?? 0), 0),
-      closed: parts.every((part) => part.closed !== false) && (time + 2_700) * 1_000 <= nowMs,
-    }];
-  });
-}
 /**
  * Public BTCUSDT spot data. WebSocket is preferred; the public latest-price
  * REST endpoint is polled as a display-only reference while the stream is unavailable.
@@ -456,18 +436,17 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
     limit: number,
   ): Promise<readonly HistoricalCandle[]> {
     const providerSymbol = SYMBOLS[instrumentId];
-    const interval = timeframe === "1M" ? "1M" : timeframe;
-    const sourceInterval = timeframe === "45m" ? "15m" : interval;
-    if (!providerSymbol || !["1m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w", "1M"].includes(sourceInterval)) {
+    const interval = timeframe.toLowerCase();
+    if (!providerSymbol || !["5m", "15m", "1h", "4h", "1w"].includes(interval)) {
       throw new Error("Binance candle history does not support this instrument/timeframe.");
     }
-    const sourceMultiplier = timeframe === "45m" ? 3 : 1;
+
     const body = await fetchBinanceJson(
       "/api/v3/klines",
       new URLSearchParams({
         symbol: providerSymbol,
-        interval: sourceInterval,
-        limit: String(Math.min(1_000, Math.max(1, Math.trunc(limit) * sourceMultiplier))),
+        interval,
+        limit: String(Math.min(1_000, Math.max(1, Math.trunc(limit)))),
       }),
     );
     if (!Array.isArray(body)) throw new Error("Binance returned an invalid candle history payload.");
@@ -476,6 +455,6 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
       .filter((item): item is HistoricalCandle => item !== null)
       .sort((a, b) => a.time - b.time);
     if (!candles.length) throw new Error("Binance returned no completed valid candles.");
-    return timeframe === "45m" ? aggregateBinance45m(candles, Date.now()) : candles;
+    return candles;
   }
 }

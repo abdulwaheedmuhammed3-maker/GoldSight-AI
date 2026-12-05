@@ -152,7 +152,6 @@ function completedCandles(
   timeframe: SignalContextTimeframe,
   nowMs: number,
 ): HistoricalCandle[] {
-  const seconds = TF_SECONDS[timeframe];
   const byTime = new Map<number, HistoricalCandle>();
   for (const candle of input) {
     if (

@@ -23,14 +23,12 @@ import {
 } from "../native/market-monitor";
 
 type Instrument = VisibleInstrumentSymbol;
-const TIMEFRAMES: SignalTimeframe[] = ["4h", "1h", "15m", "5m"];
-const HISTORY_TIMEFRAMES: SignalContextTimeframe[] = ["1w", ...TIMEFRAMES];
+const TIMEFRAMES: SignalTimeframe[] = ["1M", "1w", "1d", "4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m"];
+const HISTORY_TIMEFRAMES: SignalContextTimeframe[] = [...TIMEFRAMES];
 const TIMEFRAME_SECONDS: Record<SignalContextTimeframe, number> = {
-  "1w": 604_800,
-  "5m": 300,
-  "15m": 900,
-  "1h": 3_600,
-  "4h": 14_400,
+  "1m": 60, "5m": 300, "15m": 900, "30m": 1_800, "45m": 2_700,
+  "1h": 3_600, "2h": 7_200, "4h": 14_400, "1d": 86_400,
+  "1w": 604_800, "1M": 2_592_000,
 };
 
 function formatPrice(value: number, digits: number): string {
@@ -153,11 +151,17 @@ export default function SignalCentre() {
   const providerId = instrumentId === "BTCUSD" ? "Binance Spot" : "SiftingIO Market Data";
   const quoteSubscription = useCanonicalQuote(instrumentId);
 
+  const candles1M = useCandles(instrumentId, "1M", providerId);
   const candles1w = useCandles(instrumentId, "1w", providerId);
+  const candles1d = useCandles(instrumentId, "1d", providerId);
   const candles4h = useCandles(instrumentId, "4h", providerId);
+  const candles2h = useCandles(instrumentId, "2h", providerId);
   const candles1h = useCandles(instrumentId, "1h", providerId);
+  const candles45m = useCandles(instrumentId, "45m", providerId);
+  const candles30m = useCandles(instrumentId, "30m", providerId);
   const candles15m = useCandles(instrumentId, "15m", providerId);
   const candles5m = useCandles(instrumentId, "5m", providerId);
+  const candles1m = useCandles(instrumentId, "1m", providerId);
 
   // Re-evaluate quote freshness even when the upstream provider pauses briefly.
   useEffect(() => {
@@ -187,18 +191,25 @@ export default function SignalCentre() {
           if (result.status !== "fulfilled") return null;
           const timeframe = HISTORY_TIMEFRAMES[index];
           const seconds = TIMEFRAME_SECONDS[timeframe];
-          const completed = result.value.filter((candle) =>
-            candle.closed !== false &&
-            candle.time * 1_000 + seconds * 1_000 <= Date.now(),
-          );
+          const completed = result.value.filter((candle) => {
+            const date = new Date(candle.time * 1_000);
+            const closeTime = timeframe === "1M"
+              ? Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1)
+              : (candle.time + seconds) * 1_000;
+            return candle.closed !== false && closeTime <= Date.now();
+          });
           if (completed.length < 40) {
             return timeframe.toUpperCase() + " (" + completed.length + "/40 completed)";
           }
           const latest = completed[completed.length - 1];
-          const latestAgeMs = Date.now() - (latest.time + seconds) * 1_000;
+          const latestDate = new Date(latest.time * 1_000);
+          const latestCloseMs = timeframe === "1M"
+            ? Date.UTC(latestDate.getUTCFullYear(), latestDate.getUTCMonth() + 1, 1)
+            : (latest.time + seconds) * 1_000;
+          const latestAgeMs = Date.now() - latestCloseMs;
           const freshnessLimitMs = timeframe === "1w"
             ? 10 * 24 * 60 * 60 * 1_000
-            : seconds * 2_000;
+            : timeframe === "1M" ? 45 * 24 * 60 * 60 * 1_000 : seconds * 2_000;
           return latestAgeMs > freshnessLimitMs
             ? timeframe.toUpperCase() + " candles delayed (" + formatAge(latestAgeMs) + ")"
             : null;
@@ -241,18 +252,24 @@ export default function SignalCentre() {
       instrumentId,
       quoteState: analysisQuoteState,
       candles: {
+        "1M": candles1M,
         "1w": candles1w,
+        "1d": candles1d,
         "4h": candles4h,
+        "2h": candles2h,
         "1h": candles1h,
+        "45m": candles45m,
+        "30m": candles30m,
         "15m": candles15m,
         "5m": candles5m,
+        "1m": candles1m,
       },
       candleProvider: providerId,
       candlePriceBasis: quoteState.quote?.priceBasis ?? "last",
       nowMs: clock,
       targetTimeframe: timeframe,
     }),
-  })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles1w, candles4h, candles1h, candles15m, candles5m, providerId, clock]);
+  })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles1M, candles1w, candles1d, candles4h, candles2h, candles1h, candles45m, candles30m, candles15m, candles5m, candles1m, providerId, clock]);
 
   const result = timeframeResults.find((item) => item.timeframe === "5m")?.result ?? timeframeResults[0].result;
   const selectedQuote = quoteState.quote;
@@ -334,7 +351,7 @@ export default function SignalCentre() {
         <div>
           <span className="card-kicker">TRADE OPPORTUNITIES · MULTI-TIMEFRAME</span>
           <h2>Signal centre</h2>
-          <p>1W directional context · 4H · 1H · 15M · 5M execution scans</p>
+          <p>Setup scanner covers 1M, 1W, 1D, 4H, 2H, 1H, 45M, 30M, 15M, 5M and 1m.</p>
         </div>
       </div>
 
@@ -361,11 +378,10 @@ export default function SignalCentre() {
       </div>
 
       <div className="signal-trend-grid">
+        <TrendPill label="1M" value={result.diagnostics.trend1M} />
         <TrendPill label="1W" value={result.diagnostics.trend1w} />
+        <TrendPill label="1D" value={result.diagnostics.trend1d} />
         <TrendPill label="4H" value={result.diagnostics.trend4h} />
-        <TrendPill label="1H" value={result.diagnostics.trend1h} />
-        <TrendPill label="15M" value={result.diagnostics.trend15m} />
-        <TrendPill label="5M" value={result.diagnostics.trend5m} />
       </div>
 
       <div className="signal-timeframe-grid">
