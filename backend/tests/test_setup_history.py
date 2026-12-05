@@ -420,3 +420,29 @@ def test_setup_activation_event_only_emits_on_detected_to_active_transition():
     assert _setup_activation_notification_event(row, "XAUUSD", "15m", None) is None
     already_active = {**row, "status": "ACTIVE"}
     assert _setup_activation_notification_event(already_active, "XAUUSD", "15m", entered_at) is None
+
+
+
+def test_quote_crossing_detection_is_directional():
+    from app.setup_history import _quote_crosses_level
+
+    assert _quote_crosses_level(4010.0, 4000.0, 4005.0, "BUY", "ENTRY")
+    assert not _quote_crosses_level(4000.0, 4010.0, 4005.0, "BUY", "ENTRY")
+    assert _quote_crosses_level(4000.0, 4010.0, 4005.0, "BUY", "TP")
+    assert _quote_crosses_level(4010.0, 4000.0, 4005.0, "BUY", "SL")
+    assert _quote_crosses_level(3990.0, 4000.0, 3995.0, "SELL", "ENTRY")
+    assert _quote_crosses_level(4010.0, 4000.0, 4005.0, "SELL", "TP")
+    assert _quote_crosses_level(3990.0, 4000.0, 3995.0, "SELL", "SL")
+    assert not _quote_crosses_level(4000.0, 4000.0, 4000.0, "BUY", "TP")
+
+
+def test_live_quote_outcome_monitor_ignores_unverified_quotes(monkeypatch):
+    from app import setup_history
+
+    monkeypatch.setattr(setup_history, "database_configured", lambda: True)
+    assert setup_history.refresh_setup_outcomes_from_quote(
+        "XAUUSD", {"status": "STALE", "price": 4000.0}, 4010.0
+    ) == 0
+    assert setup_history.refresh_setup_outcomes_from_quote(
+        "XAUUSD", {"status": "LIVE", "price": float("nan"), "updated_at": "2026-12-05T00:00:00Z"}, 4010.0
+    ) == 0
