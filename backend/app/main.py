@@ -2166,6 +2166,18 @@ def multi_asset_cycle_index():
     }
 
 
+@app.get("/api/v1/mci/{symbol}")
+def multi_asset_cycle_index_for_symbol(symbol: str):
+    """Return one instrument's research-only weekly MCI reading."""
+    normalized = symbol.upper()
+    if normalized not in MCI_ASSET_PROFILES:
+        raise HTTPException(
+            status_code=404,
+            detail="MCI is available for the configured non-gold instruments only.",
+        )
+    return _calculate_mci_asset(normalized)
+
+
 @app.get("/api/v1/gci/xauusd")
 def xauusd_gold_cycle_index():
     """Return the research-only Gold Cycle Index from completed weekly XAUUSD candles."""
