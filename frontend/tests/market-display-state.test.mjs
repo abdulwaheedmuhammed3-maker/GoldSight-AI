@@ -28,6 +28,11 @@ test('fresh session response restores the normal display at market reopen withou
   );
 });
 
+test('a closed session remains visible before any candle snapshot has loaded', () => {
+  assert.equal(marketDisplayState(null, { market_status: 'MARKET_CLOSED' }), 'MARKET_CLOSED');
+  assert.equal(marketDisplayState(null, { market_status: 'OPEN' }), 'OFFLINE');
+});
+
 test('an explicit session closure overrides stale or live cached instrument data', () => {
   for (const status of ['LIVE', 'STALE', 'OFFLINE']) {
     assert.equal(
