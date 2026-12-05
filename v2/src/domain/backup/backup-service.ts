@@ -174,7 +174,15 @@ function validatePayload(value: unknown): BackupPayload {
       throw new Error("The backup demo-account settings are invalid.");
     }
     for (const position of positions) {
-      if (typeof position.id !== "string" || !isRecord(position.signal) ||
+      const scaleOutPlan = position.scaleOutPlan;
+      const validScaleOutPlan = scaleOutPlan === undefined || (
+        Array.isArray(scaleOutPlan) &&
+        scaleOutPlan.length === 4 &&
+        scaleOutPlan.every((value) => Number.isFinite(value) && Number(value) > 0 && Number(value) <= 1) &&
+        Math.abs(scaleOutPlan.reduce((sum: number, value: number) => sum + value, 0) - 1) < 1e-6
+      );
+      if (!validScaleOutPlan ||
+          typeof position.id !== "string" || !isRecord(position.signal) ||
           typeof position.signal.id !== "string" ||
           typeof position.signal.instrumentId !== "string" ||
           !["BUY", "SELL"].includes(String(position.signal.side)) ||
