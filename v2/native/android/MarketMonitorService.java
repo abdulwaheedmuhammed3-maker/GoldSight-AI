@@ -250,7 +250,7 @@ public final class MarketMonitorService extends Service {
                 @Override
                 public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                     Uri uri = request.getUrl();
-                    return !("http".equalsIgnoreCase(uri.getScheme()) &&
+                    return !("https".equalsIgnoreCase(uri.getScheme()) &&
                         "localhost".equalsIgnoreCase(uri.getHost()));
                 }
 
