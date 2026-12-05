@@ -170,7 +170,7 @@ export default function PriceChart({
       axisLabelVisible: true,
       title: displayFreshness === "LIVE" ? "PRICE" : "LAST PRICE",
     });
-  }, [quote.quote?.price, quote.quote?.provider, quote.quote?.transport, quote.quoteAgeMs, quote.freshness, providerId, candles]);
+  }, [quote.quote?.price, quote.quote?.provider, quote.quote?.transport, quote.freshness, providerId, candles]);
 
   return (
     <div className="price-chart-wrap">
