@@ -1,7 +1,6 @@
 import { COMMODITY_SYMBOLS, SIFTING_IO_FOREX_SYMBOLS } from "./instrument-catalog";
 import type { CanonicalQuote } from "./types";
 import type { FeedCallbacks, FeedConnection, HistoricalCandle, MarketFeedAdapter } from "./feed-adapter";
-import { isMarketSessionOpen } from "./market-session";
 
 interface SiftingFrame {
   f?: string;
