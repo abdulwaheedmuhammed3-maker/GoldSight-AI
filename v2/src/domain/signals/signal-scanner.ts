@@ -54,6 +54,29 @@ type NewSignalListener = (signal: TradingSignal) => void;
 type SignalAnalyzer = (input: SignalEngineInput) => SignalEngineResult;
 type SetupNotifier = (signals: readonly TradingSignal[]) => void | Promise<void>;
 
+const SCANNER_CACHE_KEY = "tradesight-v2-signal-scanner-records-v1";
+
+function readCachedScannerRecords(): SignalScanRecord[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(SCANNER_CACHE_KEY) || "[]");
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is SignalScanRecord =>
+      Boolean(item) &&
+      typeof item === "object" &&
+      typeof item.instrumentId === "string" &&
+      typeof item.scannedAt === "number" &&
+      Number.isFinite(item.scannedAt) &&
+      typeof item.scanCount === "number" &&
+      typeof item.generatedCount === "number" &&
+      Array.isArray(item.timeframeResults) &&
+      Array.isArray(item.rejectionCodes),
+    ).slice(-100);
+  } catch {
+    return [];
+  }
+}
+
 const SCANNED_INSTRUMENTS = [
   { instrumentId: "BTCUSD", provider: "Binance Spot" },
   ...SIFTING_IO_INSTRUMENTS.map((instrumentId) => ({
@@ -63,7 +86,11 @@ const SCANNED_INSTRUMENTS = [
 ] as const;
 
 export class SignalScanner {
-  private readonly records = new Map<string, SignalScanRecord>();
+  // Keep the latest generated scan snapshot across reloads. Live quote freshness
+  // is recalculated after reconnect; this cache is historical display data only.
+  private readonly records = new Map<string, SignalScanRecord>(
+    readCachedScannerRecords().map((record) => [record.instrumentId, Object.freeze(record)]),
+  );
   private readonly listeners = new Set<ScannerListener>();
   private readonly newSignalListeners = new Set<NewSignalListener>();
   private removeQuoteObserver: (() => void) | null = null;
@@ -193,6 +220,13 @@ export class SignalScanner {
 
   private publish(): void {
     const snapshot = this.getSnapshot();
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(SCANNER_CACHE_KEY, JSON.stringify(snapshot.records.slice(0, 100)));
+      } catch {
+        // The scanner continues when local storage is unavailable or full.
+      }
+    }
     for (const listener of this.listeners) listener(snapshot);
   }
 
