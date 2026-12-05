@@ -5,30 +5,60 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.content.res.AssetManager;
+import android.graphics.Color;
+import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
-import android.content.Context;
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import androidx.core.app.NotificationCompat;
+
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+
+import javax.crypto.Cipher;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 
 public final class MarketMonitorService extends Service {
     public static final String ACTION_START = "com.tradesight.mobile.action.START_MARKET_MONITOR";
     public static final String ACTION_STOP = "com.tradesight.mobile.action.STOP_MARKET_MONITOR";
+    public static final String ACTION_START_WORKER = "com.tradesight.mobile.action.START_BACKGROUND_WORKER";
+    public static final String ACTION_STOP_WORKER = "com.tradesight.mobile.action.STOP_BACKGROUND_WORKER";
     public static final String EXTRA_TITLE = "title";
     public static final String EXTRA_BODY = "body";
 
     private static final String CHANNEL_ID = "tradesight-background-monitor";
+    private static final String TRADE_CHANNEL_ID = "tradesight-trade-events";
     private static final int NOTIFICATION_ID = 7321;
     private static final String PREFS = "tradesight_market_monitor";
     private static final String PREF_RUNNING = "running";
     private static final String PREF_STARTED_AT = "started_at";
     private static final String PREF_STOP_REASON = "stop_reason";
+    private static final String PREF_WORKER_RUNNING = "worker_running";
+    private static final String PREF_WORKER_STATUS = "worker_status";
+    private static final String CREDENTIAL_PREFS = "tradesight_secure_credentials";
+    private static final String CREDENTIAL_KEY = "siftingio_api_key";
+    private static final String KEY_ALIAS = "com.tradesight.mobile.siftingio.aes";
 
     private PowerManager.WakeLock wakeLock;
-    // Do not trust a persisted "running" flag after Android kills the app process.
+    private WebView workerWebView;
     private static volatile boolean serviceRunning = false;
 
     public static boolean isRunning(Context context) {
@@ -43,26 +73,45 @@ public final class MarketMonitorService extends Service {
         return context.getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_STOP_REASON, null);
     }
 
+    public static boolean isWorkerRunning(Context context) {
+        return context.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_WORKER_RUNNING, false);
+    }
+
+    public static String getWorkerStatus(Context context) {
+        return context.getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_WORKER_STATUS, "STOPPED");
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
-        createNotificationChannel();
+        createNotificationChannels();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && ACTION_STOP.equals(intent.getAction())) {
+        String action = intent == null ? ACTION_START : intent.getAction();
+        if (ACTION_STOP.equals(action)) {
             stopMonitoring("Stopped by user");
             return START_NOT_STICKY;
         }
 
-        String title = intent != null ? intent.getStringExtra(EXTRA_TITLE) : null;
-        String body = intent != null ? intent.getStringExtra(EXTRA_BODY) : null;
-        if (title == null || title.trim().isEmpty()) title = "TradeSight monitoring active";
-        if (body == null || body.trim().isEmpty()) body = "Live market monitoring session is active.";
+        ensureForeground(intent);
+        if (ACTION_START_WORKER.equals(action)) {
+            startBackgroundWorker();
+        } else if (ACTION_STOP_WORKER.equals(action)) {
+            stopBackgroundWorker("STOPPED");
+        }
+        return START_STICKY;
+    }
 
-        Notification notification = buildNotification(title, body);
+    private void ensureForeground(Intent intent) {
+        String title = intent == null ? null : intent.getStringExtra(EXTRA_TITLE);
+        String body = intent == null ? null : intent.getStringExtra(EXTRA_BODY);
+        if (title == null || title.trim().isEmpty()) title = "TradeSight monitoring active";
+        if (body == null || body.trim().isEmpty()) body = "Background market engine is ready when TradeSight is minimized.";
+
         try {
+            Notification notification = buildNotification(title, body);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIFICATION_ID,
@@ -79,7 +128,7 @@ public final class MarketMonitorService extends Service {
                 .putString(PREF_STOP_REASON, "Android refused to start the foreground service: " + error.getClass().getSimpleName())
                 .apply();
             stopSelf();
-            return START_NOT_STICKY;
+            return;
         }
 
         serviceRunning = true;
@@ -88,24 +137,26 @@ public final class MarketMonitorService extends Service {
             .putLong(PREF_STARTED_AT, System.currentTimeMillis())
             .putString(PREF_STOP_REASON, null)
             .apply();
-
         acquireWakeLock();
-        return START_STICKY;
     }
 
-    private void createNotificationChannel() {
+    private void createNotificationChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
         NotificationManager manager = getSystemService(NotificationManager.class);
         if (manager == null) return;
-
-        NotificationChannel channel = new NotificationChannel(
-            CHANNEL_ID,
-            "TradeSight background monitoring",
-            NotificationManager.IMPORTANCE_LOW
+        NotificationChannel monitor = new NotificationChannel(
+            CHANNEL_ID, "TradeSight background monitoring", NotificationManager.IMPORTANCE_LOW
         );
-        channel.setDescription("Visible notification while a market monitoring session is active.");
-        channel.setShowBadge(false);
-        manager.createNotificationChannel(channel);
+        monitor.setDescription("Visible notification while the background market engine is active.");
+        monitor.setShowBadge(false);
+        manager.createNotificationChannel(monitor);
+
+        NotificationChannel trades = new NotificationChannel(
+            TRADE_CHANNEL_ID, "TradeSight trade alerts", NotificationManager.IMPORTANCE_HIGH
+        );
+        trades.setDescription("New setups, take-profit and stop-loss alerts.");
+        trades.enableVibration(true);
+        manager.createNotificationChannel(trades);
     }
 
     private Notification buildNotification(String title, String body) {
@@ -114,9 +165,7 @@ public final class MarketMonitorService extends Service {
         if (openAppIntent != null) {
             openAppIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             contentIntent = PendingIntent.getActivity(
-                this,
-                7321,
-                openAppIntent,
+                this, 7321, openAppIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
             );
         }
@@ -131,7 +180,6 @@ public final class MarketMonitorService extends Service {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false);
-
         if (contentIntent != null) builder.setContentIntent(contentIntent);
         return builder.build();
     }
@@ -141,8 +189,132 @@ public final class MarketMonitorService extends Service {
         PowerManager manager = (PowerManager) getSystemService(POWER_SERVICE);
         if (manager == null) return;
         wakeLock = manager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TradeSight:MarketMonitor");
-        // Android 15 dataSync foreground services have a six-hour/24h quota.
+        // Release before Android 15's shared six-hour dataSync foreground-service limit.
         wakeLock.acquire(5L * 60L * 60L * 1000L + 50L * 60L * 1000L);
+    }
+
+    private void startBackgroundWorker() {
+        if (workerWebView != null) return;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putBoolean(PREF_WORKER_RUNNING, false)
+            .putString(PREF_WORKER_STATUS, "STARTING")
+            .apply();
+
+        try {
+            WebView webView = new WebView(getApplicationContext());
+            workerWebView = webView;
+            webView.setBackgroundColor(Color.TRANSPARENT);
+            webView.getSettings().setJavaScriptEnabled(true);
+            webView.getSettings().setDomStorageEnabled(true);
+            webView.getSettings().setDatabaseEnabled(true);
+            webView.getSettings().setLoadsImagesAutomatically(false);
+            webView.getSettings().setBlockNetworkImage(true);
+            webView.getSettings().setAllowFileAccess(false);
+            webView.getSettings().setAllowContentAccess(false);
+            webView.getSettings().setJavaScriptCanOpenWindowsAutomatically(false);
+            webView.getSettings().setSupportMultipleWindows(false);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true);
+            }
+            webView.addJavascriptInterface(new BackgroundBridge(this), "TradeSightBackground");
+            webView.setWebViewClient(new WebViewClient() {
+                @Override
+                public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                    Uri uri = request.getUrl();
+                    if ("http".equalsIgnoreCase(uri.getScheme()) && "localhost".equalsIgnoreCase(uri.getHost())) {
+                        return packagedAsset(uri.getPath());
+                    }
+                    return super.shouldInterceptRequest(view, request);
+                }
+
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    Uri uri = request.getUrl();
+                    return !("http".equalsIgnoreCase(uri.getScheme()) &&
+                        "localhost".equalsIgnoreCase(uri.getHost()));
+                }
+
+                @Override
+                public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+                    if (request.isForMainFrame()) {
+                        reportWorkerStatus("FAILED");
+                    }
+                }
+
+                @Override
+                public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                    if (workerWebView == view) {
+                        workerWebView = null;
+                        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putBoolean(PREF_WORKER_RUNNING, false)
+                            .putString(PREF_WORKER_STATUS, "RENDERER_STOPPED")
+                            .apply();
+                        view.destroy();
+                    }
+                    return true;
+                }
+            });
+            webView.loadUrl("http://localhost/background-monitor.html");
+        } catch (RuntimeException error) {
+            stopBackgroundWorker("FAILED");
+        }
+    }
+
+    private WebResourceResponse packagedAsset(String rawPath) {
+        String path = rawPath == null ? "" : Uri.decode(rawPath);
+        while (path.startsWith("/")) path = path.substring(1);
+        if (path.isEmpty()) path = "index.html";
+        if (path.contains("..") || path.indexOf('\\') >= 0) {
+            return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", Collections.emptyMap(), null);
+        }
+
+        String mime = mimeType(path);
+        try {
+            AssetManager assets = getAssets();
+            InputStream stream = assets.open("public/" + path, AssetManager.ACCESS_STREAMING);
+            Map<String, String> headers = new HashMap<>();
+            headers.put("Access-Control-Allow-Origin", "http://localhost");
+            headers.put("Cache-Control", "no-store");
+            return new WebResourceResponse(mime, "UTF-8", 200, "OK", headers, stream);
+        } catch (Exception error) {
+            return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", Collections.emptyMap(),
+                new java.io.ByteArrayInputStream("Asset not found".getBytes(StandardCharsets.UTF_8)));
+        }
+    }
+
+    private String mimeType(String path) {
+        String lower = path.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".html")) return "text/html";
+        if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "text/javascript";
+        if (lower.endsWith(".css")) return "text/css";
+        if (lower.endsWith(".json") || lower.endsWith(".webmanifest")) return "application/json";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".woff2")) return "font/woff2";
+        if (lower.endsWith(".woff")) return "font/woff";
+        if (lower.endsWith(".wasm")) return "application/wasm";
+        if (lower.endsWith(".ico")) return "image/x-icon";
+        return "application/octet-stream";
+    }
+
+    private void stopBackgroundWorker(String status) {
+        WebView webView = workerWebView;
+        workerWebView = null;
+        if (webView != null) {
+            try {
+                webView.stopLoading();
+                webView.removeJavascriptInterface("TradeSightBackground");
+                webView.loadUrl("about:blank");
+                webView.destroy();
+            } catch (RuntimeException ignored) {
+                // The renderer may already have been reclaimed by Android.
+            }
+        }
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putBoolean(PREF_WORKER_RUNNING, false)
+            .putString(PREF_WORKER_STATUS, status)
+            .apply();
     }
 
     private void releaseWakeLock() {
@@ -151,27 +323,92 @@ public final class MarketMonitorService extends Service {
     }
 
     private void stopMonitoring(String reason) {
+        stopBackgroundWorker("STOPPED");
         serviceRunning = false;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putBoolean(PREF_RUNNING, false)
             .putString(PREF_STOP_REASON, reason)
             .apply();
         releaseWakeLock();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE);
-        } else {
-            stopForeground(true);
-        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE);
+        else stopForeground(true);
         stopSelf();
+    }
+
+    private void reportWorkerStatus(String status) {
+        boolean running = "RUNNING".equals(status);
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putBoolean(PREF_WORKER_RUNNING, running)
+            .putString(PREF_WORKER_STATUS, status)
+            .apply();
+    }
+
+    private String readSiftingIoKey() {
+        try {
+            String encoded = getSharedPreferences(CREDENTIAL_PREFS, MODE_PRIVATE)
+                .getString(CREDENTIAL_KEY, null);
+            if (encoded == null || encoded.isEmpty()) return null;
+            byte[] encrypted = Base64.decode(encoded, Base64.NO_WRAP);
+            if (encrypted.length <= 12) return null;
+            byte[] iv = new byte[12];
+            byte[] ciphertext = new byte[encrypted.length - iv.length];
+            System.arraycopy(encrypted, 0, iv, 0, iv.length);
+            System.arraycopy(encrypted, iv.length, ciphertext, 0, ciphertext.length);
+
+            KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
+            keyStore.load(null);
+            java.security.Key key = keyStore.getKey(KEY_ALIAS, null);
+            if (!(key instanceof SecretKey)) return null;
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, (SecretKey) key, new GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
+    private void notifyTradeEvent(String title, String body, String eventId) {
+        if (title == null || title.trim().isEmpty()) return;
+        String safeTitle = title.trim().substring(0, Math.min(110, title.trim().length()));
+        String safeBody = body == null ? "" : body.trim();
+        if (safeBody.length() > 2_000) safeBody = safeBody.substring(0, 2_000);
+        String key = eventId == null || eventId.trim().isEmpty() ? safeTitle : eventId;
+        int id = Math.abs(key.hashCode());
+        if (id == 0) id = 1;
+
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager == null) return;
+        Intent openAppIntent = getPackageManager().getLaunchIntentForPackage(getPackageName());
+        PendingIntent contentIntent = null;
+        if (openAppIntent != null) {
+            openAppIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            contentIntent = PendingIntent.getActivity(
+                this, id, openAppIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+        }
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, TRADE_CHANNEL_ID)
+            .setSmallIcon(getApplicationInfo().icon)
+            .setContentTitle(safeTitle)
+            .setContentText(safeBody)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false);
+        if (contentIntent != null) builder.setContentIntent(contentIntent);
+        manager.notify(id, builder.build());
     }
 
     @Override
     public void onTimeout(int startId, int fgsType) {
-        stopMonitoring("Android foreground-service time limit reached. Reopen TradeSight to start a new session.");
+        stopMonitoring("Android's foreground-service time limit was reached.");
     }
 
     @Override
     public void onDestroy() {
+        stopBackgroundWorker("SERVICE_STOPPED");
         serviceRunning = false;
         releaseWakeLock();
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -183,5 +420,29 @@ public final class MarketMonitorService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    private static final class BackgroundBridge {
+        private final MarketMonitorService service;
+
+        BackgroundBridge(MarketMonitorService service) {
+            this.service = service;
+        }
+
+        @JavascriptInterface
+        public String getSiftingIoKey() {
+            return service.readSiftingIoKey();
+        }
+
+        @JavascriptInterface
+        public void notifyTradeEvent(String title, String body, String eventId) {
+            service.notifyTradeEvent(title, body, eventId);
+        }
+
+        @JavascriptInterface
+        public void reportWorkerStatus(String status) {
+            if (status == null) return;
+            service.reportWorkerStatus(status);
+        }
     }
 }
