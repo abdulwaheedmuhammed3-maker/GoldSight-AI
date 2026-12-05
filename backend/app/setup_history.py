@@ -746,7 +746,8 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                           status, entered_at, reached_target, targets_hit, outcome_at, outcome_price
                    FROM goldsight_setup_history
                    WHERE symbol=%s AND timeframe=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')
-                   ORDER BY signal_time""", (symbol, timeframe)
+                   ORDER BY signal_time
+                    FOR UPDATE""", (symbol, timeframe)
             )
             rows = cursor.fetchall()
         for row in rows:
