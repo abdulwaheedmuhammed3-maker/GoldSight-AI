@@ -21,7 +21,6 @@ interface PriceChartProps {
   providerId: string;
   levels?: readonly PriceChartLevel[];
   historyLoading?: boolean;
-  historyError?: string | null;
   onRetryHistory?: () => void;
 }
 
@@ -54,7 +53,6 @@ export default function PriceChart({
   providerId,
   levels = [],
   historyLoading = false,
-  historyError = null,
   onRetryHistory,
 }: PriceChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -181,25 +179,19 @@ export default function PriceChart({
   return (
     <div className="price-chart-wrap">
       {candles.length === 0 ? (
-        <div className="chart-loading" role="status" aria-live="polite">
+        <div
+          className="chart-loading"
+          role={historyLoading ? "status" : undefined}
+          aria-live={historyLoading ? "polite" : undefined}
+          aria-label={historyLoading ? "Loading chart" : undefined}
+        >
           {historyLoading ? (
-            <>
-              <span className="chart-loader" />
-              <strong>Loading verified candle history</strong>
-              <p>Last price remains available above while chart history loads.</p>
-            </>
-          ) : (
-            <>
-              <span className="chart-empty-icon" aria-hidden="true">{historyError ? "!" : "⌁"}</span>
-              <strong>{historyError ? "Candle history unavailable" : "No verified candle history yet"}</strong>
-              <p>{historyError || "Waiting for enough verified source data to populate this chart. Your saved price remains visible above."}</p>
-              {onRetryHistory ? (
-                <button type="button" className="chart-history-retry" onClick={onRetryHistory}>
-                  Retry history
-                </button>
-              ) : null}
-            </>
-          )}
+            <span className="chart-loader" aria-hidden="true" />
+          ) : onRetryHistory ? (
+            <button type="button" className="chart-history-retry" onClick={onRetryHistory}>
+              Reload chart
+            </button>
+          ) : null}
         </div>
       ) : null}
       <div ref={containerRef} className={"price-chart " + (candles.length === 0 ? "chart-muted" : "")} />
