@@ -2751,17 +2751,23 @@ def market_batch(symbol: str):
     candle_states = [results[tf].get("candle_status", "OFFLINE") for tf in timeframes]
     candle_status = _batch_candle_feed_status(candle_states, session_closed=session_closed)
 
-    # Liquidity Delivery consumes exactly the four designated higher-timeframe
-    # contexts. It does not read the intraday scanner frames.
+    # Liquidity Delivery displays only 1M/1W/1D/4H context, but its
+    # POI and execution workflow still needs 1H/15M/5M history. Pass both
+    # groups into the research engine while keeping their roles separate.
+    liquidity_timeframes = tuple(dict.fromkeys((*context_timeframes, "1h", "15m", "5m")))
     liquidity_frames = {
         tf: completed_candles(
             normalize_candles((fetched.get(tf) or {}).get("candles", [])), tf,
         ) if fetched.get(tf) else []
-        for tf in context_timeframes
+        for tf in liquidity_timeframes
     }
     liquidity_statuses = {
-        tf: str(context_diagnostics[tf]["status"])
-        for tf in context_timeframes
+        tf: (
+            str(context_diagnostics[tf]["status"])
+            if tf in context_diagnostics
+            else str((results.get(tf) or {}).get("candle_status", "OFFLINE"))
+        )
+        for tf in liquidity_timeframes
     }
     liquidity_delivery = analyze_liquidity_delivery(
         symbol=symbol,
