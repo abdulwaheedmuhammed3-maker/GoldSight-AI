@@ -10,10 +10,19 @@ def test_recorder_reports_non_dict_market_responses(monkeypatch):
     monkeypatch.setattr(setup_recorder, "_instrument_session_open", lambda symbol: True)
     monkeypatch.setattr(setup_recorder, "record_setup", lambda *args, **kwargs: False)
     monkeypatch.setattr(setup_recorder, "refresh_setup_outcomes", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        "app.demo_trading.process_demo_market_batch",
-        lambda items: {"duration_seconds": 0.0, "item_durations_seconds": [0.0] * len(items)},
-    )
+    demo_batch_seen = []
+
+    def fake_demo_batch(items):
+        demo_batch_seen.extend(items)
+        for _, _, market_data, allow_new_entries in items:
+            assert allow_new_entries is False
+            market_data["demo_entry_diagnostics"] = {
+                "status": "WAITING_FOR_SOURCE_MATCH",
+                "reason": "No fresh source-matched tick was available in this test.",
+            }
+        return {"duration_seconds": 0.0, "item_durations_seconds": [0.0] * len(items)}
+
+    monkeypatch.setattr("app.demo_trading.process_demo_market_batch", fake_demo_batch)
 
     unavailable = JSONResponse(
         status_code=503,
@@ -50,7 +59,12 @@ def test_recorder_reports_non_dict_market_responses(monkeypatch):
 
     assert set(diagnostics) == {"XAUUSD", "EURUSD"}
     assert diagnostics["XAUUSD"]["market_status"] == "OFFLINE"
-    assert diagnostics["XAUUSD"]["demo_status"] == "NOT_EVALUATED"
+    assert diagnostics["XAUUSD"]["demo_status"] == "WAITING_FOR_SOURCE_MATCH"
+    assert any(
+        symbol == "XAUUSD" and timeframe == "5m"
+        and market_data["status"] == "OFFLINE" and allow_new_entries is False
+        for symbol, timeframe, market_data, allow_new_entries in demo_batch_seen
+    )
     assert "HTTP 503" in status["last_error"]
     assert "Configured provider timed out" in status["last_error"]
 
