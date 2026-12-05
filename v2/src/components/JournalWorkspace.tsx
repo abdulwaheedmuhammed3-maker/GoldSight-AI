@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   createTradeJournalRecord,
+  summarizeTradeJournalRecords,
   tradeJournalRepository,
   type JournalSide,
   type JournalTimeframe,
@@ -114,15 +115,17 @@ export default function JournalWorkspace() {
     }
   };
 
-  const winCount = visibleRecords.filter((record) => record.outcome === "WIN").length;
-  const netR = visibleRecords.reduce((sum, record) => sum + record.resultR, 0);
+  const summary = useMemo(
+    () => summarizeTradeJournalRecords(visibleRecords),
+    [visibleRecords],
+  );
 
   return (
     <div className="journal-workspace">
       <section className="journal-summary-strip">
-        <div><small>RECORDED TRADES</small><strong>{visibleRecords.length}</strong></div>
-        <div><small>WIN RATE</small><strong>{records.length ? (winCount / records.length * 100).toFixed(1) + "%" : "—"}</strong></div>
-        <div><small>NET RESULT</small><strong className={netR > 0 ? "is-positive" : netR < 0 ? "is-negative" : ""}>{records.length ? (netR > 0 ? "+" : "") + netR.toFixed(2) + "R" : "—"}</strong></div>
+        <div><small>RECORDED TRADES</small><strong>{summary.count}</strong></div>
+        <div><small>WIN RATE</small><strong>{summary.count ? summary.winRate.toFixed(1) + "%" : "—"}</strong></div>
+        <div><small>NET RESULT</small><strong className={summary.netR > 0 ? "is-positive" : summary.netR < 0 ? "is-negative" : ""}>{summary.count ? (summary.netR > 0 ? "+" : "") + summary.netR.toFixed(2) + "R" : "—"}</strong></div>
       </section>
 
       <section className="journal-form-panel surface">
