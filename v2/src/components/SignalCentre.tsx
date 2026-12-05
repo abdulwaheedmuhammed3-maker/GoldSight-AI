@@ -49,7 +49,7 @@ function TrendPill({ label, value }: { label: string; value: string }) {
     ? "BULLISH"
     : value === "BEARISH" || value.startsWith("SELL_")
       ? "BEARISH"
-      : "—";
+      : value === "RANGE" ? "RANGE" : "—";
   const tone = trend === "BULLISH" ? "bullish" : trend === "BEARISH" ? "bearish" : "neutral";
   return (
     <div className="signal-trend-cell">
