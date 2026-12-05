@@ -28,7 +28,8 @@ type OverlayPlugin = {
 }
 const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
 
-const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
+// All Render frontends use this one shared backend; do not allow per-site API overrides.
+const API = 'https://goldsight-ai-api.onrender.com'
 type TF = '5m' | '15m' | '1h' | '4h' | '1w'
 
 const STOCK_LOGO_DOMAINS: Record<string, string> = {
@@ -241,30 +242,6 @@ const readCachedQuote = (marketSymbol: Symbol): CachedQuote | null => {
   } catch { return null }
 }
 
-const quoteTimestampMs = (quote: CachedQuote | null | undefined): number =>
-  typeof quote?.updated_at === 'string' ? Date.parse(quote.updated_at) : Number.NaN
-
-/** Keep the most recently provider-timestamped valid quote; never use browser receipt time as source time. */
-const newestVerifiedQuote = (...candidates: Array<CachedQuote | null | undefined>): CachedQuote | null => {
-  const valid = candidates.filter((quote): quote is CachedQuote =>
-    Boolean(quote && typeof quote.price === 'number' && Number.isFinite(quote.price) &&
-      quote.price > 0 && Number.isFinite(quoteTimestampMs(quote)))
-  )
-  if (!valid.length) return null
-  return valid.reduce((latest, quote) =>
-    quoteTimestampMs(quote) > quoteTimestampMs(latest) ? quote : latest
-  )
-}
-
-const newestProviderTimestamp = (...values: Array<string | null | undefined>): string | null => {
-  const valid = values.filter((value): value is string =>
-    typeof value === 'string' && Number.isFinite(Date.parse(value))
-  )
-  if (!valid.length) return null
-  return valid.reduce((latest, value) =>
-    Date.parse(value) > Date.parse(latest) ? value : latest
-  )
-}
 const getLastValidSpread = (marketSymbol: Symbol, ...candidates: unknown[]): number | null => {
   const valid = candidates.find((value): value is number =>
     typeof value === 'number' && Number.isFinite(value) && value >= 0
