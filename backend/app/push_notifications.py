@@ -259,7 +259,7 @@ def _send_setup_notification_once(symbol: str, timeframe: str, signal: dict[str,
             conn.commit()
             return 0
 
-        # Per-instrument cooldown: allow one setup push every 20 minutes
+        # Per-instrument cooldown: allow one setup push every 10 minutes
         # for each symbol independently. Other instruments are unaffected.
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"setup-push-cooldown:{upper_symbol}",))
         latest_delivery = conn.execute(
@@ -269,11 +269,12 @@ def _send_setup_notification_once(symbol: str, timeframe: str, signal: dict[str,
             WHERE push_sent_at IS NOT NULL
               AND payload->>'symbol' = %s
               AND event_key NOT LIKE 'news:'
+              AND event_key NOT LIKE 'trade-outcome:%'
             """,
             (symbol,),
         ).fetchone()
         latest_sent_at = latest_delivery.get("latest") if latest_delivery else None
-        if latest_sent_at and latest_sent_at > datetime.now(timezone.utc) - timedelta(minutes=20):
+        if latest_sent_at and latest_sent_at > datetime.now(timezone.utc) - timedelta(minutes=10):
             conn.commit()
             return 0
 

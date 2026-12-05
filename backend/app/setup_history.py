@@ -112,6 +112,7 @@ def initialize_history_store() -> None:
         conn.execute("ALTER TABLE goldsight_setup_history ADD COLUMN IF NOT EXISTS entered_at TIMESTAMPTZ")
         conn.execute("ALTER TABLE goldsight_setup_history ADD COLUMN IF NOT EXISTS reached_target INTEGER")
         conn.execute("ALTER TABLE goldsight_setup_history ADD COLUMN IF NOT EXISTS targets_hit JSONB NOT NULL DEFAULT '[]'::jsonb")
+        conn.execute("ALTER TABLE goldsight_setup_history ADD COLUMN IF NOT EXISTS last_quote_at TIMESTAMPTZ")
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_setup_detected_at_idx ON goldsight_setup_history (detected_at DESC)")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS goldsight_push_subscriptions (
@@ -356,6 +357,367 @@ def _setup_activation_notification_event(
     }
 
 
+def _canonical_outcome_provider(value: Any) -> str:
+    """Normalize candle and quote provider labels before matching a setup to its quote."""
+    label = str(value or "").strip().lower()
+    if not label:
+        return ""
+    if "mt5" in label:
+        return "mt5"
+    for provider in ("exness", "oanda", "binance", "biquote"):
+        if provider in label:
+            return provider
+    return label.split(" · ", 1)[0].strip()
+
+
+def _validated_outcome_quote(symbol: str, quote: dict[str, Any], now: datetime | None = None) -> dict[str, Any] | None:
+    """Accept only a fresh, positive, correctly-sided quote from the requested symbol."""
+    if not isinstance(quote, dict) or str(quote.get("status") or "").upper() != "LIVE":
+        return None
+    if str(quote.get("symbol") or "").upper() != symbol.upper():
+        return None
+    quote_type = str(quote.get("quote_type") or "").lower()
+    if "snapshot" in quote_type or "cached" in quote_type:
+        return None
+    provider = _canonical_outcome_provider(quote.get("provider"))
+    if not provider:
+        return None
+
+    try:
+        bid_raw, ask_raw = quote.get("bid"), quote.get("ask")
+        if (
+            isinstance(bid_raw, bool) or isinstance(ask_raw, bool)
+            or not isinstance(bid_raw, (int, float))
+            or not isinstance(ask_raw, (int, float))
+        ):
+            return None
+        bid, ask = float(bid_raw), float(ask_raw)
+        if not math.isfinite(bid) or not math.isfinite(ask) or bid <= 0 or ask < bid:
+            return None
+        stamp_raw = quote.get("updated_at")
+        if not isinstance(stamp_raw, str) or not stamp_raw.strip():
+            return None
+        stamp = datetime.fromisoformat(stamp_raw.replace("Z", "+00:00"))
+        if stamp.tzinfo is None or stamp.utcoffset() is None:
+            return None
+        stamp = stamp.astimezone(timezone.utc)
+        current = now or datetime.now(timezone.utc)
+        age = (current.astimezone(timezone.utc) - stamp).total_seconds()
+        if not math.isfinite(age) or age < -5 or age > 60:
+            return None
+    except (TypeError, ValueError, OverflowError, AttributeError):
+        return None
+
+    return {
+        **quote,
+        "symbol": symbol.upper(),
+        "provider_key": provider,
+        "bid": bid,
+        "ask": ask,
+        "stamp": stamp,
+    }
+
+
+def _quote_entry_crossed(
+    row: dict[str, Any],
+    quote: dict[str, Any],
+    previous_quote: dict[str, Any] | None,
+) -> bool:
+    """Detect an entry crossing from two successive accepted quotes, not a midpoint guess."""
+    side = str(row.get("side") or "").upper()
+    entry = float(row["entry"])
+    current_executable = quote["ask"] if side == "BUY" else quote["bid"]
+    # A quote whose spread straddles the entry is enough to confirm a touch.
+    if quote["bid"] <= entry <= quote["ask"]:
+        return True
+
+    previous = _validated_outcome_quote(str(row.get("symbol") or quote["symbol"]), previous_quote or {})
+    if (
+        previous is None
+        or previous["provider_key"] != quote["provider_key"]
+        or previous["stamp"] >= quote["stamp"]
+    ):
+        return False
+    signal_time = row.get("signal_time")
+    if signal_time is not None:
+        if signal_time.tzinfo is None:
+            signal_time = signal_time.replace(tzinfo=timezone.utc)
+        if previous["stamp"] <= signal_time.astimezone(timezone.utc):
+            return False
+    previous_executable = previous["ask"] if side == "BUY" else previous["bid"]
+    return min(previous_executable, current_executable) <= entry <= max(previous_executable, current_executable)
+
+
+def _evaluate_setup_quote_row(
+    row: dict[str, Any],
+    quote: dict[str, Any],
+    previous_quote: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """Apply one validated quote to one setup and return a durable state transition."""
+    symbol = str(row.get("symbol") or quote.get("symbol") or "").upper()
+    timeframe = str(row.get("timeframe") or "")
+    side = str(row.get("side") or "").upper()
+    if side not in {"BUY", "SELL"}:
+        return None
+    if _canonical_outcome_provider(row.get("provider")) != quote.get("provider_key"):
+        return None
+
+    stamp = quote["stamp"]
+    signal_time = row.get("signal_time")
+    if signal_time is None:
+        return None
+    if signal_time.tzinfo is None:
+        signal_time = signal_time.replace(tzinfo=timezone.utc)
+    signal_time = signal_time.astimezone(timezone.utc)
+    if stamp <= signal_time:
+        return None
+
+    last_quote_at = row.get("last_quote_at")
+    if last_quote_at is not None:
+        if last_quote_at.tzinfo is None:
+            last_quote_at = last_quote_at.replace(tzinfo=timezone.utc)
+        if stamp <= last_quote_at.astimezone(timezone.utc):
+            return None
+
+    entry = float(row["entry"])
+    stop = float(row["stop_loss"])
+    try:
+        raw_targets = row.get("take_profits") or []
+        if isinstance(raw_targets, str):
+            raw_targets = json.loads(raw_targets)
+        targets = [float(value) for value in raw_targets]
+        if not targets or any(not math.isfinite(value) or value <= 0 for value in targets):
+            return None
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return None
+
+    hit_indices = set()
+    try:
+        raw_hits = row.get("targets_hit") or []
+        if isinstance(raw_hits, str):
+            raw_hits = json.loads(raw_hits)
+        hit_indices = {
+            int(value) for value in raw_hits
+            if not isinstance(value, bool) and 0 <= int(value) < len(targets)
+        }
+    except (TypeError, ValueError, json.JSONDecodeError):
+        hit_indices = set()
+
+    current_status = str(row.get("status") or "DETECTED").upper()
+    entered_at = row.get("entered_at")
+    if entered_at is not None and entered_at.tzinfo is None:
+        entered_at = entered_at.replace(tzinfo=timezone.utc)
+    outcome_at = row.get("outcome_at")
+    if outcome_at is not None and outcome_at.tzinfo is None:
+        outcome_at = outcome_at.replace(tzinfo=timezone.utc)
+    outcome_price = row.get("outcome_price")
+    reached_target = row.get("reached_target")
+    events: list[dict[str, Any]] = []
+    next_status = current_status
+
+    if entered_at is None:
+        if not _quote_entry_crossed(row, quote, previous_quote):
+            # A stop or target reached before entry voids a missed setup.
+            pre_entry_stop = (
+                quote["bid"] <= stop if side == "BUY" else quote["ask"] >= stop
+            )
+            pre_entry_targets = [
+                index for index, target in enumerate(targets)
+                if (quote["bid"] >= target if side == "BUY" else quote["ask"] <= target)
+            ]
+            if pre_entry_stop or pre_entry_targets:
+                next_status = "VOID"
+                outcome_at = stamp
+                outcome_price = stop if pre_entry_stop else targets[max(pre_entry_targets)]
+            return {
+                "status": next_status,
+                "entered_at": entered_at,
+                "reached_target": reached_target,
+                "targets_hit": sorted(hit_indices),
+                "outcome_at": outcome_at,
+                "outcome_price": outcome_price,
+                "last_quote_at": stamp,
+                "events": events,
+            }
+
+        entered_at = stamp
+        activation = _setup_activation_notification_event(row, symbol, timeframe, entered_at)
+        if activation is not None:
+            events.append(activation)
+        next_status = "ACTIVE"
+
+    # Closing a BUY uses bid; closing a SELL uses ask.
+    exit_price = quote["bid"] if side == "BUY" else quote["ask"]
+    stop_hit = exit_price <= stop if side == "BUY" else exit_price >= stop
+    touched = [
+        index for index, target in enumerate(targets)
+        if (exit_price >= target if side == "BUY" else exit_price <= target)
+    ]
+
+    if stop_hit:
+        if not any(event.get("event_type") == "SL" for event in events):
+            events.append({
+                "setup_id": row["id"],
+                "signal_key": f"{symbol}:{timeframe}:{side}:{signal_time.isoformat()}",
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "side": side,
+                "signal_time": signal_time.isoformat(),
+                "entry": entry,
+                "stop_loss": stop,
+                "take_profits": targets,
+                "event_type": "SL",
+                "target_number": None,
+                "target_price": None,
+                "outcome_at": stamp.isoformat(),
+                "observed_price": exit_price,
+            })
+        if hit_indices:
+            highest = max(hit_indices)
+            next_status = f"TP{highest + 1}_HIT"
+            # Preserve the highest previously reached TP as the final history outcome.
+            outcome_at = outcome_at or stamp
+            outcome_price = outcome_price or targets[highest]
+            reached_target = highest + 1
+        else:
+            next_status = "SL_HIT"
+            outcome_at = stamp
+            outcome_price = stop
+    else:
+        new_hits = sorted(set(touched) - hit_indices)
+        for index in new_hits:
+            hit_indices.add(index)
+            events.append({
+                "setup_id": row["id"],
+                "signal_key": f"{symbol}:{timeframe}:{side}:{signal_time.isoformat()}",
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "side": side,
+                "signal_time": signal_time.isoformat(),
+                "entry": entry,
+                "stop_loss": stop,
+                "take_profits": targets,
+                "event_type": f"TP{index + 1}",
+                "target_number": index + 1,
+                "target_price": targets[index],
+                "outcome_at": stamp.isoformat(),
+                "observed_price": exit_price,
+            })
+        if hit_indices:
+            highest = max(hit_indices)
+            reached_target = highest + 1
+            next_status = f"TP{highest + 1}_HIT"
+            if new_hits:
+                outcome_at = stamp
+                outcome_price = targets[highest]
+
+    return {
+        "status": next_status,
+        "entered_at": entered_at,
+        "reached_target": reached_target,
+        "targets_hit": sorted(hit_indices),
+        "outcome_at": outcome_at,
+        "outcome_price": outcome_price,
+        "last_quote_at": stamp,
+        "events": events,
+    }
+
+
+def refresh_setup_outcomes_from_quote(
+    symbol: str,
+    quote: dict[str, Any],
+    previous_quote: dict[str, Any] | None = None,
+) -> int:
+    """Advance V1 setup activation and TP/SL milestones on each validated fresh quote."""
+    if not database_configured():
+        return 0
+    symbol = str(symbol or "").strip().upper()
+    validated = _validated_outcome_quote(symbol, quote)
+    if validated is None:
+        return 0
+
+    updated = 0
+    notification_events: list[dict[str, Any]] = []
+    with _get_pool().connection() as conn:
+        with conn.cursor(row_factory=dict_row) as cursor:
+            cursor.execute(
+                """SELECT id, symbol, timeframe, side, signal_time, entry, stop_loss,
+                          take_profits, provider, status, outcome_at, outcome_price,
+                          entered_at, reached_target, targets_hit, last_quote_at
+                   FROM goldsight_setup_history
+                   WHERE UPPER(symbol)=%s
+                     AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')
+                     AND NOT (status='TP3_HIT' AND jsonb_array_length(take_profits) <= 3)
+                     AND NOT EXISTS (
+                         SELECT 1 FROM goldsight_notifications n
+                         WHERE n.event_key = 'trade-outcome:' || goldsight_setup_history.id::text || ':SL'
+                     )
+                   ORDER BY signal_time
+                   FOR UPDATE""",
+                (symbol,),
+            )
+            rows = cursor.fetchall()
+
+        for row in rows:
+            transition = _evaluate_setup_quote_row(row, validated, previous_quote)
+            if transition is None:
+                continue
+            try:
+                raw_hits = row.get("targets_hit") or []
+                if isinstance(raw_hits, str):
+                    raw_hits = json.loads(raw_hits)
+                existing_hits = sorted(int(value) for value in raw_hits)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                existing_hits = []
+            state_changed = (
+                transition["status"] != row.get("status")
+                or transition["entered_at"] != row.get("entered_at")
+                or transition["reached_target"] != row.get("reached_target")
+                or transition["targets_hit"] != existing_hits
+                or transition["outcome_at"] != row.get("outcome_at")
+                or transition["outcome_price"] != row.get("outcome_price")
+            )
+            if not state_changed and not transition["events"]:
+                continue
+            conn.execute(
+                """UPDATE goldsight_setup_history
+                   SET status=%s, outcome_at=%s, outcome_price=%s,
+                       entered_at=COALESCE(entered_at,%s), reached_target=%s,
+                       targets_hit=%s::jsonb, last_quote_at=%s
+                   WHERE id=%s
+                     AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')""",
+                (
+                    transition["status"],
+                    transition["outcome_at"],
+                    transition["outcome_price"],
+                    transition["entered_at"],
+                    transition["reached_target"],
+                    json.dumps(transition["targets_hit"]),
+                    transition["last_quote_at"],
+                    row["id"],
+                ),
+            )
+            updated += 1
+            for event in transition["events"]:
+                from app.push_notifications import queue_trade_outcome_notification
+                queue_trade_outcome_notification(conn, event)
+                notification_events.append(event)
+        conn.commit()
+
+    if notification_events:
+        from app.push_notifications import send_trade_outcome_notification
+        for event in notification_events:
+            try:
+                send_trade_outcome_notification(event)
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception(
+                    "Could not deliver live-quote %s notification for setup %s",
+                    event.get("event_type"), event.get("setup_id"),
+                )
+    return updated
+
+
 def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, Any]) -> int:
     """Track entry, TP progression, and final SL/TP outcome from completed candles.
 
@@ -384,7 +746,8 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                           status, entered_at, reached_target, targets_hit, outcome_at, outcome_price
                    FROM goldsight_setup_history
                    WHERE symbol=%s AND timeframe=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')
-                   ORDER BY signal_time""", (symbol, timeframe)
+                   ORDER BY signal_time
+                    FOR UPDATE""", (symbol, timeframe)
             )
             rows = cursor.fetchall()
         for row in rows:
