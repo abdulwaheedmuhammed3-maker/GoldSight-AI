@@ -138,6 +138,47 @@ describe("Demo account risk controls", () => {
   });
 });
 
+describe("Demo manual execution", () => {
+  it("uses the current executable entry only while price remains inside the signal zone", async () => {
+    const repository = new MemoryDemoRepository();
+    const engine = new DemoTradingEngine(repository, () => 2_000);
+    await engine.createAccount(100_000);
+    const signal = makeSignal("XAUUSD", "manual-xau");
+    const currentQuote = makeQuote("XAUUSD", 2_000, 100.4, 100.5);
+
+    await engine.takeTrade(signal, makeState(currentQuote));
+
+    expect(engine.getSnapshot().positions).toHaveLength(1);
+    expect(engine.getSnapshot().positions[0]?.entryPrice).toBe(100.5);
+    expect(engine.getSnapshot().positions[0]?.status).toBe("OPEN");
+  });
+
+  it.each([
+    ["REST snapshot", (quote: CanonicalQuote) => ({ ...quote, transport: "REST_SNAPSHOT" as const })],
+    ["stale quote", (quote: CanonicalQuote) => quote],
+  ])("rejects a %s manual entry", async (label, transform) => {
+    const repository = new MemoryDemoRepository();
+    const engine = new DemoTradingEngine(repository, () => 40_000);
+    await engine.createAccount(100_000);
+    const signal = makeSignal("XAUUSD", "manual-xau-" + label);
+    const quote = transform(makeQuote("XAUUSD", 1_000, 99.99, 100));
+
+    await expect(engine.takeTrade(signal, makeState(quote))).rejects.toThrow();
+    expect(engine.getSnapshot().positions).toHaveLength(0);
+  });
+
+  it("rejects a manual entry after price has left the validated entry zone", async () => {
+    const repository = new MemoryDemoRepository();
+    const engine = new DemoTradingEngine(repository, () => 2_000);
+    await engine.createAccount(100_000);
+    const signal = makeSignal("XAUUSD", "manual-xau-missed");
+    const quote = makeQuote("XAUUSD", 2_000, 101.4, 101.5);
+
+    await expect(engine.takeTrade(signal, makeState(quote))).rejects.toThrow(/outside this setup's entry zone/);
+    expect(engine.getSnapshot().positions).toHaveLength(0);
+  });
+});
+
 describe("Demo automatic execution", () => {
   it("opens only new validated live WebSocket setups and risks the chosen percentage", async () => {
     const repository = new MemoryDemoRepository();
