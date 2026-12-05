@@ -112,7 +112,7 @@ def test_zone_confirmed_signal_survives_missing_or_conflicting_weekly_and_four_h
     assert result["timeframe_confluence"]["passed"] is False
     assert result["timeframe_confluence"]["role"] == "CONTEXT_ONLY"
     assert result["pending_conditions"] == []
-    assert any("4h context is UNKNOWN" in reason for reason in result["reasons"])
+    assert any("4h context is UNKNOWN (OFFLINE)" in reason for reason in result["reasons"])
     assert result["higher_timeframe_alignment"] == [
         {"timeframe": "1M", "trend": "BULLISH"},
         {"timeframe": "1w", "trend": "BULLISH"},
