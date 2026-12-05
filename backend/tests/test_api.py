@@ -1185,7 +1185,8 @@ def test_demo_browser_session_uses_http_only_secure_cookie(monkeypatch) -> None:
     set_cookie = linked.headers.get("set-cookie", "").lower()
     assert "httponly" in set_cookie
     assert "secure" in set_cookie
-    assert "samesite=lax" in set_cookie
+    assert "samesite=none" in set_cookie
+    assert "partitioned" in set_cookie
     assert "max-age=7776000" in set_cookie
 
     status = client.get(
