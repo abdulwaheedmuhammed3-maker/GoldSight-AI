@@ -454,7 +454,7 @@ def _select_highest_correlated_trade_timeframe(results: dict[str, dict]) -> str 
     trade timeframe/name. Keep both fields so the origin of the trigger
     remains transparent.
     """
-    execution_order = ("4h", "1h", "15m", "5m")
+    execution_order = EXECUTION_TIMEFRAMES
     source_timeframe: str | None = None
     source_signal: dict | None = None
 
@@ -497,7 +497,7 @@ def _select_highest_correlated_trade_timeframe(results: dict[str, dict]) -> str 
     selected_market["timeframe"] = selected_timeframe
     selected_market["trade_timeframe"] = selected_timeframe
 
-    for frame in execution_order:
+    for frame in EXECUTION_TIMEFRAMES:
         if frame == selected_timeframe:
             continue
         market_data = results.get(frame) or {}
@@ -523,7 +523,7 @@ def _select_highest_correlated_trade_timeframe(results: dict[str, dict]) -> str 
                 f"This {frame.upper()} trigger is consolidated under the higher aligned {selected_timeframe.upper()} trade."
             ],
             "reasons": [
-                f"{frame.upper()} is not published as a separate trade because the highest aligned execution timeframe is {selected_timeframe.upper()}."
+                f"{frame.upper()} is consolidated under the highest aligned context timeframe {selected_timeframe.upper()}."
             ],
             "news_context": None,
             "news_context_status": "NO_ACTIVE_SETUP",
@@ -2274,7 +2274,8 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
     """Return a no-scan session snapshot while preserving the last validated quote."""
     market_name = symbol
     reason = f"{market_name} market is closed; fresh signals are paused until the next session."
-    frame_names = ("5m", "15m", "1h", "4h", "1w")
+    frame_names = EXECUTION_TIMEFRAMES
+    context_names = CONTEXT_TIMEFRAMES
     quote_status = quote_snapshot.get("status", "OFFLINE")
     provider = quote_snapshot.get("provider") or "none"
 
@@ -2326,10 +2327,10 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
                 "technical_reason": reason,
             },
         }
-        if timeframe == "1w":
+        if timeframe in context_names:
             frames[timeframe]["context_status"] = "MARKET_CLOSED"
             frames[timeframe]["context_age_seconds"] = None
-        context[timeframe] = {
+            context[timeframe] = {
             "status": "MARKET_CLOSED",
             "trend": "UNKNOWN",
             "age_seconds": None,
@@ -2356,14 +2357,14 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
                 "candles": 0,
                 "required_candles": 40,
             }
-            for timeframe in frame_names
+            for timeframe in context_names
         },
         "data_coverage": {
             "minimum_candles_per_timeframe": 40,
             "available_timeframes": [],
             "usable_timeframes": [],
-            "missing_timeframes": list(frame_names),
-            "candle_counts": {timeframe: 0 for timeframe in frame_names},
+            "missing_timeframes": list(context_names),
+            "candle_counts": {timeframe: 0 for timeframe in context_names},
         },
         "primary_dol": None,
         "secondary_dol": None,
