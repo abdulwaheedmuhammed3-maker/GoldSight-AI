@@ -15,6 +15,7 @@ export type MciReading = {
   band?:string
   band_range?:string
   regime?:string
+  confidence?:string
   as_of?:number
   provider?:string|null
   history_weeks:number
