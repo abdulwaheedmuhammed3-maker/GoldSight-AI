@@ -87,14 +87,17 @@ def cluster_zones(
     bars = _valid_bars(candles or [])
     zones: list[dict[str, Any]] = []
     for group in groups:
-        lower, upper = group[0]["price"], group[-1]["price"]
+        # Real detections carry the originating candle's body/wick bounds.
+        # Retain point-level fallback for external callers supplying only pivots.
+        lower = min(float(p.get("lower", p["price"])) for p in group)
+        upper = max(float(p.get("upper", p["price"])) for p in group)
         midpoint = (lower + upper) / 2
         touches = 0
         last_touch: float | None = None
         # Count independent reaction bars, separated by at least 3 bars.
         last_touch_index = -3
         for i, bar in enumerate(bars):
-            intersects = bar["low"] <= upper + tolerance and bar["high"] >= lower - tolerance
+            intersects = bar["low"] <= upper and bar["high"] >= lower
             reaction = bar["close"] > midpoint if side == "DEMAND" else bar["close"] < midpoint
             if intersects and reaction and i - last_touch_index >= 3:
                 touches += 1
