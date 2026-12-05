@@ -13,7 +13,7 @@ vi.mock("@capacitor/local-notifications", () => ({
 }));
 
 import { LocalNotifications } from "@capacitor/local-notifications";
-import { DeviceOutcomeNotification, notifySignalSetups } from "./notification-service";
+import { DeviceOutcomeNotification, notifyActiveSetups, notifySignalSetups } from "./notification-service";
 import type { TradingSignal } from "./signal-engine";
 import type { OutcomeEvent } from "./outcome-monitor";
 
@@ -36,6 +36,50 @@ function event(milestone: OutcomeEvent["milestone"]): OutcomeEvent {
     receivedTimeMs: 1_800_000_000_000,
   };
 }
+
+describe("notifyActiveSetups", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("sends one grouped ACTIVE alert with all timeframe setup levels", async () => {
+    const makeSignal = (timeframe: "4h" | "1h" | "15m"): TradingSignal => ({
+      id: "BTCUSD:BUY:" + timeframe + ":Binance Spot:123",
+      instrumentId: "BTCUSD",
+      side: "BUY",
+      timeframe,
+      generatedAt: 1_800_000_000_000,
+      source: "Binance Spot",
+      priceBasis: "last",
+      quoteTimeMs: 1_800_000_000_000,
+      entry: 58035.62,
+      entryZone: { low: 58000, high: 58035.62 },
+      stopLoss: 57682.37,
+      takeProfits: { tp1: 58388.87, tp2: 58742.12, tp3: 59095.37, tp4: 59448.62 },
+      riskReward: { tp1: 1, tp2: 2, tp3: 3, tp4: 4 },
+      invalidationPrice: 57682.37,
+      confidence: 74,
+      structure: "BOS",
+      trends: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH", "5m": "BULLISH" },
+      reasoning: [],
+    } as unknown as TradingSignal);
+
+    await notifyActiveSetups([makeSignal("15m"), makeSignal("1h"), makeSignal("4h")]);
+
+    expect(LocalNotifications.schedule).toHaveBeenCalledOnce();
+    const scheduled = vi.mocked(LocalNotifications.schedule).mock.calls[0][0].notifications[0];
+    expect(scheduled.title).toContain("BTCUSD · BUY setup ACTIVE");
+    expect(scheduled.title).toContain("4H / 1H / 15M");
+    expect(scheduled.body).toContain("3 timeframe setups");
+    expect(scheduled.body).toContain("Live price monitoring started");
+    expect(scheduled.largeBody).toContain("Entry 58,035.62");
+    expect(scheduled.largeBody).toContain("TP4 59,448.62");
+    expect(scheduled.extra).toEqual(expect.objectContaining({
+      stage: "ACTIVE",
+      instrumentId: "BTCUSD",
+      side: "BUY",
+      timeframes: ["4H", "1H", "15M"],
+    }));
+  });
+});
 
 describe("notifySignalSetups", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -66,7 +110,7 @@ describe("notifySignalSetups", () => {
 
     expect(LocalNotifications.schedule).toHaveBeenCalledOnce();
     const notification = vi.mocked(LocalNotifications.schedule).mock.calls[0][0].notifications[0];
-    expect(notification.title).toContain("BTCUSD · SELL setup validated");
+    expect(notification.title).toContain("BTCUSD · SELL setup detected");
     expect(notification.title).toContain("4H / 1H / 15M");
     expect(notification.body).toContain("3 timeframe setups");
     expect(notification.largeBody).toContain("Entry 58,035.62");
