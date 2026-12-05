@@ -16,8 +16,8 @@ from datetime import datetime, timezone
 from threading import Lock
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import HTTPError, URLError
 
 from cryptography.hazmat.primitives import serialization
@@ -31,6 +31,20 @@ except ImportError:  # pragma: no cover - surfaced as a controlled offline state
 from app.market import MarketUnavailable, _parse_quote_pair, _quote_midpoint_spread
 
 logger = logging.getLogger(__name__)
+
+
+class _NoRedirectHandler(HTTPRedirectHandler):
+    """Never forward signed EXN headers to a redirect destination."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _open_signed_request(request: Request, timeout: float = 15):
+    """Open a signed request without following HTTP redirects."""
+    opener = build_opener(_NoRedirectHandler)
+    return opener.open(request, timeout=timeout)
+
 
 TIMEFRAMES = {
     "1m": ("M1", 60),
@@ -48,6 +62,31 @@ _LOCK = Lock()
 _ACCESS_POINT: str | None = None
 _INSTRUMENT_CACHE: tuple[float, set[str]] | None = None
 _INSTRUMENT_CACHE_TTL_SECONDS = 300
+
+
+def _discovery_gateway() -> str:
+    """Require the account-specific Gateway host shown in Exness Key Management."""
+    configured = os.getenv("EXN_DISCOVERY_BASE_URL", "").strip()
+    if not configured:
+        raise MarketUnavailable(
+            "EXN_DISCOVERY_BASE_URL is missing. Copy the Gateway host from "
+            "Exness Key Management's DNS widget; do not use a documentation example host."
+        )
+    parsed = urlsplit(configured)
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or parsed.path not in ("", "/")
+        or parsed.query
+        or parsed.fragment
+        or parsed.username
+        or parsed.password
+    ):
+        raise MarketUnavailable(
+            "EXN_DISCOVERY_BASE_URL must be the HTTPS Gateway base URL from the "
+            "Exness Key Management DNS widget, without a path or query."
+        )
+    return configured.rstrip("/")
 
 
 def _b64url(data: bytes) -> str:
@@ -147,7 +186,7 @@ def _json_request(base_url: str, path: str) -> dict[str, Any]:
         headers = _signed_headers("GET", path)
         request = Request(base_url.rstrip("/") + path, headers=headers, method="GET")
         try:
-            with urlopen(request, timeout=15) as response:
+            with _open_signed_request(request, timeout=15) as response:
                 data = json.loads(response.read().decode("utf-8"))
                 logger.info("Exness REST discovery/request succeeded: host=%s path=%s status=%s", base_url, path.split("?", 1)[0], response.status)
             if not isinstance(data, dict):
@@ -167,6 +206,24 @@ def _json_request(base_url: str, path: str) -> dict[str, Any]:
                 time.sleep(wait)
                 last_error = exc
                 continue
+            if exc.code in {301, 302, 303, 307, 308}:
+                location = exc.headers.get("Location", "") if exc.headers else ""
+                try:
+                    redirect_host = urlsplit(location).hostname or "unknown"
+                except ValueError:
+                    redirect_host = "unknown"
+                logger.error(
+                    "Exness signed REST redirect blocked: source_host=%s path=%s status=%s destination_host=%s",
+                    urlsplit(base_url).hostname or "unknown",
+                    path.split("?", 1)[0],
+                    exc.code,
+                    redirect_host,
+                )
+                raise MarketUnavailable(
+                    f"Exness redirected a signed request (HTTP {exc.code}) to "
+                    f"{redirect_host}; the redirect was blocked to protect EXN credentials. "
+                    "Use the exact Gateway hostname shown in the Exness DNS widget."
+                ) from exc
             if exc.code in {401, 403}:
                 # Provider error codes are safe operational diagnostics; never log
                 # the response body, API key, signature, or private key.
@@ -224,7 +281,7 @@ def _access_point() -> str:
         if _ACCESS_POINT:
             return _ACCESS_POINT
         account_id = os.getenv("EXN_ACCOUNT_ID", "").strip()
-        gateway = os.getenv("EXN_DISCOVERY_BASE_URL", "https://api.exness.com").strip()
+        gateway = _discovery_gateway()
         if not account_id or not account_id.isdigit():
             raise MarketUnavailable("Exness API is not configured: EXN_ACCOUNT_ID is missing or invalid.")
         path = "/v1/trading/access-point?" + urlencode({"account_id": account_id})

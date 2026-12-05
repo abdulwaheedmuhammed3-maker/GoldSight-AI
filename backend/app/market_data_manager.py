@@ -216,15 +216,23 @@ async def _track_symbol(symbol: str) -> None:
             else:
                 # An invalid/newly stale provider response must not erase the
                 # last verified price already held by this tracker.
-                _quotes[symbol] = _offline(
-                    symbol,
-                    str(validated_quote.get("detail") or "Provider quote failed validation."),
-                    previous_quote,
-                )
+                detail = str(validated_quote.get("detail") or "Provider quote failed validation.")
+                if str((previous_quote or {}).get("detail") or "") != detail:
+                    LOGGER.warning(
+                        "MARKET_QUOTE_VALIDATION_FAILED symbol=%s detail=%s",
+                        symbol, detail[:500],
+                    )
+                _quotes[symbol] = _offline(symbol, detail, previous_quote)
             retry_delay = POLL_SECONDS
             await asyncio.sleep(POLL_SECONDS)
         except MarketUnavailable as exc:
             message = str(exc)
+            previous_detail = str((_quotes.get(symbol) or {}).get("detail") or "")
+            if previous_detail != message:
+                LOGGER.warning(
+                    "MARKET_QUOTE_UNAVAILABLE symbol=%s detail=%s",
+                    symbol, message[:500],
+                )
             _quotes[symbol] = _offline(symbol, message, _quotes.get(symbol))
             lowered = message.lower()
             if (
