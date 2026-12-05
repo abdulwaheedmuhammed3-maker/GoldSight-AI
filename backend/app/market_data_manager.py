@@ -82,7 +82,9 @@ def _restore_persisted_quote(symbol: str, payload: Any) -> bool:
 def _initialize_persistent_quote_cache() -> int:
     """Create the shared quote table and restore last-known prices after restarts."""
     if not database_configured():
-        LOGGER.warning("Persistent quote cache disabled: DATABASE_URL is not configured.")
+        message = "TRADESIGHT_QUOTE_CACHE_PERSISTENCE enabled=false reason=DATABASE_URL_NOT_CONFIGURED"
+        LOGGER.warning(message)
+        print(message, flush=True)
         return 0
     with psycopg.connect(_database_url(), connect_timeout=8) as conn:
         conn.execute(
@@ -111,10 +113,12 @@ def _initialize_persistent_quote_cache() -> int:
     for row in rows:
         if _restore_persisted_quote(str(row.get("symbol") or "").upper(), row.get("quote_payload")):
             restored += 1
-    LOGGER.info(
-        "PERSISTENT_QUOTE_CACHE_RESTORED count=%s configured_symbols=%s",
-        restored, len(SYMBOLS),
+    message = (
+        "TRADESIGHT_QUOTE_CACHE_PERSISTENCE enabled=true "
+        f"restored_count={restored} configured_symbols={len(SYMBOLS)}"
     )
+    LOGGER.info(message)
+    print(message, flush=True)
     return restored
 
 
@@ -220,9 +224,14 @@ async def start_market_data_manager() -> None:
         return
     try:
         await asyncio.to_thread(_initialize_persistent_quote_cache)
-    except Exception:
+    except Exception as exc:
         # A database outage must not prevent live market tracking from starting.
         LOGGER.exception("Could not initialize or restore the persistent quote cache.")
+        print(
+            "TRADESIGHT_QUOTE_CACHE_PERSISTENCE enabled=false "
+            f"reason=INITIALIZATION_FAILED exception={type(exc).__name__}",
+            flush=True,
+        )
     _running = True
     for symbol in SYMBOLS:
         task = _tasks.get(symbol)
