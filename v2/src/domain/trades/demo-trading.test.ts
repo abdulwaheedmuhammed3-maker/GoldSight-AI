@@ -61,6 +61,9 @@ function makeSignal(
     invalidationPrice: buy ? 95 : 105,
     confidence: 75,
     structure: "BOS",
+    zone: buy
+      ? { kind: "DEMAND_SUPPORT", lower: entry - 2, upper: entry - 1, midpoint: entry - 1.5, pivotCount: 3, touchCount: 2, strengthScore: 80, lastSeen: 700, lastReaction: 700, invalidated: false }
+      : { kind: "SUPPLY_RESISTANCE", lower: entry + 1, upper: entry + 2, midpoint: entry + 1.5, pivotCount: 3, touchCount: 2, strengthScore: 80, lastSeen: 700, lastReaction: 700, invalidated: false },
     trends: { "1M": "BULLISH", "1w": "BULLISH", "1d": "BULLISH", "4h": "BULLISH" },
     reasoning: ["Confirmed structure break."],
   };
