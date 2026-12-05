@@ -154,11 +154,11 @@ describe("Demo manual execution", () => {
   });
 
   it.each([
-    ["REST snapshot", (quote: CanonicalQuote) => ({ ...quote, transport: "REST_SNAPSHOT" as const })],
-    ["stale quote", (quote: CanonicalQuote) => quote],
-  ])("rejects a %s manual entry", async (label, transform) => {
+    ["REST snapshot", 2_000, (quote: CanonicalQuote) => ({ ...quote, transport: "REST_SNAPSHOT" as const })],
+    ["stale quote", 40_000, (quote: CanonicalQuote) => quote],
+  ])("rejects a %s manual entry", async (label, nowMs, transform) => {
     const repository = new MemoryDemoRepository();
-    const engine = new DemoTradingEngine(repository, () => 40_000);
+    const engine = new DemoTradingEngine(repository, () => nowMs);
     await engine.createAccount(100_000);
     const signal = makeSignal("XAUUSD", "manual-xau-" + label);
     const quote = transform(makeQuote("XAUUSD", 1_000, 99.99, 100));
