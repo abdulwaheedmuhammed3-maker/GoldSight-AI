@@ -432,7 +432,11 @@ def _quote_entry_crossed(
         return True
 
     previous = _validated_outcome_quote(str(row.get("symbol") or quote["symbol"]), previous_quote or {})
-    if previous is None or previous["provider_key"] != quote["provider_key"]:
+    if (
+        previous is None
+        or previous["provider_key"] != quote["provider_key"]
+        or previous["stamp"] >= quote["stamp"]
+    ):
         return False
     signal_time = row.get("signal_time")
     if signal_time is not None:
