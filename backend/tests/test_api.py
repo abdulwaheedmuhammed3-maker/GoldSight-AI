@@ -786,24 +786,39 @@ def test_single_instrument_mci_endpoint_returns_only_requested_symbol(monkeypatc
 def test_shared_demo_and_private_setup_routes_reject_missing_access_key(
     monkeypatch, method, path
 ) -> None:
-    monkeypatch.setenv("DEMO_API_TOKEN", "test-demo-api-token-with-more-than-24-chars")
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", "test-demo-write-token-with-more-than-24-chars")
     monkeypatch.delenv("DEMO_RESET_TOKEN", raising=False)
 
     response = client.request(method, path)
 
     assert response.status_code == 403
-    assert response.json()["detail"] == "Demo API authorization failed."
+    assert response.json()["detail"] == "Demo write authorization failed."
 
 
-def test_shared_demo_route_accepts_configured_access_key(monkeypatch) -> None:
+def test_shared_demo_route_accepts_configured_write_key(monkeypatch) -> None:
     from app import demo_trading
 
-    monkeypatch.setenv("DEMO_API_TOKEN", "test-demo-api-token-with-more-than-24-chars")
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", "test-demo-write-token-with-more-than-24-chars")
     monkeypatch.setattr(demo_trading, "get_demo_account", lambda: {"status": "ok"})
 
     response = client.get(
         "/api/v1/demo/account",
-        headers={"X-Demo-API-Token": "test-demo-api-token-with-more-than-24-chars"},
+        headers={"X-Demo-Write-Token": "test-demo-write-token-with-more-than-24-chars"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_legacy_demo_api_header_remains_compatible_with_write_token(monkeypatch) -> None:
+    from app import demo_trading
+
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", "test-demo-write-token-with-more-than-24-chars")
+    monkeypatch.setattr(demo_trading, "get_demo_account", lambda: {"status": "ok"})
+
+    response = client.get(
+        "/api/v1/demo/account",
+        headers={"X-Demo-API-Token": "test-demo-write-token-with-more-than-24-chars"},
     )
 
     assert response.status_code == 200
@@ -939,14 +954,34 @@ def test_closed_batch_skips_all_candle_fetches_and_preserves_last_quote(monkeypa
     assert payload["timeframes"]["5m"]["signal"]["signal_fresh"] is False
 
 
-def test_demo_reset_token_cannot_authorize_shared_demo_api(monkeypatch) -> None:
-    monkeypatch.delenv("DEMO_API_TOKEN", raising=False)
+def test_legacy_api_and_reset_tokens_cannot_authorize_shared_demo_access(monkeypatch) -> None:
+    monkeypatch.delenv("DEMO_WRITE_TOKEN", raising=False)
+    monkeypatch.setenv("DEMO_API_TOKEN", "legacy-api-secret-with-more-than-24-characters")
     monkeypatch.setenv("DEMO_RESET_TOKEN", "separate-reset-secret-with-more-than-24-chars")
 
-    response = client.get(
+    legacy_api_response = client.get(
         "/api/v1/demo/account",
-        headers={"X-Demo-API-Token": "separate-reset-secret-with-more-than-24-chars"},
+        headers={"X-Demo-Write-Token": "legacy-api-secret-with-more-than-24-characters"},
+    )
+    reset_response = client.get(
+        "/api/v1/demo/account",
+        headers={"X-Demo-Write-Token": "separate-reset-secret-with-more-than-24-chars"},
+    )
+
+    assert legacy_api_response.status_code == 503
+    assert reset_response.status_code == 503
+    assert "DEMO_WRITE_TOKEN" in legacy_api_response.json()["detail"]
+
+
+def test_demo_write_token_cannot_authorize_destructive_reset(monkeypatch) -> None:
+    write_token = "test-demo-write-token-with-more-than-24-chars"
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
+    monkeypatch.delenv("DEMO_RESET_TOKEN", raising=False)
+
+    response = client.post(
+        "/api/v1/demo/reset",
+        headers={"X-Demo-Reset-Token": write_token},
     )
 
     assert response.status_code == 503
-    assert "dedicated DEMO_API_TOKEN" in response.json()["detail"]
+    assert "DEMO_RESET_TOKEN" in response.json()["detail"]

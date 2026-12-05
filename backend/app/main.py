@@ -48,26 +48,25 @@ from app.siftingio_proxy import router as siftingio_direct_feed_router
 
 LIVE_QUOTE_MAX_AGE_SECONDS = 60
 
-DEMO_API_TOKEN_MIN_LENGTH = 24
+DEMO_WRITE_TOKEN_MIN_LENGTH = 24
 
 
-def _require_demo_api_token(supplied_token: str | None) -> None:
+def _require_demo_write_token(supplied_token: str | None) -> None:
     """Protect shared demo-account state and private setup history.
 
-    DEMO_API_TOKEN is the preferred dedicated key. DEMO_RESET_TOKEN remains
-    a temporary compatibility fallback for deployments already using the
-    existing protected demo controls.
+    DEMO_WRITE_TOKEN is the dedicated key for shared demo reads and writes.
+    DEMO_RESET_TOKEN remains a separate key for destructive account resets.
+    DEMO_API_TOKEN is intentionally not accepted as a fallback.
     """
-    # This key is deliberately separate from DEMO_RESET_TOKEN. Knowing the
-    # ordinary demo-access key must never grant permission to reset the account.
-    configured_token = os.getenv("DEMO_API_TOKEN", "").strip()
-    if len(configured_token) < DEMO_API_TOKEN_MIN_LENGTH:
+    # The write key must never grant permission to reset the account.
+    configured_token = os.getenv("DEMO_WRITE_TOKEN", "").strip()
+    if len(configured_token) < DEMO_WRITE_TOKEN_MIN_LENGTH:
         raise HTTPException(
             status_code=503,
-            detail="Shared demo access is locked. Configure a dedicated DEMO_API_TOKEN in the backend environment.",
+            detail="Shared demo access is locked. Configure DEMO_WRITE_TOKEN in the backend environment.",
         )
     if not supplied_token or not hmac.compare_digest(supplied_token, configured_token):
-        raise HTTPException(status_code=403, detail="Demo API authorization failed.")
+        raise HTTPException(status_code=403, detail="Demo write authorization failed.")
 
 
 # Coalesce concurrent internal V1 scanner requests for the same instrument.
@@ -1146,8 +1145,8 @@ def demo_sizing_preview_endpoint(
 
 
 @app.get("/api/v1/demo/account")
-def demo_account(x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_api_token(x_demo_api_token)
+def demo_account(x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
     from app.demo_trading import get_demo_account
     try:
         return get_demo_account()
@@ -1156,8 +1155,8 @@ def demo_account(x_demo_api_token: str | None = Header(default=None, alias="X-De
 
 
 @app.post("/api/v1/demo/trades/{setup_id}/take")
-def take_demo_trade(setup_id: int, x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_api_token(x_demo_api_token)
+def take_demo_trade(setup_id: int, x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
     from app.demo_trading import take_demo_setup
     try:
         return take_demo_setup(setup_id)
@@ -1168,8 +1167,8 @@ def take_demo_trade(setup_id: int, x_demo_api_token: str | None = Header(default
 
 
 @app.post("/api/v1/demo/trades/{trade_id}/exit")
-def exit_demo_trade(trade_id: int, x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_api_token(x_demo_api_token)
+def exit_demo_trade(trade_id: int, x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
     from app.demo_trading import close_demo_trade
     try:
         return close_demo_trade(trade_id)
@@ -1180,8 +1179,8 @@ def exit_demo_trade(trade_id: int, x_demo_api_token: str | None = Header(default
 
 
 @app.post("/api/v1/demo/risk")
-def demo_risk(risk_pct: float = Query(..., ge=0.25, le=5.0), x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_api_token(x_demo_api_token)
+def demo_risk(risk_pct: float = Query(..., ge=0.25, le=5.0), x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
     """Update the account-wide demo risk cap; this never sends broker orders."""
     from app.demo_trading import set_demo_risk
     try:
@@ -1193,8 +1192,8 @@ def demo_risk(risk_pct: float = Query(..., ge=0.25, le=5.0), x_demo_api_token: s
 
 
 @app.post("/api/v1/demo/automation")
-def demo_automation(enabled: bool = Query(...), x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_api_token(x_demo_api_token)
+def demo_automation(enabled: bool = Query(...), x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
     """Turn demo auto-execution on or off; this never sends broker orders."""
     from app.demo_trading import set_demo_automation
     try:
@@ -1310,9 +1309,9 @@ def setup_recorder_status():
 def setup_history(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
 ):
-    _require_demo_api_token(x_demo_api_token)
+    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
     if not database_configured():
         raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
     try:
@@ -1374,10 +1373,10 @@ def export_exness_setup_audit_candles(
 @app.get("/api/v1/setups/performance")
 def setup_performance(
     limit: int = Query(200, ge=1, le=200),
-    x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
 ):
     """Summarize tracked TP/SL outcomes among the most recent saved setups."""
-    _require_demo_api_token(x_demo_api_token)
+    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
     if not database_configured():
         raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
     try:

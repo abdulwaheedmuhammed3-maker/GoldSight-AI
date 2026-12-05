@@ -1,4 +1,4 @@
-const SESSION_TOKEN_KEY = 'tradesight-demo-api-token-v1';
+const SESSION_TOKEN_KEY = 'tradesight-demo-write-token-v1';
 
 let memoryToken: string | null = null;
 let tokenPromptAttempted = false;
@@ -21,7 +21,7 @@ function clearSessionToken(): void {
   }
 }
 
-function getDemoApiToken(): string {
+function getDemoWriteToken(): string {
   if (memoryToken) return memoryToken;
   const saved = readSessionToken();
   if (saved) {
@@ -36,7 +36,7 @@ function getDemoApiToken(): string {
   }
 
   tokenPromptAttempted = true;
-  const entered = window.prompt('Enter the TradeSight shared demo access key configured on the backend (DEMO_API_TOKEN):');
+  const entered = window.prompt('Enter the TradeSight shared demo access key configured on the backend (DEMO_WRITE_TOKEN):');
   const token = entered?.trim() || '';
   if (!token) {
     throw new Error('The shared demo access key is required to access the demo account and setup history.');
@@ -53,9 +53,9 @@ function getDemoApiToken(): string {
 
 /** Adds the private shared-account header without storing the key in app caches. */
 export async function demoApiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
-  const token = getDemoApiToken();
+  const token = getDemoWriteToken();
   const headers = new Headers(init.headers);
-  headers.set('X-Demo-API-Token', token);
+  headers.set('X-Demo-Write-Token', token);
   const response = await fetch(input, { ...init, headers });
   if (response.status === 403) {
     clearSessionToken();
