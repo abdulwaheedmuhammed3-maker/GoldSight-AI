@@ -1133,6 +1133,111 @@ def test_legacy_api_and_reset_tokens_cannot_authorize_shared_demo_access(monkeyp
     assert "DEMO_WRITE_TOKEN" in legacy_api_response.json()["detail"]
 
 
+def test_demo_session_exchange_issues_signed_scoped_token_and_cookie(monkeypatch) -> None:
+    from app import main as main_module
+
+    write_token = "test-demo-write-token-with-more-than-24-chars"
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
+
+    native_response = client.post(
+        "/api/v1/demo/session",
+        headers={
+            "X-Demo-Write-Token": write_token,
+            "X-TradeSight-Native-Client": "true",
+        },
+    )
+    assert native_response.status_code == 200
+    session_token = native_response.json()["session_token"]
+    assert write_token not in session_token
+    assert main_module._valid_demo_session_token(session_token, write_token)
+
+    status = client.get(
+        "/api/v1/demo/session",
+        headers={"X-Demo-Session-Token": session_token},
+    )
+    assert status.status_code == 200
+    assert status.json() == {"authenticated": True}
+
+    # Scoped sessions authorize normal shared-account requests without the master key.
+    monkeypatch.setattr("app.demo_trading.get_demo_account", lambda: {"balance": 300000})
+    account = client.get(
+        "/api/v1/demo/account",
+        headers={"X-Demo-Session-Token": session_token},
+    )
+    assert account.status_code == 200
+    assert account.json() == {"balance": 300000}
+
+
+def test_demo_browser_session_uses_http_only_secure_cookie(monkeypatch) -> None:
+    from app.main import DEMO_SESSION_COOKIE_NAME
+
+    write_token = "test-demo-write-token-with-more-than-24-chars"
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
+
+    linked = client.post(
+        "/api/v1/demo/session",
+        headers={"X-Demo-Write-Token": write_token},
+    )
+    assert linked.status_code == 200
+    assert "session_token" not in linked.json()
+    cookie = linked.cookies.get(DEMO_SESSION_COOKIE_NAME)
+    assert cookie
+    set_cookie = linked.headers.get("set-cookie", "").lower()
+    assert "httponly" in set_cookie
+    assert "secure" in set_cookie
+    assert "samesite=lax" in set_cookie
+    assert "max-age=7776000" in set_cookie
+
+    status = client.get(
+        "/api/v1/demo/session",
+        headers={"Cookie": f"{DEMO_SESSION_COOKIE_NAME}={cookie}"},
+    )
+    assert status.status_code == 200
+    assert status.json() == {"authenticated": True}
+
+
+def test_demo_session_token_expires_and_detects_tampering(monkeypatch) -> None:
+    from app import main as main_module
+
+    write_token = "test-demo-write-token-with-more-than-24-chars"
+    issued_at = 1_800_000_000
+    session_token = main_module._issue_demo_session_token(write_token, now=issued_at)
+
+    assert main_module._valid_demo_session_token(session_token, write_token, now=issued_at + 10)
+    assert not main_module._valid_demo_session_token(
+        session_token, write_token, now=issued_at + main_module.DEMO_SESSION_TTL_SECONDS,
+    )
+    assert not main_module._valid_demo_session_token(
+        session_token + "tampered", write_token, now=issued_at + 10,
+    )
+    assert not main_module._valid_demo_session_token(
+        session_token, "a-different-demo-write-token-with-24-chars", now=issued_at + 10,
+    )
+
+
+def test_demo_session_cors_allows_credentials_only_for_known_tradeSight_origins() -> None:
+    response = client.options(
+        "/api/v1/demo/session",
+        headers={
+            "Origin": "https://tradesight-web.onrender.com",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "x-demo-write-token,x-tradesight-native-client",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin") == "https://tradesight-web.onrender.com"
+    assert response.headers.get("access-control-allow-credentials") == "true"
+
+    rejected = client.options(
+        "/api/v1/demo/session",
+        headers={
+            "Origin": "https://untrusted.example",
+            "Access-Control-Request-Method": "POST",
+        },
+    )
+    assert rejected.headers.get("access-control-allow-origin") != "https://untrusted.example"
+
+
 def test_demo_write_token_cannot_authorize_destructive_reset(monkeypatch) -> None:
     write_token = "test-demo-write-token-with-more-than-24-chars"
     monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
