@@ -73,6 +73,14 @@ function validQuoteShape(quote: CanonicalQuote, now: number, maxFutureSkewMs: nu
 
 function isNewer(next: CanonicalQuote, previous: CanonicalQuote): boolean {
   if (next.provider !== previous.provider) return false;
+
+  // REST snapshots are stamped when received because some endpoints do not
+  // expose an event timestamp. That local observation time must not block a
+  // slightly earlier provider event from the same feed when its live socket
+  // reconnects. Conversely, a later REST snapshot must never replace a live tick.
+  if (isSnapshotQuote(previous) && !isSnapshotQuote(next)) return true;
+  if (!isSnapshotQuote(previous) && isSnapshotQuote(next)) return false;
+
   if (next.sourceTimeMs < previous.sourceTimeMs) return false;
   if (
     next.sequence !== null &&
