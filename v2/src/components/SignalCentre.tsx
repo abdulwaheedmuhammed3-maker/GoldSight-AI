@@ -477,7 +477,7 @@ export default function SignalCentre() {
           <span>{completedSetups.length} completed</span>
         </div>
         {completedSetups.length === 0 ? (
-          <p className="outcome-history-empty">Completed setup outcomes will appear here as TP4 or Stop Loss is confirmed.</p>
+          <p className="outcome-history-empty">Completed setup outcomes will appear here as TP3, TP4 or Stop Loss is confirmed.</p>
         ) : (
           <div className="signal-active-setup-list">
             {completedSetups.map((setup) => {
