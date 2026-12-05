@@ -1216,3 +1216,14 @@ table{width:100%;border-collapse:collapse}
 .mci-card-meta .mci-bear{color:#dc6670}
 .mci-card-foot{margin:9px 0 0;color:var(--muted,#94a3a1);font-size:8px;line-height:1.45}
 @media(max-width:360px){.mci-grid{grid-template-columns:1fr}}
+
+
+/* Cycle research sits inside the selected instrument analysis, before Liquidity Delivery. */
+.instrument-cycle-host{margin:0 0 18px}
+.mci-instrument-panel{overflow:hidden}
+.mci-instrument-panel .mci-scale{height:12px;display:flex;position:relative;overflow:visible;border-radius:999px;background:#26363a}
+.mci-instrument-panel .mci-scale>div:first-child{border-radius:999px 0 0 999px}
+.mci-instrument-panel .mci-scale>div:nth-of-type(5){border-radius:0 999px 999px 0}
+.mci-instrument-panel .mci-scale-labels{display:flex;justify-content:space-between;gap:8px;margin-top:8px;color:var(--muted,#94a3a1);font-size:9px}
+.mci-instrument-panel .mci-history-bars{height:82px;display:flex;align-items:flex-end;gap:3px}
+.mci-instrument-panel .mci-history-bars>div{flex:1;min-width:2px;border-radius:3px 3px 0 0;background:linear-gradient(180deg,#d6a45a,#269c76)}
