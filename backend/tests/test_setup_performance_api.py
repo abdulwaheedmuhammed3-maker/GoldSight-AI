@@ -4,9 +4,11 @@ from app.main import app
 
 
 client = TestClient(app)
+DEMO_API_TOKEN = "test-demo-api-token-with-more-than-24-chars"
 
 
 def test_setup_performance_endpoint_returns_summary(monkeypatch):
+    monkeypatch.setenv("DEMO_API_TOKEN", DEMO_API_TOKEN)
     monkeypatch.setattr("app.main.database_configured", lambda: True)
     monkeypatch.setattr(
         "app.main.list_setups",
@@ -17,7 +19,7 @@ def test_setup_performance_endpoint_returns_summary(monkeypatch):
         ],
     )
 
-    response = client.get("/api/v1/setups/performance?limit=10")
+    response = client.get("/api/v1/setups/performance?limit=10", headers={"X-Demo-API-Token": DEMO_API_TOKEN})
 
     assert response.status_code == 200
     payload = response.json()
@@ -33,15 +35,17 @@ def test_setup_performance_endpoint_returns_summary(monkeypatch):
 
 
 def test_setup_performance_endpoint_requires_persistent_database(monkeypatch):
+    monkeypatch.setenv("DEMO_API_TOKEN", DEMO_API_TOKEN)
     monkeypatch.setattr("app.main.database_configured", lambda: False)
 
-    response = client.get("/api/v1/setups/performance")
+    response = client.get("/api/v1/setups/performance", headers={"X-Demo-API-Token": DEMO_API_TOKEN})
 
     assert response.status_code == 503
     assert "DATABASE_URL" in response.json()["detail"]
 
 
 def test_setup_performance_endpoint_handles_database_error(monkeypatch):
+    monkeypatch.setenv("DEMO_API_TOKEN", DEMO_API_TOKEN)
     monkeypatch.setattr("app.main.database_configured", lambda: True)
 
     def fail_list(limit):
@@ -49,7 +53,7 @@ def test_setup_performance_endpoint_handles_database_error(monkeypatch):
 
     monkeypatch.setattr("app.main.list_setups", fail_list)
 
-    response = client.get("/api/v1/setups/performance")
+    response = client.get("/api/v1/setups/performance", headers={"X-Demo-API-Token": DEMO_API_TOKEN})
 
     assert response.status_code == 503
     assert response.json()["detail"] == "Setup performance database is unavailable."

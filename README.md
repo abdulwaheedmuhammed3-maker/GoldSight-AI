@@ -41,6 +41,8 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 # MetaTrader5 is installed automatically on Windows by requirements.txt
 $env:MARKET_DATA_PROVIDER="mt5"
+$env:DEMO_API_TOKEN="replace-with-a-random-secret-of-32-or-more-characters"
+$env:DEMO_RESET_TOKEN="replace-with-a-different-random-reset-secret"
 # Optional: set this only if MT5 is installed outside its default location
 $env:MT5_TERMINAL_PATH="C:\Program Files\MetaTrader 5 EXNESS\terminal64.exe"
 # Override these if your Exness Market Watch uses suffixes or different names
@@ -74,6 +76,12 @@ npm run dev -- --host 0.0.0.0
 ```
 
 Open the URL printed by Vite. From Android on the same Wi-Fi, open `http://192.168.1.124:5173` (or your PC's current LAN IP). Set `VITE_API_BASE_URL=http://192.168.1.124:8000` in `frontend/.env.local` and restart Vite; replace the address if the PC's LAN IP changes. Allow ports 5173 and 8000 through Windows Firewall only on a trusted private network. For LAN use set `CORS_ORIGINS=http://localhost:5173,http://127.0.0.1:5173,http://YOUR_PC_LAN_IP:5173` before starting the backend.
+
+### Shared demo-account access
+
+The demo balance, simulated positions and shared setup history are protected by a backend access key. Configure `DEMO_API_TOKEN` in the backend environment with a randomly generated value of at least 24 characters. Configure a different `DEMO_RESET_TOKEN` for destructive account resets. **These keys must be different**: the demo-access key never authorizes account resets. Both values must remain server-side and must never be added to `VITE_*` variables or committed to source control.
+
+V1 asks for the demo access key when it first loads shared account/history data and holds it in browser session storage for that session. The backend fails closed if `DEMO_API_TOKEN` is missing; it does not fall back to the reset key.
 
 ### 3. Run tests and build
 

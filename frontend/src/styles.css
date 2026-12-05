@@ -1227,3 +1227,10 @@ table{width:100%;border-collapse:collapse}
 .mci-instrument-panel .mci-scale-labels{display:flex;justify-content:space-between;gap:8px;margin-top:8px;color:var(--muted,#94a3a1);font-size:9px}
 .mci-instrument-panel .mci-history-bars{height:82px;display:flex;align-items:flex-end;gap:3px}
 .mci-instrument-panel .mci-history-bars>div{flex:1;min-width:2px;border-radius:3px 3px 0 0;background:linear-gradient(180deg,#d6a45a,#269c76)}
+
+
+.market-session-banner{display:flex;align-items:center;flex-wrap:wrap;gap:10px 18px;margin:0 0 16px;padding:13px 16px;border:1px solid rgba(220,102,112,.38);border-radius:12px;background:linear-gradient(100deg,rgba(124,40,54,.22),rgba(124,40,54,.08));color:#f1c5ca;font-size:11px;letter-spacing:.25px}
+.market-session-banner-title{display:inline-flex;align-items:center;gap:9px;color:#ffb3bb;font-weight:850;letter-spacing:1.1px}
+.market-session-banner-title span{font-size:14px}
+.market-session-banner>span:not(.market-session-banner-title){color:#d7afb4}
+@media(max-width:520px){.market-session-banner{gap:8px 12px;padding:12px;font-size:10px}.market-session-banner-title{width:100%}}

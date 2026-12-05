@@ -175,6 +175,16 @@ def test_major_fx_symbols_reach_provider_instead_of_being_rejected(monkeypatch):
         raise MarketUnavailable("test provider offline")
 
     monkeypatch.setattr(main, "fetch_timeframe_market", unavailable)
+    main._MARKET_SCAN_BATCH_CACHE.clear()
+    monkeypatch.setattr(
+        main,
+        "instrument_market_status",
+        lambda symbol, provider=None: {
+            "market_status": "OPEN", "market_phase": "TRADING",
+            "next_open_at": None, "schedule_timezone": "UTC",
+            "schedule_source": "test session",
+        },
+    )
     for symbol in ("EURUSD", "GBPUSD"):
         response = main.market(symbol, "15m")
         assert response.status_code == 503

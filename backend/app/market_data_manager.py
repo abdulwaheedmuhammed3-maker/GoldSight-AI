@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from datetime import datetime, timezone
 from math import isfinite
 from typing import Any
@@ -16,6 +17,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from app.market import MarketUnavailable, fetch_live_quote
+from app.market_hours import instrument_market_status
 from app.setup_history import database_configured, _database_url, _get_pool
 
 SUPPORTED_SYMBOLS = ("XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP")
@@ -37,6 +39,17 @@ _quotes: dict[str, dict[str, Any]] = {
 _running = False
 LOGGER = logging.getLogger("tradesight.market_data")
 QUOTE_CACHE_TABLE = "tradesight_market_quote_cache"
+
+
+def _instrument_session_open(symbol: str, now: datetime | None = None) -> bool:
+    """Return the configured weekly session state without making a provider call."""
+    current_quote = _quotes.get(symbol) or {}
+    provider = (
+        current_quote.get("provider")
+        or os.getenv(f"MARKET_DATA_PROVIDER_{symbol}", "")
+        or (os.getenv("MARKET_DATA_PROVIDER", "exness") if symbol == "XAUUSD" else None)
+    )
+    return instrument_market_status(symbol, provider=provider, now=now)["market_status"] == "OPEN"
 
 
 def _parse_provider_timestamp(value: Any) -> datetime | None:
@@ -169,6 +182,11 @@ async def _track_symbol(symbol: str) -> None:
     retry_delay = POLL_SECONDS
     while _running:
         try:
+            if not _instrument_session_open(symbol):
+                # Keep the last verified snapshot intact and avoid repeatedly
+                # calling providers during weekends and scheduled maintenance.
+                await asyncio.sleep(POLL_SECONDS)
+                continue
             quote = await asyncio.to_thread(fetch_live_quote, symbol)
             quote = dict(quote)
             quote["tracker"] = "independent"

@@ -2,6 +2,7 @@ from datetime import datetime, timezone, timedelta
 import asyncio
 import json
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from copy import deepcopy
 import os
 import hmac
 from threading import Lock
@@ -26,7 +27,7 @@ from app.regime_analysis import run_regime_analysis
 from app.timeframes import aggregate_15m_to_45m
 from app.exness import exness_historical_candles, exness_quote
 from app.exness import _json_request
-from app.market_hours import xauusd_market_status
+from app.market_hours import xauusd_market_status, instrument_market_status
 from app.setup_history import database_configured, list_setups, import_local_setups
 from app.database_diagnostics import run_database_diagnostics
 from app.setup_performance import summarize_setup_performance
@@ -46,6 +47,51 @@ from app.siftingio_proxy import router as siftingio_direct_feed_router
 
 
 LIVE_QUOTE_MAX_AGE_SECONDS = 60
+
+DEMO_API_TOKEN_MIN_LENGTH = 24
+
+
+def _require_demo_api_token(supplied_token: str | None) -> None:
+    """Protect shared demo-account state and private setup history.
+
+    DEMO_API_TOKEN is the preferred dedicated key. DEMO_RESET_TOKEN remains
+    a temporary compatibility fallback for deployments already using the
+    existing protected demo controls.
+    """
+    # This key is deliberately separate from DEMO_RESET_TOKEN. Knowing the
+    # ordinary demo-access key must never grant permission to reset the account.
+    configured_token = os.getenv("DEMO_API_TOKEN", "").strip()
+    if len(configured_token) < DEMO_API_TOKEN_MIN_LENGTH:
+        raise HTTPException(
+            status_code=503,
+            detail="Shared demo access is locked. Configure a dedicated DEMO_API_TOKEN in the backend environment.",
+        )
+    if not supplied_token or not hmac.compare_digest(supplied_token, configured_token):
+        raise HTTPException(status_code=403, detail="Demo API authorization failed.")
+
+
+# Coalesce concurrent internal V1 scanner requests for the same instrument.
+# The public batch endpoint remains uncached so the dashboard always requests
+# a fresh, complete snapshot; the short TTL only removes duplicate scanner work.
+_MARKET_SCAN_BATCH_CACHE_TTL_SECONDS = 20.0
+_MARKET_SCAN_BATCH_CACHE: dict[str, tuple[float, dict]] = {}
+_MARKET_SCAN_BATCH_LOCKS: dict[str, Lock] = {}
+_MARKET_SCAN_BATCH_LOCKS_GUARD = Lock()
+
+
+def _cached_market_scan_batch(symbol: str) -> dict:
+    normalized = symbol.upper()
+    with _MARKET_SCAN_BATCH_LOCKS_GUARD:
+        symbol_lock = _MARKET_SCAN_BATCH_LOCKS.setdefault(normalized, Lock())
+    with symbol_lock:
+        cached = _MARKET_SCAN_BATCH_CACHE.get(normalized)
+        now = monotonic()
+        if cached is not None and now - cached[0] < _MARKET_SCAN_BATCH_CACHE_TTL_SECONDS:
+            return deepcopy(cached[1])
+        fresh = market_batch(normalized)
+        if isinstance(fresh, dict):
+            _MARKET_SCAN_BATCH_CACHE[normalized] = (monotonic(), deepcopy(fresh))
+        return deepcopy(fresh)
 
 # Lower-timeframe setup scans use higher timeframes only as directional context.
 # Cache those candle snapshots until shortly after their next expected close so
@@ -231,8 +277,9 @@ def _market_intelligence(data: dict, timeframe: str) -> dict:
     technical_reason = str(reasons[0])[:500] if reasons else None
 
     if candle_status == "MARKET_CLOSED":
+        market_name = str(data.get("symbol") or "This market")
         return {"state": "MARKET_CLOSED", "headline": "Market is closed",
-                "message": "Gold trading is paused until the market reopens.",
+                "message": f"{market_name} trading is paused until the market reopens.",
                 "action": "Wait for the next market session.", "technical_reason": technical_reason}
     if candle_status != "LIVE":
         stale = candle_status == "STALE"
@@ -253,6 +300,8 @@ def _market_intelligence(data: dict, timeframe: str) -> dict:
 
 def _batch_candle_feed_status(states: list[str], session_closed: bool = False) -> str:
     """Report LIVE only when every required timeframe has fresh completed candles."""
+    if session_closed:
+        return "MARKET_CLOSED"
     if states and all(state == "LIVE" for state in states):
         return "LIVE"
     if any(state == "STALE" for state in states):
@@ -1097,7 +1146,8 @@ def demo_sizing_preview_endpoint(
 
 
 @app.get("/api/v1/demo/account")
-def demo_account():
+def demo_account(x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+    _require_demo_api_token(x_demo_api_token)
     from app.demo_trading import get_demo_account
     try:
         return get_demo_account()
@@ -1106,7 +1156,8 @@ def demo_account():
 
 
 @app.post("/api/v1/demo/trades/{setup_id}/take")
-def take_demo_trade(setup_id: int):
+def take_demo_trade(setup_id: int, x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+    _require_demo_api_token(x_demo_api_token)
     from app.demo_trading import take_demo_setup
     try:
         return take_demo_setup(setup_id)
@@ -1117,7 +1168,8 @@ def take_demo_trade(setup_id: int):
 
 
 @app.post("/api/v1/demo/trades/{trade_id}/exit")
-def exit_demo_trade(trade_id: int):
+def exit_demo_trade(trade_id: int, x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+    _require_demo_api_token(x_demo_api_token)
     from app.demo_trading import close_demo_trade
     try:
         return close_demo_trade(trade_id)
@@ -1128,7 +1180,8 @@ def exit_demo_trade(trade_id: int):
 
 
 @app.post("/api/v1/demo/risk")
-def demo_risk(risk_pct: float = Query(..., ge=0.25, le=5.0)):
+def demo_risk(risk_pct: float = Query(..., ge=0.25, le=5.0), x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+    _require_demo_api_token(x_demo_api_token)
     """Update the account-wide demo risk cap; this never sends broker orders."""
     from app.demo_trading import set_demo_risk
     try:
@@ -1140,7 +1193,8 @@ def demo_risk(risk_pct: float = Query(..., ge=0.25, le=5.0)):
 
 
 @app.post("/api/v1/demo/automation")
-def demo_automation(enabled: bool = Query(...)):
+def demo_automation(enabled: bool = Query(...), x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+    _require_demo_api_token(x_demo_api_token)
     """Turn demo auto-execution on or off; this never sends broker orders."""
     from app.demo_trading import set_demo_automation
     try:
@@ -1256,7 +1310,9 @@ def setup_recorder_status():
 def setup_history(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
 ):
+    _require_demo_api_token(x_demo_api_token)
     if not database_configured():
         raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
     try:
@@ -1316,8 +1372,12 @@ def export_exness_setup_audit_candles(
 
 
 @app.get("/api/v1/setups/performance")
-def setup_performance(limit: int = Query(200, ge=1, le=200)):
+def setup_performance(
+    limit: int = Query(200, ge=1, le=200),
+    x_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+):
     """Summarize tracked TP/SL outcomes among the most recent saved setups."""
+    _require_demo_api_token(x_demo_api_token)
     if not database_configured():
         raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
     try:
@@ -1652,6 +1712,19 @@ def verify_exness_provider():
         "live_count": live_count, "instrument_count": len(symbols), "results": results,
         "note": "Read-only verification from cached quote trackers. This endpoint opens no WebSocket connections, helping avoid extra Exness/Cloudflare handshakes. MARKET_CLOSED is expected on weekends; tracker states reflect actual quote availability."
     }
+
+@app.get("/api/v1/health/storage")
+def storage_health():
+    """Verify persistent history storage without exposing private rows."""
+    if not database_configured():
+        raise HTTPException(status_code=503, detail="Persistent storage is not initialized.")
+    try:
+        # Read at most one row only to verify a real PostgreSQL query succeeds.
+        list_setups(1)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Persistent storage health check failed.") from exc
+    return {"status": "ok", "storage": "available"}
+
 
 @app.get("/api/v1/health")
 async def health():
@@ -2222,14 +2295,164 @@ def gis_gci_shadow_report():
 
 
 @app.get("/api/v1/market/{symbol}/batch")
+def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> dict:
+    """Return a no-scan session snapshot while preserving the last validated quote."""
+    market_name = symbol
+    reason = f"{market_name} market is closed; fresh signals are paused until the next session."
+    frame_names = ("5m", "15m", "1h", "4h", "1w")
+    quote_status = quote_snapshot.get("status", "OFFLINE")
+    provider = quote_snapshot.get("provider") or "none"
+
+    frames = {}
+    context = {}
+    for timeframe in frame_names:
+        signal = {
+            "status": "NO SETUP",
+            "side": "NO SETUP",
+            "entry": None,
+            "stop_loss": None,
+            "take_profits": [],
+            "rr": None,
+            "confidence": None,
+            "reasons": [reason],
+            "invalidation": "No actionable setup is available while the scheduled market session is closed.",
+            "signal_time": None,
+            "trend": "UNKNOWN",
+            "signal_fresh": False,
+            "signal_age_seconds": None,
+        }
+        frames[timeframe] = {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "status": "MARKET_CLOSED",
+            "candle_status": "MARKET_CLOSED",
+            "market_status": "MARKET_CLOSED",
+            "market_phase": session.get("market_phase"),
+            "next_open_at": session.get("next_open_at"),
+            "schedule_timezone": session.get("schedule_timezone"),
+            "schedule_source": session.get("schedule_source"),
+            "market_session": dict(session),
+            "quote_status": quote_status,
+            "provider": provider,
+            "price": quote_snapshot.get("price"),
+            "bid": quote_snapshot.get("bid"),
+            "ask": quote_snapshot.get("ask"),
+            "spread": quote_snapshot.get("spread"),
+            "digits": quote_snapshot.get("digits", 2),
+            "updated_at": quote_snapshot.get("updated_at"),
+            # The client retains its own last validated OHLC history for display.
+            "candles": [],
+            "signal": signal,
+            "market_intelligence": {
+                "state": "MARKET_CLOSED",
+                "headline": "Market is closed",
+                "message": f"{market_name} trading is paused until the market reopens.",
+                "action": "Wait for the next market session.",
+                "technical_reason": reason,
+            },
+        }
+        if timeframe == "1w":
+            frames[timeframe]["context_status"] = "MARKET_CLOSED"
+            frames[timeframe]["context_age_seconds"] = None
+        context[timeframe] = {
+            "status": "MARKET_CLOSED",
+            "trend": "UNKNOWN",
+            "age_seconds": None,
+            "candles": 0,
+            "required_candles": 40,
+        }
+
+    liquidity_delivery = {
+        "symbol": symbol,
+        "model": "LIQUIDITY_DELIVERY_RESEARCH",
+        "label": "Liquidity Delivery",
+        "status": "MARKET_CLOSED",
+        "side": None,
+        "research_only": True,
+        "execution_enabled": False,
+        "entry": None,
+        "stop_loss": None,
+        "take_profits": [],
+        "rr": [],
+        "timeframe_alignment": {
+            timeframe: {
+                "trend": "UNKNOWN",
+                "status": "MARKET_CLOSED",
+                "candles": 0,
+                "required_candles": 40,
+            }
+            for timeframe in frame_names
+        },
+        "data_coverage": {
+            "minimum_candles_per_timeframe": 40,
+            "available_timeframes": [],
+            "usable_timeframes": [],
+            "missing_timeframes": list(frame_names),
+            "candle_counts": {timeframe: 0 for timeframe in frame_names},
+        },
+        "primary_dol": None,
+        "secondary_dol": None,
+        "additional_dol_pools": [],
+        "poi": None,
+        "confirmation": {
+            "confirmed": False,
+            "reason": "Liquidity research refresh is paused during the scheduled market closure.",
+        },
+        "reasons": [reason],
+        "pending_conditions": ["Waiting for the next scheduled market session."],
+    }
+
+    return {
+        "symbol": symbol,
+        "status": "MARKET_CLOSED",
+        "candle_feed_status": "MARKET_CLOSED",
+        "quote_status": quote_status,
+        "live_market_watch_quote": quote_snapshot,
+        "feed_relationship": "The last verified quote is retained for reference; candle scans and actionable setup generation are paused while this market is closed.",
+        "market_status": "MARKET_CLOSED",
+        "market_phase": session.get("market_phase"),
+        "next_open_at": session.get("next_open_at"),
+        "schedule_timezone": session.get("schedule_timezone"),
+        "schedule_source": session.get("schedule_source"),
+        "market_session": dict(session),
+        "timeframes": frames,
+        "context_timeframes": context,
+        "selected_trade_timeframe": None,
+        "liquidity_delivery": liquidity_delivery,
+        "gci_context": None,
+        "selected_trade": None,
+        "provider_fetches": 0,
+        "provider_fetch_timings_ms": {},
+        "provider_batch_fetch_elapsed_ms": 0.0,
+        "timeframe_analysis_timings_ms": {},
+        "market_batch_total_elapsed_ms": 0.0,
+        "provider_errors": {},
+        "quote_error": quote_snapshot.get("detail") if quote_status != "LIVE" else None,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def market_batch(symbol: str):
     """Fetch the four supported signal timeframes once and return all analyses together."""
     symbol = symbol.upper()
     if symbol not in {"XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP"}:
         raise HTTPException(status_code=404, detail="Supported symbols: XAUUSD, BTCUSD, EURUSD, GBPUSD and EURGBP.")
 
-    # Analyze all supported timeframes on every batch request. Persistence
-    # deduplicates an identical signal candle without suppressing other setups.
+    # Resolve the market schedule before any candle-history request. A
+    # confirmed closure is a no-scan state: serve the last quote and let the
+    # client retain completed historical candles from its validated cache.
+    preflight_quote = get_tracked_quote(symbol)
+    configured_provider = (
+        preflight_quote.get("provider")
+        or os.getenv(f"MARKET_DATA_PROVIDER_{symbol}")
+        or (os.getenv("MARKET_DATA_PROVIDER", "exness") if symbol == "XAUUSD" else None)
+    )
+    preflight_session = instrument_market_status(symbol, provider=configured_provider)
+    if preflight_session["market_status"] == "MARKET_CLOSED":
+        return _closed_market_batch(symbol, preflight_session, preflight_quote)
+
+    # Analyze all supported timeframes on every open-session batch request.
+    # Persistence deduplicates an identical signal candle without suppressing other setups.
     scan_setups = True
 
     timeframes = ("5m", "15m", "1h", "4h")
@@ -2262,8 +2485,15 @@ def market_batch(symbol: str):
             finally:
                 fetch_timings_ms[tf] = round((perf_counter() - fetch_started[tf]) * 1000, 1)
 
-    session = xauusd_market_status() if symbol == "XAUUSD" else None
-    session_closed = bool(session and session["market_status"] == "MARKET_CLOSED")
+    # The quote/session preflight above establishes the reference state.
+    # Prefer the actual candle provider if it differs from the configured hint.
+    quote_snapshot = preflight_quote
+    session_provider = (
+        (fetched.get("5m") or fetched.get("4h") or {}).get("provider")
+        or configured_provider
+    )
+    session = instrument_market_status(symbol, provider=session_provider)
+    session_closed = session["market_status"] == "MARKET_CLOSED"
 
     context_diagnostics = {
         tf: _context_frame_diagnostics(fetched.get(tf), tf)
@@ -2276,22 +2506,30 @@ def market_batch(symbol: str):
         analysis_started = perf_counter()
         if timeframe not in fetched:
             reason = errors.get(timeframe, "Market data unavailable.")
-            market_closed = session_closed and symbol == "XAUUSD"
+            market_closed = session_closed
             results[timeframe] = {
                 "symbol": symbol, "timeframe": timeframe,
                 "status": "MARKET_CLOSED" if market_closed else "OFFLINE",
-                "market_status": session["market_status"] if market_closed else "OFFLINE",
-                "market_phase": session["market_phase"] if market_closed else None,
-                "next_open_at": session["next_open_at"] if market_closed else None,
-                "schedule_timezone": session["schedule_timezone"] if market_closed else None,
-                "provider": "none", "price": None, "bid": None, "ask": None,
-                "spread": None, "updated_at": None, "candles": [],
+                "market_status": session["market_status"],
+                "market_phase": session["market_phase"],
+                "next_open_at": session["next_open_at"],
+                "schedule_timezone": session["schedule_timezone"],
+                "schedule_source": session["schedule_source"],
+                "market_session": dict(session),
+                "provider": quote_snapshot.get("provider") or "none",
+                "price": quote_snapshot.get("price"),
+                "bid": quote_snapshot.get("bid"),
+                "ask": quote_snapshot.get("ask"),
+                "spread": quote_snapshot.get("spread"),
+                "updated_at": quote_snapshot.get("updated_at"),
+                "quote_status": quote_snapshot.get("status", "OFFLINE"),
+                "candles": [],
                 "candle_status": "MARKET_CLOSED" if market_closed else "OFFLINE",
                 "signal": {
                     "status": "NO SETUP", "side": "NO SETUP", "entry": None,
                     "stop_loss": None, "take_profits": [], "rr": None,
                     "confidence": None,
-                    "reasons": ["XAUUSD market is closed; fresh signals are paused."] if market_closed else [reason],
+                    "reasons": [f"{symbol} market is closed; fresh signals are paused."] if market_closed else [reason],
                     "invalidation": "No setup is available while the market is closed." if market_closed else "No setup is available while live data is offline.",
                     "signal_time": None, "trend": "UNKNOWN",
                     "signal_fresh": False, "signal_age_seconds": None,
@@ -2373,19 +2611,37 @@ def market_batch(symbol: str):
             signal["news_context"] = None
             signal["news_context_status"] = "NO_ACTIVE_SETUP"
 
+        # Preserve the actual independent quote-feed state, but let a confirmed
+        # scheduled closure override chart-feed freshness and every actionable
+        # setup state. Last prices and completed candles remain displayable.
+        data["quote_status"] = data.get("status")
+        data["market_status"] = session["market_status"]
+        data["market_phase"] = session["market_phase"]
+        data["next_open_at"] = session["next_open_at"]
+        data["schedule_timezone"] = session["schedule_timezone"]
+        data["schedule_source"] = session["schedule_source"]
+        data["market_session"] = dict(session)
+        if session_closed:
+            signal = no_setup(f"{symbol} market is closed; fresh signals are paused.")
+            signal["signal_fresh"] = False
+            signal["signal_age_seconds"] = None
+            data["price"] = data.get("price") if data.get("price") is not None else quote_snapshot.get("price")
+            data["bid"] = data.get("bid") if data.get("bid") is not None else quote_snapshot.get("bid")
+            data["ask"] = data.get("ask") if data.get("ask") is not None else quote_snapshot.get("ask")
+            data["spread"] = data.get("spread") if data.get("spread") is not None else quote_snapshot.get("spread")
+            data["updated_at"] = data.get("updated_at") or quote_snapshot.get("updated_at")
+            data["candle_status"] = "MARKET_CLOSED"
+            data["status"] = "MARKET_CLOSED"
+        else:
+            data["candle_status"] = "LIVE" if candle_feed_fresh else "STALE"
+            data["status"] = data["candle_status"]
         data["signal"] = signal
         data["market_intelligence"] = _market_intelligence(data, timeframe)
-        # The provider quote can be live while its historical candles are stale.
-        # Keep the quote state visible, but make the timeframe status describe OHLC data.
-        data["quote_status"] = data.get("status")
-        data["candle_status"] = "LIVE" if candle_feed_fresh else "STALE"
-        data["status"] = data["candle_status"]
         results[timeframe] = data
         analysis_timings_ms[timeframe] = round((perf_counter() - analysis_started) * 1000, 1)
 
     # Trend candles and Live Market Watch ticks are distinct provider reads.
     # A batch is LIVE only when every required timeframe has fresh completed candles.
-    quote_snapshot = get_tracked_quote(symbol)
     selected_trade_timeframe = _select_highest_correlated_trade_timeframe(results)
     weekly_data = fetched.get("1w") or {}
     weekly_diagnostics = context_diagnostics["1w"]
@@ -2423,7 +2679,26 @@ def market_batch(symbol: str):
         },
         "context_status": weekly_diagnostics["status"],
         "context_age_seconds": weekly_diagnostics["age_seconds"],
+        "market_status": session["market_status"],
+        "market_phase": session["market_phase"],
+        "next_open_at": session["next_open_at"],
+        "schedule_timezone": session["schedule_timezone"],
+        "schedule_source": session["schedule_source"],
+        "market_session": dict(session),
     }
+    if session_closed:
+        results["1w"].update({
+            "status": "MARKET_CLOSED",
+            "candle_status": "MARKET_CLOSED",
+            "price": results["1w"].get("price") if results["1w"].get("price") is not None else quote_snapshot.get("price"),
+            "bid": results["1w"].get("bid") if results["1w"].get("bid") is not None else quote_snapshot.get("bid"),
+            "ask": results["1w"].get("ask") if results["1w"].get("ask") is not None else quote_snapshot.get("ask"),
+            "spread": results["1w"].get("spread") if results["1w"].get("spread") is not None else quote_snapshot.get("spread"),
+            "updated_at": results["1w"].get("updated_at") or quote_snapshot.get("updated_at"),
+            "signal": no_setup(f"{symbol} market is closed; weekly candles remain directional context only."),
+        })
+        results["1w"]["signal"]["signal_fresh"] = False
+
     candle_states = [results[tf].get("candle_status", "OFFLINE") for tf in timeframes]
     candle_status = _batch_candle_feed_status(candle_states, session_closed=session_closed)
 
@@ -2464,10 +2739,12 @@ def market_batch(symbol: str):
         "quote_status": quote_snapshot.get("status", "OFFLINE"),
         "live_market_watch_quote": quote_snapshot,
         "feed_relationship": "Trend uses provider candles; Live Market Watch uses an independent tick tracker. Statuses may differ during provider outages or candle delays.",
-        "market_status": session["market_status"] if session else None,
-        "market_phase": session["market_phase"] if session else None,
-        "next_open_at": session["next_open_at"] if session else None,
-        "schedule_timezone": session["schedule_timezone"] if session else None,
+        "market_status": session["market_status"],
+        "market_phase": session["market_phase"],
+        "next_open_at": session["next_open_at"],
+        "schedule_timezone": session["schedule_timezone"],
+        "schedule_source": session["schedule_source"],
+        "market_session": dict(session),
         "timeframes": results,
         "context_timeframes": {
             tf: context_diagnostics[tf] for tf in ("5m", "15m", "1h", "4h", "1w")
@@ -2549,11 +2826,15 @@ def market_history(
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
 
+def _cached_market_batch(symbol: str) -> dict:
+    return _cached_market_scan_batch(symbol)
+
+
 @app.get("/api/v1/market/{symbol}")
 def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4h)$"), scan_setups: bool = True):
     """Return one highest confirmed setup from the symbol-wide timeframe scan."""
     symbol = symbol.upper()
-    batch = market_batch(symbol)
+    batch = _cached_market_batch(symbol)
     if symbol == "XAUUSD" and timeframe == "5m" and scan_setups:
         try:
             from app.gis_gci_shadow import (
