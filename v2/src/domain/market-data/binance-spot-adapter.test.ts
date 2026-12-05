@@ -4,6 +4,7 @@ import {
   buildBinanceWebSocketUrls,
   BINANCE_REST_REQUEST_TIMEOUT_MS,
   fetchBinanceJson,
+  normalizeBinanceRestPrice,
   normalizeBinanceRestTicker,
   normalizeBinanceTicker,
 } from "./binance-spot-adapter";
@@ -118,10 +119,7 @@ describe("Binance live connection status", () => {
         ok: true,
         json: async () => ({
           symbol: "BTCUSDT",
-          lastPrice: "74500.12000000",
-          bidPrice: "74499.90000000",
-          askPrice: "74500.30000000",
-          closeTime: Date.now(),
+          price: "74500.12000000",
         }),
       });
     vi.stubGlobal("fetch", fetchMock);
@@ -188,10 +186,7 @@ describe("Binance live connection status", () => {
       ok: true,
       json: async () => ({
         symbol: "BTCUSDT",
-        lastPrice: "74500.12",
-        bidPrice: "74499.90",
-        askPrice: "74500.30",
-        closeTime: Date.now(),
+        price: "74500.12",
       }),
     }));
 
@@ -298,5 +293,47 @@ describe("Binance REST host timeout and failover", () => {
     controller.abort();
     await expect(request).rejects.toThrow("cancelled");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe("Binance latest-price REST snapshot normalization", () => {
+  it("accepts the public latest-price payload without relying on the 24-hour window closeTime", () => {
+    const receivedAt = 1_800_000_000_200;
+    const quote = normalizeBinanceRestPrice("BTCUSD", {
+      symbol: "BTCUSDT",
+      price: "74500.12000000",
+    }, receivedAt);
+
+    expect(quote).not.toBeNull();
+    expect(quote?.provider).toBe("Binance Spot");
+    expect(quote?.transport).toBe("REST_SNAPSHOT");
+    expect(quote?.priceBasis).toBe("last");
+    expect(quote?.price).toBe(74_500.12);
+    expect(quote?.last).toBe(74_500.12);
+    expect(quote?.bid).toBeNull();
+    expect(quote?.ask).toBeNull();
+    expect(quote?.sourceTimeMs).toBe(receivedAt);
+    expect(quote?.receivedTimeMs).toBe(receivedAt);
+  });
+
+  it("rejects a wrong symbol, invalid price and invalid receipt timestamp", () => {
+    const receivedAt = 1_800_000_000_200;
+    expect(normalizeBinanceRestPrice("BTCUSD", {
+      symbol: "ETHUSDT",
+      price: "74500.12",
+    }, receivedAt)).toBeNull();
+    expect(normalizeBinanceRestPrice("BTCUSD", {
+      symbol: "BTCUSDT",
+      price: "0",
+    }, receivedAt)).toBeNull();
+    expect(normalizeBinanceRestPrice("BTCUSD", {
+      symbol: "BTCUSDT",
+      price: "NaN",
+    }, receivedAt)).toBeNull();
+    expect(normalizeBinanceRestPrice("BTCUSD", {
+      symbol: "BTCUSDT",
+      price: "74500.12",
+    }, Number.NaN)).toBeNull();
   });
 });
