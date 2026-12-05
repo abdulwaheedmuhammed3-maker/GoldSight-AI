@@ -236,9 +236,6 @@ function installRuntimeRecoveryListeners(): void {
   const recoverOnResume = (reason: string) => {
     if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
     const now = Date.now();
-    const suspendedForMs = lastHiddenAtMs !== null
-      ? now - lastHiddenAtMs
-      : now - lastForegroundHeartbeatAtMs;
     const forceReconnect = shouldForceResumeRecovery(lastForegroundHeartbeatAtMs, now) ||
       lastHiddenAtMs !== null && shouldForceResumeRecovery(lastHiddenAtMs, now);
     lastHiddenAtMs = null;
@@ -247,7 +244,6 @@ function installRuntimeRecoveryListeners(): void {
       forceReconnect ? "long app suspension: " + reason : reason,
       forceReconnect,
     );
-    void suspendedForMs;
   };
 
   // The regular heartbeat detects pauses even if Android omits one of the
