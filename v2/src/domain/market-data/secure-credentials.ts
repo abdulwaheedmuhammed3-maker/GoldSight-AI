@@ -1,19 +1,21 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
 
-interface SecureCredentialsPlugin {
-  saveSiftingIoKey(options: { apiKey: string }): Promise<{ saved: boolean }>;
-  getSiftingIoKey(): Promise<{ apiKey: string | null }>;
-  clearSiftingIoKey(): Promise<{ cleared: boolean }>;
-}
-
-interface BackgroundMarketBridge {
+export interface BackgroundMarketBridge {
   getSiftingIoKey(): string | null;
+  notifyTradeEvent(title: string, body: string, eventId: string): void;
+  reportWorkerStatus(status: string): void;
 }
 
 declare global {
   interface Window {
     TradeSightBackground?: BackgroundMarketBridge;
   }
+}
+
+interface SecureCredentialsPlugin {
+  saveSiftingIoKey(options: { apiKey: string }): Promise<{ saved: boolean }>;
+  getSiftingIoKey(): Promise<{ apiKey: string | null }>;
+  clearSiftingIoKey(): Promise<{ cleared: boolean }>;
 }
 
 const SecureCredentials = registerPlugin<SecureCredentialsPlugin>("SecureCredentials");
