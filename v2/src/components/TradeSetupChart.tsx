@@ -13,6 +13,11 @@ export interface TradeSetupChartProps {
 }
 
 /** Reusable market-move view for open demo positions and historical signal setups. */
+function formatTimeframeLabel(timeframe: string): string {
+  return timeframe.endsWith("m") ? timeframe : timeframe.toUpperCase();
+}
+
+
 export default function TradeSetupChart({
   signal,
   entryPrice = signal.entry,
@@ -75,7 +80,7 @@ export default function TradeSetupChart({
       <div className="demo-trade-chart-heading">
         <div>
           <span className="card-kicker">{contextLabel} · {signal.source}</span>
-          <h3>{signal.instrumentId} · {signal.side} · {signal.timeframe.toUpperCase()} SETUP</h3>
+          <h3>{signal.instrumentId} · {signal.side} · {formatTimeframeLabel(signal.timeframe)} SETUP</h3>
 
         </div>
         <button type="button" className="demo-chart-close" onClick={onClose} aria-label="Close setup chart">✕</button>
@@ -89,7 +94,7 @@ export default function TradeSetupChart({
             className={timeframe === item ? "selected" : ""}
             onClick={() => setTimeframe(item)}
           >
-            {item.toUpperCase()}
+            {formatTimeframeLabel(item)}
           </button>
         ))}
       </div>
