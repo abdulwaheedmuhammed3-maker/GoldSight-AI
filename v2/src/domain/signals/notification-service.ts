@@ -185,7 +185,7 @@ export async function notifyActiveSetups(signals: readonly TradingSignal[]): Pro
     new Notification(title, { body: largeBody, tag: groupId });
   }
 }
-\nexport class DeviceOutcomeNotification implements OutcomeNotification {
+export class DeviceOutcomeNotification implements OutcomeNotification {
   async notify(event: OutcomeEvent): Promise<void> {
     const title = eventTitle(event);
     const body = eventBody(event);
