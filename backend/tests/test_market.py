@@ -485,6 +485,50 @@ def test_oanda_market_rejects_non_finite_bid_ask(monkeypatch, bad_quote):
         market._oanda_market("XAUUSD", "15m", limit=45)
 
 
+def test_aggregate_45m_candles_requires_three_real_aligned_15m_bars():
+    from app.market import aggregate_45m_candles
+
+    first_bucket = (1_700_000_000 // 2700) * 2700
+    source = [
+        {
+            "time": first_bucket + index * 900,
+            "open": 100.0 + index, "high": 103.0 + index,
+            "low": 99.0 + index, "close": 101.0 + index,
+            "volume": 10, "closed": True,
+        }
+        for index in range(6)
+    ]
+
+    result = aggregate_45m_candles(source, now_ts=first_bucket + 5400)
+
+    assert len(result) == 2
+    assert result[0] == {
+        "time": first_bucket, "open": 100.0, "high": 105.0,
+        "low": 99.0, "close": 103.0, "volume": 30.0, "closed": True,
+    }
+    assert result[1]["time"] == first_bucket + 2700
+    assert result[1]["volume"] == 30.0
+    assert result[1]["closed"] is True
+
+
+def test_aggregate_45m_candles_omits_incomplete_groups_with_missing_source_bars():
+    from app.market import aggregate_45m_candles
+
+    first_bucket = (1_700_000_000 // 2700) * 2700
+    source = [
+        {
+            "time": first_bucket + index * 900,
+            "open": 100.0, "high": 102.0, "low": 99.0,
+            "close": 101.0, "volume": 1, "closed": True,
+        }
+        for index in range(6) if index != 1
+    ]
+
+    result = aggregate_45m_candles(source, now_ts=first_bucket + 5400)
+
+    assert len(result) == 1
+    assert result[0]["time"] == first_bucket + 2700
+
 def test_mt5_market_rejects_future_historical_candles(monkeypatch):
     from datetime import datetime, timedelta, timezone
     from app import market
@@ -492,12 +536,16 @@ def test_mt5_market_rejects_future_historical_candles(monkeypatch):
     future_start = int((datetime.now(timezone.utc) + timedelta(days=30)).timestamp())
 
     class FakeMT5:
+        TIMEFRAME_M1 = 1
         TIMEFRAME_M5 = 5
         TIMEFRAME_M15 = 15
         TIMEFRAME_M30 = 30
         TIMEFRAME_H1 = 60
+        TIMEFRAME_H2 = 120
         TIMEFRAME_H4 = 240
+        TIMEFRAME_D1 = 1440
         TIMEFRAME_W1 = 10080
+        TIMEFRAME_MN1 = 43200
 
         def copy_rates_from_pos(self, symbol, timeframe, start, count):
             return [
@@ -1740,13 +1788,12 @@ def test_higher_timeframe_context_cache_reuses_recent_live_candles(monkeypatch):
         return {"symbol": symbol, "timeframe": timeframe, "status": "LIVE", "candles": candles}
 
     monkeypatch.setattr(main, "fetch_market", fake_fetch)
-    first = main._fetch_cached_context_market("EURUSD", "15m")
-    second = main._fetch_cached_context_market("EURUSD", "15m")
+    first = main._fetch_cached_context_market("EURUSD", "4h")
+    second = main._fetch_cached_context_market("EURUSD", "4h")
 
-    assert calls == [("EURUSD", "15m")]
+    assert calls == [("EURUSD", "4h")]
     assert first is not second
     assert second["candles"] is candles
-
 
 def test_higher_timeframe_context_cache_expires_at_forming_bar_close(monkeypatch):
     from datetime import datetime, timezone
@@ -1755,7 +1802,7 @@ def test_higher_timeframe_context_cache_expires_at_forming_bar_close(monkeypatch
     main._CONTEXT_FRAME_MARKET_CACHE.clear()
     now = int(datetime.now(timezone.utc).timestamp())
     expired_bar = [{
-        "time": now - 901,
+        "time": now - 14_401,
         "open": 100, "high": 101, "low": 99, "close": 100,
         "closed": False,
     }]
@@ -1769,16 +1816,14 @@ def test_higher_timeframe_context_cache_expires_at_forming_bar_close(monkeypatch
         }
 
     monkeypatch.setattr(main, "fetch_market", fake_fetch)
-    main._CONTEXT_FRAME_MARKET_CACHE[("EURUSD", "15m")] = (
-        main.monotonic(), {"symbol": "EURUSD", "timeframe": "15m", "status": "LIVE", "candles": expired_bar}
+    main._CONTEXT_FRAME_MARKET_CACHE[("EURUSD", "4h")] = (
+        main.monotonic(), {"symbol": "EURUSD", "timeframe": "4h", "status": "LIVE", "candles": expired_bar}
     )
 
-    result = main._fetch_cached_context_market("EURUSD", "15m")
+    result = main._fetch_cached_context_market("EURUSD", "4h")
 
-    assert calls == [("EURUSD", "15m")]
+    assert calls == [("EURUSD", "4h")]
     assert result["candles"][0]["time"] == now
-
-
 
 def test_siftingio_stale_stream_fails_before_rest_history_fetch(monkeypatch):
     from app import market
