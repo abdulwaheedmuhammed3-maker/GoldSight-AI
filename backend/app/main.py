@@ -2923,6 +2923,39 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
     selected_timeframe = batch.get("selected_trade_timeframe")
     chosen_timeframe = selected_timeframe or timeframe
     frames = batch.get("timeframes") or {}
+    timeframe_candidates = []
+    for candidate_timeframe in EXECUTION_TIMEFRAMES:
+        candidate_market = frames.get(candidate_timeframe) or {}
+        candidate_signal = candidate_market.get("signal") if isinstance(candidate_market.get("signal"), dict) else {}
+        candidate_status = str(
+            candidate_signal.get("status") or candidate_signal.get("side") or "NO SETUP"
+        ).upper()
+        if candidate_status not in {"BUY", "SELL"}:
+            candidate_status = "NO SETUP"
+        zone_context = (
+            candidate_signal.get("supply_demand_context")
+            or candidate_signal.get("support_resistance_context")
+        )
+        timeframe_candidates.append({
+            "timeframe": candidate_timeframe,
+            "status": candidate_status,
+            "setup_state": str(candidate_signal.get("setup_state") or (
+                "CONFIRMED" if candidate_status in {"BUY", "SELL"} else "WATCHING"
+            )),
+            "candidate_side": (
+                candidate_status if candidate_status in {"BUY", "SELL"}
+                else candidate_signal.get("candidate_side")
+            ),
+            "supply_demand_context": zone_context,
+            "support_resistance_context": candidate_signal.get("support_resistance_context") or zone_context,
+            "zone_reaction_evidence": candidate_signal.get("zone_reaction_evidence"),
+            "pending_conditions": list(candidate_signal.get("pending_conditions") or []),
+            "reasons": list(candidate_signal.get("reasons") or []),
+            "signal_time": candidate_signal.get("signal_time"),
+            "trend": candidate_signal.get("trend"),
+            "higher_timeframe_trend": candidate_signal.get("higher_timeframe_trend"),
+            "is_confirmed": candidate_status in {"BUY", "SELL"},
+        })
 
     if selected_timeframe is None and timeframe == "30m":
         # Retain 30M chart compatibility, but keep it outside the approved
@@ -2956,6 +2989,7 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
     data["timeframe"] = chosen_timeframe
     data["requested_timeframe"] = timeframe
     data["selected_trade_timeframe"] = selected_timeframe
+    data["timeframe_candidates"] = timeframe_candidates
     data["liquidity_delivery"] = batch.get("liquidity_delivery")
     data["gci_context"] = batch.get("gci_context")
     if not scan_setups:
