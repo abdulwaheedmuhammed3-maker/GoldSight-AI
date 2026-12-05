@@ -938,7 +938,8 @@ def test_storage_health_checks_database_without_returning_private_setup_rows(mon
     assert "PRIVATE-SYMBOL" not in response.text
 
 
-def test_closed_batch_skips_all_candle_fetches_and_preserves_last_quote(monkeypatch) -> None:
+def test_closed_batch_keeps_historical_chart_candles_without_scanning(monkeypatch) -> None:
+    from datetime import datetime, timezone
     from app import main
 
     quote = {
@@ -959,23 +960,60 @@ def test_closed_batch_skips_all_candle_fetches_and_preserves_last_quote(monkeypa
         "schedule_timezone": "America/New_York",
         "schedule_source": "test weekly session",
     }
+    seconds_by_tf = {
+        "1m": 60, "5m": 300, "15m": 900, "30m": 1800, "45m": 2700,
+        "1h": 3600, "2h": 7200, "4h": 14400, "1d": 86400,
+        "1w": 604800, "1M": 2678400,
+    }
+    now = int(datetime.now(timezone.utc).timestamp())
+    fetched = []
+
+    def fake_history(symbol, timeframe):
+        fetched.append((symbol, timeframe))
+        seconds = seconds_by_tf[timeframe]
+        start = now - seconds * 65
+        candles = []
+        for index in range(60):
+            opening = 1.05 + index * 0.0005
+            candles.append({
+                "time": start + index * seconds,
+                "open": opening,
+                "high": opening + 0.0004,
+                "low": opening - 0.0002,
+                "close": opening + 0.0002,
+                "volume": 10,
+                "closed": True,
+            })
+        return {
+            "symbol": symbol, "timeframe": timeframe, "status": "LIVE",
+            "provider": "test historical provider", "candles": candles,
+        }
+
     monkeypatch.setattr(main, "get_tracked_quote", lambda symbol: dict(quote))
     monkeypatch.setattr(main, "instrument_market_status", lambda symbol, provider=None: dict(session))
+    monkeypatch.setattr(main, "_fetch_cached_context_market", fake_history)
+    monkeypatch.setattr(main, "fetch_timeframe_market", fake_history)
 
-    def unexpected_fetch(*args, **kwargs):
-        raise AssertionError("Candle fetch must not run while market is closed.")
+    def unexpected_scan(*args, **kwargs):
+        raise AssertionError("Signal analysis must remain disabled while the market is closed.")
 
-    monkeypatch.setattr(main, "fetch_timeframe_market", unexpected_fetch)
+    monkeypatch.setattr(main, "analyze", unexpected_scan)
 
     payload = main.market_batch("EURUSD")
 
     assert payload["status"] == "MARKET_CLOSED"
-    assert payload["provider_fetches"] == 0
+    assert payload["provider_fetches"] == 11
+    assert len(fetched) == 11
     assert payload["live_market_watch_quote"]["price"] == quote["price"]
     assert payload["timeframes"]["5m"]["price"] == quote["price"]
     assert payload["timeframes"]["5m"]["status"] == "MARKET_CLOSED"
+    assert payload["timeframes"]["5m"]["candles"]
     assert payload["timeframes"]["1w"]["status"] == "MARKET_CLOSED"
+    assert payload["timeframes"]["1w"]["candles"]
+    assert payload["timeframes"]["1w"]["context_trend"] == "BULLISH"
+    assert payload["context_timeframes"]["1w"]["trend"] == "BULLISH"
     assert payload["selected_trade"] is None
+    assert payload["timeframes"]["5m"]["signal"]["status"] == "NO SETUP"
     assert payload["timeframes"]["5m"]["signal"]["signal_fresh"] is False
 
 

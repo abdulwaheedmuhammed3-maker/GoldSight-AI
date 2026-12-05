@@ -2280,17 +2280,79 @@ def gis_gci_shadow_report():
 
 
 def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> dict:
-    """Return a no-scan session snapshot while preserving the last validated quote."""
+    """Return historical chart candles without running scans while a market is closed."""
     market_name = symbol
     reason = f"{market_name} market is closed; fresh signals are paused until the next session."
     frame_names = EXECUTION_TIMEFRAMES
     context_names = CONTEXT_TIMEFRAMES
     quote_status = quote_snapshot.get("status", "OFFLINE")
-    provider = quote_snapshot.get("provider") or "none"
+    quote_provider = quote_snapshot.get("provider") or "none"
+
+    # A closed session must stop signal generation, not erase chart history.
+    # Fetch the provider's real completed OHLC bars for display only. Context
+    # frames reuse their bounded cache; all other frames use the normal provider
+    # adapter (including exact 45m aggregation from real 15m source bars).
+    fetched: dict[str, dict] = {}
+    errors: dict[str, str] = {}
+    fetch_timings_ms: dict[str, float] = {}
+    batch_fetch_started = perf_counter()
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        pending = {}
+        fetch_started = {}
+        for timeframe in frame_names:
+            fetch_started[timeframe] = perf_counter()
+            fetcher = (
+                _fetch_cached_context_market
+                if timeframe in context_names
+                else fetch_timeframe_market
+            )
+            pending[executor.submit(fetcher, symbol, timeframe)] = timeframe
+        for future in as_completed(pending):
+            timeframe = pending[future]
+            try:
+                result = future.result()
+                candles = result.get("candles") if isinstance(result, dict) else None
+                if not isinstance(candles, list):
+                    raise MarketUnavailable("Provider returned no historical candle list.")
+                normalized = normalize_candles(candles)
+                if len(normalized) < 2:
+                    raise MarketUnavailable("Provider returned insufficient historical candles.")
+                fetched[timeframe] = {**result, "candles": normalized}
+            except (MarketUnavailable, TypeError, ValueError, OverflowError) as exc:
+                errors[timeframe] = str(exc)[:500]
+            finally:
+                fetch_timings_ms[timeframe] = round(
+                    (perf_counter() - fetch_started[timeframe]) * 1000, 1
+                )
 
     frames = {}
     context = {}
+    trend_by_timeframe: dict[str, str] = {}
+    candle_counts: dict[str, int] = {}
     for timeframe in frame_names:
+        market_data = fetched.get(timeframe) or {}
+        candles = market_data.get("candles") or []
+        try:
+            completed = completed_candles(candles, timeframe) if candles else []
+            trend = calculate_trend(completed, timeframe) if len(completed) >= 40 else "UNKNOWN"
+        except (MarketUnavailable, TypeError, ValueError, OverflowError):
+            completed = []
+            trend = "UNKNOWN"
+        trend_by_timeframe[timeframe] = trend
+        candle_counts[timeframe] = len(candles)
+
+        last_completed = completed[-1] if completed else None
+        age_seconds = None
+        if last_completed is not None:
+            try:
+                age_seconds = max(
+                    0.0,
+                    datetime.now(timezone.utc).timestamp()
+                    - candle_close_timestamp(int(last_completed["time"]), timeframe),
+                )
+            except (KeyError, TypeError, ValueError, OverflowError):
+                age_seconds = None
+
         signal = {
             "status": "NO SETUP",
             "side": "NO SETUP",
@@ -2302,10 +2364,15 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
             "reasons": [reason],
             "invalidation": "No actionable setup is available while the scheduled market session is closed.",
             "signal_time": None,
-            "trend": "UNKNOWN",
+            "trend": trend,
             "signal_fresh": False,
             "signal_age_seconds": None,
         }
+        def quote_or_history(field: str):
+            value = quote_snapshot.get(field)
+            return value if value is not None else market_data.get(field)
+
+        frame_provider = market_data.get("provider") or quote_provider
         frames[timeframe] = {
             "symbol": symbol,
             "timeframe": timeframe,
@@ -2318,15 +2385,15 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
             "schedule_source": session.get("schedule_source"),
             "market_session": dict(session),
             "quote_status": quote_status,
-            "provider": provider,
-            "price": quote_snapshot.get("price"),
-            "bid": quote_snapshot.get("bid"),
-            "ask": quote_snapshot.get("ask"),
-            "spread": quote_snapshot.get("spread"),
-            "digits": quote_snapshot.get("digits", 2),
-            "updated_at": quote_snapshot.get("updated_at"),
-            # The client retains its own last validated OHLC history for display.
-            "candles": [],
+            "provider": frame_provider,
+            "price": quote_or_history("price"),
+            "bid": quote_or_history("bid"),
+            "ask": quote_or_history("ask"),
+            "spread": quote_or_history("spread"),
+            "digits": quote_snapshot.get("digits", market_data.get("digits", 2)),
+            "updated_at": quote_snapshot.get("updated_at") or market_data.get("updated_at"),
+            # These are verified historical provider bars, never synthetic bars.
+            "candles": candles,
             "signal": signal,
             "market_intelligence": {
                 "state": "MARKET_CLOSED",
@@ -2338,15 +2405,34 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
         }
         if timeframe in context_names:
             frames[timeframe]["context_status"] = "MARKET_CLOSED"
-            frames[timeframe]["context_age_seconds"] = None
+            frames[timeframe]["context_age_seconds"] = age_seconds
+            frames[timeframe]["context_trend"] = trend
             context[timeframe] = {
+                "status": "MARKET_CLOSED",
+                "trend": trend,
+                "age_seconds": age_seconds,
+                "candles": len(completed),
+                "required_candles": 40,
+            }
+    
+    fetch_elapsed_ms = round((perf_counter() - batch_fetch_started) * 1000, 1)
+    liquidity_alignment = {
+        timeframe: {
+            "trend": trend_by_timeframe.get(timeframe, "UNKNOWN"),
             "status": "MARKET_CLOSED",
-            "trend": "UNKNOWN",
-            "age_seconds": None,
-            "candles": 0,
+            "candles": candle_counts.get(timeframe, 0),
             "required_candles": 40,
         }
-
+        for timeframe in context_names
+    }
+    available_context = [
+        timeframe for timeframe in context_names
+        if candle_counts.get(timeframe, 0) >= 40
+    ]
+    missing_context = [
+        timeframe for timeframe in context_names
+        if timeframe not in available_context
+    ]
     liquidity_delivery = {
         "symbol": symbol,
         "model": "LIQUIDITY_DELIVERY_RESEARCH",
@@ -2359,21 +2445,16 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
         "stop_loss": None,
         "take_profits": [],
         "rr": [],
-        "timeframe_alignment": {
-            timeframe: {
-                "trend": "UNKNOWN",
-                "status": "MARKET_CLOSED",
-                "candles": 0,
-                "required_candles": 40,
-            }
-            for timeframe in context_names
-        },
+        "timeframe_alignment": liquidity_alignment,
         "data_coverage": {
             "minimum_candles_per_timeframe": 40,
-            "available_timeframes": [],
+            "available_timeframes": list(available_context),
             "usable_timeframes": [],
-            "missing_timeframes": list(context_names),
-            "candle_counts": {timeframe: 0 for timeframe in context_names},
+            "missing_timeframes": missing_context,
+            "candle_counts": {
+                timeframe: candle_counts.get(timeframe, 0)
+                for timeframe in context_names
+            },
         },
         "primary_dol": None,
         "secondary_dol": None,
@@ -2393,7 +2474,7 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
         "candle_feed_status": "MARKET_CLOSED",
         "quote_status": quote_status,
         "live_market_watch_quote": quote_snapshot,
-        "feed_relationship": "The last verified quote is retained for reference; candle scans and actionable setup generation are paused while this market is closed.",
+        "feed_relationship": "Historical provider candles remain available for charts and higher-timeframe context while the market is closed; fresh scans and actionable setup generation remain paused.",
         "market_status": "MARKET_CLOSED",
         "market_phase": session.get("market_phase"),
         "next_open_at": session.get("next_open_at"),
@@ -2406,16 +2487,15 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
         "liquidity_delivery": liquidity_delivery,
         "gci_context": None,
         "selected_trade": None,
-        "provider_fetches": 0,
-        "provider_fetch_timings_ms": {},
-        "provider_batch_fetch_elapsed_ms": 0.0,
+        "provider_fetches": len(fetched),
+        "provider_fetch_timings_ms": fetch_timings_ms,
+        "provider_batch_fetch_elapsed_ms": fetch_elapsed_ms,
         "timeframe_analysis_timings_ms": {},
-        "market_batch_total_elapsed_ms": 0.0,
-        "provider_errors": {},
+        "market_batch_total_elapsed_ms": fetch_elapsed_ms,
+        "provider_errors": errors,
         "quote_error": quote_snapshot.get("detail") if quote_status != "LIVE" else None,
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
-
 
 def _configured_market_session_provider(symbol: str, quote_snapshot: dict | None = None) -> str | None:
     """Resolve the provider hint used by the instrument session calendar."""
