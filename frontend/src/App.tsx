@@ -249,13 +249,11 @@ const readCachedQuote = (marketSymbol: Symbol): CachedQuote | null => {
       provider: typeof value.provider === 'string' ? value.provider : null,
     })
   }
-  try {
-    addCandidate(JSON.parse(window.localStorage.getItem(quoteCacheKey(marketSymbol)) || 'null'))
-    // Older builds also stored the last price inside timeframe forecast snapshots.
-    for (const tf of ['1w', '4h', '1h', '15m', '5m'] as TF[]) {
-      addCandidate(JSON.parse(window.localStorage.getItem(`${marketSymbol}:${tf}:forecastSnapshot`) || 'null'))
-    }
-  } catch { /* One unavailable or malformed cache must not hide other saved prices. */ }
+  try { addCandidate(JSON.parse(window.localStorage.getItem(quoteCacheKey(marketSymbol)) || 'null')) } catch {}
+  // Older builds also stored the last price inside timeframe forecast snapshots.
+  for (const tf of ['1w', '4h', '1h', '15m', '5m'] as TF[]) {
+    try { addCandidate(JSON.parse(window.localStorage.getItem(`${marketSymbol}:${tf}:forecastSnapshot`) || 'null')) } catch {}
+  }
   candidates.sort((a, b) => {
     const aTime = a.updated_at ? Date.parse(a.updated_at) : Number.NEGATIVE_INFINITY
     const bTime = b.updated_at ? Date.parse(b.updated_at) : Number.NEGATIVE_INFINITY
@@ -974,7 +972,7 @@ export default function App() {
         ask: cached?.ask ?? null, spread: cached?.spread ?? null,
         updated_at: cached?.updated_at ?? null, provider: cached?.provider ?? null,
         last_known: Boolean(cached), signal: { trend: 'UNKNOWN' },
-      }];
+      }] as const;
     }));
   })
   const [allTf, setAllTf] = useState<Partial<Record<TF, Market>>>(() => readCachedMarkets(symbol))
@@ -1424,8 +1422,8 @@ export default function App() {
           }
         }))
         if (!cancelled) {
-          // Replace every card from the shared backend response; do not retain
-          // device-specific prices when a provider snapshot is unavailable.
+          // Merge provider responses into retained prices. A failed refresh must
+          // never erase a previously confirmed quote from this device.
           setHomeMarkets(previous => {
             const next = { ...(previous || {}) } as Record<Symbol, any>
             for (const [marketSymbol, quote] of results) {
