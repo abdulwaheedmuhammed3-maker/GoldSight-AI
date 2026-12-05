@@ -35,7 +35,7 @@ const navigation = [
   { id: "settings", label: "Settings", icon: "settings" },
 ] as const;
 
-type AppIconName = "home" | "markets" | "signals" | "portfolio" | "more" | "settings";
+type AppIconName = "home" | "markets" | "signals" | "portfolio" | "settings";
 
 function AppIcon({ name, className }: { name: AppIconName; className?: string }) {
   return (
