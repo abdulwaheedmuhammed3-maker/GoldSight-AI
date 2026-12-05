@@ -294,7 +294,7 @@ describe("SignalScanner", () => {
     );
 
     expect(scanner.scanQuote(quote)?.status).toBe("NO_SETUP");
-    expect(analyze).toHaveBeenCalledTimes(4);
+    expect(analyze).toHaveBeenCalledTimes(11);
     expect(scanner.getSnapshot().totalScans).toBe(1);
   });
 
