@@ -5,6 +5,7 @@ import FeedSettingsPanel from "./components/FeedSettingsPanel";
 import BackupRestorePanel from "./components/BackupRestorePanel";
 import DemoExecutionSettings from "./components/DemoExecutionSettings";
 import SignalCentre from "./components/SignalCentre";
+import HomeSignalPreview from "./components/HomeSignalPreview";
 import PortfolioDashboard from "./components/PortfolioDashboard";
 import type { SupportedTimeframe } from "./domain/market-data/market-data-engine";
 import { useVisibleInstrumentSymbols } from "./hooks/use-visible-instruments";
@@ -94,7 +95,7 @@ function AppIcon({ name, className }: { name: AppIconName; className?: string })
 }
 
 const pageDescriptions: Record<string, string> = {
-  overview: "Market prices, clear setups and one focused trading workspace.",
+  overview: "Market prices, active setups and one focused trading workspace.",
   markets: "Track your selected instruments, plus Gold and Bitcoin, without losing the last accepted quote.",
   signals: "Multi-timeframe analysis, validated setups, setup history and TP/SL outcome monitoring.",
   portfolio: "Manage paper trading, review performance and maintain your trade journal.",
@@ -249,7 +250,7 @@ export default function App() {
               <MarketGrid items={homeWatchlist} />
               <section className="workspace-grid">
                 <MarketChartPanel timeframe={activeTimeframe} onTimeframeChange={setActiveTimeframe} />
-                <SignalCentre />
+                <HomeSignalPreview onOpenSignals={() => setActivePage("signals")} />
               </section>
               <section className="bottom-grid">
                 <article className="surface feature-card feature-blue">
@@ -259,7 +260,7 @@ export default function App() {
                   <span className="feature-icon">♧</span><div><span className="card-kicker">NOTIFICATIONS</span><h3>TP1, TP2, TP3, TP4 and stop-loss alerts</h3><p>Get a separate notification whenever a tracked signal reaches TP1, TP2, TP3, TP4 or Stop Loss.</p></div>
                 </article>
                 <article className="surface feature-card feature-coral">
-                  <span className="feature-icon">⌂</span><div><span className="card-kicker">DEVICE MODE</span><h3>Independent Android engine</h3><p>Core market analysis does not require your Windows PC to remain switched on.</p></div>
+                  <span className="feature-icon">⌂</span><div><span className="card-kicker">ON-DEVICE ENGINE</span><h3>Local market analysis</h3><p>Market and signal analysis run on this device. A Windows PC is not required.</p></div>
                 </article>
               </section>
             </>
