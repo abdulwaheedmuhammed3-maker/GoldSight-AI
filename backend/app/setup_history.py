@@ -19,6 +19,16 @@ from psycopg.rows import dict_row
 _pool: ConnectionPool | None = None
 _pool_lock = threading.Lock()
 
+SUPPORTED_SETUP_TIMEFRAMES = frozenset({
+    "1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M",
+})
+
+
+def normalize_setup_timeframe(value: Any) -> str:
+    """Normalize timeframe identifiers without collapsing monthly 1M into 1m."""
+    raw = str(value or "").strip()
+    return "1M" if raw == "1M" else raw.lower()
+
 
 def _database_pool_settings() -> tuple[int, float]:
     """Return a bounded pool size and wait timeout for the API's concurrent recorder work."""
@@ -712,7 +722,7 @@ def import_local_setups(items: list[dict[str, Any]]) -> dict[str, int]:
     if not database_configured():
         raise RuntimeError("Persistent setup history is not configured.")
 
-    allowed_timeframes = {"1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M"}
+    allowed_timeframes = SUPPORTED_SETUP_TIMEFRAMES
     allowed_statuses = {"DETECTED", "ACTIVE", "VOID", "SL_HIT", "TP1_HIT", "TP2_HIT", "TP3_HIT", "TP4_HIT"}
 
     def parse_stamp(value: Any) -> datetime | None:
@@ -741,9 +751,7 @@ def import_local_setups(items: list[dict[str, Any]]) -> dict[str, int]:
                 skipped += 1
                 continue
             symbol = str(item.get("symbol") or "").strip().upper()
-            raw_timeframe = str(item.get("timeframe") or item.get("tf") or "").strip()
-            # Monthly 1M is case-sensitive and must never collapse into 1m.
-            timeframe = "1M" if raw_timeframe == "1M" else raw_timeframe.lower()
+            timeframe = normalize_setup_timeframe(item.get("timeframe") or item.get("tf"))
             side = str(item.get("side") or "").strip().upper()
             signal_time = parse_stamp(item.get("signal_time") or item.get("candleTime") or item.get("time"))
             detected_at = parse_stamp(item.get("detected_at") or item.get("time")) or signal_time
