@@ -530,6 +530,27 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
         return False
     bar = bars[-1]
     now = datetime.now(timezone.utc)
+    tracked_quote: dict[str, Any] = {}
+    try:
+        from app.market_data_manager import get_tracked_quote
+        tracked_quote = get_tracked_quote(symbol) or {}
+    except Exception:
+        tracked_quote = {}
+    quote_fresh = False
+    quote_stamp = None
+    try:
+        raw_quote_stamp = tracked_quote.get("updated_at")
+        if raw_quote_stamp:
+            quote_stamp = datetime.fromisoformat(str(raw_quote_stamp).replace("Z", "+00:00"))
+            if quote_stamp.tzinfo is None:
+                quote_stamp = quote_stamp.replace(tzinfo=timezone.utc)
+            quote_age = (now - quote_stamp.astimezone(timezone.utc)).total_seconds()
+            quote_fresh = (
+                tracked_quote.get("status") == "LIVE"
+                and -5 <= quote_age <= 60
+            )
+    except (TypeError, ValueError, OverflowError):
+        quote_fresh = False
     trade_state_changed = False
     connection_context = psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) if connection is None else nullcontext(connection)
     with connection_context as conn:
@@ -538,7 +559,10 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
         if allow_new_entries:
             account = _account(conn, for_update=True)
         open_trades = conn.execute(
-            """SELECT d.*, h.provider AS setup_provider
+            """SELECT d.*, h.provider AS setup_provider,
+                      h.status AS setup_status,
+                      h.reached_target AS setup_reached_target,
+                      h.targets_hit AS setup_targets_hit
                FROM goldsight_demo_trades d
                LEFT JOIN goldsight_setup_history h
                  ON h.id=d.setup_id OR (
@@ -549,20 +573,8 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                ORDER BY d.opened_at"""
         ).fetchall()
         for trade in open_trades:
-            if trade["symbol"] != symbol or trade["timeframe"] != timeframe or int(bar["time"]) <= int(trade.get("signal_candle_time") or 0):
+            if trade["symbol"] != symbol:
                 continue
-            if not same_provider_source(trade.get("setup_provider"), market_data.get("provider")):
-                diagnostics.update(
-                    status="WAITING_FOR_SOURCE_MATCH",
-                    reason="Position management paused because the latest candle source does not match the setup's original provider.",
-                )
-                continue
-            # If the trade opened part-way through this timeframe candle, its
-            # high/low may include prices from before the position existed.
-            if not _candle_started_after_trade_open(int(bar["time"]), trade.get("opened_at")):
-                continue
-            high, low = float(bar["high"]), float(bar["low"])
-            hit_sl = low <= trade["stop_loss"] if trade["side"] == "BUY" else high >= trade["stop_loss"]
             try:
                 stored_targets = json.loads(trade.get("target_levels") or "[]")
                 targets = [float(value) for value in stored_targets if math.isfinite(float(value)) and float(value) > 0]
@@ -572,16 +584,88 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             if not targets:
                 targets = [float(trade["take_profit"])]
 
-            hit_targets = []
-            for index, target in enumerate(targets[:4], start=1):
-                reached = high >= target if trade["side"] == "BUY" else low <= target
-                if reached:
-                    hit_targets.append((index, target))
-            if not hit_sl and not hit_targets:
-                conn.execute(
-                    "UPDATE goldsight_demo_trades SET last_mark_price=%s WHERE id=%s",
-                    (float(bar["close"]), trade["id"]),
+            setup_status = str(trade.get("setup_status") or "").upper()
+            history_hit_indices = _demo_history_target_indices(trade)
+            history_sl_hit = setup_status == "SL_HIT"
+            history_tp4_hit = (
+                setup_status == "TP4_HIT"
+                or (len(targets) >= 4 and 3 in history_hit_indices)
+            )
+            # Setup History is the durable record of targets already reached.
+            # This repairs demo positions that missed a candle/quote poll and
+            # prevents a later price retrace from erasing a genuine TP4 event.
+            hit_targets = [
+                (index + 1, targets[index])
+                for index in sorted(history_hit_indices)
+                if index < len(targets) and index < 4
+            ]
+            if history_tp4_hit and len(targets) >= 4:
+                hit_targets = [(index + 1, targets[index]) for index in range(4)]
+            hit_sl = history_sl_hit
+            mark_price = None
+
+            quote_matches_setup = (
+                quote_fresh
+                and quote_stamp is not None
+                and quote_stamp > trade["opened_at"]
+                and same_provider_source(trade.get("setup_provider"), tracked_quote.get("provider"))
+            )
+            candle_matches_setup = same_provider_source(
+                trade.get("setup_provider"), market_data.get("provider")
+            )
+            candle_is_usable = (
+                candle_matches_setup
+                and _demo_timeframe_can_manage(str(trade["timeframe"]), str(timeframe))
+                and int(bar["time"]) > int(trade.get("signal_candle_time") or 0)
+                and _candle_started_after_trade_open(int(bar["time"]), trade.get("opened_at"))
+            )
+
+            if quote_matches_setup:
+                current_quote_price = tracked_quote.get("price")
+                previous_quote_price = trade.get("last_mark_price")
+                mark_price = float(current_quote_price)
+                if previous_quote_price is not None:
+                    for index, target in enumerate(targets[:4], start=1):
+                        if _demo_quote_level_crossed(
+                            previous_quote_price, mark_price, target, trade["side"], "TP"
+                        ):
+                            hit_targets.append((index, target))
+                    hit_sl = hit_sl or _demo_quote_level_crossed(
+                        previous_quote_price, mark_price, float(trade["stop_loss"]), trade["side"], "SL"
+                    )
+            elif candle_is_usable:
+                # Fallback to same-provider candles at the trade timeframe or finer.
+                # A 5M candle can manage a 4H position; a 1H candle cannot manage 5M.
+                high, low = float(bar["high"]), float(bar["low"])
+                hit_sl = hit_sl or (
+                    low <= trade["stop_loss"] if trade["side"] == "BUY"
+                    else high >= trade["stop_loss"]
                 )
+                mark_price = float(bar["close"])
+                for index, target in enumerate(targets[:4], start=1):
+                    reached = high >= target if trade["side"] == "BUY" else low <= target
+                    if reached:
+                        hit_targets.append((index, target))
+            elif not hit_targets and not hit_sl:
+                diagnostics.update(
+                    status="WAITING_FOR_SOURCE_MATCH",
+                    reason="Waiting for a fresh quote or equal/finer candle from this setup's original provider.",
+                )
+                continue
+
+            # Keep each TP index once and in ascending order.
+            hit_by_index = {index: price for index, price in hit_targets}
+            hit_targets = sorted(hit_by_index.items())
+            if history_tp4_hit:
+                # Once the linked setup has recorded TP4, the demo trade must
+                # settle at TP4 even if price has since retraced or touched SL.
+                hit_sl = False
+            if not hit_sl and not hit_targets:
+                if mark_price is not None and math.isfinite(mark_price) and mark_price > 0:
+                    conn.execute(
+                        "UPDATE goldsight_demo_trades SET last_mark_price=%s WHERE id=%s",
+                        (mark_price, trade["id"]),
+                    )
                 continue
 
             # OHLC cannot prove intrabar ordering; SL wins ties.
