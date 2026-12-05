@@ -619,6 +619,33 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 and int(bar["time"]) > int(trade.get("signal_candle_time") or 0)
                 and _candle_started_after_trade_open(int(bar["time"]), trade.get("opened_at"))
             )
+            replay_hit_indices: set[int] = set()
+            replay_sl_hit = False
+            if candle_is_usable:
+                # Catch up all completed same-provider candles since the position
+                # opened. A target remains reached even if price later retraces.
+                for completed_bar in bars:
+                    completed_time = int(completed_bar["time"])
+                    if (
+                        completed_time <= int(trade.get("signal_candle_time") or 0)
+                        or not _candle_started_after_trade_open(completed_time, trade.get("opened_at"))
+                    ):
+                        continue
+                    candle_high, candle_low = float(completed_bar["high"]), float(completed_bar["low"])
+                    touched_indices = {
+                        index for index, target in enumerate(targets[:4])
+                        if (candle_high >= target if trade["side"] == "BUY" else candle_low <= target)
+                    }
+                    replay_hit_indices.update(touched_indices)
+                    candle_stop = (
+                        candle_low <= trade["stop_loss"] if trade["side"] == "BUY"
+                        else candle_high >= trade["stop_loss"]
+                    )
+                    if candle_stop:
+                        replay_sl_hit = True
+                        break
+                    if 3 in replay_hit_indices:
+                        break
 
             if quote_matches_setup:
                 current_quote_price = tracked_quote.get("price")
@@ -652,6 +679,13 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                     reason="Waiting for a fresh quote or equal/finer candle from this setup's original provider.",
                 )
                 continue
+
+            # Same-provider candle replay fills gaps if the market tick crossed
+            # a target between scanner polls and then returned through it.
+            for index in sorted(replay_hit_indices):
+                if index < len(targets):
+                    hit_targets.append((index + 1, targets[index]))
+            hit_sl = hit_sl or replay_sl_hit
 
             # Keep each TP index once and in ascending order.
             hit_by_index = {index: price for index, price in hit_targets}
