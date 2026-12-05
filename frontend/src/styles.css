@@ -1237,3 +1237,119 @@ html[data-theme="light"] .market-session-banner{border-color:#d57b88;border-left
 html[data-theme="light"] .market-session-banner-title{color:#a51f34}
 html[data-theme="light"] .market-session-banner>span:not(.market-session-banner-title){color:#6f3540}
 @media(max-width:520px){.market-session-banner{gap:8px 12px;padding:12px;font-size:10px}.market-session-banner-title{width:100%}}
+
+
+/* Zone-first signal visibility: developing candidates are informational, never trade actions. */
+.v1-zone-summary,
+.v1-zone-candidate {
+  display: grid;
+  gap: 6px;
+  margin: 10px 0;
+  padding: 11px 12px;
+  border: 1px solid #303b4b;
+  border-radius: 9px;
+  background: #101820;
+}
+.v1-zone-summary > span,
+.v1-zone-candidates-heading {
+  color: #93a2b6;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .8px;
+}
+.v1-zone-summary > b,
+.v1-zone-candidate > strong {
+  color: #eaf0f8;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.v1-zone-summary > small,
+.v1-zone-candidate > small {
+  color: #8b99ac;
+  font-size: 9px;
+}
+.v1-zone-candidates {
+  display: grid;
+  gap: 7px;
+  margin: 12px 0;
+}
+.v1-zone-candidates-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.v1-zone-candidates-heading > span {
+  color: #d2ae64;
+}
+.v1-zone-candidate {
+  margin: 0;
+}
+.v1-zone-candidate.buy {
+  border-left: 3px solid #36c999;
+}
+.v1-zone-candidate.sell {
+  border-left: 3px solid #ed697f;
+}
+.v1-zone-candidate-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.v1-zone-candidate-head b {
+  color: #e5edf8;
+  font-size: 10px;
+}
+.v1-zone-candidate-head span {
+  color: #9aa8ba;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: .4px;
+}
+.v1-zone-candidate p {
+  margin: 0;
+  color: #8f9db0;
+  font-size: 9px;
+  line-height: 1.45;
+}
+.v1-timeframe-scan-details {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #26313d;
+}
+.v1-timeframe-scan-details > summary {
+  color: #c5d0dd;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.v1-timeframe-scan-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 9px;
+}
+.v1-timeframe-scan-item {
+  display: grid;
+  gap: 3px;
+  padding: 8px 9px;
+  border: 1px solid #273341;
+  border-radius: 7px;
+  background: #0d141b;
+}
+.v1-timeframe-scan-item > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 9px;
+}
+.v1-timeframe-scan-item > div > b {
+  color: #dfe7f1;
+}
+.v1-timeframe-scan-item > small {
+  color: #8795a8;
+  font-size: 8px;
+  line-height: 1.4;
+}
+@media (max-width: 600px) {
+  .v1-zone-summary, .v1-zone-candidate { padding: 9px; }
+}
