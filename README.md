@@ -79,9 +79,9 @@ Open the URL printed by Vite. From Android on the same Wi-Fi, open `http://192.1
 
 ### Shared demo-account access
 
-The demo balance, simulated positions and shared setup history are protected by a backend access key. Configure `DEMO_API_TOKEN` in the backend environment with a randomly generated value of at least 24 characters. Configure `DEMO_RESET_TOKEN` separately for destructive account resets; both values must remain server-side and must never be added to `VITE_*` variables or committed to source control.
+The demo balance, simulated positions and shared setup history are protected by a backend access key. Configure `DEMO_API_TOKEN` in the backend environment with a randomly generated value of at least 24 characters. Configure a different `DEMO_RESET_TOKEN` for destructive account resets. **These keys must be different**: the demo-access key never authorizes account resets. Both values must remain server-side and must never be added to `VITE_*` variables or committed to source control.
 
-V1 asks for the demo access key when it first loads shared account/history data and holds it in browser session storage for that session. If `DEMO_API_TOKEN` is not configured, the API temporarily falls back to the existing `DEMO_RESET_TOKEN` for compatibility. Prefer setting a dedicated `DEMO_API_TOKEN`.
+V1 asks for the demo access key when it first loads shared account/history data and holds it in browser session storage for that session. The backend fails closed if `DEMO_API_TOKEN` is missing; it does not fall back to the reset key.
 
 ### 3. Run tests and build
 
