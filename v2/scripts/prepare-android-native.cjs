@@ -80,12 +80,12 @@ if (!manifest.includes("com.tradesight.mobile.MarketMonitorService")) {
       "            <property",
       '                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"',
       '                android:value="User-initiated continuous trading-signal monitoring with live market data, setup detection and TP/SL alerts; shown with a persistent notification and user stop control." />',
-    ].join("\\n");
+    ].join("\n");
     if (!serviceBlock.includes("android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE")) {
       if (serviceBlock.trimEnd().endsWith("/>")) {
-        serviceBlock = serviceBlock.replace(/\\s*\\/>$/, ">\\n" + specialUseProperty + "\\n        </service>");
+        serviceBlock = serviceBlock.replace(/\s*\/>$/, ">\n" + specialUseProperty + "\n        </service>");
       } else {
-        serviceBlock = serviceBlock.replace("</service>", specialUseProperty + "\\n        </service>");
+        serviceBlock = serviceBlock.replace("</service>", specialUseProperty + "\n        </service>");
       }
     }
     manifest = manifest.slice(0, serviceStart) + serviceBlock + manifest.slice(serviceEnd);
