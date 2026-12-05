@@ -636,8 +636,6 @@ def exness_auth_diagnostics():
         message = str(exc)
         if "EXN_DISCOVERY_BASE_URL is missing" in message:
             return "GATEWAY_HOST_NOT_CONFIGURED"
-        if "documentation example host" in message:
-            return "DOCUMENTATION_EXAMPLE_HOST_CONFIGURED"
         if "provider_code=AUTH_INVALID_API_KEY" in message or "provider_code=1000" in message:
             return "INVALID_API_KEY_OR_KEY_ID"
         if "provider_code=AUTH_INVALID_SIGNATURE" in message or "provider_code=1001" in message:
