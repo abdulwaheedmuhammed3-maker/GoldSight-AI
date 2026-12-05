@@ -95,8 +95,10 @@ public final class MarketMonitorService extends Service {
             return START_NOT_STICKY;
         }
 
-        ensureForeground(intent);
-        if (ACTION_START_WORKER.equals(action)) {
+        boolean restoreWorker = intent == null &&
+            getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_WORKER_RUNNING, false);
+        if (!ensureForeground(intent)) return START_NOT_STICKY;
+        if (ACTION_START_WORKER.equals(action) || restoreWorker) {
             startBackgroundWorker();
         } else if (ACTION_STOP_WORKER.equals(action)) {
             stopBackgroundWorker("STOPPED");
@@ -104,12 +106,13 @@ public final class MarketMonitorService extends Service {
         return START_STICKY;
     }
 
-    private void ensureForeground(Intent intent) {
+    private boolean ensureForeground(Intent intent) {
         String title = intent == null ? null : intent.getStringExtra(EXTRA_TITLE);
         String body = intent == null ? null : intent.getStringExtra(EXTRA_BODY);
         if (title == null || title.trim().isEmpty()) title = "TradeSight monitoring active";
         if (body == null || body.trim().isEmpty()) body = "Background market engine is ready when TradeSight is minimized.";
 
+        boolean wasRunning = serviceRunning;
         try {
             Notification notification = buildNotification(title, body);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -128,16 +131,17 @@ public final class MarketMonitorService extends Service {
                 .putString(PREF_STOP_REASON, "Android refused to start the foreground service: " + error.getClass().getSimpleName())
                 .apply();
             stopSelf();
-            return;
+            return false;
         }
 
         serviceRunning = true;
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+        android.content.SharedPreferences.Editor state = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putBoolean(PREF_RUNNING, true)
-            .putLong(PREF_STARTED_AT, System.currentTimeMillis())
-            .putString(PREF_STOP_REASON, null)
-            .apply();
+            .putString(PREF_STOP_REASON, null);
+        if (!wasRunning) state.putLong(PREF_STARTED_AT, System.currentTimeMillis());
+        state.apply();
         acquireWakeLock();
+        return true;
     }
 
     private void createNotificationChannels() {
