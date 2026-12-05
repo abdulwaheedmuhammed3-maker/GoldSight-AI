@@ -33,12 +33,16 @@ from app.market import MarketUnavailable, _parse_quote_pair, _quote_midpoint_spr
 logger = logging.getLogger(__name__)
 
 TIMEFRAMES = {
+    "1m": ("M1", 60),
     "5m": ("M5", 300),
     "15m": ("M15", 900),
     "30m": ("M30", 1800),
     "1h": ("H1", 3600),
+    "2h": ("H2", 7200),
     "4h": ("H4", 14400),
+    "1d": ("D1", 86400),
     "1w": ("W1", 604800),
+    "1M": ("MN1", 2678400),
 }
 _LOCK = Lock()
 _ACCESS_POINT: str | None = None
@@ -411,7 +415,7 @@ def exness_quote(symbol: str, timeout: float = 8.0) -> dict[str, Any]:
 
 def exness_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, Any]:
     if timeframe not in TIMEFRAMES:
-        raise MarketUnavailable("Exness timeframe must be 5m, 15m, 30m, 1h, or 4h.")
+        raise MarketUnavailable("Unsupported Exness chart timeframe.")
     account_id = os.getenv("EXN_ACCOUNT_ID", "").strip()
     instrument = os.getenv("EXN_INSTRUMENT_" + symbol, symbol).strip()
     ap = _access_point()

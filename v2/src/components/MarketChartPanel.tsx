@@ -8,7 +8,8 @@ import { getMarketSessionStatus } from "../domain/market-data/market-session";
 import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
 import { marketEngine } from "../domain/market-data/runtime";
 import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
-import { useCanonicalQuote } from "../hooks/use-market-data";
+import { useCanonicalQuote, useCandles } from "../hooks/use-market-data";
+import type { HistoricalCandle } from "../domain/market-data/feed-adapter";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
 import PriceChart from "./PriceChart";
 
@@ -18,6 +19,18 @@ interface MarketChartPanelProps {
 }
 
 type ChartInstrument = VisibleInstrumentSymbol;
+
+function currentTrend(candles: readonly HistoricalCandle[]): "BULLISH" | "BEARISH" | "RANGE" | "—" {
+  const closes = candles.filter((bar) => bar.closed !== false).slice(-120).map((bar) => bar.close);
+  if (closes.length < 21) return "—";
+  const ema = (values: number[], period: number) => {
+    const alpha = 2 / (period + 1);
+    return values.slice(1).reduce((value, item) => alpha * item + (1 - alpha) * value, values[0]);
+  };
+  const fast = ema(closes, 9);
+  const slow = ema(closes, 21);
+  return fast > slow ? "BULLISH" : fast < slow ? "BEARISH" : "RANGE";
+}
 
 function formatPrice(price: number, digits: number): string {
   return new Intl.NumberFormat("en-US", {
@@ -37,15 +50,32 @@ export default function MarketChartPanel({
   const visibleCommoditySymbols = visibleInstrumentSymbols.filter((symbol) =>
     (COMMODITY_SYMBOLS as readonly string[]).includes(symbol),
   );
-  const [instrumentId, setInstrumentId] = useState<ChartInstrument>("BTCUSD");
+  const [instrumentId, setInstrumentId] = useState<ChartInstrument>(() => {
+    try {
+      const saved = window.localStorage.getItem("tradesight-v2-chart-instrument-v1");
+      return saved && visibleInstrumentSymbols.includes(saved as ChartInstrument)
+        ? saved as ChartInstrument
+        : "BTCUSD";
+    } catch {
+      return "BTCUSD";
+    }
+  });
   const [clock, setClock] = useState(() => Date.now());
   const providerId = instrumentId === "BTCUSD" ? "Binance Spot" : "SiftingIO Market Data";
   const quote = useCanonicalQuote(instrumentId);
+  const chartCandles = useCandles(instrumentId, timeframe, providerId);
+  const selectedTrend = currentTrend(chartCandles);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!visibleInstrumentSymbols.includes(instrumentId)) {
       setInstrumentId("XAUUSD");
+      return;
+    }
+    try {
+      window.localStorage.setItem("tradesight-v2-chart-instrument-v1", instrumentId);
+    } catch {
+      // Keep chart interaction available when local storage is unavailable.
     }
   }, [instrumentId, visibleInstrumentSymbols]);
 
@@ -95,8 +125,12 @@ export default function MarketChartPanel({
           <span className="chart-price-label">{priceLabel}{price ? " · " + price.priceBasis.toUpperCase() : ""}</span>
           <strong>{price ? formatPrice(price.price, price.digits) : "—"}</strong>
         </div>
+        <div className="chart-current-trend" aria-live="polite">
+          <small>MARKET TREND · {timeframe.toUpperCase()}</small>
+          <b className={selectedTrend === "BULLISH" ? "trend-bullish" : selectedTrend === "BEARISH" ? "trend-bearish" : "trend-neutral"}>{selectedTrend}</b>
+        </div>
         <div className="chart-price-meta">
-          <span>{price ? "Source time " + new Date(price.sourceTimeMs).toLocaleTimeString() : "—"}</span>
+          <span>{price ? "Last provider date " + new Date(price.sourceTimeMs).toLocaleDateString() : "—"}</span>
           <span>{price ? price.provider : "—"}</span>
         </div>
       </div>
@@ -125,7 +159,7 @@ export default function MarketChartPanel({
           </select>
         </label>
         <div className="timeframe-list">
-          {(["5m", "15m", "1h", "4h", "1w"] as const).map((item) => (
+          {(["1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M"] as const).map((item) => (
             <button
               className={timeframe === item ? "selected" : ""}
               onClick={() => onTimeframeChange(item)}

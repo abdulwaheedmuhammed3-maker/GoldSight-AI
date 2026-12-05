@@ -349,6 +349,12 @@ button { cursor: pointer; }
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+.chart-current-trend { display: grid; gap: 4px; min-width: 88px; align-content: center; }
+.chart-current-trend small { color: #9299ae; font-size: 8px; font-weight: 800; }
+.chart-current-trend b { width: fit-content; padding: 5px 8px; border-radius: 7px; font-size: 9px; font-weight: 900; }
+.chart-current-trend .trend-bullish { color: #087b59; background: #e4f8ef; }
+.chart-current-trend .trend-bearish { color: #b52e49; background: #ffe9ed; }
+.chart-current-trend .trend-neutral { color: #737b91; background: #f0f1f5; }
 .chart-price-meta { display: grid; gap: 4px; color: #8089a2; font-size: 8px; text-align: right; }
 .chart-state.state-live { color: #247c64; background: #e9f7f1; }
 .chart-state.state-stale,.chart-state.state-offline { color: #9b743e; background: #fff5e4; }

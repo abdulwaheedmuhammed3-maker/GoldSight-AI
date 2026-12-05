@@ -164,13 +164,13 @@ describe("MarketDataEngine shared price path", () => {
 
     engine.connect("XAUUSD", "test-stream");
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    expect(loadCandles).toHaveBeenCalledTimes(5);
+    expect(loadCandles).toHaveBeenCalledTimes(11);
 
     now += 30_001;
     adapter.emit(makeQuote(101.25, now, 2));
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-    expect(loadCandles).toHaveBeenCalledTimes(10);
+    expect(loadCandles).toHaveBeenCalledTimes(22);
   });
 
   it("keeps last-known-good quote and candle after the feed disconnects", () => {

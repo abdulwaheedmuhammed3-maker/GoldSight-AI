@@ -1,5 +1,6 @@
 import type { CanonicalQuote } from "./types";
 import type { FeedCallbacks, FeedConnection, HistoricalCandle, MarketFeedAdapter } from "./feed-adapter";
+import { aggregateFixedTimeframeCandles } from "./historical-candle-aggregation";
 
 interface BinanceTickerMessage {
   e?: string;
@@ -436,17 +437,21 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
     limit: number,
   ): Promise<readonly HistoricalCandle[]> {
     const providerSymbol = SYMBOLS[instrumentId];
-    const interval = timeframe.toLowerCase();
-    if (!providerSymbol || !["5m", "15m", "1h", "4h", "1w"].includes(interval)) {
+    const interval = timeframe === "1M" ? "1M" : timeframe.toLowerCase();
+    const supportedIntervals = ["1m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w", "1M"];
+    if (!providerSymbol || (timeframe !== "45m" && !supportedIntervals.includes(interval))) {
       throw new Error("Binance candle history does not support this instrument/timeframe.");
     }
 
+    const sourceInterval = timeframe === "45m" ? "15m" : interval;
+    const sourceLimit = timeframe === "45m" ? Math.min(1_000, Math.max(3, Math.trunc(limit) * 3 + 6))
+      : Math.min(1_000, Math.max(1, Math.trunc(limit)));
     const body = await fetchBinanceJson(
       "/api/v3/klines",
       new URLSearchParams({
         symbol: providerSymbol,
-        interval,
-        limit: String(Math.min(1_000, Math.max(1, Math.trunc(limit)))),
+        interval: sourceInterval,
+        limit: String(sourceLimit),
       }),
     );
     if (!Array.isArray(body)) throw new Error("Binance returned an invalid candle history payload.");
@@ -455,6 +460,8 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
       .filter((item): item is HistoricalCandle => item !== null)
       .sort((a, b) => a.time - b.time);
     if (!candles.length) throw new Error("Binance returned no completed valid candles.");
-    return candles;
+    return timeframe === "45m"
+      ? aggregateFixedTimeframeCandles(candles, 900, 2_700, Date.now())
+      : candles;
   }
 }

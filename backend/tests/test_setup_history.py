@@ -1,6 +1,11 @@
 from datetime import datetime, timezone
 
-from app.setup_history import record_setup, _target_reached_before_entry
+from app.setup_history import (
+    SUPPORTED_SETUP_TIMEFRAMES,
+    normalize_setup_timeframe,
+    record_setup,
+    _target_reached_before_entry,
+)
 
 
 def _valid_market():
@@ -446,3 +451,15 @@ def test_live_quote_outcome_monitor_ignores_unverified_quotes(monkeypatch):
     assert setup_history.refresh_setup_outcomes_from_quote(
         "XAUUSD", {"status": "LIVE", "price": float("nan"), "updated_at": "2026-12-05T00:00:00Z"}, 4010.0
     ) == 0
+
+
+
+def test_setup_history_accepts_all_chart_and_scanner_timeframes():
+    expected = {"1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M"}
+    assert SUPPORTED_SETUP_TIMEFRAMES == expected
+
+
+def test_monthly_timeframe_is_not_normalized_to_one_minute():
+    assert normalize_setup_timeframe("1M") == "1M"
+    assert normalize_setup_timeframe("1m") == "1m"
+    assert normalize_setup_timeframe(" 15M ") == "15m"
