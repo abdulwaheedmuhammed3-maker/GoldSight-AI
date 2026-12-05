@@ -156,3 +156,8 @@ The following tests are release blockers:
 TradeSight can guarantee that its own screens use one canonical quote snapshot and that its chart is built consistently from that source. It cannot guarantee that an upstream provider emits a new tick every second, that every asset has a free real-time feed, or that unrelated brokers show identical prices. Provider latency, market session, spread and instrument contract specifications remain real-world constraints.
 
 The product must communicate those constraints honestly rather than fabricate prices or label cached data as live.
+
+
+## Weekly signal context
+
+V2 uses the same selected-provider history source for 1W and the execution frames. SiftingIO weekly bars are aggregated from daily source candles so the 40-bar context requirement can be met within the provider's historical request limits. A weekly reading is eligible only with 40 completed bars and a latest close no older than ten days. It must align with the 4H bias, and at least three fresh directions among 1W/4H/1H/15M/5M must agree. Missing or stale readings do not count toward confluence.
