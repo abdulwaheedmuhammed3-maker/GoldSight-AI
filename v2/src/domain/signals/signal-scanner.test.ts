@@ -80,6 +80,7 @@ describe("SignalScanner", () => {
       invalidationPrice: 98,
       confidence: 70,
       structure: "BOS",
+      zone: { kind: "DEMAND_SUPPORT", lower: 98, upper: 99, midpoint: 98.5, pivotCount: 3, touchCount: 2, strengthScore: 80, lastSeen: now - 300, lastReaction: now - 300, invalidated: false },
       trends: { "4h": "BULLISH", "1h": "BULLISH", "15m": "BULLISH", "5m": "BULLISH" },
       reasoning: [],
     } as unknown as TradingSignal;
