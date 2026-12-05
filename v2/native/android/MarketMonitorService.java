@@ -75,18 +75,24 @@ public final class MarketMonitorService extends Service {
 
     public static void enterBackground(Context context) {
         MarketMonitorService current = instance;
-        if (current != null) current.mainHandler.post(() -> {
+        if (current == null) return;
+        Runnable handoff = () -> {
             current.appForeground = false;
             current.startHeadlessEngine();
-        });
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) handoff.run();
+        else current.mainHandler.post(handoff);
     }
 
     public static void enterForeground(Context context) {
         MarketMonitorService current = instance;
-        if (current != null) current.mainHandler.post(() -> {
+        if (current == null) return;
+        Runnable handoff = () -> {
             current.appForeground = true;
             current.stopHeadlessEngine();
-        });
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) handoff.run();
+        else current.mainHandler.post(handoff);
     }
 
     @Override
