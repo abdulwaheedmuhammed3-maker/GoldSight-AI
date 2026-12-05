@@ -643,11 +643,12 @@ def _rank_developing_zone_opportunities(
                 break
         if duplicate:
             continue
-        candidate.pop("_zone_side", None)
-        candidate.pop("zone_bounds", None)
         selected.append(candidate)
         if len(selected) >= max(1, min(3, int(limit))):
             break
+    for candidate in selected:
+        candidate.pop("_zone_side", None)
+        candidate.pop("zone_bounds", None)
     return selected
 
 
