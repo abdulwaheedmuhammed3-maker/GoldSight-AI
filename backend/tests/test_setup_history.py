@@ -420,3 +420,218 @@ def test_setup_activation_event_only_emits_on_detected_to_active_transition():
     assert _setup_activation_notification_event(row, "XAUUSD", "15m", None) is None
     already_active = {**row, "status": "ACTIVE"}
     assert _setup_activation_notification_event(already_active, "XAUUSD", "15m", entered_at) is None
+
+
+def _quote_outcome_row(**overrides):
+    base = {
+        "id": 701,
+        "symbol": "XAUUSD",
+        "timeframe": "5m",
+        "side": "BUY",
+        "signal_time": datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc),
+        "entry": 4000.0,
+        "stop_loss": 3990.0,
+        "take_profits": [4010.0, 4020.0, 4030.0, 4040.0],
+        "provider": "Exness Trader API",
+        "status": "DETECTED",
+        "outcome_at": None,
+        "outcome_price": None,
+        "entered_at": None,
+        "reached_target": None,
+        "targets_hit": [],
+        "last_quote_at": None,
+    }
+    base.update(overrides)
+    return base
+
+
+def _outcome_quote(stamp, bid, ask, **overrides):
+    quote = {
+        "symbol": "XAUUSD",
+        "provider": "Exness Trader API · tick feed",
+        "status": "LIVE",
+        "quote_type": "broker_quote",
+        "bid": bid,
+        "ask": ask,
+        "price": (bid + ask) / 2,
+        "updated_at": stamp.isoformat(),
+    }
+    quote.update(overrides)
+    return quote
+
+
+def test_live_quote_activates_buy_setup_only_after_executable_entry_crossing():
+    from app.setup_history import _evaluate_setup_quote_row, _validated_outcome_quote
+
+    signal_time = datetime.now(timezone.utc) - timedelta(minutes=3)
+    previous_time = signal_time + timedelta(seconds=30)
+    current_time = previous_time + timedelta(seconds=15)
+    row = _quote_outcome_row(signal_time=signal_time)
+    previous = _outcome_quote(previous_time, 4000.2, 4000.4)
+    current = _outcome_quote(current_time, 3999.8, 3999.9)
+    validated = _validated_outcome_quote("XAUUSD", current)
+
+    result = _evaluate_setup_quote_row(row, validated, previous)
+
+    assert result is not None
+    assert result["status"] == "ACTIVE"
+    assert result["entered_at"] == current_time
+    assert [event["event_type"] for event in result["events"]] == ["ACTIVE"]
+
+
+def test_live_quote_uses_bid_for_buy_take_profit_and_emits_each_crossed_target():
+    from app.setup_history import _evaluate_setup_quote_row, _validated_outcome_quote
+
+    signal_time = datetime.now(timezone.utc) - timedelta(minutes=3)
+    quote_time = signal_time + timedelta(minutes=2)
+    row = _quote_outcome_row(
+        signal_time=signal_time,
+        status="ACTIVE",
+        entered_at=signal_time + timedelta(minutes=1),
+        last_quote_at=signal_time + timedelta(minutes=1),
+    )
+    quote = _validated_outcome_quote(
+        "XAUUSD", _outcome_quote(quote_time, 4020.2, 4020.4)
+    )
+
+    result = _evaluate_setup_quote_row(row, quote)
+
+    assert result is not None
+    assert result["status"] == "TP2_HIT"
+    assert result["targets_hit"] == [0, 1]
+    assert [event["event_type"] for event in result["events"]] == ["TP1", "TP2"]
+    assert all(event["observed_price"] == 4020.2 for event in result["events"])
+
+
+def test_live_quote_uses_ask_for_sell_take_profit_and_bid_for_entry():
+    from app.setup_history import _evaluate_setup_quote_row, _validated_outcome_quote
+
+    signal_time = datetime.now(timezone.utc) - timedelta(minutes=3)
+    previous_time = signal_time + timedelta(minutes=1)
+    entry_time = previous_time + timedelta(seconds=15)
+    row = _quote_outcome_row(
+        side="SELL",
+        entry=4000.0,
+        stop_loss=4010.0,
+        take_profits=[3990.0, 3980.0, 3970.0, 3960.0],
+        signal_time=signal_time,
+        provider="OANDA v20 API",
+    )
+    previous = {
+        **_outcome_quote(previous_time, 3999.0, 3999.2),
+        "provider": "OANDA v20 API · pricing feed",
+    }
+    current = _validated_outcome_quote(
+        "XAUUSD",
+        {
+            **_outcome_quote(entry_time, 4000.1, 4000.3),
+            "provider": "OANDA v20 API · pricing feed",
+        },
+    )
+
+    result = _evaluate_setup_quote_row(row, current, previous)
+
+    assert result is not None
+    assert result["status"] == "ACTIVE"
+    assert [event["event_type"] for event in result["events"]] == ["ACTIVE"]
+
+
+def test_live_quote_sell_tp_uses_ask_not_bid():
+    from app.setup_history import _evaluate_setup_quote_row, _validated_outcome_quote
+
+    signal_time = datetime.now(timezone.utc) - timedelta(minutes=3)
+    quote_time = signal_time + timedelta(minutes=2)
+    row = _quote_outcome_row(
+        side="SELL",
+        entry=4000.0,
+        stop_loss=4010.0,
+        take_profits=[3990.0, 3980.0, 3970.0, 3960.0],
+        signal_time=signal_time,
+        status="ACTIVE",
+        entered_at=signal_time + timedelta(minutes=1),
+        last_quote_at=signal_time + timedelta(minutes=1),
+        provider="OANDA v20 API",
+    )
+    quote = _validated_outcome_quote(
+        "XAUUSD",
+        {
+            **_outcome_quote(quote_time, 3989.7, 3989.9),
+            "provider": "OANDA v20 API · pricing feed",
+        },
+    )
+
+    result = _evaluate_setup_quote_row(row, quote)
+
+    assert result is not None
+    assert result["status"] == "TP1_HIT"
+    assert result["targets_hit"] == [0]
+    assert result["events"][0]["event_type"] == "TP1"
+    assert result["events"][0]["observed_price"] == 3989.9
+
+
+def test_live_quote_stop_loss_event_is_once_only_and_preserves_prior_tp_history():
+    from app.setup_history import _evaluate_setup_quote_row, _validated_outcome_quote
+
+    signal_time = datetime.now(timezone.utc) - timedelta(minutes=4)
+    prior_tp_time = signal_time + timedelta(minutes=2)
+    stop_time = prior_tp_time + timedelta(seconds=15)
+    row = _quote_outcome_row(
+        status="TP1_HIT",
+        entered_at=signal_time + timedelta(minutes=1),
+        reached_target=1,
+        targets_hit=[0],
+        outcome_at=prior_tp_time,
+        outcome_price=4010.0,
+        last_quote_at=prior_tp_time,
+    )
+    quote = _validated_outcome_quote(
+        "XAUUSD", _outcome_quote(stop_time, 3989.8, 3990.0)
+    )
+
+    result = _evaluate_setup_quote_row(row, quote)
+
+    assert result is not None
+    assert result["status"] == "TP1_HIT"
+    assert result["outcome_at"] == prior_tp_time
+    assert result["outcome_price"] == 4010.0
+    assert [event["event_type"] for event in result["events"]] == ["SL"]
+
+
+def test_live_quote_rejects_stale_snapshot_and_cross_provider_data():
+    from app.setup_history import (
+        _evaluate_setup_quote_row,
+        _validated_outcome_quote,
+    )
+
+    signal_time = datetime.now(timezone.utc) - timedelta(minutes=5)
+    row = _quote_outcome_row(signal_time=signal_time)
+    stale = _outcome_quote(datetime.now(timezone.utc) - timedelta(minutes=3), 4000, 4000.2)
+    snapshot = _outcome_quote(datetime.now(timezone.utc), 4000, 4000.2, quote_type="REST_SNAPSHOT")
+    assert _validated_outcome_quote("XAUUSD", stale) is None
+    assert _validated_outcome_quote("XAUUSD", snapshot) is None
+
+    current_time = datetime.now(timezone.utc)
+    quote = _validated_outcome_quote(
+        "XAUUSD",
+        _outcome_quote(current_time, 3999.8, 4000.0, provider="OANDA v20 API"),
+    )
+    previous = _outcome_quote(current_time - timedelta(seconds=10), 4000.2, 4000.4)
+    assert _evaluate_setup_quote_row(row, quote, previous) is None
+
+
+def test_live_quote_marks_target_reached_before_entry_as_void():
+    from app.setup_history import _evaluate_setup_quote_row, _validated_outcome_quote
+
+    signal_time = datetime.now(timezone.utc) - timedelta(minutes=3)
+    quote_time = signal_time + timedelta(minutes=2)
+    row = _quote_outcome_row(signal_time=signal_time)
+    quote = _validated_outcome_quote(
+        "XAUUSD", _outcome_quote(quote_time, 4011.0, 4011.2)
+    )
+
+    result = _evaluate_setup_quote_row(row, quote)
+
+    assert result is not None
+    assert result["status"] == "VOID"
+    assert result["outcome_price"] == 4010.0
+    assert result["events"] == []
