@@ -1,5 +1,9 @@
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+
+const projectRoot = dirname(fileURLToPath(import.meta.url));
 
 function offlineShellPlugin(): Plugin {
   let basePath = "/";
@@ -13,6 +17,7 @@ function offlineShellPlugin(): Plugin {
       const precache = [
         basePath,
         basePath + "index.html",
+        basePath + "background-monitor.html",
         basePath + "manifest.webmanifest",
         basePath + "icons/tradesight.svg",
         basePath + "icons/tradesight-192.png",
@@ -20,7 +25,7 @@ function offlineShellPlugin(): Plugin {
         ...bundledFiles,
       ];
       const source = [
-        'const CACHE_NAME = "tradesight-v2-shell-2";',
+        'const CACHE_NAME = "tradesight-v2-shell-3";',
         "const BASE_PATH = " + JSON.stringify(basePath) + ";",
         "const PRECACHE_URLS = " + JSON.stringify([...new Set(precache)]) + ";",
         'const INDEX_URL = BASE_PATH + "index.html";',
@@ -40,6 +45,14 @@ export default defineConfig(({ mode }) => {
   return {
     base,
     plugins: [react(), offlineShellPlugin()],
+    build: {
+      rollupOptions: {
+        input: {
+          app: resolve(projectRoot, "index.html"),
+          backgroundMonitor: resolve(projectRoot, "background-monitor.html"),
+        },
+      },
+    },
     test: {
       environment: "node",
       include: ["src/**/*.test.ts"],
