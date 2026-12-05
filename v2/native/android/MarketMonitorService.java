@@ -60,9 +60,24 @@ public final class MarketMonitorService extends Service {
     private PowerManager.WakeLock wakeLock;
     private WebView workerWebView;
     private static volatile boolean serviceRunning = false;
+    private static volatile MarketMonitorService instance;
 
     public static boolean isRunning(Context context) {
         return serviceRunning;
+    }
+
+    public static MarketMonitorService getInstance() {
+        return instance;
+    }
+
+    /** Called by the Capacitor plugin on the main thread for an acknowledged handoff. */
+    public void startWorkerNow() {
+        if (serviceRunning) startBackgroundWorker();
+    }
+
+    /** Destroys the background WebView before the Activity reconnects its provider feeds. */
+    public void stopWorkerNow() {
+        stopBackgroundWorker("STOPPED");
     }
 
     public static long getStartedAt(Context context) {
@@ -84,6 +99,7 @@ public final class MarketMonitorService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        instance = this;
         createNotificationChannels();
     }
 
@@ -419,6 +435,7 @@ public final class MarketMonitorService extends Service {
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putBoolean(PREF_RUNNING, false)
             .apply();
+        if (instance == this) instance = null;
         super.onDestroy();
     }
 
