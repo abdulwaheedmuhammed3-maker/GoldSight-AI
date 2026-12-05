@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Query, Header, Body
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from app.market import MarketUnavailable, analyze, fetch_market, fetch_cycle_weekly_history, no_setup, normalize_candles, completed_candles, calculate_trend, mt5_connection_status, siftingio_history_diagnostics
+from app.market import MarketUnavailable, TIMEFRAME_SECONDS, analyze, fetch_market, fetch_cycle_weekly_history, no_setup, normalize_candles, completed_candles, candle_close_timestamp, calculate_trend, mt5_connection_status, siftingio_history_diagnostics
 from app.gold_cycle import calculate_gold_cycle_index, validate_gold_cycle_index
 from app.multi_asset_cycle import ASSET_PROFILES as MCI_ASSET_PROFILES, calculate_multi_asset_cycle_index
 from app.liquidity_delivery import analyze_liquidity_delivery
@@ -95,15 +95,14 @@ def _cached_market_scan_batch(symbol: str) -> dict:
 # Lower-timeframe setup scans use higher timeframes only as directional context.
 # Cache those candle snapshots until shortly after their next expected close so
 # eleven instruments do not refetch the same 15m/1h/4h history on every poll.
+CONTEXT_TIMEFRAMES = ("1M", "1w", "1d", "4h")
+EXECUTION_TIMEFRAMES = ("1M", "1w", "1d", "4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m")
 _CONTEXT_FRAME_CACHE_TTL_SECONDS = {
-    "15m": 180.0, "1h": 300.0, "4h": 600.0, "1w": 3600.0,
+    "1M": 3600.0, "1w": 3600.0, "1d": 300.0, "4h": 600.0,
 }
-_CONTEXT_FRAME_SECONDS = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1w": 604800}
-# Context ages are checked independently from the execution candle and broker quote.
-# The weekly allowance covers a completed weekly bar through the next trading week,
-# while still rejecting a missed/stale weekly data window.
+_CONTEXT_FRAME_SECONDS = {frame: TIMEFRAME_SECONDS[frame] for frame in CONTEXT_TIMEFRAMES}
 _CONTEXT_FRAME_MAX_AGE_SECONDS = {
-    "5m": 600, "15m": 3600, "1h": 7200, "4h": 28800, "1w": 864000,
+    "1M": 3888000, "1w": 864000, "1d": 172800, "4h": 28800,
 }
 _CONTEXT_FRAME_CACHE_LOCK = Lock()
 _CONTEXT_FRAME_MARKET_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
@@ -201,7 +200,7 @@ def _context_frame_diagnostics(
     if len(bars) < 40:
         return {"timeframe": timeframe, "trend": "UNKNOWN", "status": "INSUFFICIENT", "age_seconds": None}
     latest = bars[-1]
-    age = now - (int(latest["time"]) + seconds)
+    age = now - candle_close_timestamp(int(latest["time"]), timeframe)
     if age < -30 or age > max_age:
         return {
             "timeframe": timeframe, "trend": "UNKNOWN", "status": "STALE",
@@ -251,19 +250,20 @@ def _fetch_cached_context_market(symbol: str, timeframe: str) -> dict:
             _CONTEXT_FRAME_MARKET_CACHE[key] = (monotonic(), dict(fresh))
     return fresh
 
-# Maximum post-close delay accepted for a fresh setup. Values allow the
-# recorder's staggered scan cadence, but reject delayed multi-hour signals.
-SIGNAL_FRESHNESS_GRACE_SECONDS = {"5m": 600, "15m": 900, "30m": 1200, "1h": 1500, "4h": 4500}
+# Post-close grace is timeframe-specific and never turns missing candles into data.
+SIGNAL_FRESHNESS_GRACE_SECONDS = {
+    "1m": 180, "5m": 300, "15m": 600, "30m": 600, "45m": 600,
+    "1h": 900, "2h": 1200, "4h": 1800, "1d": 3600,
+    "1w": 172800, "1M": 604800,
+}
 
 def _signal_freshness_grace_seconds(timeframe: str) -> int:
-    """Return the bounded post-close freshness grace for a supported timeframe."""
     return SIGNAL_FRESHNESS_GRACE_SECONDS.get(timeframe, 0)
 
 
 def _signal_freshness_window_seconds(timeframe: str) -> int:
     """Allow the current timeframe to form, plus its bounded post-close grace."""
-    timeframe_seconds = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
-    duration = timeframe_seconds.get(timeframe, 0)
+    duration = TIMEFRAME_SECONDS.get(timeframe, 0)
     return duration + _signal_freshness_grace_seconds(timeframe) if duration else 0
 
 
@@ -328,29 +328,20 @@ def _apply_required_timeframe_context(
     *,
     timeframe: str,
 ) -> dict:
-    """Require at least three live, same-direction timeframe readings before exposing a setup.
-
-    The weekly timeframe remains a mandatory directional gate. The three-frame
-    minimum is counted across 1W, 4H, 1H, 15M and 5M, including the candidate's
-    own timeframe. Unknown, stale and missing readings never count as alignment.
-    """
+    """Gate signals with weekly and 4H context; 1M/1D add context without blocking entries."""
     result = dict(signal)
-    timeframe_order = ("1w", "4h", "1h", "15m", "5m")
-    diagnostics_by_timeframe: dict[str, dict] = {}
-
-    for frame in timeframe_order:
-        item = dict(context_diagnostics.get(frame) or {})
-        item.setdefault("timeframe", frame)
-        item.setdefault("trend", "UNKNOWN")
-        item.setdefault("status", "OFFLINE")
-        item.setdefault("age_seconds", None)
-        diagnostics_by_timeframe[frame] = item
-
-    # Preserve the existing higher_timeframe_alignment payload for clients,
-    # while exposing a complete confluence breakdown for audit/debug screens.
+    diagnostics = {
+        frame: {
+            "timeframe": frame,
+            "trend": str((context_diagnostics.get(frame) or {}).get("trend") or "UNKNOWN"),
+            "status": str((context_diagnostics.get(frame) or {}).get("status") or "OFFLINE"),
+            "age_seconds": (context_diagnostics.get(frame) or {}).get("age_seconds"),
+        }
+        for frame in CONTEXT_TIMEFRAMES
+    }
     result["higher_timeframe_alignment"] = [
-        {"timeframe": frame, "trend": diagnostics_by_timeframe[frame]["trend"]}
-        for frame in required_context
+        {"timeframe": frame, "trend": diagnostics[frame]["trend"]}
+        for frame in CONTEXT_TIMEFRAMES
     ]
     status = str(result.get("status") or result.get("side") or "NO SETUP").upper()
     candidate_side = status if status in {"BUY", "SELL"} else result.get("candidate_side")
@@ -360,53 +351,41 @@ def _apply_required_timeframe_context(
 
     expected = "BULLISH" if candidate_side == "BUY" else "BEARISH"
     aligned_frames = [
-        frame for frame in timeframe_order
-        if diagnostics_by_timeframe[frame].get("status") == "LIVE"
-        and diagnostics_by_timeframe[frame].get("trend") == expected
+        frame for frame in CONTEXT_TIMEFRAMES
+        if diagnostics[frame]["status"] == "LIVE" and diagnostics[frame]["trend"] == expected
     ]
-    weekly = diagnostics_by_timeframe["1w"]
-    weekly_aligned = weekly.get("status") == "LIVE" and weekly.get("trend") == expected
-    confluence = {
+    weekly = diagnostics["1w"]
+    four_hour = diagnostics["4h"]
+    weekly_aligned = weekly["status"] == "LIVE" and weekly["trend"] == expected
+    four_hour_aligned = four_hour["status"] == "LIVE" and four_hour["trend"] == expected
+    passed = weekly_aligned and four_hour_aligned
+    result["timeframe_confluence"] = {
         "direction": candidate_side,
         "aligned_count": len(aligned_frames),
-        "minimum_required": 3,
+        "minimum_required": 2,
         "aligned_timeframes": aligned_frames,
+        "required_timeframes": ["1w", "4h"],
         "weekly_required": True,
-        "weekly_status": weekly.get("status"),
-        "weekly_trend": weekly.get("trend"),
-        "passed": len(aligned_frames) >= 3 and weekly_aligned,
+        "weekly_status": weekly["status"],
+        "weekly_trend": weekly["trend"],
+        "four_hour_status": four_hour["status"],
+        "four_hour_trend": four_hour["trend"],
+        "passed": passed,
     }
-    result["timeframe_confluence"] = confluence
 
     pending = list(result.get("pending_conditions") or [])
-    for frame in timeframe_order:
-        item = diagnostics_by_timeframe[frame]
-        if item.get("status") == "LIVE" and item.get("trend") == expected:
+    for frame in ("1w", "4h"):
+        item = diagnostics[frame]
+        if item["status"] == "LIVE" and item["trend"] == expected:
             continue
         note = (
             f'Wait for {frame} context alignment; current trend is '
-            f'{item.get("trend")} ({item.get("status")}).'
-        )
-        if note not in pending:
-            pending.append(note)
-    if len(aligned_frames) < 3:
-        note = (
-            f"At least 3 of 5 timeframes must align; currently "
-            f"{len(aligned_frames)}/5 support {candidate_side}."
+            f'{item["trend"]} ({item["status"]}).'
         )
         if note not in pending:
             pending.append(note)
 
-    if timeframe == "15m":
-        note = "After 15M structure confirms, wait for 5M entry confirmation."
-        if note not in pending:
-            pending.append(note)
-    elif timeframe == "5m":
-        note = "Confirm that 15M structure supports the 5M entry direction."
-        if note not in pending:
-            pending.append(note)
-
-    if status in {"BUY", "SELL"} and not confluence["passed"]:
+    if status in {"BUY", "SELL"} and not passed:
         result.update({
             "status": "NO SETUP",
             "side": "NO SETUP",
@@ -420,7 +399,7 @@ def _apply_required_timeframe_context(
             "confidence": None,
             "trade_type": "NO TRADE",
             "reasons": (result.get("reasons") or []) + [
-                "Candidate held back: fewer than three live timeframes align or the required weekly context is missing, stale or opposed."
+                "Candidate held until both weekly and 4H directional context align."
             ],
             "invalidation": (
                 "Candidate is cancelled if completed-candle structure breaks "
@@ -447,17 +426,15 @@ def _apply_batch_timeframe_context(
     signal: dict,
     timeframe: str,
     trends: dict[str, str],
-    timeframes: tuple[str, ...] = ("5m", "15m", "1h", "4h", "1w"),
+    timeframes: tuple[str, ...] = EXECUTION_TIMEFRAMES,
     context_diagnostics: dict[str, dict] | None = None,
 ) -> dict:
-    """Apply the same three-of-five live directional confluence rule to batch results."""
-    index = timeframes.index(timeframe)
-    required = timeframes[index + 1:]
+    """Apply only the four configured top-down context frames to a scan result."""
     diagnostics = {
         key: dict(value)
         for key, value in (context_diagnostics or {}).items()
     }
-    for frame in ("1w", "4h", "1h", "15m", "5m"):
+    for frame in CONTEXT_TIMEFRAMES:
         diagnostics.setdefault(frame, {
             "timeframe": frame,
             "trend": trends.get(frame, "UNKNOWN"),
@@ -465,7 +442,7 @@ def _apply_batch_timeframe_context(
             "age_seconds": None,
         })
     return _apply_required_timeframe_context(
-        signal, required, diagnostics, timeframe=timeframe,
+        signal, CONTEXT_TIMEFRAMES, diagnostics, timeframe=timeframe,
     )
 
 
