@@ -708,14 +708,13 @@ def create_demo_session(
     configured_token = _configured_demo_write_token()
     _require_demo_write_token(x_demo_write_token)
     session_token = _issue_demo_session_token(configured_token)
-    response.set_cookie(
-        key=DEMO_SESSION_COOKIE_NAME,
-        value=session_token,
-        max_age=DEMO_SESSION_TTL_SECONDS,
-        httponly=True,
-        secure=True,
-        samesite="lax",
-        path="/",
+    # The web app and API are separate Render subdomains. A partitioned
+    # cookie survives browser restarts even where unpartitioned third-party
+    # cookies are restricted; Android uses its own Android-Keystore token.
+    response.headers.append(
+        "set-cookie",
+        f"{DEMO_SESSION_COOKIE_NAME}={session_token}; Max-Age={DEMO_SESSION_TTL_SECONDS}; "
+        "Path=/; Secure; HttpOnly; SameSite=None; Partitioned",
     )
     payload = {"authenticated": True, "expires_in_seconds": DEMO_SESSION_TTL_SECONDS}
     # Native apps store this scoped credential with Android Keystore, not WebView storage.
@@ -732,12 +731,10 @@ def revoke_demo_session(
 ):
     """Revoke the browser cookie; Android removes its encrypted token locally."""
     _require_demo_write_token(None, x_demo_session_token, request.cookies.get(DEMO_SESSION_COOKIE_NAME))
-    response.delete_cookie(
-        key=DEMO_SESSION_COOKIE_NAME,
-        path="/",
-        secure=True,
-        httponly=True,
-        samesite="lax",
+    response.headers.append(
+        "set-cookie",
+        f"{DEMO_SESSION_COOKIE_NAME}=; Max-Age=0; Path=/; "
+        "Secure; HttpOnly; SameSite=None; Partitioned",
     )
     return {"authenticated": False}
 
