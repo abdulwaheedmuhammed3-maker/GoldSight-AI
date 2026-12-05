@@ -170,6 +170,24 @@ describe("SiftingIO XAUUSD tick normalization", () => {
     expect(quote?.price).toBe(1.08425);
   });
 
+  it("normalizes every supported Forex pair from the shared FX channel", async () => {
+    const { SIFTING_IO_FOREX_SYMBOLS } = await import("./instrument-catalog");
+    const now = 1_800_000_000_100;
+    for (const symbol of SIFTING_IO_FOREX_SYMBOLS) {
+      const quote = normalizeSiftingIoTick({
+        f: "tick",
+        s: symbol,
+        p: "1.08425",
+        b: "1.08420",
+        a: "1.08430",
+        t: 1_800_000_000_000,
+      }, now, symbol);
+      expect(quote?.instrumentId).toBe(symbol);
+      expect(quote?.provider).toBe("SiftingIO Market Data");
+      expect(quote?.transport).toBe("WEBSOCKET");
+    }
+  });
+
   it("rejects malformed, stale, future-dated and wrong-symbol ticks", () => {
     const now = 1_800_000_000_100;
     const valid = {
