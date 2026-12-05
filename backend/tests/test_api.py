@@ -620,7 +620,7 @@ def test_batch_timeframe_context_does_not_veto_zone_signal_when_weekly_context_m
     assert result.get("candidate_side") is None
     assert result["entry"] == 4050.0
     assert result["timeframe_confluence"]["passed"] is False
-    assert any("1w context is OFFLINE" in reason for reason in result["reasons"])
+    assert any("1w context is UNKNOWN (OFFLINE)" in reason for reason in result["reasons"])
     assert result["pending_conditions"] == []
 
 
