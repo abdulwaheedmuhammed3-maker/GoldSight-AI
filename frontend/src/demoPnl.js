@@ -59,8 +59,9 @@ export function calculateDemoPositionMark(trade, quote, nowMs = Date.now()) {
     return { price: null, pnl: null, reason: "QUOTE TIME UNAVAILABLE", reference: false };
   }
   const ageMs = nowMs - updatedAt;
-  if (ageMs < -30_000 || ageMs > 60_000) {
-    return { price: null, pnl: null, reason: "QUOTE NOT CURRENT", reference: false };
+  const fresh = ageMs >= -30_000 && ageMs <= 60_000;
+  if (ageMs < -30_000 || (!fresh && quote.allow_stale !== true)) {
+    return { price: null, pnl: null, reason: "QUOTE NOT CURRENT", reference: false, fresh: false };
   }
 
   const storedMark = quote.use_mid_price === true;
@@ -116,8 +117,11 @@ export function calculateDemoPositionMark(trade, quote, nowMs = Date.now()) {
   return {
     price: closePrice,
     pnl,
-    reason: reference ? "SOURCE-MATCHED REFERENCE ESTIMATE" : "LIVE BROKER ESTIMATE",
+    reason: !fresh
+      ? "LAST KNOWN SOURCE-MATCHED MARK"
+      : reference ? "SOURCE-MATCHED REFERENCE ESTIMATE" : "LIVE BROKER ESTIMATE",
     reference,
+    fresh,
   };
 }
 
@@ -177,18 +181,36 @@ export function demoPnlTone(pnl) {
 }
 
 
-/** Use the latest mark persisted by the demo execution engine if still fresh. */
+/**
+ * Use the demo engine's last source-validated mark when no current tick is
+ * available. A stale mark is still useful as a clearly-labelled estimate;
+ * it is never reported as a live quote.
+ */
 export function calculateDemoStoredPositionMark(trade, nowMs = Date.now()) {
   const price = finitePositive(trade?.last_mark_price);
-  const updatedAt = trade?.last_mark_at;
-  if (!price || !updatedAt) {
-    return { price: null, pnl: null, reason: "NO RECENT DEMO MARK", reference: true };
+  const savedAt = trade?.last_mark_at || trade?.opened_at || null;
+  if (!price || !savedAt) {
+    return { price: null, pnl: null, reason: "NO SAVED DEMO MARK", reference: true, fresh: false };
   }
-  return calculateDemoPositionMark(trade, {
+
+  const timestampKnown = Boolean(trade?.last_mark_at);
+  const mark = calculateDemoPositionMark(trade, {
     status: "LIVE",
     provider: trade.setup_provider,
     price,
-    updated_at: updatedAt,
+    updated_at: savedAt,
     use_mid_price: true,
+    allow_stale: true,
   }, nowMs);
+
+  if (mark.pnl == null) return { ...mark, fresh: false };
+  const isEntryBaseline = Math.abs(price - Number(trade.entry)) <= Math.max(1e-8, Math.abs(Number(trade.entry)) * 1e-10);
+  return {
+    ...mark,
+    fresh: Boolean(timestampKnown && mark.fresh),
+    reason: !timestampKnown
+      ? isEntryBaseline ? "ENTRY MARK · WAITING FOR FIRST MARKET QUOTE" : "LAST MARK · TIMESTAMP UNKNOWN"
+      : mark.fresh ? "RECENT DEMO MARK" : "LAST VALID MARK · LIVE QUOTE UNAVAILABLE",
+    timestampKnown,
+  };
 }
