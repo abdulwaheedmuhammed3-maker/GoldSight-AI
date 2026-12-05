@@ -24,6 +24,28 @@ export interface CandleUpdate {
   readonly gapIntervals: number;
 }
 
+const CALENDAR_MONTH_SECONDS = 2_678_400;
+
+function bucketStartTimeMs(timestampMs: number, timeframeSeconds: number): number {
+  if (timeframeSeconds === CALENDAR_MONTH_SECONDS) {
+    const date = new Date(timestampMs);
+    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+  }
+  const intervalMs = timeframeSeconds * 1_000;
+  return Math.floor(timestampMs / intervalMs) * intervalMs;
+}
+
+function intervalGapCount(previousBucketMs: number, nextBucketMs: number, timeframeSeconds: number): number {
+  if (timeframeSeconds === CALENDAR_MONTH_SECONDS) {
+    const previous = new Date(previousBucketMs);
+    const next = new Date(nextBucketMs);
+    const months = (next.getUTCFullYear() - previous.getUTCFullYear()) * 12 +
+      next.getUTCMonth() - previous.getUTCMonth();
+    return Math.max(0, months - 1);
+  }
+  return Math.max(0, Math.floor((nextBucketMs - previousBucketMs) / (timeframeSeconds * 1_000)) - 1);
+}
+
 function validTimeframe(value: number): boolean {
   return Number.isInteger(value) && value > 0;
 }
@@ -60,8 +82,7 @@ export function updateActiveCandle(
     return { accepted: false, candle: current, rolledOver: false, gapIntervals: 0 };
   }
 
-  const intervalMs = timeframeSeconds * 1_000;
-  const bucketTimeMs = Math.floor(quote.sourceTimeMs / intervalMs) * intervalMs;
+  const bucketTimeMs = bucketStartTimeMs(quote.sourceTimeMs, timeframeSeconds);
 
   if (!current) {
     return {
@@ -99,7 +120,7 @@ export function updateActiveCandle(
   }
 
   if (bucketTimeMs > current.timeMs) {
-    const gapIntervals = Math.max(0, Math.floor((bucketTimeMs - current.timeMs) / intervalMs) - 1);
+    const gapIntervals = intervalGapCount(current.timeMs, bucketTimeMs, timeframeSeconds);
     return {
       accepted: true,
       candle: createCandle(quote, timeframeSeconds, bucketTimeMs),
