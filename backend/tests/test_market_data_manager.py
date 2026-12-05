@@ -168,3 +168,44 @@ def test_invalid_live_quote_retains_snapshot_for_offline_display(monkeypatch):
     assert result["bid"] == quote["bid"]
     assert result["updated_at"] == stamp
     assert "ask below bid" in result["detail"]
+
+
+
+def test_restored_persisted_quote_is_available_but_never_marked_live(monkeypatch):
+    stamp = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat()
+    payload = _live_quote(stamp)
+    monkeypatch.setitem(
+        manager._quotes,
+        "XAUUSD",
+        {
+            "symbol": "XAUUSD", "status": "OFFLINE", "price": None,
+            "bid": None, "ask": None, "spread": None, "updated_at": None,
+            "provider": None,
+        },
+    )
+
+    restored = manager._restore_persisted_quote("XAUUSD", payload)
+    result = manager.get_tracked_quote("XAUUSD")
+
+    assert restored is True
+    assert result["status"] == "OFFLINE"
+    assert result["last_known"] is True
+    assert result["restored_from_persistent_cache"] is True
+    assert result["price"] == payload["price"]
+    assert result["bid"] == payload["bid"]
+    assert result["ask"] == payload["ask"]
+    assert result["updated_at"] == stamp
+    assert result["quote_age_seconds"] >= 3 * 60 * 60
+
+
+def test_invalid_persisted_quote_is_not_restored():
+    payload = _live_quote(datetime.now(timezone.utc).isoformat())
+    payload["bid"] = 0
+
+    assert manager._restore_persisted_quote("XAUUSD", payload) is False
+
+
+def test_persisted_quote_restoration_is_symbol_scoped():
+    payload = _live_quote(datetime.now(timezone.utc).isoformat())
+
+    assert manager._restore_persisted_quote("NOTREAL", payload) is False
