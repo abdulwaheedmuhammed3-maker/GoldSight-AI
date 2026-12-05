@@ -954,6 +954,41 @@ def test_closed_batch_skips_all_candle_fetches_and_preserves_last_quote(monkeypa
     assert payload["timeframes"]["5m"]["signal"]["signal_fresh"] is False
 
 
+def test_public_market_batch_route_returns_closed_session_payload(monkeypatch) -> None:
+    from app import main
+
+    payload = {
+        "symbol": "EURUSD",
+        "status": "MARKET_CLOSED",
+        "market_status": "MARKET_CLOSED",
+        "market_phase": "WEEKEND",
+        "next_open_at": "2026-12-06T22:00:00Z",
+        "provider_fetches": 0,
+        "timeframes": {
+            timeframe: {
+                "symbol": "EURUSD",
+                "timeframe": timeframe,
+                "status": "MARKET_CLOSED",
+                "market_status": "MARKET_CLOSED",
+                "price": 1.08765,
+            }
+            for timeframe in ("5m", "15m", "1h", "4h", "1w")
+        },
+    }
+    calls = []
+    monkeypatch.setattr(
+        main,
+        "_cached_market_scan_batch",
+        lambda symbol: calls.append(symbol) or payload,
+    )
+
+    response = client.get("/api/v1/market/EURUSD/batch")
+
+    assert response.status_code == 200
+    assert response.json() == payload
+    assert calls == ["EURUSD"]
+
+
 def test_legacy_api_and_reset_tokens_cannot_authorize_shared_demo_access(monkeypatch) -> None:
     monkeypatch.delenv("DEMO_WRITE_TOKEN", raising=False)
     monkeypatch.setenv("DEMO_API_TOKEN", "legacy-api-secret-with-more-than-24-characters")
