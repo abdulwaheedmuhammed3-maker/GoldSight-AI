@@ -192,21 +192,6 @@ function structureOf(bars: readonly HistoricalCandle[]): StructureEvidence {
   };
 }
 
-function averageTrueRange(bars: readonly HistoricalCandle[], period = 14): number {
-  if (bars.length < period + 1) return 0;
-  const ranges: number[] = [];
-  for (let index = bars.length - period; index < bars.length; index += 1) {
-    const current = bars[index];
-    const previous = bars[index - 1];
-    ranges.push(Math.max(
-      current.high - current.low,
-      Math.abs(current.high - previous.close),
-      Math.abs(current.low - previous.close),
-    ));
-  }
-  return ranges.length ? ranges.reduce((sum, value) => sum + value, 0) / ranges.length : 0;
-}
-
 function addReason(codes: SignalRejectionCode[], code: SignalRejectionCode): void {
   if (!codes.includes(code)) codes.push(code);
 }
@@ -491,12 +476,15 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
   const risk = Math.abs(entry - rawStop);
   const spread = quote!.bid !== null && quote!.ask !== null ? quote!.ask - quote!.bid : 0;
 
+  let riskFailure = false;
   if (!isFinitePositive(atr) || !isFinitePositive(risk) || rawStop <= 0 || rawStop === entry) {
     addReason(rejectionCodes, "INVALID_RISK");
+    riskFailure = true;
   } else if (risk > atr * 6 || (spread > 0 && risk < spread * 1.5)) {
     addReason(rejectionCodes, "RISK_TOO_LARGE");
+    riskFailure = true;
   }
-  if (rejectionCodes.includes("INVALID_RISK") || rejectionCodes.includes("RISK_TOO_LARGE")) {
+  if (riskFailure) {
     candidatePending.push("The zone reaction is present, but the stop distance or spread does not pass risk controls.");
     const candidate = {
       side: candidateSide, timeframe: targetTimeframe,
@@ -601,13 +589,6 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     ),
     candidate: null,
   };
-}
-
-/** Allow a single market update to evaluate the full timeframe ladder. */
-export function analyzeTradingSignals(input: SignalEngineInput): readonly SignalEngineResult[] {
-  return SIGNAL_TIMEFRAMES.map((targetTimeframe) =>
-    analyzeTradingSignal({ ...input, targetTimeframe }),
-  );
 }
 
 /** Allow a single market update to evaluate the full timeframe ladder. */
