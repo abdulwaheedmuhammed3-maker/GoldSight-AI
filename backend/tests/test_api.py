@@ -1142,3 +1142,90 @@ def test_demo_write_token_cannot_authorize_destructive_reset(monkeypatch) -> Non
 
     assert response.status_code == 503
     assert "DEMO_RESET_TOKEN" in response.json()["detail"]
+
+
+def test_low_timeframe_zone_signal_keeps_native_timeframe_when_weekly_four_hour_conflict():
+    from app.main import _select_highest_correlated_trade_timeframe
+
+    results = {
+        "1w": {"signal": {"status": "NO SETUP", "side": "NO SETUP"}},
+        "4h": {"signal": {"status": "NO SETUP", "side": "NO SETUP"}},
+        "1h": {"signal": {"status": "NO SETUP", "side": "NO SETUP"}},
+        "15m": {"signal": {"status": "NO SETUP", "side": "NO SETUP"}},
+        "5m": {"signal": {
+            "status": "SELL", "side": "SELL", "timeframe": "5m",
+            "timeframe_confluence": {"aligned_timeframes": [], "passed": False},
+            "entry": 4050.0, "stop_loss": 4060.0,
+            "take_profits": [4040.0, 4030.0, 4020.0],
+        }},
+    }
+
+    selected = _select_highest_correlated_trade_timeframe(results)
+
+    assert selected == "5m"
+    assert results["5m"]["signal"]["status"] == "SELL"
+    assert results["5m"]["signal"]["trigger_timeframe"] == "5m"
+
+
+def test_market_endpoint_exposes_zone_candidates_for_all_eleven_timeframes(monkeypatch):
+    from app import main as main_module
+
+    execution_timeframes = (
+        "1M", "1w", "1d", "4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m",
+    )
+    frames = {
+        timeframe: {
+            "symbol": "BTCUSD",
+            "timeframe": timeframe,
+            "status": "LIVE",
+            "candle_status": "LIVE",
+            "candles": [],
+            "signal": {
+                "status": "NO SETUP",
+                "side": "NO SETUP",
+                "setup_state": "WATCHING",
+                "candidate_side": "SELL" if timeframe == "1h" else None,
+                "supply_demand_context": ({
+                    "side": "SUPPLY",
+                    "status": "NEAR_ZONE",
+                    "nearest_zone": {
+                        "lower": 100.0, "upper": 102.0, "midpoint": 101.0,
+                        "pivot_count": 3, "touch_count": 2, "strength_score": 80,
+                        "last_seen": 1_800_000_000, "last_reaction": 1_800_000_000,
+                    },
+                    "distance_atr": 0.3,
+                } if timeframe == "1h" else None),
+                "pending_conditions": ["Wait for a completed rejection at supply/resistance."],
+                "reasons": ["Zone reaction is not yet confirmed."],
+                "signal_time": "2026-12-05T12:00:00Z",
+                "trend": "BEARISH",
+            },
+        }
+        for timeframe in execution_timeframes
+    }
+    fake_batch = {
+        "symbol": "BTCUSD",
+        "timeframes": frames,
+        "selected_trade_timeframe": None,
+        "liquidity_delivery": None,
+        "gci_context": None,
+    }
+    fake_chart = {
+        "symbol": "BTCUSD", "timeframe": "30m", "status": "LIVE",
+        "provider": "test-provider", "price": 101.0, "bid": 100.9, "ask": 101.1,
+        "spread": 0.2, "updated_at": "2026-12-05T12:00:00Z",
+        "candles": [],
+    }
+    monkeypatch.setattr(main_module, "_cached_market_batch", lambda symbol: fake_batch)
+    monkeypatch.setattr(main_module, "fetch_timeframe_market", lambda symbol, timeframe: fake_chart)
+
+    response = client.get("/api/v1/market/BTCUSD?timeframe=30m")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert len(payload["timeframe_candidates"]) == 11
+    candidate = next(item for item in payload["timeframe_candidates"] if item["timeframe"] == "1h")
+    assert candidate["candidate_side"] == "SELL"
+    assert candidate["setup_state"] == "WATCHING"
+    assert candidate["supply_demand_context"]["side"] == "SUPPLY"
+    assert candidate["is_confirmed"] is False
