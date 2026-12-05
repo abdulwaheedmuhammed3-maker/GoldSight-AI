@@ -438,9 +438,7 @@ export default function SignalCentre() {
                     "NO ACTIVE ZONE"}
                 </span>
               </div>
-              {!marketOpen ? (
-                <div className="signal-timeframe-rejection" aria-hidden="true" />
-              ) : displayedSignal ? (
+              {!marketOpen ? null : displayedSignal ? (
                 <SignalResultCard signal={displayedSignal} />
               ) : developingCandidate ? (
                 <div className={"signal-candidate-card signal-candidate-" + developingCandidate.side.toLowerCase()}>
