@@ -160,64 +160,6 @@ def _require_demo_write_token(
     raise HTTPException(status_code=403, detail="Demo write authorization failed.")
 
 
-@app.get("/api/v1/demo/session")
-def demo_session_status(
-    request: Request,
-    x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
-):
-    """Check whether this browser or native device already has a valid demo session."""
-    configured_token = _configured_demo_write_token()
-    cookie_token = request.cookies.get(DEMO_SESSION_COOKIE_NAME)
-    if _valid_demo_session_token(x_demo_session_token, configured_token) or _valid_demo_session_token(cookie_token, configured_token):
-        return {"authenticated": True}
-    raise HTTPException(status_code=401, detail="A demo session is required.")
-
-
-@app.post("/api/v1/demo/session")
-def create_demo_session(
-    request: Request,
-    response: Response,
-    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
-    x_native_client: str | None = Header(default=None, alias="X-TradeSight-Native-Client"),
-):
-    """Exchange the private master key for a persistent, scoped device session."""
-    configured_token = _configured_demo_write_token()
-    _require_demo_write_token(x_demo_write_token)
-    session_token = _issue_demo_session_token(configured_token)
-    response.set_cookie(
-        key=DEMO_SESSION_COOKIE_NAME,
-        value=session_token,
-        max_age=DEMO_SESSION_TTL_SECONDS,
-        httponly=True,
-        secure=True,
-        samesite="lax",
-        path="/",
-    )
-    payload = {"authenticated": True, "expires_in_seconds": DEMO_SESSION_TTL_SECONDS}
-    # Native apps store this scoped credential with Android Keystore, not WebView storage.
-    if (x_native_client or "").strip().lower() == "true":
-        payload["session_token"] = session_token
-    return payload
-
-
-@app.post("/api/v1/demo/session/revoke")
-def revoke_demo_session(
-    request: Request,
-    response: Response,
-    x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
-):
-    """Revoke the browser cookie; Android removes its encrypted token locally."""
-    _require_demo_write_token(None, x_demo_session_token, request.cookies.get(DEMO_SESSION_COOKIE_NAME))
-    response.delete_cookie(
-        key=DEMO_SESSION_COOKIE_NAME,
-        path="/",
-        secure=True,
-        httponly=True,
-        samesite="lax",
-    )
-    return {"authenticated": False}
-
-
 # Coalesce concurrent internal V1 scanner requests for the same instrument.
 # The public batch endpoint remains uncached so the dashboard always requests
 # a fresh, complete snapshot; the short TTL only removes duplicate scanner work.
@@ -741,6 +683,64 @@ def _require_live_spread(signal: dict, market_data: dict) -> dict:
 
 app = FastAPI(title="GoldSight AI API", version="0.3.0", description="Live market data and explainable rule-based signals. No order execution.")
 app.include_router(siftingio_direct_feed_router)
+
+@app.get("/api/v1/demo/session")
+def demo_session_status(
+    request: Request,
+    x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
+):
+    """Check whether this browser or native device already has a valid demo session."""
+    configured_token = _configured_demo_write_token()
+    cookie_token = request.cookies.get(DEMO_SESSION_COOKIE_NAME)
+    if _valid_demo_session_token(x_demo_session_token, configured_token) or _valid_demo_session_token(cookie_token, configured_token):
+        return {"authenticated": True}
+    raise HTTPException(status_code=401, detail="A demo session is required.")
+
+
+@app.post("/api/v1/demo/session")
+def create_demo_session(
+    request: Request,
+    response: Response,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_native_client: str | None = Header(default=None, alias="X-TradeSight-Native-Client"),
+):
+    """Exchange the private master key for a persistent, scoped device session."""
+    configured_token = _configured_demo_write_token()
+    _require_demo_write_token(x_demo_write_token)
+    session_token = _issue_demo_session_token(configured_token)
+    response.set_cookie(
+        key=DEMO_SESSION_COOKIE_NAME,
+        value=session_token,
+        max_age=DEMO_SESSION_TTL_SECONDS,
+        httponly=True,
+        secure=True,
+        samesite="lax",
+        path="/",
+    )
+    payload = {"authenticated": True, "expires_in_seconds": DEMO_SESSION_TTL_SECONDS}
+    # Native apps store this scoped credential with Android Keystore, not WebView storage.
+    if (x_native_client or "").strip().lower() == "true":
+        payload["session_token"] = session_token
+    return payload
+
+
+@app.post("/api/v1/demo/session/revoke")
+def revoke_demo_session(
+    request: Request,
+    response: Response,
+    x_demo_session_token: str | None = Header(default=None, alias="X-Demo-Session-Token"),
+):
+    """Revoke the browser cookie; Android removes its encrypted token locally."""
+    _require_demo_write_token(None, x_demo_session_token, request.cookies.get(DEMO_SESSION_COOKIE_NAME))
+    response.delete_cookie(
+        key=DEMO_SESSION_COOKIE_NAME,
+        path="/",
+        secure=True,
+        httponly=True,
+        samesite="lax",
+    )
+    return {"authenticated": False}
+
 
 @app.get("/api/v1/providers/exness/diagnostics")
 def exness_auth_diagnostics():
