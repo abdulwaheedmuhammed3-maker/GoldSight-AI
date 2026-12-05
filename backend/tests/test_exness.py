@@ -275,6 +275,54 @@ def test_exness_candle_parser_rejects_boolean_ohlc(field):
 
 
 
+def test_exness_signed_http_redirects_are_not_followed():
+    from urllib.request import Request
+    import app.exness as exness
+
+    handler = exness._NoRedirectHandler()
+    request = Request("https://api.exness.com/v1/trading/access-point?account_id=123456")
+    redirected = handler.redirect_request(
+        request, None, 302, "Found", {"Location": "https://other.example/"},
+        "https://other.example/",
+    )
+
+    assert redirected is None
+
+
+def test_exness_redirect_response_is_reported_without_following_target(monkeypatch):
+    import io
+    from urllib.error import HTTPError
+    import app.exness as exness
+
+    seen = []
+
+    def reject_redirect(request, timeout=15):
+        seen.append((request.full_url, request.get_header("Exn-api-key")))
+        raise HTTPError(
+            request.full_url, 302, "Found",
+            {"Location": "https://other.example/"},
+            io.BytesIO(b"redirect"),
+        )
+
+    monkeypatch.setattr(exness, "_signed_headers", lambda *args: {
+        "EXN-API-KEY": "test-public-id",
+        "EXN-SIGN": "signature-must-not-be-forwarded",
+    })
+    monkeypatch.setattr(exness, "_open_signed_request", reject_redirect)
+
+    with pytest.raises(MarketUnavailable, match="redirect was blocked") as caught:
+        exness._json_request(
+            "https://api.exness.com",
+            "/v1/trading/access-point?account_id=123456",
+        )
+
+    assert seen == [(
+        "https://api.exness.com/v1/trading/access-point?account_id=123456",
+        "test-public-id",
+    )]
+    assert "signature-must-not-be-forwarded" not in str(caught.value)
+
+
 @pytest.mark.parametrize("status", [401, 403])
 def test_exness_rest_auth_errors_explain_credential_pair_without_exposing_secrets(monkeypatch, status):
     import io
@@ -287,7 +335,7 @@ def test_exness_rest_auth_errors_explain_credential_pair_without_exposing_secret
             "https://example.test/api", status, "Unauthorized", {},
             io.BytesIO(b'{"code":"AUTH_INVALID_API_KEY","message":"sentinel-provider-secret"}'),
         )
-    monkeypatch.setattr(exness, "urlopen", reject_request)
+    monkeypatch.setattr(exness, "_open_signed_request", reject_request)
 
     with pytest.raises(MarketUnavailable) as caught:
         exness._json_request("https://example.test", "/candles")
