@@ -210,7 +210,9 @@ type TimeframeCandidate = {
   trend?: string;
   higher_timeframe_trend?: string;
   is_confirmed?: boolean;
+  quality_score?: number;
 }
+type SetupCapacity = { maximum_per_instrument?: number; active_count?: number; available_slots?: number; blocked?: boolean; scope?: string }
 type Signal = { status: string; side: string; timeframe?: TF; trigger_timeframe?: TF; trade_timeframe?: TF; setup_state?: 'FORMING' | 'DEVELOPING' | 'WATCHING' | 'INVALIDATED' | 'CONFIRMED'; candidate_currently_valid?: boolean; candidate_side?: 'BUY' | 'SELL' | null; pending_conditions?: string[]; signal_fresh?: boolean; signal_age_seconds?: number | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; confidence_label?: string; reasons: string[]; invalidation: string; signal_time: string | null; trend: string; trade_type?: string; entry_style?: string; supply_demand_context?: ZoneMarketContext | null; support_resistance_context?: ZoneMarketContext | null; zone_reaction_evidence?: TimeframeCandidate['zone_reaction_evidence']; news_context?: {title?: string; url?: string; source?: string; published_at?: string; impact?: string; minutes_before_signal?: number; causality_confirmed?: boolean} | null; news_context_status?: string; news_context_note?: string }
 type MarketIntelligence = { state: string; headline: string; message: string; action: string; technical_reason?: string | null };
 type LiquidityPool = { side: string; lower: number; upper: number; level: number; pivot_count: number; pool_type: string; distance: number }
@@ -227,7 +229,7 @@ type LiquidityDeliveryResearch = {
   reasons: string[]; pending_conditions: string[]; method_note?: string;
 }
 type LiquidityDeliverySnapshot = { data: LiquidityDeliveryResearch; saved_at: string }
-type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'STALE' | 'PARTIAL' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; context_trend?: string; context_status?: string; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; schedule_source?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; timeframe_candidates?: TimeframeCandidate[]; market_intelligence?: MarketIntelligence; liquidity_delivery?: LiquidityDeliveryResearch }
+type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'STALE' | 'PARTIAL' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; context_trend?: string; context_status?: string; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; schedule_source?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; timeframe_candidates?: TimeframeCandidate[]; developing_zone_opportunities?: TimeframeCandidate[]; setup_capacity?: SetupCapacity; market_intelligence?: MarketIntelligence; liquidity_delivery?: LiquidityDeliveryResearch }
 type MarketSessionSnapshot = { symbol: Symbol; market_status: 'OPEN' | 'MARKET_CLOSED'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; schedule_source?: string | null }
 const emptySignal: Signal = { status: 'NO SETUP', side: 'NO SETUP', entry: null, stop_loss: null, take_profits: [], rr: null, confidence: null, reasons: ['Waiting for market data.'], invalidation: 'No active setup.', signal_time: null, trend: 'UNKNOWN' }
 const decodeHtmlEntities = (value: string) => { const node = document.createElement('textarea'); let decoded = value; for (let i = 0; i < 2; i++) { node.innerHTML = decoded; if (node.value === decoded) break; decoded = node.value } return decoded }
@@ -494,13 +496,15 @@ function trendToneClass(value: unknown): 'bullish' | 'bearish' | 'neutral' {
 }
 
 function SignalCard({
-  signal, digits, symbol, signalTimeframe, timeframeCandidates = [],
+  signal, digits, symbol, signalTimeframe, timeframeCandidates = [], developingZoneOpportunities = [], setupCapacity,
 }: {
   signal: Signal;
   digits: number;
   symbol: string;
   signalTimeframe: TF | null;
   timeframeCandidates?: TimeframeCandidate[];
+  developingZoneOpportunities?: TimeframeCandidate[];
+  setupCapacity?: SetupCapacity;
 }) {
   const priceDigits = digits
   const signalFresh = signal.signal_fresh !== false
@@ -509,11 +513,11 @@ function SignalCard({
   const timeframeLabel = signalTimeframe
     ? formatTimeframeLabel(signalTimeframe) + ' SETUP' + (signal.trigger_timeframe && signal.trigger_timeframe !== signalTimeframe ? ' · TRIGGER ' + formatTimeframeLabel(signal.trigger_timeframe) : '')
     : 'ALL EXECUTION TIMEFRAMES'
-  const developing = timeframeCandidates.filter(item =>
+  const developing = developingZoneOpportunities.length ? developingZoneOpportunities.slice(0, 3) : timeframeCandidates.filter(item =>
     !item.is_confirmed && item.candidate_side && (
       item.setup_state === 'WATCHING' || item.setup_state === 'DEVELOPING' || item.setup_state === 'FORMING'
     ),
-  )
+  ).slice(0, 3)
   const zoneLabel = (context?: ZoneMarketContext | null) =>
     context?.side?.toUpperCase() === 'DEMAND' || context?.side?.toUpperCase() === 'DEMAND_SUPPORT'
       ? 'DEMAND / SUPPORT'
@@ -535,7 +539,7 @@ function SignalCard({
       <small>Strength {signal.supply_demand_context.nearest_zone.strength_score}/100 · {signal.supply_demand_context.distance_atr ?? '—'} ATR away</small>
     </div>}
     {!isTrade && developing.length > 0 && <div className="v1-zone-candidates">
-      <div className="v1-zone-candidates-heading"><b>DEVELOPING ZONE OPPORTUNITIES</b><span>{developing.length} timeframes</span></div>
+      <div className="v1-zone-candidates-heading"><b>DEVELOPING ZONE OPPORTUNITIES</b><span>{developing.length}/3 strongest zones</span></div>
       {developing.map(item => {
         const context = item.supply_demand_context || item.support_resistance_context
         const side = item.candidate_side!
@@ -570,7 +574,9 @@ function SignalCard({
     </details>
     <div className="signal-meta">{isTrade
       ? <span>Trend: <b className={trendToneClass(signal.trend)}>{trendDirectionLabel(signal.trend)}</b></span>
-      : <span>Scan scope: <b>all 11 chart and setup timeframes · zone-first</b></span>}</div>
+      : <span>Scan scope: <b>all 11 chart and setup timeframes · zone-first</b></span>}
+      {setupCapacity && <span>Active setups: <b>{setupCapacity.active_count ?? 0}/{setupCapacity.maximum_per_instrument ?? 2} for {symbol}</b></span>}
+    </div>
   </section>
 }
 
@@ -3121,7 +3127,7 @@ export default function App() {
       {isLive && <p className="chart-foot">{`Last update: ${dateFmt(lastProviderUpdateAt)} · Source: ${displayedQuote?.provider || current?.provider}`}</p>}
     </section>
     
-    <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} signalTimeframe={signalForUiTimeframe} timeframeCandidates={current?.timeframe_candidates} />
+    <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} signalTimeframe={signalForUiTimeframe} timeframeCandidates={current?.timeframe_candidates} developingZoneOpportunities={current?.developing_zone_opportunities} setupCapacity={current?.setup_capacity} />
       <section className="panel insight"><p className="eyebrow">MULTI-TIMEFRAME CONTEXT</p><h2>Trend alignment</h2>
         {trendRows.map(row => <div className="context-row" key={row.tf}><span>{formatTimeframeLabel(row.tf)}</span><b className={row.trend === 'RANGE' ? 'neutral' : row.trend.toLowerCase()}>{row.trend}</b></div>)}
         
