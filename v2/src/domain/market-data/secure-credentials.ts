@@ -6,6 +6,16 @@ interface SecureCredentialsPlugin {
   clearSiftingIoKey(): Promise<{ cleared: boolean }>;
 }
 
+interface BackgroundMarketBridge {
+  getSiftingIoKey(): string | null;
+}
+
+declare global {
+  interface Window {
+    TradeSightBackground?: BackgroundMarketBridge;
+  }
+}
+
 const SecureCredentials = registerPlugin<SecureCredentialsPlugin>("SecureCredentials");
 
 /** Secure credential persistence is available only in the native Android app. */
@@ -22,7 +32,13 @@ export async function saveSiftingIoCredential(apiKey: string): Promise<void> {
 }
 
 export async function readSiftingIoCredential(): Promise<string | null> {
-  if (!canPersistMarketCredentials()) return null;
+  if (!canPersistMarketCredentials()) {
+    // The isolated Android background WebView receives the same Keystore-backed
+    // credential through its private, packaged-content-only native bridge.
+    return typeof window !== "undefined"
+      ? window.TradeSightBackground?.getSiftingIoKey() ?? null
+      : null;
+  }
   const result = await SecureCredentials.getSiftingIoKey();
   return typeof result.apiKey === "string" && result.apiKey.trim()
     ? result.apiKey
