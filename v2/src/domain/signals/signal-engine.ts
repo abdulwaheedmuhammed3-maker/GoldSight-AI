@@ -12,6 +12,11 @@ export type SignalSide = "BUY" | "SELL";
 export type SignalTimeframe = MarketTimeframe;
 export type SignalContextTimeframe = "1M" | "1w" | "1d" | "4h";
 export type MarketTrend = "BULLISH" | "BEARISH" | "RANGE";
+export function formatSignalTimeframe(timeframe: SignalTimeframe): string {
+  return timeframe.endsWith("m") ? timeframe : timeframe.toUpperCase();
+}
+
+
 export type SignalTrend = MarketTrend | "UNKNOWN";
 
 export const SIGNAL_TIMEFRAMES: readonly SignalTimeframe[] = [
@@ -485,10 +490,10 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
     trends,
     reasoning: [
       ...contextReasons,
-      "Higher-timeframe alignment: " + alignedTimeframes.length + "/4 (" + alignedTimeframes.map((timeframe) => timeframe.toUpperCase()).join(", ") + ")",
-      targetTimeframe.toUpperCase() + " trigger: " + describeStructure(trigger),
+      "Higher-timeframe alignment: " + alignedTimeframes.length + "/4 (" + alignedTimeframes.map(formatSignalTimeframe).join(", ") + ")",
+      formatSignalTimeframe(targetTimeframe) + " trigger: " + describeStructure(trigger),
       "Entry uses the current " + (bias === "BUY" ? "ask" : "bid") + " when supplied by the provider.",
-      "Targets use 1R, 2R, 3R and 4R from the " + targetTimeframe.toUpperCase() + " structural stop.",
+      "Targets use 1R, 2R, 3R and 4R from the " + formatSignalTimeframe(targetTimeframe) + " structural stop.",
     ],
   });
 
