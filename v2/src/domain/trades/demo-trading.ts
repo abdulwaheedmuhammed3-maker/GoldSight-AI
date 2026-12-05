@@ -192,6 +192,29 @@ function isFreshExecutableQuote(
     quote.sourceTimeMs <= signal.generatedAt + 5_000;
 }
 
+function isFreshManualEntryQuote(
+  signal: TradingSignal,
+  state: InstrumentQuoteState,
+  nowMs: number,
+): state is InstrumentQuoteState & { quote: CanonicalQuote } {
+  const quote = state.quote;
+  if (
+    state.freshness !== "LIVE" ||
+    !state.connected ||
+    !quote ||
+    quote.transport !== "WEBSOCKET" ||
+    isSnapshotQuote(quote) ||
+    quote.instrumentId !== signal.instrumentId ||
+    quote.provider !== signal.source ||
+    quote.priceBasis !== signal.priceBasis ||
+    quote.sourceTimeMs < signal.quoteTimeMs ||
+    quote.sourceTimeMs > nowMs + 5_000
+  ) return false;
+
+  const maximumAgeMs = signal.instrumentId === "BTCUSD" ? 5_000 : 30_000;
+  return nowMs - quote.sourceTimeMs <= maximumAgeMs;
+}
+
 function isValidSignalGeometry(signal: TradingSignal): boolean {
   const entry = signal.entry;
   const stop = signal.stopLoss;
@@ -361,11 +384,30 @@ export class DemoTradingEngine {
     });
   }
 
-  async takeTrade(signal: TradingSignal): Promise<void> {
+  async takeTrade(signal: TradingSignal, state: InstrumentQuoteState): Promise<void> {
     await this.enqueue(async () => {
       const account = this.snapshot.account;
       if (!account) throw new Error("Create a demo account first.");
       if (!isValidSignalGeometry(signal)) throw new Error("This setup has invalid entry, stop-loss or target levels.");
+      const now = this.now();
+      if (!isFreshManualEntryQuote(signal, state, now)) {
+        throw new Error("A fresh matching live quote is required to enter this setup.");
+      }
+      const quote = state.quote;
+      const executableEntry = signal.side === "BUY" ? quote.ask : quote.bid;
+      if (
+        executableEntry === null ||
+        !Number.isFinite(executableEntry) ||
+        executableEntry <= 0 ||
+        executableEntry < signal.entryZone.low ||
+        executableEntry > signal.entryZone.high
+      ) {
+        throw new Error("The current executable price has moved outside this setup's entry zone.");
+      }
+      const validAtEntry = signal.side === "BUY"
+        ? signal.stopLoss < executableEntry && executableEntry < signal.takeProfits.tp1
+        : signal.stopLoss > executableEntry && executableEntry > signal.takeProfits.tp1;
+      if (!validAtEntry) throw new Error("The current price no longer supports this setup's risk levels.");
       if (this.snapshot.positions.some((position) => position.id === signal.id)) {
         throw new Error("This setup has already been taken or closed.");
       }
@@ -379,7 +421,7 @@ export class DemoTradingEngine {
         id: signal.id,
         signal,
         status: "OPEN",
-        entryPrice: signal.entry,
+        entryPrice: executableEntry,
         stopLoss: signal.stopLoss,
         takeProfits: signal.takeProfits,
         riskPercent: account.riskPercent,
@@ -391,7 +433,7 @@ export class DemoTradingEngine {
         closedAtMs: null,
         exitPrice: null,
         closeReason: null,
-        lastMarkPrice: signal.entry,
+        lastMarkPrice: executableEntry,
         unrealizedPnl: 0,
       });
       await this.repository.savePosition(position);
