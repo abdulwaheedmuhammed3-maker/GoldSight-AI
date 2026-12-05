@@ -11,6 +11,7 @@ import BrokerConnection from './BrokerConnection'
 import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
+import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
 
 const Education = lazy(() => import('./Education'))
 const StockPortfolio = lazy(() => import('./StockPortfolio'))
@@ -311,7 +312,7 @@ const writeAppCache = (key: string, value: unknown) => {
 const readCachedMarkets = (marketSymbol: Symbol): Partial<Record<TF, Market>> => {
   const result: Partial<Record<TF, Market>> = {}
   const quote = readCachedQuote(marketSymbol)
-  for (const tf of ['1w', '4h', '1h', '15m', '5m'] as TF[]) {
+  for (const tf of ['1M', '1w', '1d', '4h', '2h', '1h', '45m', '30m', '15m', '5m', '1m'] as TF[]) {
     try {
       const snapshot = readAppCache<Market | null>(`${marketSymbol}:${tf}:forecastSnapshot`, null)
       const chart = readAppCache<{ candles?: Candle[]; updated_at?: string | null; provider?: string | null } | null>(chartCacheKey(marketSymbol, tf), null)
@@ -1090,6 +1091,21 @@ export default function App() {
   useEffect(() => { writeAppCache('goldsight-selected-symbol-v1', symbol) }, [symbol])
   useEffect(() => { writeAppCache('goldsight-selected-timeframe-v1', timeframe) }, [timeframe])
   useEffect(() => {
+    let active = true
+    void loadMarketSnapshots<Market>(symbol).then(restored => {
+      if (!active || Object.keys(restored).length === 0) return
+      setAllTf(current => {
+        const merged = { ...restored, ...current }
+        marketMemoryRef.current = { ...marketMemoryRef.current, [symbol]: merged }
+        return merged
+      })
+      setData(current => current?.symbol === symbol && current.timeframe === timeframe
+        ? current
+        : restored[timeframe] || current)
+    })
+    return () => { active = false }
+  }, [symbol, timeframe])
+  useEffect(() => {
     const usable = Object.fromEntries(Object.entries(homeMarkets).filter(([, value]) => value && typeof value.price === 'number' && Number.isFinite(value.price)))
     if (Object.keys(usable).length) writeAppCache('goldsight-home-markets-v1', usable)
   }, [homeMarkets])
@@ -1293,7 +1309,7 @@ export default function App() {
       for (const tf of tfs) {
         const market = next[tf]
         const key = chartCacheKey(symbol, tf)
-        const retainMarketHistory = market.status === 'LIVE' || market.status === 'MARKET_CLOSED'
+        const retainMarketHistory = (Array.isArray(market.candles) && market.candles.length > 0) || (typeof market.price === 'number' && Number.isFinite(market.price) && market.price > 0)
         if (retainMarketHistory && typeof market.price === 'number' && Number.isFinite(market.price)) {
           try { window.localStorage.setItem(`${symbol}:${tf}:forecastSnapshot`, JSON.stringify(market)) } catch {}
         }
@@ -1353,6 +1369,7 @@ export default function App() {
         writeAppCache(quoteCacheKey(symbol), { price: primaryQuote.price, bid: primaryQuote.bid ?? null, ask: primaryQuote.ask ?? null, spread: getLastValidSpread(symbol, primaryQuote.spread), digits: primaryQuote.digits, updated_at: primaryQuote.updated_at || new Date().toISOString(), provider: primaryQuote.provider || null })
       }
       marketMemoryRef.current = { ...marketMemoryRef.current, [symbol]: next }
+      void saveMarketSnapshots<Market>(symbol, next)
       setAllTf(next)
       setData(next[timeframe])
       setUpdatedAt(next[timeframe].updated_at)
