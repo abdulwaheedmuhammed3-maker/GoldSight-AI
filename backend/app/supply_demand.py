@@ -42,9 +42,23 @@ def confirmed_pivots(
         window = bars[i-left:i+right+1]
         high, low = bars[i]["high"], bars[i]["low"]
         if all(high > b["high"] for j, b in enumerate(window) if j != left):
-            highs.append({"time": bars[i]["time"], "price": high, "index": float(i)})
+            body_low = min(bars[i]["open"], bars[i]["close"])
+            zone_lower = body_low
+            if not high > zone_lower:
+                zone_lower = low
+            highs.append({
+                "time": bars[i]["time"], "price": high, "index": float(i),
+                "lower": zone_lower, "upper": high,
+            })
         if all(low < b["low"] for j, b in enumerate(window) if j != left):
-            lows.append({"time": bars[i]["time"], "price": low, "index": float(i)})
+            body_high = max(bars[i]["open"], bars[i]["close"])
+            zone_upper = body_high
+            if not zone_upper > low:
+                zone_upper = high
+            lows.append({
+                "time": bars[i]["time"], "price": low, "index": float(i),
+                "lower": low, "upper": zone_upper,
+            })
     return {"highs": highs, "lows": lows}
 
 
