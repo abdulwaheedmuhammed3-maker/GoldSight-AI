@@ -915,7 +915,7 @@ export default function App() {
       const retainedPrice = canReplacePrice ? price : (currentHasPrice ? current!.price : price);
       const retainedUpdatedAt = canReplacePrice ? (updatedAt || current?.updated_at || null) : (current?.updated_at || updatedAt);
       const next: SharedProviderQuote = {
-        status: incomingStatus,
+        status: canReplacePrice && incomingStatus === 'LIVE' ? 'LIVE' : incomingStatus === 'MARKET_CLOSED' ? 'MARKET_CLOSED' : 'OFFLINE',
         price: retainedPrice,
         bid: canReplacePrice ? (bid ?? current?.bid ?? null) : (current?.bid ?? bid),
         ask: canReplacePrice ? (ask ?? current?.ask ?? null) : (current?.ask ?? ask),
@@ -1406,15 +1406,26 @@ export default function App() {
             const next = { ...(previous || {}) } as Record<Symbol, any>
             for (const [marketSymbol, quote] of results) {
               const prior = next[marketSymbol]
+              const cached = readCachedQuote(marketSymbol)
               const hasQuotePrice = typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0
+              const priorPrice = typeof prior?.price === 'number' && Number.isFinite(prior.price) && prior.price > 0 ? prior.price : cached?.price ?? null
+              const priorTimestamp = prior?.updated_at ? Date.parse(prior.updated_at) : cached?.updated_at ? Date.parse(cached.updated_at) : Number.NaN
+              const incomingTimestamp = typeof quote.updated_at === 'string' ? Date.parse(quote.updated_at) : Number.NaN
+              const incomingIsNotOlder = priorPrice == null || !Number.isFinite(priorTimestamp) ||
+                (Number.isFinite(incomingTimestamp) && incomingTimestamp >= priorTimestamp)
+              const useIncomingPrice = hasQuotePrice && incomingIsNotOlder
+              const retainedPrice = useIncomingPrice ? quote.price : priorPrice
               next[marketSymbol] = {
                 ...(prior || {}),
                 ...quote,
-                status: quote.status === 'LIVE' ? 'LIVE' : 'OFFLINE',
-                price: hasQuotePrice ? quote.price : null,
-                updated_at: typeof quote.updated_at === 'string' ? quote.updated_at : null,
-                provider: typeof quote.provider === 'string' ? quote.provider : null,
-                last_known: quote.status !== 'LIVE' && hasQuotePrice,
+                status: quote.status === 'LIVE' && useIncomingPrice ? 'LIVE' : 'OFFLINE',
+                price: retainedPrice,
+                bid: useIncomingPrice ? (quote.bid ?? prior?.bid ?? cached?.bid ?? null) : (prior?.bid ?? cached?.bid ?? null),
+                ask: useIncomingPrice ? (quote.ask ?? prior?.ask ?? cached?.ask ?? null) : (prior?.ask ?? cached?.ask ?? null),
+                spread: useIncomingPrice ? (quote.spread ?? prior?.spread ?? cached?.spread ?? null) : (prior?.spread ?? cached?.spread ?? null),
+                updated_at: useIncomingPrice ? (typeof quote.updated_at === 'string' ? quote.updated_at : prior?.updated_at || cached?.updated_at || null) : (prior?.updated_at || cached?.updated_at || null),
+                provider: useIncomingPrice ? (typeof quote.provider === 'string' ? quote.provider : prior?.provider || cached?.provider || null) : (prior?.provider || cached?.provider || null),
+                last_known: quote.status !== 'LIVE' || !useIncomingPrice ? retainedPrice != null : false,
                 signal: prior?.signal || quote.signal || { trend: 'UNKNOWN' },
               }
             }
@@ -1475,15 +1486,29 @@ export default function App() {
               const hasServerPrice = typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0
               setHomeMarkets(previous => ({
                 ...previous,
-                [marketSymbol]: {
-                  ...quote,
-                  status: live ? 'LIVE' : 'OFFLINE',
-                  price: hasServerPrice ? quote.price : null,
-                  updated_at: typeof quote.updated_at === 'string' ? quote.updated_at : null,
-                  provider: typeof quote.provider === 'string' ? quote.provider : null,
-                  last_known: !live && hasServerPrice,
-                  signal: previous[marketSymbol]?.signal || { trend: 'UNKNOWN' },
-                },
+                [marketSymbol]: (() => {
+                  const prior = previous[marketSymbol] || {}
+                  const cached = readCachedQuote(marketSymbol)
+                  const priorPrice = typeof prior.price === 'number' && Number.isFinite(prior.price) && prior.price > 0 ? prior.price : cached?.price ?? null
+                  const priorTimestamp = prior.updated_at ? Date.parse(prior.updated_at) : cached?.updated_at ? Date.parse(cached.updated_at) : Number.NaN
+                  const incomingTimestamp = typeof quote.updated_at === 'string' ? Date.parse(quote.updated_at) : Number.NaN
+                  const incomingIsNotOlder = priorPrice == null || !Number.isFinite(priorTimestamp) ||
+                    (Number.isFinite(incomingTimestamp) && incomingTimestamp >= priorTimestamp)
+                  const useIncomingPrice = hasServerPrice && incomingIsNotOlder
+                  const retainedPrice = useIncomingPrice ? quote.price : priorPrice
+                  return {
+                    ...prior, ...quote,
+                    status: live && useIncomingPrice ? 'LIVE' : 'OFFLINE',
+                    price: retainedPrice,
+                    bid: useIncomingPrice ? (quote.bid ?? prior.bid ?? cached?.bid ?? null) : (prior.bid ?? cached?.bid ?? null),
+                    ask: useIncomingPrice ? (quote.ask ?? prior.ask ?? cached?.ask ?? null) : (prior.ask ?? cached?.ask ?? null),
+                    spread: useIncomingPrice ? (quote.spread ?? prior.spread ?? cached?.spread ?? null) : (prior.spread ?? cached?.spread ?? null),
+                    updated_at: useIncomingPrice ? (typeof quote.updated_at === 'string' ? quote.updated_at : prior.updated_at || cached?.updated_at || null) : (prior.updated_at || cached?.updated_at || null),
+                    provider: useIncomingPrice ? (typeof quote.provider === 'string' ? quote.provider : prior.provider || cached?.provider || null) : (prior.provider || cached?.provider || null),
+                    last_known: !live || !useIncomingPrice ? retainedPrice != null : false,
+                    signal: prior.signal || quote.signal || { trend: 'UNKNOWN' },
+                  }
+                })(),
               }))
             }
             if (marketSymbol === symbol && activeTab !== 'home') {
@@ -1506,13 +1531,24 @@ export default function App() {
             if (cancelled) return
             rememberSharedProviderQuote(marketSymbol, { status: 'OFFLINE', price: null, updated_at: null, provider: null })
             if (activeTab === 'home') {
-              setHomeMarkets(previous => ({
-                ...previous,
-                [marketSymbol]: { status: 'OFFLINE', price: null, updated_at: null, provider: null, last_known: false, signal: previous[marketSymbol]?.signal || { trend: 'UNKNOWN' } },
-              }))
+              setHomeMarkets(previous => {
+                const prior = previous[marketSymbol] || {}
+                const cached = readCachedQuote(marketSymbol)
+                const retainedPrice = prior.price ?? cached?.price ?? null
+                return {
+                  ...previous,
+                  [marketSymbol]: {
+                    ...prior, status: 'OFFLINE', price: retainedPrice,
+                    updated_at: prior.updated_at || cached?.updated_at || null,
+                    provider: prior.provider || cached?.provider || null,
+                    last_known: retainedPrice != null,
+                    signal: prior.signal || { trend: 'UNKNOWN' },
+                  },
+                }
+              })
             } else if (marketSymbol === symbol) {
-              setData(current => current?.symbol === marketSymbol ? { ...current, status: 'OFFLINE', price: null, updated_at: null } : current)
-              setAllTf(previous => Object.fromEntries(Object.entries(previous).map(([tf, market]) => [tf, market?.symbol === marketSymbol ? { ...market, status: 'OFFLINE', price: null, updated_at: null } : market])) as Partial<Record<TF, Market>>)
+              setData(current => current?.symbol === marketSymbol ? { ...current, status: 'OFFLINE', quote_status: 'OFFLINE' } : current)
+              setAllTf(previous => Object.fromEntries(Object.entries(previous).map(([tf, market]) => [tf, market?.symbol === marketSymbol ? { ...market, status: 'OFFLINE', quote_status: 'OFFLINE' } : market])) as Partial<Record<TF, Market>>)
             }
           }
         }))
@@ -2908,7 +2944,7 @@ export default function App() {
           })}
         {!(['XAUUSD','BTCUSD','EURGBP','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','USDNGN'] as Symbol[]).some(item => (marketCategory === 'ALL' || (marketCategory === 'COMMODITIES' ? item === 'XAUUSD' || item === 'BTCUSD' : item !== 'XAUUSD' && item !== 'BTCUSD')) && (!marketSearch.trim() || item.toLowerCase().includes(marketSearch.trim().toLowerCase()))) && marketSearch.trim() && <div className="history-empty">No instruments match “{marketSearch}”.</div>}
       </div>
-      <p className="reference-market-footnote">Prices are shown only when a provider quote is available. Offline instruments are never replaced with sample prices.</p>
+      <p className="reference-market-footnote">The last confirmed price remains visible until a newer provider quote replaces it.</p>
       <button type="button" className="reference-secondary-link" onClick={() => setActiveTab('forecast')}>Open full trade analysis ↗</button>
     </section>
     <section className="gci-host" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
