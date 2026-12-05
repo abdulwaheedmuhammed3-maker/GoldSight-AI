@@ -136,7 +136,6 @@ function zoneBars(
       };
     }),
   ).flat();
-  const index = output.length;
   const finalBar = side === "BUY"
     ? reaction
       ? { open: 98.6, high: 100.3, low: 97.7, close: 100.1 }
