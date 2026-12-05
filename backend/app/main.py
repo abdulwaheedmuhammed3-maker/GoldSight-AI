@@ -2296,14 +2296,164 @@ def gis_gci_shadow_report():
 
 
 @app.get("/api/v1/market/{symbol}/batch")
+def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> dict:
+    """Return a no-scan session snapshot while preserving the last validated quote."""
+    market_name = symbol
+    reason = f"{market_name} market is closed; fresh signals are paused until the next session."
+    frame_names = ("5m", "15m", "1h", "4h", "1w")
+    quote_status = quote_snapshot.get("status", "OFFLINE")
+    provider = quote_snapshot.get("provider") or "none"
+
+    frames = {}
+    context = {}
+    for timeframe in frame_names:
+        signal = {
+            "status": "NO SETUP",
+            "side": "NO SETUP",
+            "entry": None,
+            "stop_loss": None,
+            "take_profits": [],
+            "rr": None,
+            "confidence": None,
+            "reasons": [reason],
+            "invalidation": "No actionable setup is available while the scheduled market session is closed.",
+            "signal_time": None,
+            "trend": "UNKNOWN",
+            "signal_fresh": False,
+            "signal_age_seconds": None,
+        }
+        frames[timeframe] = {
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "status": "MARKET_CLOSED",
+            "candle_status": "MARKET_CLOSED",
+            "market_status": "MARKET_CLOSED",
+            "market_phase": session.get("market_phase"),
+            "next_open_at": session.get("next_open_at"),
+            "schedule_timezone": session.get("schedule_timezone"),
+            "schedule_source": session.get("schedule_source"),
+            "market_session": dict(session),
+            "quote_status": quote_status,
+            "provider": provider,
+            "price": quote_snapshot.get("price"),
+            "bid": quote_snapshot.get("bid"),
+            "ask": quote_snapshot.get("ask"),
+            "spread": quote_snapshot.get("spread"),
+            "digits": quote_snapshot.get("digits", 2),
+            "updated_at": quote_snapshot.get("updated_at"),
+            # The client retains its own last validated OHLC history for display.
+            "candles": [],
+            "signal": signal,
+            "market_intelligence": {
+                "state": "MARKET_CLOSED",
+                "headline": "Market is closed",
+                "message": f"{market_name} trading is paused until the market reopens.",
+                "action": "Wait for the next market session.",
+                "technical_reason": reason,
+            },
+        }
+        if timeframe == "1w":
+            frames[timeframe]["context_status"] = "MARKET_CLOSED"
+            frames[timeframe]["context_age_seconds"] = None
+        context[timeframe] = {
+            "status": "MARKET_CLOSED",
+            "trend": "UNKNOWN",
+            "age_seconds": None,
+            "candles": 0,
+            "required_candles": 40,
+        }
+
+    liquidity_delivery = {
+        "symbol": symbol,
+        "model": "LIQUIDITY_DELIVERY_RESEARCH",
+        "label": "Liquidity Delivery",
+        "status": "MARKET_CLOSED",
+        "side": None,
+        "research_only": True,
+        "execution_enabled": False,
+        "entry": None,
+        "stop_loss": None,
+        "take_profits": [],
+        "rr": [],
+        "timeframe_alignment": {
+            timeframe: {
+                "trend": "UNKNOWN",
+                "status": "MARKET_CLOSED",
+                "candles": 0,
+                "required_candles": 40,
+            }
+            for timeframe in frame_names
+        },
+        "data_coverage": {
+            "minimum_candles_per_timeframe": 40,
+            "available_timeframes": [],
+            "usable_timeframes": [],
+            "missing_timeframes": list(frame_names),
+            "candle_counts": {timeframe: 0 for timeframe in frame_names},
+        },
+        "primary_dol": None,
+        "secondary_dol": None,
+        "additional_dol_pools": [],
+        "poi": None,
+        "confirmation": {
+            "confirmed": False,
+            "reason": "Liquidity research refresh is paused during the scheduled market closure.",
+        },
+        "reasons": [reason],
+        "pending_conditions": ["Waiting for the next scheduled market session."],
+    }
+
+    return {
+        "symbol": symbol,
+        "status": "MARKET_CLOSED",
+        "candle_feed_status": "MARKET_CLOSED",
+        "quote_status": quote_status,
+        "live_market_watch_quote": quote_snapshot,
+        "feed_relationship": "The last verified quote is retained for reference; candle scans and actionable setup generation are paused while this market is closed.",
+        "market_status": "MARKET_CLOSED",
+        "market_phase": session.get("market_phase"),
+        "next_open_at": session.get("next_open_at"),
+        "schedule_timezone": session.get("schedule_timezone"),
+        "schedule_source": session.get("schedule_source"),
+        "market_session": dict(session),
+        "timeframes": frames,
+        "context_timeframes": context,
+        "selected_trade_timeframe": None,
+        "liquidity_delivery": liquidity_delivery,
+        "gci_context": None,
+        "selected_trade": None,
+        "provider_fetches": 0,
+        "provider_fetch_timings_ms": {},
+        "provider_batch_fetch_elapsed_ms": 0.0,
+        "timeframe_analysis_timings_ms": {},
+        "market_batch_total_elapsed_ms": 0.0,
+        "provider_errors": {},
+        "quote_error": quote_snapshot.get("detail") if quote_status != "LIVE" else None,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def market_batch(symbol: str):
     """Fetch the four supported signal timeframes once and return all analyses together."""
     symbol = symbol.upper()
     if symbol not in {"XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP"}:
         raise HTTPException(status_code=404, detail="Supported symbols: XAUUSD, BTCUSD, EURUSD, GBPUSD and EURGBP.")
 
-    # Analyze all supported timeframes on every batch request. Persistence
-    # deduplicates an identical signal candle without suppressing other setups.
+    # Resolve the market schedule before any candle-history request. A
+    # confirmed closure is a no-scan state: serve the last quote and let the
+    # client retain completed historical candles from its validated cache.
+    preflight_quote = get_tracked_quote(symbol)
+    configured_provider = (
+        preflight_quote.get("provider")
+        or os.getenv(f"MARKET_DATA_PROVIDER_{symbol}")
+        or (os.getenv("MARKET_DATA_PROVIDER", "exness") if symbol == "XAUUSD" else None)
+    )
+    preflight_session = instrument_market_status(symbol, provider=configured_provider)
+    if preflight_session["market_status"] == "MARKET_CLOSED":
+        return _closed_market_batch(symbol, preflight_session, preflight_quote)
+
+    # Analyze all supported timeframes on every open-session batch request.
+    # Persistence deduplicates an identical signal candle without suppressing other setups.
     scan_setups = True
 
     timeframes = ("5m", "15m", "1h", "4h")
@@ -2336,14 +2486,12 @@ def market_batch(symbol: str):
             finally:
                 fetch_timings_ms[tf] = round((perf_counter() - fetch_started[tf]) * 1000, 1)
 
-    # The independent quote tracker retains the last verified quote while
-    # candle scans are paused or providers are between sessions.
-    quote_snapshot = get_tracked_quote(symbol)
+    # The quote/session preflight above establishes the reference state.
+    # Prefer the actual candle provider if it differs from the configured hint.
+    quote_snapshot = preflight_quote
     session_provider = (
         (fetched.get("5m") or fetched.get("4h") or {}).get("provider")
-        or quote_snapshot.get("provider")
-        or os.getenv(f"MARKET_DATA_PROVIDER_{symbol}")
-        or (os.getenv("MARKET_DATA_PROVIDER", "exness") if symbol == "XAUUSD" else None)
+        or configured_provider
     )
     session = instrument_market_status(symbol, provider=session_provider)
     session_closed = session["market_status"] == "MARKET_CLOSED"
