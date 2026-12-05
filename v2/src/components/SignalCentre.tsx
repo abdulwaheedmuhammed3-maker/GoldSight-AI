@@ -689,7 +689,18 @@ export default function SignalCentre() {
                         ? "SETUP"
                         : "NO SETUP"}
                 </span>
-                <div className="signal-scan-detail">{record.status === "SIGNAL" ? record.signalId : ""}</div>
+                <div className="signal-scan-detail">
+                  {record.status === "SIGNAL"
+                    ? record.signalId
+                    : (record.timeframeResults.filter((item) => item.candidate).slice(0, 3).map((item) => {
+                        const candidate = item.candidate!;
+                        const zoneLabel = candidate.zone.kind === "DEMAND_SUPPORT" ? "DEMAND/SUPPORT" : "SUPPLY/RESISTANCE";
+                        return formatTimeframeLabel(item.timeframe) + " " + candidate.state + " " +
+                          candidate.side + " · " + zoneLabel + " " +
+                          formatPrice(candidate.zone.lower, selectedQuote?.digits ?? 2) + "–" +
+                          formatPrice(candidate.zone.upper, selectedQuote?.digits ?? 2);
+                      }).join(" | ") || "No active zone candidate on the last scan")}
+                </div>
                 <span className="signal-scan-count">
                   {!isMarketSessionOpen(record.instrumentId, clock) || record.status === "MARKET_CLOSED"
                     ? record.scanCount + " scans"
