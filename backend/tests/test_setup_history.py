@@ -49,13 +49,15 @@ def test_offline_market_is_not_recorded(monkeypatch):
     assert record_setup("XAUUSD", "15m", market) is False
 
 
-def test_distinct_timeframe_setups_are_not_blocked_by_symbol_cooldown(monkeypatch):
+def test_two_active_setups_allowed_per_symbol_but_a_third_is_blocked(monkeypatch):
     import app.setup_history as history
     import app.push_notifications as notifications
 
     monkeypatch.setenv("DATABASE_URL", "postgresql://test")
     statements = []
-    inserted_ids = iter([(101,), (102,)])
+    inserted_ids = iter([(101,), (102,), (103,)])
+    saved_symbols = []
+    saved_keys = set()
 
     class FakeResult:
         def __init__(self, row):
@@ -73,7 +75,15 @@ def test_distinct_timeframe_setups_are_not_blocked_by_symbol_cooldown(monkeypatc
 
         def execute(self, sql, params=None):
             statements.append((sql, params))
+            if "pg_advisory_xact_lock" in sql:
+                return FakeResult((None,))
+            if "SELECT 1 FROM goldsight_setup_history WHERE signal_key" in sql:
+                return FakeResult((1,) if params[0] in saved_keys else None)
+            if "SELECT COUNT(*) FROM goldsight_setup_history" in sql:
+                return FakeResult((sum(symbol == params[0] for symbol in saved_symbols),))
             if "INSERT INTO goldsight_setup_history" in sql:
+                saved_keys.add(params[0])
+                saved_symbols.append(params[1])
                 return FakeResult(next(inserted_ids))
             return FakeResult(None)
 
@@ -96,8 +106,19 @@ def test_distinct_timeframe_setups_are_not_blocked_by_symbol_cooldown(monkeypatc
     assert record_setup("XAUUSD", "5m", five_minute) is True
     assert record_setup("XAUUSD", "15m", fifteen_minute) is True
 
+    # A third unresolved setup for Gold is rejected, even on a new timeframe/candle.
+    third_gold = _valid_market()
+    third_gold["signal"]["signal_time"] = (
+        datetime.fromisoformat(five_minute["signal"]["signal_time"]) 
+    ).replace(minute=(datetime.fromisoformat(five_minute["signal"]["signal_time"]).minute + 1) % 60).isoformat()
+    assert record_setup("XAUUSD", "1h", third_gold) is False
+
+    # Capacity is per instrument, not global: another symbol can still use its two slots.
+    first_eurusd = _valid_market()
+    assert record_setup("EURUSD", "5m", first_eurusd) is True
+
     inserts = [item for item in statements if "INSERT INTO goldsight_setup_history" in item[0]]
-    assert len(inserts) == 2
+    assert len(inserts) == 3
     assert all("ON CONFLICT (signal_key) DO NOTHING" in sql for sql, _ in inserts)
     signal_keys = [params[0] for _, params in inserts]
     assert signal_keys[0] != signal_keys[1]
@@ -107,15 +128,17 @@ def test_distinct_timeframe_setups_are_not_blocked_by_symbol_cooldown(monkeypatc
     # Each confirmed setup and its retryable notification outbox row are
     # written on the same connection before that transaction commits.
     outbox_inserts = [item for item in statements if "INSERT INTO goldsight_notifications" in item[0]]
-    assert len(outbox_inserts) == 2
+    assert len(outbox_inserts) == 3
     assert [params[0] for _, params in outbox_inserts] == [
         f"XAUUSD:5m:BUY:MARKET:{five_minute['signal']['signal_time']}",
         f"XAUUSD:15m:BUY:MARKET:{fifteen_minute['signal']['signal_time']}",
+        f"EURUSD:5m:BUY:MARKET:{first_eurusd['signal']['signal_time']}",
     ]
     for index, statement in enumerate(statements):
         if "INSERT INTO goldsight_setup_history" in statement[0]:
             assert "INSERT INTO goldsight_notifications" in statements[index + 1][0]
             assert statements[index + 2][0] == "COMMIT"
+
 
 
 def test_buy_target_before_entry_voids_missed_setup():
