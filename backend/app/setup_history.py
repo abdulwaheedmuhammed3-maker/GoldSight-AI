@@ -647,6 +647,7 @@ def refresh_setup_outcomes_from_quote(
                    FROM goldsight_setup_history
                    WHERE UPPER(symbol)=%s
                      AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')
+                     AND NOT (status='TP3_HIT' AND jsonb_array_length(take_profits) <= 3)
                      AND NOT EXISTS (
                          SELECT 1 FROM goldsight_notifications n
                          WHERE n.event_key = 'trade-outcome:' || goldsight_setup_history.id::text || ':SL'
@@ -660,6 +661,23 @@ def refresh_setup_outcomes_from_quote(
         for row in rows:
             transition = _evaluate_setup_quote_row(row, validated, previous_quote)
             if transition is None:
+                continue
+            try:
+                raw_hits = row.get("targets_hit") or []
+                if isinstance(raw_hits, str):
+                    raw_hits = json.loads(raw_hits)
+                existing_hits = sorted(int(value) for value in raw_hits)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                existing_hits = []
+            state_changed = (
+                transition["status"] != row.get("status")
+                or transition["entered_at"] != row.get("entered_at")
+                or transition["reached_target"] != row.get("reached_target")
+                or transition["targets_hit"] != existing_hits
+                or transition["outcome_at"] != row.get("outcome_at")
+                or transition["outcome_price"] != row.get("outcome_price")
+            )
+            if not state_changed and not transition["events"]:
                 continue
             conn.execute(
                 """UPDATE goldsight_setup_history
