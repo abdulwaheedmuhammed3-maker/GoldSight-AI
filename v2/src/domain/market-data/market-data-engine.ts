@@ -406,7 +406,6 @@ export class MarketDataEngine {
       isMarketSessionOpen(instrumentId, latestQuote.receivedTimeMs)
     ) {
       const seconds = TIMEFRAME_SECONDS[timeframe];
-      const intervalMs = seconds * 1_000;
       const bucketTimeMs = candleBucketStartTimeMs(latestQuote.sourceTimeMs, timeframe);
       const historyBarTimeMs = activeBar.time * 1_000;
       if (bucketTimeMs === historyBarTimeMs) {
