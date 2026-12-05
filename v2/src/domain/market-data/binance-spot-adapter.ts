@@ -28,6 +28,8 @@ export function buildBinanceWebSocketUrls(instrumentId: string): string[] {
 }
 
 const REST_BASE_URLS = [
+  // This is the official GCP endpoint confirmed reachable on the user's mobile network.
+  "https://api-gcp.binance.com",
   "https://data-api.binance.vision",
   "https://api.binance.com",
   "https://api1.binance.com",

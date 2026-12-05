@@ -271,8 +271,8 @@ describe("Binance REST host timeout and failover", () => {
     await expect(request).resolves.toEqual({ serverTime: 1_800_000_000_000 });
 
     expect(requestedHosts.slice(0, 2)).toEqual([
+      "api-gcp.binance.com",
       "data-api.binance.vision",
-      "api.binance.com",
     ]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
