@@ -26,6 +26,7 @@ export interface DemoPositionQuote {
   ask?: number | string | null;
   updated_at?: string | null;
   use_mid_price?: boolean;
+  allow_stale?: boolean;
 }
 
 export interface DemoPositionMark {
@@ -33,6 +34,8 @@ export interface DemoPositionMark {
   pnl: number | null;
   reason?: string;
   reference: boolean;
+  fresh?: boolean;
+  timestampKnown?: boolean;
 }
 
 export interface DemoPnlSummary {

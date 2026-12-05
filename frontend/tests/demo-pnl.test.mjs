@@ -165,20 +165,36 @@ test("fresh persisted demo-engine mark prices the same-provider open position", 
   assert.ok(Math.abs(mark.pnl - ((43621.55 - 43391.02) * 0.03 * 1500)) < 0.001);
 });
 
-test("persisted demo mark is rejected when stale or missing its timestamp", () => {
+test("stale persisted demo mark remains available but is explicitly not live", () => {
   const stale = calculateDemoStoredPositionMark({
     ...btcTrade,
+    opened_at: "2026-12-05T18:00:00.000Z",
     last_mark_price: 43391.02,
     last_mark_at: "2026-12-05T20:47:00.000Z",
   }, NOW);
-  const missingStamp = calculateDemoStoredPositionMark({
+  const noTimestampOrOpenTime = calculateDemoStoredPositionMark({
     ...btcTrade,
     last_mark_price: 43391.02,
     last_mark_at: null,
   }, NOW);
 
-  assert.equal(stale.pnl, null);
-  assert.equal(missingStamp.pnl, null);
+  assert.ok(Number.isFinite(stale.pnl));
+  assert.equal(stale.fresh, false);
+  assert.match(stale.reason, /LAST VALID MARK/);
+  assert.equal(noTimestampOrOpenTime.pnl, null);
+});
+
+test("legacy entry mark without mark timestamp shows zero while waiting for first live quote", () => {
+  const mark = calculateDemoStoredPositionMark({
+    ...btcTrade,
+    last_mark_price: 43621.55,
+    last_mark_at: null,
+    opened_at: "2026-12-05T20:49:00.000Z",
+  }, NOW);
+
+  assert.equal(mark.pnl, 0);
+  assert.equal(mark.fresh, false);
+  assert.match(mark.reason, /ENTRY MARK/);
 });
 
 test("contract-sized position remains priceable when its stop has moved to entry", () => {

@@ -942,3 +942,90 @@ def test_demo_position_timestamp_uses_original_provider_quote_time_when_availabl
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
     assert "quote_stamp if quote_matches_setup and quote_stamp else now" in code
+
+
+def test_demo_open_position_updates_from_fresh_same_provider_tick_without_candles(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.demo_trading import _manage_demo_market
+
+    now = datetime.now(timezone.utc)
+    quote_time = now - timedelta(seconds=5)
+    trade = {
+        "id": 88, "symbol": "NZDUSD", "timeframe": "4h", "side": "SELL",
+        "entry": 0.53776, "stop_loss": 0.53828, "take_profit": 0.53724,
+        "risk_amount": 9000.0, "status": "OPEN",
+        "opened_at": now - timedelta(minutes=30),
+        "signal_candle_time": int((now - timedelta(hours=4)).timestamp()),
+        "last_mark_price": 0.53776,
+        "target_levels": "[0.53724, 0.53672, 0.53619, 0.53567]",
+        "lot_size": 0.12, "contract_size": 100000.0,
+        "quote_to_account_rate": 1500.0, "staged_management": True,
+        "partial_pnl": 0.0, "tp1_done": False, "tp2_done": False,
+        "tp3_done": False, "tp1_close_pct": 15.0, "tp2_close_pct": 25.0,
+        "tp3_close_pct": 30.0,
+        "setup_provider": "OANDA v20 API",
+        "setup_status": "ACTIVE", "setup_reached_target": 0,
+        "setup_targets_hit": [],
+    }
+
+    class FakeResult:
+        def __init__(self, rows=None):
+            self.rows = rows or []
+
+        def fetchall(self):
+            return self.rows
+
+        def fetchone(self):
+            return None
+
+    class FakeConnection:
+        def __init__(self):
+            self.statements = []
+
+        def execute(self, sql, params=None):
+            self.statements.append((sql, params))
+            if "SELECT d.*, h.provider AS setup_provider" in sql:
+                return FakeResult([trade])
+            return FakeResult()
+
+    connection = FakeConnection()
+    monkeypatch.setattr("app.demo_trading.database_configured", lambda: True)
+    monkeypatch.setattr(
+        "app.market_data_manager.get_tracked_quote",
+        lambda symbol: {
+            "status": "LIVE",
+            "provider": "OANDA v20 API · pricing feed",
+            "price": 0.53750,
+            "bid": 0.53749,
+            "ask": 0.53751,
+            "updated_at": quote_time.isoformat(),
+        },
+    )
+
+    _manage_demo_market(
+        "NZDUSD",
+        "5m",
+        {"status": "OFFLINE", "provider": None, "candles": []},
+        allow_new_entries=False,
+        connection=connection,
+    )
+
+    mark_updates = [
+        (sql, params) for sql, params in connection.statements
+        if "SET last_mark_price=%s,last_mark_at=%s WHERE id=%s" in sql
+    ]
+    assert len(mark_updates) == 1
+    assert mark_updates[0][1][0] == 0.53750
+    assert mark_updates[0][1][1] == quote_time
+    assert mark_updates[0][1][2] == 88
+
+
+def test_recorder_keeps_tick_only_demo_batch_item_when_market_candle_endpoint_fails():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "setup_recorder.py"
+    code = source.read_text(encoding="utf-8")
+    unavailable_branch = code[code.index("response_code = getattr(result, \"status_code\", None)"):code.index("except Exception as exc:", code.index("response_code = getattr(result, \"status_code\", None)"))]
+    assert 'tick_only_market_data = {' in unavailable_branch
+    assert 'demo_batch_items.append((symbol, timeframe, tick_only_market_data, False))' in unavailable_branch
+    assert 'demo_diagnostic_pairs.append((tick_only_market_data, diagnostic, symbol, timeframe))' in unavailable_branch

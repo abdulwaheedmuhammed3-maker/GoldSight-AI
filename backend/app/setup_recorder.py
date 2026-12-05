@@ -395,7 +395,7 @@ async def _poll_once(
                     reason_key = reason[:180]
                     signal_reasons[reason_key] = signal_reasons.get(reason_key, 0) + 1
                     errors.append(f"{symbol} {timeframe}: {reason[:150]}")
-                    scan_diagnostics.append({
+                    diagnostic = {
                         "symbol": symbol,
                         "timeframe": timeframe,
                         "provider": str(response_payload.get("provider") or "unknown")[:80],
@@ -404,13 +404,26 @@ async def _poll_once(
                         "signal_fresh": False,
                         "signal_age_seconds": None,
                         "last_completed_candle_time": None,
-                        "demo_status": "NOT_EVALUATED",
-                        "demo_reason": "No live market result was supplied; demo entry was not attempted.",
+                        "demo_status": "BATCH_PENDING",
+                        "demo_reason": "Candle scan unavailable; checking open positions with the independent tick tracker.",
                         "scan_duration_seconds": scan_duration,
                         "setup_persist_duration_seconds": persist_duration,
                         "demo_processing_duration_seconds": None,
                         "outcome_refresh_duration_seconds": None,
-                    })
+                    }
+                    scan_diagnostics.append(diagnostic)
+                    # A candle endpoint failure must not suppress open-position
+                    # P/L monitoring. The demo manager can still use a fresh,
+                    # source-matched independent tick quote without candles.
+                    tick_only_market_data = {
+                        "symbol": symbol,
+                        "timeframe": timeframe,
+                        "status": "OFFLINE",
+                        "provider": response_payload.get("provider"),
+                        "candles": [],
+                    }
+                    demo_batch_items.append((symbol, timeframe, tick_only_market_data, False))
+                    demo_diagnostic_pairs.append((tick_only_market_data, diagnostic, symbol, timeframe))
                     logger.warning("Scanner market response unavailable: %s %s %s", symbol, timeframe, reason)
             except Exception as exc:  # keep one provider failure from stopping all monitoring
                 logger.warning("Setup recorder poll failed for %s %s: %s", symbol, timeframe, exc)
