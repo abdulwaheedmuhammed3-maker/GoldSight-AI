@@ -32,7 +32,7 @@ function resultFor(timeframe: "4h" | "1h" | "15m" | "5m", signal: TradingSignal 
       quoteFreshness: "LIVE",
       quoteConnected: true,
       quoteTransport: "WEBSOCKET",
-      requiredTimeframes: ["4h", "1h", "15m", "5m"],
+      requiredTimeframes: ["1w", "4h", "1h", "15m", "5m"],
       candles: {
         "1w": { timeframe: "1w", required: true, receivedCount: 40, completedCount: 40, minimumRequired: 40, latestCloseTimeMs: now, latestAgeMs: 0, sufficientHistory: true, fresh: true },
         "4h": { timeframe: "4h", required: true, receivedCount: 40, completedCount: 40, minimumRequired: 40, latestCloseTimeMs: now, latestAgeMs: 0, sufficientHistory: true, fresh: true },
