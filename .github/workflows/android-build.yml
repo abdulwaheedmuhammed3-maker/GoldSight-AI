@@ -105,20 +105,50 @@ jobs:
           sed -i 's#^distributionUrl=.*#distributionUrl=https\\://mirrors.aliyun.com/gradle/distributions/v8.14.3/gradle-8.14.3-all.zip#' "$WRAPPER_PROPS"
           grep '^distributionUrl=' "$WRAPPER_PROPS"
 
-      - name: Add Maven Central mirror for Android dependencies
+      - name: Prefer resilient Maven Central mirrors for Android dependencies
         working-directory: frontend/android
         run: |
           set -euo pipefail
-          cat > "$RUNNER_TEMP/android-maven-mirror.init.gradle" <<'GRADLE_INIT'
-          allprojects {
-              repositories {
+          python - <<'PY'
+          from pathlib import Path
+
+          mirrors = '''maven {
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
                   maven {
-                      name = "AliyunMavenCentralMirror"
                       url = uri("https://maven.aliyun.com/repository/central")
                   }
-              }
-          }
-          GRADLE_INIT
+                  mavenCentral()'''
+
+          groovy_files = list(Path(".").rglob("*.gradle"))
+          kotlin_files = list(Path(".").rglob("*.gradle.kts"))
+          replacements = 0
+
+          for path in groovy_files:
+              text = path.read_text(encoding="utf-8")
+              count = text.count("mavenCentral()")
+              if count:
+                  path.write_text(text.replace("mavenCentral()", mirrors), encoding="utf-8")
+                  replacements += count
+
+          kotlin_mirrors = '''maven {
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+                  maven {
+                      url = uri("https://maven.aliyun.com/repository/central")
+                  }
+                  mavenCentral()'''
+          for path in kotlin_files:
+              text = path.read_text(encoding="utf-8")
+              count = text.count("mavenCentral()")
+              if count:
+                  path.write_text(text.replace("mavenCentral()", kotlin_mirrors), encoding="utf-8")
+                  replacements += count
+
+          if replacements == 0:
+              raise SystemExit("No Maven Central repositories found to mirror in generated Android Gradle files.")
+          print(f"Configured Google-hosted and Aliyun Maven Central mirrors in {replacements} repository declaration(s).")
+          PY
 
       - name: Build signed release APK
         working-directory: frontend/android
@@ -129,7 +159,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew --init-script "$RUNNER_TEMP/android-maven-mirror.init.gradle" assembleRelease
+          ./gradlew --no-daemon --max-workers=2 assembleRelease
 
       - name: Verify APK signature and upgrade compatibility
         working-directory: frontend/android
