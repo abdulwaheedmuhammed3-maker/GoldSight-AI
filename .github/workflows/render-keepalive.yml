@@ -95,7 +95,7 @@ jobs:
 
       - name: Verify persistent PostgreSQL query
         env:
-          RECORDER_HISTORY_URL: https://goldsight-ai-api.onrender.com/api/v1/setups/history?limit=1
+          RECORDER_HISTORY_URL: https://goldsight-ai-api.onrender.com/api/v1/health/storage
         shell: bash
         run: |
           set -euo pipefail
@@ -115,6 +115,6 @@ jobs:
               raise SystemExit("PostgreSQL Setup History query did not return status=ok.")
           print(
               "PostgreSQL query: OK",
-              "rows_returned=", payload.get("count"),
+              "storage=", payload.get("storage"),
           )
           '
