@@ -12,7 +12,8 @@
     "android:open": "cap open android",
     "ios:init": "npm run build && cap add ios && cap sync ios",
     "ios:sync": "npm run build && cap sync ios",
-    "ios:open": "cap open ios"
+    "ios:open": "cap open ios",
+    "test": "node --test"
   },
   "dependencies": {
     "lightweight-charts": "^5.0.0",
