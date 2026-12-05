@@ -267,6 +267,20 @@ public final class MarketMonitorService extends Service {
             webView.addJavascriptInterface(this, "TradeSightNative");
             webView.setWebViewClient(new WebViewClient() {
                 @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    Uri target = request.getUrl();
+                    return !"https".equalsIgnoreCase(target.getScheme()) ||
+                        !"localhost".equalsIgnoreCase(target.getHost());
+                }
+
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                    Uri target = Uri.parse(url);
+                    return !"https".equalsIgnoreCase(target.getScheme()) ||
+                        !"localhost".equalsIgnoreCase(target.getHost());
+                }
+
+                @Override
                 public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                     return interceptLocalAsset(request.getUrl());
                 }
@@ -309,7 +323,7 @@ public final class MarketMonitorService extends Service {
             );
             webView.layout(0, 0, 1, 1);
             webView.loadUrl("https://localhost/background-monitor.html");
-            updateServiceNotification("Independent V2 scanner is running in the background.");
+            updateServiceNotification("Service-owned V2 scanner is running in the background.");
             Log.i(TAG, "Started service-owned V2 background WebView.");
         } catch (RuntimeException error) {
             Log.e(TAG, "Could not start the V2 background engine.", error);
@@ -456,7 +470,7 @@ public final class MarketMonitorService extends Service {
             .putString(PREF_ENGINE_STATE, normalized)
             .putLong(PREF_ENGINE_UPDATED_AT, System.currentTimeMillis())
             .apply();
-        if (running) updateServiceNotification("Independent V2 scanner and TP/SL monitoring are active.");
+        if (running) updateServiceNotification("Service-owned V2 scanner and TP/SL monitoring are active.");
         else if ("ERROR".equals(normalized)) updateServiceNotification("Background engine could not start. Open TradeSight to retry.");
     }
 
