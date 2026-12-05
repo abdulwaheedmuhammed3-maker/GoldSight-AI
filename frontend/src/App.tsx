@@ -2341,7 +2341,7 @@ export default function App() {
       const market = allTf[tf]?.symbol === symbol ? allTf[tf] : null
       const bars = (market?.candles || []).filter(candle =>
         Number.isFinite(Number(candle.time)) &&
-        timeframeCloseSeconds(Number(candle.time), tf) &&
+        timeframeCloseSeconds(Number(candle.time), tf) <= nowSeconds &&
         candle.closed !== false &&
         [candle.open,candle.high,candle.low,candle.close].every(value => Number.isFinite(Number(value)) && Number(value) > 0)
       )
@@ -2981,7 +2981,7 @@ export default function App() {
           <b className="home-history-symbol">{item.symbol}</b>
           <span className="home-history-entry">{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</span>
           <span className={`history-outcome outcome-${(item.status || 'DETECTED').toLowerCase()}`}>{targetProgressLabel(item)}</span>
-          <span className="home-history-meta">{item.formatTimeframeLabel(tf)} · {dateFmt(item.time)} <span>View chart ↗</span></span>
+          <span className="home-history-meta">{formatTimeframeLabel(item.tf)} · {dateFmt(item.time)} <span>View chart ↗</span></span>
         </button>)}</div> : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
         {history.length > 5 && <button className="refresh history-toggle" onClick={() => setActiveTab('trade')}>View all</button>}
       </section>
@@ -3067,7 +3067,7 @@ export default function App() {
       </div>
       <div className="liquidity-delivery-poi">
         <small>POINT OF INTEREST</small>
-        {displayedLiquidityResearch?.poi ? <><b>{displayedLiquidityResearch.poi.type.replace(/_/g,' ')} · {displayedLiquidityResearch.formatTimeframeLabel(poi.source_timeframe)}</b><span>{fmt(displayedLiquidityResearch.poi.lower,digits)} – {fmt(displayedLiquidityResearch.poi.upper,digits)} · Strength {displayedLiquidityResearch.poi.strength_score}/100 · {displayedLiquidityResearch.poi.distance_atr} ATR away</span></> : <span>Waiting for a nearby confirmed supply/demand zone.</span>}
+        {displayedLiquidityResearch?.poi ? <><b>{displayedLiquidityResearch.poi.type.replace(/_/g,' ')} · {formatTimeframeLabel(displayedLiquidityResearch.poi.source_timeframe)}</b><span>{fmt(displayedLiquidityResearch.poi.lower,digits)} – {fmt(displayedLiquidityResearch.poi.upper,digits)} · Strength {displayedLiquidityResearch.poi.strength_score}/100 · {displayedLiquidityResearch.poi.distance_atr} ATR away</span></> : <span>Waiting for a nearby confirmed supply/demand zone.</span>}
       </div>
       <div className="liquidity-delivery-confirmation">
         <small>5M EXECUTION CONFIRMATION</small>
