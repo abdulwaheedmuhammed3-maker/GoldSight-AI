@@ -566,22 +566,19 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
     """Manage existing demo exits from completed candles only. New entries use the queue below."""
     diagnostics = {"status": "NOT_EVALUATED", "reason": "Demo trading requires configured database and LIVE market data."}
     market_data["demo_entry_diagnostics"] = diagnostics
-    if not database_configured() or market_data.get("status") != "LIVE":
+    if not database_configured():
         return False
-    # Scanner signal payloads are never used as demo-entry candidates.
-    # Current candles/provider context are used only for management and validation.
+    # A position must continue to receive live P/L marks from the independent
+    # tick tracker even when its candle/batch endpoint is unavailable or closed.
+    # Candles remain an additional source for target/SL replay and OHLC fallback.
     candles = market_data.get("candles") or []
-    if not candles:
-        diagnostics.update(status="NOT_EVALUATED", reason="No candles supplied for demo evaluation.")
-        return False
-    # API market endpoint has already filtered signal candles; for trade management,
-    # use the last fully completed candle only.
-    from app.market import completed_candles
-    bars = completed_candles(candles, timeframe)
-    if not bars:
-        diagnostics.update(status="NOT_EVALUATED", reason="No completed candle available for demo evaluation.")
-        return False
-    bar = bars[-1]
+    bars = []
+    bar = None
+    if market_data.get("status") == "LIVE" and candles:
+        from app.market import completed_candles
+        bars = completed_candles(candles, timeframe)
+        if bars:
+            bar = bars[-1]
     now = datetime.now(timezone.utc)
     tracked_quote: dict[str, Any] = {}
     try:
@@ -667,7 +664,8 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 trade.get("setup_provider"), market_data.get("provider")
             )
             candle_is_usable = (
-                candle_matches_setup
+                bar is not None
+                and candle_matches_setup
                 and _demo_timeframe_can_manage(str(trade["timeframe"]), str(timeframe))
                 and int(bar["time"]) > int(trade.get("signal_candle_time") or 0)
                 and _candle_started_after_trade_open(int(bar["time"]), trade.get("opened_at"))
@@ -1276,10 +1274,12 @@ def process_demo_market(
         # processing, then refresh its balance only when an exit changed it.
         account = _account(conn, for_update=True)
         managed_changed = False
-        if market_data.get("status") == "LIVE" and market_data.get("candles"):
-            managed_changed = _manage_demo_market(
-                symbol, timeframe, market_data, allow_new_entries=False, connection=conn
-            )
+        # Always let the tick tracker update open-position marks. The manager
+        # independently validates quote freshness and source identity; it only
+        # uses candles when a live, completed, same-provider bar is available.
+        managed_changed = _manage_demo_market(
+            symbol, timeframe, market_data, allow_new_entries=False, connection=conn
+        )
         if managed_changed:
             account = _account(conn)
 
