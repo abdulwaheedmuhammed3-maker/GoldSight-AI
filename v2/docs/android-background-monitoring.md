@@ -16,7 +16,7 @@ The native service is a process-continuity aid. The quote WebSockets, signal sca
 
 ## Recovery after a connection or app interruption
 
-The V2 runtime now reconciles its active market feeds when the WebView returns to the foreground, receives a browser `online` event, regains focus, or is restored from the back-forward cache. When the browser reports `offline`, active feeds are closed cleanly to stop retry loops; the last valid prices remain visible as OFFLINE until recovery.
+The V2 runtime now reconciles its active market feeds when the WebView returns to the foreground, receives a browser `online` event, regains focus, or is restored from the back-forward cache. A five-second foreground heartbeat detects long JavaScript suspension gaps; after a pause of 15 seconds or longer, TradeSight forcibly replaces the active BTC and selected SiftingIO connections rather than trusting old `CONNECTING`/`CONNECTED` socket state. The replacement sockets re-bootstrap candle history and the scanner resumes from new accepted live ticks. Brief app switches do not force a reconnect. When the browser reports `offline`, active feeds are closed cleanly to stop retry loops; the last valid prices remain visible as OFFLINE until recovery.
 
 - BTCUSD reconnects when its live quote is missing, stale, or disconnected.
 - Selected SiftingIO instruments are checked together. If any selected stream is stale or disconnected, TradeSight recreates the shared adapter/socket using the credential already stored in Android Keystore.
