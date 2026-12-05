@@ -989,12 +989,31 @@ def test_public_market_batch_route_returns_closed_session_payload(monkeypatch) -
     assert calls == ["EURUSD"]
 
 
+def test_all_forex_instruments_report_weekend_closure_consistently() -> None:
+    from datetime import datetime, timezone
+    from app.market_hours import instrument_market_status
+
+    saturday = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+    forex_symbols = (
+        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD",
+        "USDCHF", "NZDUSD", "USDNGN", "EURGBP",
+    )
+
+    for symbol in forex_symbols:
+        assert instrument_market_status(symbol, now=saturday)["market_status"] == "MARKET_CLOSED"
+
+    assert instrument_market_status("XAUUSD", provider="Exness Trader API", now=saturday)["market_status"] == "MARKET_CLOSED"
+    assert instrument_market_status("BTCUSD", now=saturday)["market_status"] == "OPEN"
+
+
 @pytest.mark.parametrize("symbol", [
     "XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
     "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP",
 ])
 def test_market_session_endpoint_returns_symbol_schedule_without_candle_scan(monkeypatch, symbol) -> None:
     from app import main
+    monkeypatch.delenv("MARKET_DATA_PROVIDER_XAUUSD", raising=False)
+    monkeypatch.delenv("MARKET_DATA_PROVIDER", raising=False)
 
     expected = {
         "market_status": "MARKET_CLOSED" if symbol != "BTCUSD" else "OPEN",
