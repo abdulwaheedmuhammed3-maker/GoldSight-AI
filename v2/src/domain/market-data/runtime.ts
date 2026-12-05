@@ -14,6 +14,7 @@ import {
 import { readSiftingIoCredential } from "./secure-credentials";
 import { isMarketSessionOpen } from "./market-session";
 import { shouldRecoverFeed } from "./feed-recovery";
+import { shouldForceResumeRecovery } from "./resume-recovery";
 import { SIFTING_IO_INSTRUMENTS, type SiftingIoInstrument } from "./instrument-catalog";
 import { DemoTradingEngine } from "../trades/demo-trading";
 export { SIFTING_IO_INSTRUMENTS };
@@ -28,7 +29,10 @@ export const FEED_CONNECTION_CHANGED_EVENT = "tradesight:feed-connection-changed
 let appliedSiftingIoSymbols: SiftingIoInstrument[] = [];
 let runtimeRecoveryListenersInstalled = false;
 let runtimeRecoveryInFlight: Promise<void> | null = null;
+let runtimeRecoveryInFlightForced = false;
 let lastRuntimeRecoveryAtMs = 0;
+let lastForegroundHeartbeatAtMs = Date.now();
+let lastHiddenAtMs: number | null = null;
 
 export function getAppliedSiftingIoSymbols(): SiftingIoInstrument[] {
   return [...appliedSiftingIoSymbols];
@@ -139,43 +143,78 @@ function feedNeedsRecovery(
  * backgrounded. Reconcile active feeds on return instead of trusting an old
  * CONNECTED flag. Cached quotes remain visible but cannot be used as live input.
  */
-export function recoverMarketDataConnections(reason = "app resumed"): Promise<void> {
+export function recoverMarketDataConnections(
+  reason = "app resumed",
+  forceReconnect = false,
+): Promise<void> {
   if (typeof window === "undefined" || typeof navigator !== "undefined" && navigator.onLine === false) {
     return Promise.resolve();
   }
-  if (runtimeRecoveryInFlight) return runtimeRecoveryInFlight;
+
+  if (runtimeRecoveryInFlight) {
+    // If a foreground-resume event arrives during an ordinary watchdog check,
+    // run the forced recovery immediately after that check completes.
+    if (forceReconnect && !runtimeRecoveryInFlightForced) {
+      return runtimeRecoveryInFlight.then(() => recoverMarketDataConnections(reason, true));
+    }
+    return runtimeRecoveryInFlight;
+  }
 
   const now = Date.now();
-  if (now - lastRuntimeRecoveryAtMs < 10_000) return Promise.resolve();
+  if (!forceReconnect && now - lastRuntimeRecoveryAtMs < 10_000) return Promise.resolve();
   lastRuntimeRecoveryAtMs = now;
+  runtimeRecoveryInFlightForced = forceReconnect;
 
   runtimeRecoveryInFlight = (async () => {
     const restarted: string[] = [];
-
-    const allowDisconnectedRetry = reason !== "feed freshness watchdog";
-    if (feedNeedsRecovery("BTCUSD", 5_000, 15_000, 20_000, allowDisconnectedRetry)) {
-      marketEngine.connect("BTCUSD", "Binance Spot");
-      restarted.push("BTCUSD");
-    }
-
     const selectedSymbols = [...appliedSiftingIoSymbols];
-    if (selectedSymbols.some((symbol) => {
-      const state = marketEngine.getState(symbol);
-      const snapshotGrace = state.quote.quote?.transport === "REST_SNAPSHOT"
-        ? 6 * 60_000 + 30_000
-        : 45_000;
-      return feedNeedsRecovery(symbol, 30_000, 30_000, snapshotGrace, allowDisconnectedRetry);
-    })) {
-      try {
-        const savedKey = await readSiftingIoCredential();
-        if (savedKey && selectedSymbols.length > 0) {
-          // Recreate the shared provider adapter/socket once, rather than
-          // attempting to reuse a possibly half-open WebSocket after Doze.
-          connectSiftingIoFeeds(savedKey, selectedSymbols);
-          restarted.push(...selectedSymbols);
+
+    if (forceReconnect) {
+      // Android can suspend JavaScript timers while another app is foregrounded.
+      // An old WebSocket may still report CONNECTING/CONNECTED after resume even
+      // though its adapter timeout and quote callbacks did not run. Replace the
+      // active connections instead of waiting for those suspended timers.
+      if (isMarketSessionOpen("BTCUSD", now)) {
+        marketEngine.connect("BTCUSD", "Binance Spot");
+        restarted.push("BTCUSD");
+      }
+
+      if (selectedSymbols.some((symbol) => isMarketSessionOpen(symbol, now))) {
+        try {
+          const savedKey = await readSiftingIoCredential();
+          if (savedKey && selectedSymbols.length > 0) {
+            connectSiftingIoFeeds(savedKey, selectedSymbols);
+            restarted.push(...selectedSymbols);
+          }
+        } catch (error) {
+          console.warn("TradeSight could not restore SiftingIO after app resume.", error);
         }
-      } catch (error) {
-        console.warn("TradeSight could not restore SiftingIO after app resume.", error);
+      }
+    } else {
+      const allowDisconnectedRetry = reason !== "feed freshness watchdog";
+      if (feedNeedsRecovery("BTCUSD", 5_000, 15_000, 20_000, allowDisconnectedRetry)) {
+        marketEngine.connect("BTCUSD", "Binance Spot");
+        restarted.push("BTCUSD");
+      }
+
+      if (selectedSymbols.some((symbol) => {
+        const state = marketEngine.getState(symbol);
+        const snapshotGrace = state.quote.quote?.transport === "REST_SNAPSHOT"
+          ? 6 * 60_000 + 30_000
+          : 45_000;
+        return feedNeedsRecovery(symbol, 30_000, 30_000, snapshotGrace, allowDisconnectedRetry);
+      })) {
+        try {
+          const savedKey = await readSiftingIoCredential();
+          if (savedKey && selectedSymbols.length > 0) {
+            // Recreate the shared provider adapter/socket once, rather than
+            // attempting to reuse a possibly half-open WebSocket after Doze.
+            connectSiftingIoFeeds(savedKey, selectedSymbols);
+            restarted.push(...selectedSymbols);
+          }
+        } catch (error) {
+          console.warn("TradeSight could not restore SiftingIO after app resume.", error);
+        }
       }
     }
 
@@ -184,6 +223,7 @@ export function recoverMarketDataConnections(reason = "app resumed"): Promise<vo
     }
   })().finally(() => {
     runtimeRecoveryInFlight = null;
+    runtimeRecoveryInFlightForced = false;
   });
 
   return runtimeRecoveryInFlight;
@@ -193,15 +233,27 @@ function installRuntimeRecoveryListeners(): void {
   if (runtimeRecoveryListenersInstalled || typeof window === "undefined") return;
   runtimeRecoveryListenersInstalled = true;
 
-  const recoverOnResume = () => {
+  const recoverOnResume = (reason: string) => {
     if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
-    void recoverMarketDataConnections("app foregrounded");
+    const now = Date.now();
+    const forceReconnect = shouldForceResumeRecovery(lastForegroundHeartbeatAtMs, now) ||
+      lastHiddenAtMs !== null && shouldForceResumeRecovery(lastHiddenAtMs, now);
+    lastHiddenAtMs = null;
+    lastForegroundHeartbeatAtMs = now;
+    void recoverMarketDataConnections(
+      forceReconnect ? "long app suspension: " + reason : reason,
+      forceReconnect,
+    );
   };
 
-  // WebSockets can remain technically connected after ticks stop arriving.
-  // Recheck freshness while the app is in use, not only after a resume event.
+  // The regular heartbeat detects pauses even if Android omits one of the
+  // browser focus/pageshow events. A long gap means WebView timers were frozen.
   window.setInterval(() => {
-    if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+    if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+      if (lastHiddenAtMs === null) lastHiddenAtMs = Date.now();
+      return;
+    }
+    lastForegroundHeartbeatAtMs = Date.now();
     void recoverMarketDataConnections("feed freshness watchdog");
   }, 5_000);
 
@@ -212,12 +264,18 @@ function installRuntimeRecoveryListeners(): void {
     console.info("TradeSight market feeds paused while the device is offline.");
   });
   window.addEventListener("online", () => {
-    void recoverMarketDataConnections("network restored");
+    void recoverMarketDataConnections("network restored", true);
   });
-  window.addEventListener("focus", recoverOnResume);
-  window.addEventListener("pageshow", recoverOnResume);
+  window.addEventListener("focus", () => recoverOnResume("window focus"));
+  window.addEventListener("pageshow", () => recoverOnResume("page restored"));
   if (typeof document !== "undefined") {
-    document.addEventListener("visibilitychange", recoverOnResume);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") {
+        lastHiddenAtMs = Date.now();
+        return;
+      }
+      recoverOnResume("visibility restored");
+    });
   }
 }
 
