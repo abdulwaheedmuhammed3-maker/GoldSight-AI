@@ -9,6 +9,8 @@ import CurrencyConverter from './CurrencyConverter'
 import BrokerBridge from './BrokerBridge'
 import BrokerConnection from './BrokerConnection'
 import WorkspaceManager from './WorkspaceManager'
+import { demoApiFetch } from './demoApi'
+import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
 
 const Education = lazy(() => import('./Education'))
 const StockPortfolio = lazy(() => import('./StockPortfolio'))
@@ -157,7 +159,7 @@ const fetchCompleteServerHistory = async (): Promise<SetupHistoryEntry[]> => {
   const collected: SetupHistoryEntry[] = [];
   let offset = 0;
   while (true) {
-    const response = await fetch(`${API}/api/v1/setups/history?limit=200&offset=${offset}`, { cache: 'no-store' });
+    const response = await demoApiFetch(`${API}/api/v1/setups/history?limit=200&offset=${offset}`, { cache: 'no-store' });
     const json = await response.json();
     if (!response.ok) throw new Error(json.detail || `History API error ${response.status}`);
     if (!Array.isArray(json.items)) throw new Error('History API returned an invalid response.');
@@ -186,7 +188,7 @@ type LiquidityDeliveryResearch = {
   reasons: string[]; pending_conditions: string[]; method_note?: string;
 }
 type LiquidityDeliverySnapshot = { data: LiquidityDeliveryResearch; saved_at: string }
-type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence; liquidity_delivery?: LiquidityDeliveryResearch }
+type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'STALE' | 'PARTIAL' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; schedule_source?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence; liquidity_delivery?: LiquidityDeliveryResearch }
 const emptySignal: Signal = { status: 'NO SETUP', side: 'NO SETUP', entry: null, stop_loss: null, take_profits: [], rr: null, confidence: null, reasons: ['Waiting for market data.'], invalidation: 'No active setup.', signal_time: null, trend: 'UNKNOWN' }
 const decodeHtmlEntities = (value: string) => { const node = document.createElement('textarea'); let decoded = value; for (let i = 0; i < 2; i++) { node.innerHTML = decoded; if (node.value === decoded) break; decoded = node.value } return decoded }
 const fmt = (n: number | null | undefined, digits = 2) => n == null || !Number.isFinite(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
@@ -1269,10 +1271,11 @@ export default function App() {
       for (const tf of tfs) {
         const market = next[tf]
         const key = chartCacheKey(symbol, tf)
-        if (market.status === 'LIVE' && typeof market.price === 'number' && Number.isFinite(market.price)) {
+        const retainMarketHistory = market.status === 'LIVE' || market.status === 'MARKET_CLOSED'
+        if (retainMarketHistory && typeof market.price === 'number' && Number.isFinite(market.price)) {
           try { window.localStorage.setItem(`${symbol}:${tf}:forecastSnapshot`, JSON.stringify(market)) } catch {}
         }
-        if (market.status === 'LIVE' && market.candles?.length) {
+        if (retainMarketHistory && market.candles?.length) {
           try { window.localStorage.setItem(key, JSON.stringify({ candles: market.candles, savedAt: new Date().toISOString(), updated_at: market.updated_at, provider: market.provider || null })) } catch {}
         } else if (!market.candles?.length) {
           const cached = cachedMarkets[tf]
@@ -1307,7 +1310,14 @@ export default function App() {
           market.price = savedQuote?.price ?? previous?.price ?? (typeof market.price === 'number' ? market.price : null)
           market.updated_at = savedQuote?.updated_at || previous?.updated_at || market.updated_at || null
           if (!market.candles?.length && previous?.candles?.length) market.candles = previous.candles
-          if (previous?.signal && previous.signal.trend !== 'UNKNOWN') {
+          if (market.status === 'MARKET_CLOSED') {
+            market.signal = {
+              ...emptySignal,
+              signal_fresh: false,
+              trend: market.signal?.trend || 'UNKNOWN',
+              reasons: [`${symbol} market is closed; fresh setups are paused until the next session.`],
+            }
+          } else if (previous?.signal && previous.signal.trend !== 'UNKNOWN') {
             const priorReasons = (previous.signal.reasons || []).filter(reason => !String(reason).startsWith('Last known analysis retained; provider is offline.'))
             market.signal = { ...previous.signal, signal_fresh: false, reasons: ['Last known analysis retained; provider is offline. No new signal is being issued.', ...priorReasons].slice(0, 12) }
           } else if (market.signal) {
@@ -2006,7 +2016,7 @@ export default function App() {
       requestInFlight = true
       try {
         const [response, recorderResponse] = await Promise.all([
-          fetch(`${API}/api/v1/demo/account`, { cache: 'no-store' }),
+          demoApiFetch(`${API}/api/v1/demo/account`, { cache: 'no-store' }),
           fetch(`${API}/api/v1/setups/recorder-status`, { cache: 'no-store' }).catch(() => null),
         ])
         const json = await response.json()
@@ -2048,7 +2058,7 @@ export default function App() {
   }, [])
 
   const saveDemoRisk = async (riskPct: number) => {
-    const response = await fetch(`${API}/api/v1/demo/risk?risk_pct=${encodeURIComponent(riskPct)}`, { method: 'POST' })
+    const response = await demoApiFetch(`${API}/api/v1/demo/risk?risk_pct=${encodeURIComponent(riskPct)}`, { method: 'POST' })
     const json = await response.json()
     if (!response.ok) throw new Error(json.detail || 'Could not update demo risk setting.')
     setDemoAccount(json)
@@ -2080,7 +2090,7 @@ export default function App() {
     if (!Number.isInteger(setupId) || demoBusy) return;
     setDemoBusy(true);
     try {
-      const response = await fetch(`${API}/api/v1/demo/trades/${setupId}/take`, { method: 'POST' });
+      const response = await demoApiFetch(`${API}/api/v1/demo/trades/${setupId}/take`, { method: 'POST' });
       const json = await response.json();
       if (!response.ok) throw new Error(json.detail || 'Could not open this demo trade.');
       setDemoAccount(json);
@@ -2095,7 +2105,7 @@ export default function App() {
     if (!Number.isInteger(tradeId) || demoBusy) return;
     setDemoBusy(true);
     try {
-      const response = await fetch(`${API}/api/v1/demo/trades/${tradeId}/exit`, { method: 'POST' });
+      const response = await demoApiFetch(`${API}/api/v1/demo/trades/${tradeId}/exit`, { method: 'POST' });
       const json = await response.json();
       if (!response.ok) throw new Error(json.detail || 'Could not exit this demo trade.');
       setDemoAccount(json);
@@ -2146,11 +2156,13 @@ export default function App() {
     ? demoEquity - Number(demoAccount?.starting_balance ?? 300000)
     : null
   const current = data?.symbol === symbol && data?.timeframe === timeframe ? data : allTf[timeframe] ?? data
+  const marketState = marketDisplayState(current)
+  const marketClosed = marketState === 'MARKET_CLOSED'
   const quoteAgeNow = useQuoteAgeClock()
   const sharedProviderQuote = sharedProviderQuotes[symbol]
   const sharedProviderQuoteTimestamp = sharedProviderQuote?.updated_at ? Date.parse(sharedProviderQuote.updated_at) : Number.NaN
   const sharedProviderQuoteAgeSeconds = Number.isFinite(sharedProviderQuoteTimestamp) ? (quoteAgeNow - sharedProviderQuoteTimestamp) / 1000 : Number.POSITIVE_INFINITY
-  const isLive = sharedProviderQuote?.status === 'LIVE' && sharedProviderQuote.price != null &&
+  const isLive = !marketClosed && sharedProviderQuote?.status === 'LIVE' && sharedProviderQuote.price != null &&
     sharedProviderQuoteAgeSeconds >= -5 && sharedProviderQuoteAgeSeconds <= 30
   // Liquidity Delivery is symbol-wide batch research. Always read it from
   // the refreshed 5M batch snapshot, not whichever chart timeframe is selected.
@@ -2330,6 +2342,17 @@ export default function App() {
 
 
   const latestSetupForUi = useMemo<{ signal: Signal; timeframe: TF | null }>(() => {
+    if (marketClosed) {
+      return {
+        signal: {
+          ...emptySignal,
+          signal_fresh: false,
+          trend: 'UNKNOWN',
+          reasons: [`${symbol} market is closed. Fresh setups resume when its session reopens.`],
+        },
+        timeframe: null,
+      }
+    }
     // The batch endpoint scans every execution timeframe and publishes the
     // validated trade on its selected trade timeframe. Do not bind this card
     // to the chart timeframe currently selected by the user.
@@ -2338,7 +2361,7 @@ export default function App() {
       const market = allTf[tf]
       const signal = market?.signal
       const side = String(signal?.status || signal?.side || '').toUpperCase()
-      if (market?.status !== 'LIVE' || !signal || signal.signal_fresh === false || !['BUY', 'SELL'].includes(side)) return []
+      if (!marketHasActionableSetup(market) || !signal || !['BUY', 'SELL'].includes(side)) return []
       const stamp = Date.parse(signal.signal_time || '')
       return [{
         signal,
@@ -2359,7 +2382,7 @@ export default function App() {
       },
       timeframe: null,
     }
-  }, [allTf])
+  }, [allTf, marketClosed, symbol])
   const signalForUi = latestSetupForUi.signal
   const signalForUiTimeframe = latestSetupForUi.timeframe
   // Native Android uses Firebase Cloud Messaging; browser/PWA keeps Web Push.
@@ -2874,6 +2897,11 @@ export default function App() {
       <article className="metric"><span>SPREAD</span><strong className="forecast-spread-value">{displayedSpread != null ? fmt(displayedSpread, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{dateFmt(lastProviderUpdateAt)}</strong></article>
     </section>
+    {marketClosed && <section className="market-session-banner" role="status" aria-live="polite">
+      <div className="market-session-banner-title"><span aria-hidden="true">⏸</span><strong>MARKET CLOSED</strong></div>
+      <span>{(current?.market_phase || 'SCHEDULED CLOSURE').replace(/_/g, ' ')}</span>
+      {current?.next_open_at && <span>Next open · {dateFmt(current.next_open_at)}</span>}
+    </section>}
     <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
         <div><p className="eyebrow">PRICE ACTION</p><h2>{`${({XAUUSD:'Gold',BTCUSD:'Bitcoin',EURGBP:'Euro / British Pound',EURUSD:'Euro / US Dollar',GBPUSD:'British Pound / US Dollar',USDJPY:'US Dollar / Japanese Yen',AUDUSD:'Australian Dollar / US Dollar',USDCAD:'US Dollar / Canadian Dollar',USDCHF:'US Dollar / Swiss Franc',NZDUSD:'New Zealand Dollar / US Dollar',USDNGN:'US Dollar / Nigerian Naira'} as Partial<Record<Symbol,string>>)[symbol] || symbol} candlestick chart`}</h2></div>
@@ -3294,7 +3322,7 @@ export default function App() {
             setDemoBusy(true)
             try {
               const enabled = !Boolean(demoAccount?.auto_trade)
-              const response = await fetch(API + '/api/v1/demo/automation?enabled=' + String(enabled), { method: 'POST' })
+              const response = await demoApiFetch(API + '/api/v1/demo/automation?enabled=' + String(enabled), { method: 'POST' })
               const json = await response.json()
               if (!response.ok) throw new Error(json.detail || 'Could not update Auto Trade setting.')
               setDemoAccount(json)
