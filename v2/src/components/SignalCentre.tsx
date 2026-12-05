@@ -363,8 +363,8 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         <TrendPill label="1W" value={result.diagnostics.trend1w} />
         <TrendPill label="4H" value={result.diagnostics.trend4h} />
         <TrendPill label="1H" value={result.diagnostics.trend1h} />
-        <TrendPill label="15M" value={result.diagnostics.structure15m} />
-        <TrendPill label="5M" value={result.diagnostics.structure5m} />
+        <TrendPill label="15M" value={result.diagnostics.trend15m} />
+        <TrendPill label="5M" value={result.diagnostics.trend5m} />
       </div>
 
       <div className="signal-timeframe-grid">
