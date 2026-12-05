@@ -2757,6 +2757,42 @@ def market_batch(symbol: str):
         analysis_timings_ms[timeframe] = round((perf_counter() - analysis_started) * 1000, 1)
 
     selected_trade_timeframe = _select_highest_correlated_trade_timeframe(results)
+    timeframe_candidates = []
+    for candidate_timeframe in EXECUTION_TIMEFRAMES:
+        candidate_market = results.get(candidate_timeframe) or {}
+        candidate_signal = candidate_market.get("signal") if isinstance(candidate_market.get("signal"), dict) else {}
+        candidate_status = str(
+            candidate_signal.get("status") or candidate_signal.get("side") or "NO SETUP"
+        ).upper()
+        if candidate_status not in {"BUY", "SELL"}:
+            candidate_status = "NO SETUP"
+        zone_context = (
+            candidate_signal.get("supply_demand_context")
+            or candidate_signal.get("support_resistance_context")
+        )
+        timeframe_candidates.append({
+            "timeframe": candidate_timeframe,
+            "status": candidate_status,
+            "setup_state": str(candidate_signal.get("setup_state") or (
+                "CONFIRMED" if candidate_status in {"BUY", "SELL"} else "WATCHING"
+            )),
+            "candidate_side": (
+                candidate_status if candidate_status in {"BUY", "SELL"}
+                else candidate_signal.get("candidate_side")
+            ),
+            "supply_demand_context": zone_context,
+            "support_resistance_context": candidate_signal.get("support_resistance_context") or zone_context,
+            "zone_reaction_evidence": candidate_signal.get("zone_reaction_evidence"),
+            "pending_conditions": list(candidate_signal.get("pending_conditions") or []),
+            "reasons": list(candidate_signal.get("reasons") or []),
+            "signal_time": candidate_signal.get("signal_time"),
+            "trend": candidate_signal.get("trend"),
+            "higher_timeframe_trend": candidate_signal.get("higher_timeframe_trend"),
+            "is_confirmed": candidate_status in {"BUY", "SELL"},
+        })
+    for candidate_market in results.values():
+        if isinstance(candidate_market, dict):
+            candidate_market["timeframe_candidates"] = timeframe_candidates
     candle_states = [results[tf].get("candle_status", "OFFLINE") for tf in timeframes]
     candle_status = _batch_candle_feed_status(candle_states, session_closed=session_closed)
 
@@ -2809,6 +2845,7 @@ def market_batch(symbol: str):
         "schedule_source": session["schedule_source"],
         "market_session": dict(session),
         "timeframes": results,
+        "timeframe_candidates": timeframe_candidates,
         "context_timeframes": context_diagnostics,
         "selected_trade_timeframe": selected_trade_timeframe,
         "liquidity_delivery": liquidity_delivery,
