@@ -13,6 +13,9 @@ from typing import Any
 from app.supply_demand import detect_supply_demand_zones
 
 
+# Displayed top-down context is deliberately separate from the frames used by
+# the Liquidity Delivery POI and execution-confirmation workflow.
+CONTEXT_TIMEFRAMES = ("1M", "1w", "1d", "4h")
 TIMEFRAMES = ("1w", "4h", "1h", "15m", "5m")
 MIN_CANDLES = 40
 MIN_ALIGNED = 3
@@ -318,7 +321,8 @@ def analyze_liquidity_delivery(
         now = now.replace(tzinfo=timezone.utc)
     now = now.astimezone(timezone.utc)
     now_ts = now.timestamp()
-    frames = {tf: _bars(candles_by_timeframe.get(tf) or []) for tf in TIMEFRAMES}
+    all_timeframes = tuple(dict.fromkeys((*CONTEXT_TIMEFRAMES, *TIMEFRAMES)))
+    frames = {tf: _bars(candles_by_timeframe.get(tf) or []) for tf in all_timeframes}
     timeframe_seconds = {
         "1w": 604800, "4h": 14400, "1h": 3600, "15m": 900, "5m": 300,
     }
@@ -354,11 +358,26 @@ def analyze_liquidity_delivery(
         ),
     }
 
-    # Derive every usable trend first. Partial higher-timeframe context remains
-    # useful even when one execution feed (most commonly 5M) is unavailable.
+    # Derive the four displayed higher-timeframe context readings separately
+    # from the five operational frames used by the POI/confirmation workflow.
+    alignment: dict[str, dict[str, Any]] = {}
+    for tf in CONTEXT_TIMEFRAMES:
+        feed_status = str(timeframe_statuses.get(tf) or "OFFLINE").upper()
+        bars = frames[tf]
+        enough_history = len(bars) >= MIN_CANDLES
+        trend = _structure(bars)["bias"] if enough_history else "UNKNOWN"
+        alignment[tf] = {
+            "trend": trend,
+            "status": feed_status if enough_history else "INSUFFICIENT",
+            "candles": len(bars),
+            "required_candles": MIN_CANDLES,
+        }
+
+    # Only these operational frames gate POI detection and 5M confirmation.
+    # Monthly/daily context rows add market direction context but do not replace
+    # the strategy's established 1W/4H/1H/15M/5M analysis requirements.
     missing: list[str] = []
     trends: dict[str, str] = {}
-    alignment: dict[str, dict[str, Any]] = {}
     available: list[str] = []
     usable: list[str] = []
     for tf in TIMEFRAMES:
@@ -366,14 +385,7 @@ def analyze_liquidity_delivery(
         bars = frames[tf]
         enough_history = len(bars) >= MIN_CANDLES
         trend = _structure(bars)["bias"] if enough_history else "UNKNOWN"
-        context_status = feed_status if enough_history else "INSUFFICIENT"
         trends[tf] = trend
-        alignment[tf] = {
-            "trend": trend,
-            "status": context_status,
-            "candles": len(bars),
-            "required_candles": MIN_CANDLES,
-        }
         if enough_history:
             usable.append(tf)
         if enough_history and feed_status == "LIVE":

@@ -33,7 +33,9 @@ def _down_bars(count: int, start: float, step: float, seconds: int, now: datetim
 
 def _candidate_inputs(now: datetime):
     frames = {
+        "1M": _down_bars(80, 160.0, 0.75, 2_678_400, now),
         "1w": _down_bars(80, 145.0, 0.55, 604800, now),
+        "1d": _down_bars(100, 120.0, 0.14, 86400, now),
         "4h": _down_bars(100, 113.0, 0.11, 14400, now),
         "1h": _down_bars(100, 111.0, 0.085, 3600, now),
         "15m": _down_bars(100, 108.0, 0.06, 900, now),
@@ -144,7 +146,14 @@ def test_liquidity_delivery_candidate_is_research_only_and_maps_dols(monkeypatch
 
     assert result["symbol"] == symbol
     assert result["side"] == "SELL"
+    assert set(result["timeframe_alignment"]) == {"1M", "1w", "1d", "4h"}
+    assert result["timeframe_alignment"]["1M"]["trend"] in {"BULLISH", "BEARISH", "RANGE"}
+    assert result["timeframe_alignment"]["1M"]["status"] == "LIVE"
+    assert result["timeframe_alignment"]["1d"]["trend"] in {"BULLISH", "BEARISH", "RANGE"}
+    assert result["timeframe_alignment"]["1d"]["status"] == "LIVE"
     assert result["timeframe_alignment"]["1w"]["trend"] == "BEARISH"
+    assert result["timeframe_alignment"]["4h"]["trend"] == "BEARISH"
+    assert set(result["data_coverage"]["candle_counts"]) == {"1w", "4h", "1h", "15m", "5m"}
     assert result["primary_dol"] is not None
     assert result["secondary_dol"] is not None
     assert result["poi"]["source_timeframe"] == "1h"
@@ -250,3 +259,41 @@ def test_liquidity_delivery_uses_last_available_completed_close_when_5m_is_missi
     assert result["execution_enabled"] is False
     assert result["research_only"] is True
     assert result["primary_dol"] is not None
+
+
+def test_monthly_and_daily_context_are_separate_from_liquidity_execution_requirements(monkeypatch):
+    now = datetime.now(timezone.utc)
+    frames, quote = _candidate_inputs(now)
+    frames["1M"] = []
+    frames["1d"] = []
+    statuses = {tf: "LIVE" for tf in frames}
+    statuses["1M"] = "INSUFFICIENT"
+    statuses["1d"] = "INSUFFICIENT"
+
+    monkeypatch.setattr(
+        "app.liquidity_delivery.detect_supply_demand_zones",
+        lambda *args, **kwargs: {
+            "supply": [{
+                "lower": 103.7, "upper": 104.2, "midpoint": 103.95,
+                "strength_score": 80, "pivot_count": 3, "touch_count": 2,
+                "freshness": "FRESH", "zone_status": "ACTIVE", "invalidated": False,
+            }],
+            "demand": [],
+        },
+    )
+
+    result = analyze_liquidity_delivery(
+        symbol="BTCUSD", candles_by_timeframe=frames,
+        timeframe_statuses=statuses, quote=quote, now=now,
+    )
+
+    assert result["timeframe_alignment"]["1M"]["status"] == "INSUFFICIENT"
+    assert result["timeframe_alignment"]["1d"]["status"] == "INSUFFICIENT"
+    assert result["timeframe_alignment"]["1M"]["trend"] == "UNKNOWN"
+    assert result["timeframe_alignment"]["1d"]["trend"] == "UNKNOWN"
+    # Missing optional context rows do not erase otherwise valid execution research.
+    assert result["data_coverage"]["missing_timeframes"] == []
+    assert result["primary_dol"] is not None
+    assert result["secondary_dol"] is not None
+    assert result["poi"] is not None
+    assert result["timeframe_alignment"].keys() == {"1M", "1w", "1d", "4h"}
