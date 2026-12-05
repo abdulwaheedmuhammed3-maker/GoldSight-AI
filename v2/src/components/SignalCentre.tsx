@@ -31,6 +31,11 @@ const TIMEFRAME_SECONDS: Record<SignalTimeframe, number> = {
   "1w": 604_800, "1M": 2_592_000,
 };
 
+function formatTimeframeLabel(timeframe: string): string {
+  return timeframe.endsWith("m") ? timeframe : formatTimeframeLabel(timeframe);
+}
+
+
 function formatPrice(value: number, digits: number): string {
   return new Intl.NumberFormat("en-US", {
     minimumFractionDigits: digits,
@@ -91,7 +96,7 @@ function SignalResultCard({ signal }: { signal: TradingSignal }) {
         <div><small>TP4 · 4R</small><b>{formatPrice(signal.takeProfits.tp4, digits)}</b></div>
       </div>
       <div className="signal-meta-row">
-        <span>{signal.timeframe.toUpperCase()} execution</span>
+        <span>{formatTimeframeLabel(signal.timeframe)} execution</span>
         <span>{signal.structure}</span>
         <span>{signal.source}</span>
       </div>
@@ -214,7 +219,7 @@ export default function SignalCentre() {
             return candle.closed !== false && closeTime <= Date.now();
           });
           if (completed.length < 40) {
-            return timeframe.toUpperCase() + " (" + completed.length + "/40 completed)";
+            return formatTimeframeLabel(timeframe) + " (" + completed.length + "/40 completed)";
           }
           const latest = completed[completed.length - 1];
           const latestDate = new Date(latest.time * 1_000);
@@ -226,7 +231,7 @@ export default function SignalCentre() {
             ? 10 * 24 * 60 * 60 * 1_000
             : timeframe === "1M" ? 45 * 24 * 60 * 60 * 1_000 : seconds * 2_000;
           return latestAgeMs > freshnessLimitMs
-            ? timeframe.toUpperCase() + " candles delayed (" + formatAge(latestAgeMs) + ")"
+            ? formatTimeframeLabel(timeframe) + " candles delayed (" + formatAge(latestAgeMs) + ")"
             : null;
         })
         .filter((item): item is string => item !== null);
@@ -238,7 +243,7 @@ export default function SignalCentre() {
           : "Historical candle requests failed.");
       } else if (failures.length > 0 || historyIssues.length > 0) {
         setHistoryState("CACHED");
-        const failedLabels = failures.map((item) => item.timeframe.toUpperCase());
+        const failedLabels = failures.map((item) => formatTimeframeLabel(item.timeframe));
         const issues = [
           ...failedLabels.map((timeframe) => timeframe + " history request failed"),
           ...historyIssues,
@@ -413,7 +418,7 @@ export default function SignalCentre() {
           return (
             <section className="signal-timeframe-card" key={timeframe}>
               <div className="signal-timeframe-heading">
-                <strong>{timeframe.toUpperCase()} candidate</strong>
+                <strong>{formatTimeframeLabel(timeframe)} candidate</strong>
                 <span className={"signal-scan-status " + (marketOpen && displayedSignal ? "has-signal" : "no-signal")}>
                   {!marketOpen ? "MARKET CLOSED" : registeredSetup ? "ACTIVE · LEVELS LOCKED" : displayedSignal ? "SETUP VALIDATED" : "NO SETUP"}
                 </span>
