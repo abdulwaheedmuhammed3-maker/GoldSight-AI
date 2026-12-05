@@ -14,12 +14,16 @@ interface BinanceTickerMessage {
 const SYMBOLS: Record<string, string> = { BTCUSD: "BTCUSDT" };
 const DIGITS = 2;
 
-/** One official Binance market-data-only WebSocket endpoint. */
+/** Official Binance market-data-only WebSocket hosts, tried in failover order. */
 export function buildBinanceWebSocketUrls(instrumentId: string): string[] {
   const providerSymbol = SYMBOLS[instrumentId];
   if (!providerSymbol) return [];
   const stream = providerSymbol.toLowerCase() + "@ticker";
-  return ["wss://data-stream.binance.vision/ws/" + stream];
+  return [
+    "wss://data-stream.binance.vision/ws/" + stream,
+    "wss://stream.binance.com:9443/ws/" + stream,
+    "wss://stream.binance.com:443/ws/" + stream,
+  ];
 }
 
 function parsePrice(value: unknown): number | null {
@@ -165,6 +169,7 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
     let restPollTimer: ReturnType<typeof setInterval> | null = null;
     let restRequest: AbortController | null = null;
     let retryDelayMs = 1_000;
+    let websocketUrlIndex = 0;
     let socketOpenedAt = 0;
     let lastValidTickAt = 0;
 
@@ -224,7 +229,7 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
 
     const open = () => {
       if (stopped || socket) return;
-      const url = urls[0];
+      const url = urls[websocketUrlIndex] ?? urls[0];
       let opened = false;
       callbacks.onStatus(
         "CONNECTING",
@@ -238,6 +243,7 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
         callbacks.onStatus("CONNECTING", error instanceof Error
           ? "Could not open the official Binance WebSocket: " + error.message
           : "Could not create the official Binance WebSocket.");
+        websocketUrlIndex = (websocketUrlIndex + 1) % urls.length;
         retryTimer = setTimeout(open, retryDelayMs);
         retryDelayMs = Math.min(retryDelayMs * 2, 30_000);
         startRestFallback();
@@ -304,8 +310,9 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
         socketOpenedAt = 0;
         callbacks.onStatus(
           "DISCONNECTED",
-          "Binance disconnected. Reconnecting to the same official public market-data feed.",
+          "Binance disconnected. Reconnecting through the official public market-data hosts.",
         );
+        websocketUrlIndex = (websocketUrlIndex + 1) % urls.length;
         startRestFallback();
         retryTimer = setTimeout(open, retryDelayMs);
         retryDelayMs = Math.min(retryDelayMs * 2, 30_000);
