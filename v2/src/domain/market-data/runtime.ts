@@ -154,7 +154,7 @@ export function recoverMarketDataConnections(reason = "app resumed"): Promise<vo
     const allowDisconnectedRetry = reason !== "feed freshness watchdog";
     if (feedNeedsRecovery("BTCUSD", 5_000, 15_000, 20_000, allowDisconnectedRetry)) {
       if (!runtimeEnabled) return;
-    marketEngine.connect("BTCUSD", "Binance Spot");
+      marketEngine.connect("BTCUSD", "Binance Spot");
       restarted.push("BTCUSD");
     }
 
@@ -168,6 +168,7 @@ export function recoverMarketDataConnections(reason = "app resumed"): Promise<vo
     })) {
       try {
         const savedKey = await readSiftingIoCredential();
+        if (!runtimeEnabled) return;
         if (savedKey && selectedSymbols.length > 0) {
           // Recreate the shared provider adapter/socket once, rather than
           // attempting to reuse a possibly half-open WebSocket after Doze.
@@ -223,6 +224,7 @@ function installRuntimeRecoveryListeners(): void {
 
 let startup: Promise<void> | null = null;
 let runtimeEnabled = false;
+let runtimeGeneration = 0;
 
 /**
  * Start the shared V2 market, signal and demo engines in this WebView.
@@ -232,6 +234,7 @@ let runtimeEnabled = false;
 export function startMarketDataRuntime(): Promise<void> {
   if (startup) return startup;
   runtimeEnabled = true;
+  const generation = ++runtimeGeneration;
   signalScanner.start();
   startup = (async () => {
     try {
@@ -264,12 +267,14 @@ export function startMarketDataRuntime(): Promise<void> {
       console.error("TradeSight could not restore saved setup outcomes", error);
     }
 
+    if (!runtimeEnabled || generation !== runtimeGeneration) return;
     marketEngine.connect("BTCUSD", "Binance Spot");
 
     // The key is retrieved only from Android Keystore-backed storage.
     // Browser/PWA sessions intentionally do not persist this credential.
     try {
       const savedKey = await readSiftingIoCredential();
+      if (!runtimeEnabled || generation !== runtimeGeneration) return;
       if (savedKey) {
         connectSiftingIoFeeds(savedKey, readSavedSiftingIoSelection());
         console.info("TradeSight restored the saved SiftingIO feed connection.");
@@ -286,6 +291,7 @@ export function startMarketDataRuntime(): Promise<void> {
 /** Stop this WebView's scanner and feeds before the service-owned engine starts. */
 export function stopMarketDataRuntime(): void {
   runtimeEnabled = false;
+  runtimeGeneration += 1;
   signalScanner.stop();
   marketEngine.disconnectAll();
   disconnectSiftingIoFeeds();
