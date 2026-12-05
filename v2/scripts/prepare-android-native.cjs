@@ -28,7 +28,7 @@ for (const filename of [...pluginClasses.map((name) => name + ".java"), "MarketM
 let manifest = fs.readFileSync(manifestPath, "utf8");
 const permissions = [
   "android.permission.FOREGROUND_SERVICE",
-  "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+  "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
   "android.permission.POST_NOTIFICATIONS",
   "android.permission.WAKE_LOCK",
 ];
@@ -45,7 +45,11 @@ if (!manifest.includes("com.tradesight.mobile.MarketMonitorService")) {
     '            android:name="com.tradesight.mobile.MarketMonitorService"',
     '            android:enabled="true"',
     '            android:exported="false"',
-    '            android:foregroundServiceType="dataSync" />',
+    '            android:foregroundServiceType="specialUse">',
+    "            <property",
+    '                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"',
+    '                android:value="User-initiated continuous trading-signal monitoring with live market data, setup detection and TP/SL alerts; shown with a persistent notification and user stop control." />',
+    "        </service>",
   ].join("\n");
   manifest = manifest.replace("</application>", service + "\n    </application>");
 }
