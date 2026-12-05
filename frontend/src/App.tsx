@@ -2892,6 +2892,13 @@ export default function App() {
         <details><summary>Analysis details</summary><p>Rule-based signal alignment is a scoring method, not a calibrated probability of profit.</p></details>
       </section>
     </section>
+    <section className="instrument-cycle-host" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
+      {activeTab === 'forecast' && <Suspense fallback={<section className="panel history-panel"><p className="muted">Loading cycle analysis…</p></section>}>
+        {symbol === 'XAUUSD'
+          ? <GoldCycleIndex />
+          : <MultiAssetCycleIndex key={symbol} symbol={symbol as import('./multiAssetCycleLocal').MciSymbol} />}
+      </Suspense>}
+    </section>
     <section className="panel liquidity-delivery-panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
         <div><p className="eyebrow">PARALLEL STRATEGY RESEARCH</p><h2>Liquidity Delivery</h2><p className="muted">Top-down map → primary/secondary liquidity → POI revisit → 5M confirmation.</p></div>
@@ -2969,12 +2976,6 @@ export default function App() {
       </div>
       <p className="reference-market-footnote">The last confirmed price remains visible until a newer provider quote replaces it.</p>
       <button type="button" className="reference-secondary-link" onClick={() => setActiveTab('forecast')}>Open full trade analysis ↗</button>
-    </section>
-    <section className="gci-host" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
-      {activeTab === 'market' && <Suspense fallback={<section className="panel history-panel"><p className="muted">Loading Gold Cycle Index…</p></section>}><GoldCycleIndex /></Suspense>}
-    </section>
-    <section className="mci-host" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
-      {activeTab === 'market' && <Suspense fallback={<section className="panel history-panel"><p className="muted">Loading Multi-Asset Cycle Index…</p></section>}><MultiAssetCycleIndex /></Suspense>}
     </section>
     <CollapsibleSection title="Nigeria economy" visible={activeTab === 'market'}><div className="stocks-portfolio-first" style={{display: activeTab === 'market' ? 'block' : 'none'}}>{activeTab === 'market' && <Suspense fallback={<p className="muted">Loading market intelligence…</p>}><StockPortfolio /></Suspense>}</div></CollapsibleSection>
     <StockSectionErrorBoundary country={stockCountry}><CollapsibleSection title="Stock market intelligence" visible={activeTab === 'market'}><section className="panel history-panel ngx-panel" style={{display: activeTab === 'market' ? 'block' : 'none'}}>

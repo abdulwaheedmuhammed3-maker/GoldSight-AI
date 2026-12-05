@@ -720,3 +720,43 @@ def test_multi_asset_cycle_endpoint_returns_non_gold_research_indices(monkeypatc
     assert payload["assets"]["EURUSD"]["status"] == "READY"
     assert payload["research_only"] is True
     assert payload["trade_signal"] is False
+
+
+def test_single_instrument_mci_endpoint_returns_only_requested_symbol(monkeypatch) -> None:
+    from datetime import datetime, timezone
+    import math
+    from app import main as main_module
+    from app.main import app
+    from fastapi.testclient import TestClient
+
+    now = int(datetime.now(timezone.utc).timestamp())
+    week = 7 * 24 * 60 * 60
+    bars = []
+    for index in range(160):
+        close = 2_000 + 2 * index - 75 * math.cos(2 * math.pi * index / 26)
+        bars.append({
+            "time": now - (163 - index) * week,
+            "open": close - 1, "high": close + 5,
+            "low": close - 5, "close": close, "closed": True,
+        })
+
+    main_module._MCI_WEEKLY_HISTORY_CACHE.clear()
+    monkeypatch.setattr(
+        main_module,
+        "fetch_cycle_weekly_history",
+        lambda symbol, limit=500: {
+            "symbol": symbol, "provider": "test weekly history",
+            "status": "HISTORY_ONLY", "timeframe": "1w",
+            "candles": bars, "updated_at": "2026-12-05T00:00:00Z",
+        },
+    )
+    client = TestClient(app)
+    response = client.get("/api/v1/mci/EURUSD")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["symbol"] == "EURUSD"
+    assert payload["status"] == "READY"
+    assert 0 <= payload["score"] <= 100
+    assert payload["research_only"] is True
+    assert payload["trade_signal"] is False
+    assert client.get("/api/v1/mci/XAUUSD").status_code == 404
