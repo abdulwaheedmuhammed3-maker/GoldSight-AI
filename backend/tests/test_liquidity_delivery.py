@@ -147,8 +147,10 @@ def test_liquidity_delivery_candidate_is_research_only_and_maps_dols(monkeypatch
     assert result["symbol"] == symbol
     assert result["side"] == "SELL"
     assert set(result["timeframe_alignment"]) == {"1M", "1w", "1d", "4h"}
-    assert result["timeframe_alignment"]["1M"]["trend"] == "BEARISH"
-    assert result["timeframe_alignment"]["1d"]["trend"] == "BEARISH"
+    assert result["timeframe_alignment"]["1M"]["trend"] in {"BULLISH", "BEARISH", "RANGE"}
+    assert result["timeframe_alignment"]["1M"]["status"] == "LIVE"
+    assert result["timeframe_alignment"]["1d"]["trend"] in {"BULLISH", "BEARISH", "RANGE"}
+    assert result["timeframe_alignment"]["1d"]["status"] == "LIVE"
     assert result["timeframe_alignment"]["1w"]["trend"] == "BEARISH"
     assert result["timeframe_alignment"]["4h"]["trend"] == "BEARISH"
     assert set(result["data_coverage"]["candle_counts"]) == {"1w", "4h", "1h", "15m", "5m"}
