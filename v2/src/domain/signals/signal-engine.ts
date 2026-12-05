@@ -406,6 +406,18 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
   if (!weekly || !fourHour) {
     candidatePending.push("Wait for fresh 1W and 4H context candles; directional agreement is not mandatory.");
   }
+  const blockerMessages: Partial<Record<SignalRejectionCode, string>> = {
+    MARKET_CLOSED: "Wait for this instrument's market session to open.",
+    NO_LIVE_QUOTE: "Wait for a fresh live quote before confirming an entry.",
+    SOURCE_MISMATCH: "Wait for candle history and live quote to use the same provider and price basis.",
+    INVALID_QUOTE: "Wait for a valid, current provider quote.",
+    INSUFFICIENT_HISTORY: "Wait for at least 40 completed candles on each required timeframe.",
+    STALE_CANDLES: "Wait for fresh completed candles on the required timeframes.",
+  };
+  for (const code of rejectionCodes) {
+    const message = blockerMessages[code];
+    if (message && !candidatePending.includes(message)) candidatePending.push(message);
+  }
   if (!candidateHasZoneReaction) {
     addReason(rejectionCodes, "ZONE_REJECTION_PENDING");
   }
@@ -530,10 +542,10 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
   );
   const zoneStrengthBonus = Math.min(12, Math.floor(selectedZone.zone!.strengthScore / 10));
   const reactionBonus = selectedZone.sweepReclaimConfirmed ? 8 : 6;
-  const counterWeeklyPenalty = toSignalSide(trends["1w"]) &&
-    toSignalSide(trends["1w"]) !== candidateSide ? 8 : 0;
-  const counterFourHourPenalty = toSignalSide(trends["4h"]) &&
-    toSignalSide(trends["4h"]) !== candidateSide ? 4 : 0;
+  const weeklySide = trends["1w"] === "UNKNOWN" ? null : toSignalSide(trends["1w"]);
+  const fourHourSide = trends["4h"] === "UNKNOWN" ? null : toSignalSide(trends["4h"]);
+  const counterWeeklyPenalty = weeklySide && weeklySide !== candidateSide ? 8 : 0;
+  const counterFourHourPenalty = fourHourSide && fourHourSide !== candidateSide ? 4 : 0;
   const structureBonus = supportingStructure === candidateSide ? 4 : 0;
   const confidence = Math.max(45, Math.min(
     90,
