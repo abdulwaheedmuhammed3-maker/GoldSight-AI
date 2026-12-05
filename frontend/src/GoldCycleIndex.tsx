@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { readDataCache, writeDataCache } from './dataCache'
+import { calculateCachedGoldCycleIndex } from './goldCycleLocal'
 
-const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
+const API = 'https://goldsight-ai-api.onrender.com'
 const CACHE_KEY = 'tradesight-gold-cycle-index-xauusd-v1'
 
 type GciPoint = { time:number; score:number; regime:string; band:string }
@@ -130,13 +131,42 @@ function dateLabel(epoch?:number) {
   return new Intl.DateTimeFormat(undefined,{dateStyle:'medium'}).format(new Date(epoch*1000))
 }
 
+function readCachedGciFallback(): GciData | null {
+  const saved = readDataCache<GciData|null>(CACHE_KEY,null)
+  const weeklySnapshot = readDataCache<{candles?:unknown[];provider?:string|null}|null>('XAUUSD:1w:forecastSnapshot',null)
+  const weeklyChart = readDataCache<{candles?:unknown[];provider?:string|null}|null>('tradesight-chart:XAUUSD:1w',null)
+  const candleMap = new Map<number, unknown>()
+  for (const candle of [...(weeklySnapshot?.candles || []), ...(weeklyChart?.candles || [])]) {
+    if (candle && typeof candle === 'object' && typeof (candle as any).time === 'number') {
+      candleMap.set((candle as any).time,candle)
+    }
+  }
+  const local = calculateCachedGoldCycleIndex(
+    Array.from(candleMap.values()),
+    weeklySnapshot?.provider || weeklyChart?.provider || null,
+  ) as GciData | null
+
+  const savedReading = saved && saved.score != null && Number.isFinite(saved.score)
+    ? { ...saved, status:'STALE' }
+    : null
+  const localReading = local?.status === 'READY' && local.score != null && Number.isFinite(local.score)
+    ? { ...local, status:'STALE' }
+    : local
+  if (savedReading && localReading?.score != null &&
+      Number.isFinite(localReading.score) &&
+      Number(localReading.as_of || 0) > Number(savedReading.as_of || 0)) return localReading
+  if (savedReading) return savedReading
+  return localReading
+}
+
 export default function GoldCycleIndex() {
-  const [data,setData] = useState<GciData|null>(() => {
-    const cached = readDataCache<GciData|null>(CACHE_KEY,null)
-    return cached ? { ...cached, status:'STALE' } : null
-  })
+  const [data,setData] = useState<GciData|null>(() => readCachedGciFallback())
   const [loading,setLoading] = useState(false)
-  const [message,setMessage] = useState('Loading completed weekly gold candles…')
+  const [message,setMessage] = useState(() =>
+    readCachedGciFallback()?.score != null
+      ? 'Showing the reading calculated from saved completed weekly candles.'
+      : 'Loading completed weekly gold candles…'
+  )
   const [shadow,setShadow] = useState<ShadowData|null>(null)
   const [shadowMessage,setShadowMessage] = useState('Loading GIS/GCI shadow study…')
 
@@ -163,10 +193,10 @@ export default function GoldCycleIndex() {
         writeDataCache(CACHE_KEY,json)
         setMessage('Calculated from completed XAUUSD weekly candles.')
       } else if (json.status === 'INSUFFICIENT_HISTORY') {
-        const cached = readDataCache<GciData|null>(CACHE_KEY,null)
-        if (cached) {
-          setData({ ...cached, status:'STALE' })
-          setMessage('New weekly history is insufficient. Showing the last calculated reading for context.')
+        const cached = readCachedGciFallback()
+        if (cached?.score != null) {
+          setData(cached)
+          setMessage('Showing the last reading from saved completed weekly candles.')
         } else {
           setData(json)
           setMessage(json.reason || 'More completed weekly history is required.')
@@ -174,13 +204,15 @@ export default function GoldCycleIndex() {
       } else {
         throw new Error(json.detail || 'GCI is not available from the weekly source.')
       }
-    } catch (error) {
-      const cached = readDataCache<GciData|null>(CACHE_KEY,null)
+    } catch {
+      const cached = readCachedGciFallback()
       if (cached) {
-        setData({ ...cached, status:'STALE' })
-        setMessage('Weekly data could not refresh. Showing the last calculated reading as stale context.')
+        setData(cached)
+        setMessage(cached.score != null
+          ? 'Using saved completed weekly candles. The shared feed will replace this reading when it refreshes.'
+          : cached.reason || 'Waiting for at least 52 completed weekly candles.')
       } else {
-        setMessage(error instanceof Error ? error.message : 'Gold Cycle Index is temporarily unavailable.')
+        setMessage('Waiting for the shared weekly candle history.')
       }
     } finally {
       setLoading(false)
@@ -194,8 +226,8 @@ export default function GoldCycleIndex() {
       if (!active) return
       await refresh()
       if (!active) return
-      const cached = readDataCache<GciData|null>(CACHE_KEY,null)
-      timer = window.setTimeout(run,cached ? 30*60*1000 : 60*1000)
+      const cached = readCachedGciFallback()
+      timer = window.setTimeout(run,cached?.score != null ? 30*60*1000 : 60*1000)
     }
     const onFocus = () => {
       if (document.visibilityState === 'visible') {
