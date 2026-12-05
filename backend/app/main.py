@@ -10,8 +10,9 @@ from fastapi import FastAPI, HTTPException, Query, Header, Body
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from app.market import MarketUnavailable, analyze, fetch_market, no_setup, normalize_candles, completed_candles, calculate_trend, mt5_connection_status, siftingio_history_diagnostics
+from app.market import MarketUnavailable, analyze, fetch_market, fetch_cycle_weekly_history, no_setup, normalize_candles, completed_candles, calculate_trend, mt5_connection_status, siftingio_history_diagnostics
 from app.gold_cycle import calculate_gold_cycle_index, validate_gold_cycle_index
+from app.multi_asset_cycle import ASSET_PROFILES as MCI_ASSET_PROFILES, calculate_multi_asset_cycle_index
 from app.liquidity_delivery import analyze_liquidity_delivery
 from app.market_data_manager import start_market_data_manager, stop_market_data_manager, get_tracked_quote, SYMBOLS
 from app.forming_setups import evaluate_forming_candidate, update_forming_lifecycle
@@ -61,6 +62,78 @@ _CONTEXT_FRAME_MAX_AGE_SECONDS = {
 }
 _CONTEXT_FRAME_CACHE_LOCK = Lock()
 _CONTEXT_FRAME_MARKET_CACHE: dict[tuple[str, str], tuple[float, dict]] = {}
+
+# MCI history is a research-only read and does not require a fresh live quote.
+# Keep each instrument's validated weekly candles warm across Markets refreshes.
+_MCI_WEEKLY_HISTORY_TTL_SECONDS = 3600.0
+_MCI_WEEKLY_HISTORY_LOCK = Lock()
+_MCI_WEEKLY_HISTORY_CACHE: dict[str, tuple[float, dict]] = {}
+MCI_SYMBOLS = tuple(MCI_ASSET_PROFILES.keys())
+
+
+def _fetch_cached_mci_weekly_history(symbol: str) -> dict:
+    normalized = symbol.upper()
+    now = monotonic()
+    with _MCI_WEEKLY_HISTORY_LOCK:
+        cached = _MCI_WEEKLY_HISTORY_CACHE.get(normalized)
+    if cached is not None and now - cached[0] < _MCI_WEEKLY_HISTORY_TTL_SECONDS:
+        return dict(cached[1])
+    try:
+        fresh = fetch_cycle_weekly_history(normalized, limit=500)
+        candles = fresh.get("candles") if isinstance(fresh, dict) else None
+        if not isinstance(candles, list) or len(candles) < 2:
+            raise MarketUnavailable(f"{normalized} returned insufficient weekly history.")
+        # Store only a validated, non-empty history result. A failed refresh must
+        # never replace a previously verified weekly candle set.
+        normalized_candles = normalize_candles(candles)
+        if len(normalized_candles) < 2:
+            raise MarketUnavailable(f"{normalized} returned invalid weekly OHLC history.")
+        snapshot = {**fresh, "candles": normalized_candles}
+        with _MCI_WEEKLY_HISTORY_LOCK:
+            _MCI_WEEKLY_HISTORY_CACHE[normalized] = (monotonic(), snapshot)
+        return dict(snapshot)
+    except MarketUnavailable:
+        if cached is not None:
+            return {**cached[1], "status": "LAST_KNOWN_HISTORY"}
+        raise
+
+
+def _calculate_mci_asset(symbol: str) -> dict:
+    try:
+        weekly = _fetch_cached_mci_weekly_history(symbol)
+        bars = completed_candles(
+            normalize_candles(weekly.get("candles") or []), "1w",
+        )
+        result = calculate_multi_asset_cycle_index(
+            bars, symbol=symbol, provider=weekly.get("provider"),
+        )
+        result["source_status"] = weekly.get("status", "HISTORY_ONLY")
+        result["source_updated_at"] = weekly.get("updated_at")
+        result["source_diagnostics"] = {
+            "completed_weekly_candles": len(bars),
+            "latest_completed_week": int(bars[-1]["time"]) if bars else None,
+            "history_only": True,
+        }
+        if bars:
+            age_seconds = max(
+                0.0,
+                datetime.now(timezone.utc).timestamp()
+                - (int(bars[-1]["time"]) + 7 * 24 * 60 * 60),
+            )
+            result["source_age_days"] = round(age_seconds / 86400, 1)
+            if age_seconds > 21 * 86400:
+                result["source_status"] = "STALE_HISTORY"
+        else:
+            result["source_age_days"] = None
+        return result
+    except MarketUnavailable as exc:
+        return {
+            "symbol": symbol, "asset_class": MCI_ASSET_PROFILES[symbol]["asset_class"],
+            "timeframe": "1w", "status": "OFFLINE", "score": None,
+            "history_weeks": 0, "source_status": "OFFLINE",
+            "reason": str(exc), "research_only": True, "trade_signal": False,
+        }
+
 
 
 def _context_frame_diagnostics(
@@ -2047,6 +2120,50 @@ def independent_live_quote(symbol: str):
     if quote.get("status") == "OFFLINE":
         return JSONResponse(status_code=503, content=quote)
     return quote
+
+
+@app.get("/api/v1/mci")
+def multi_asset_cycle_index():
+    """Return research-only weekly cycle context for every supported non-gold asset."""
+    results: dict[str, dict] = {}
+    with ThreadPoolExecutor(max_workers=5) as executor:
+        pending = {
+            executor.submit(_calculate_mci_asset, symbol): symbol
+            for symbol in MCI_SYMBOLS
+        }
+        for future in as_completed(pending):
+            symbol = pending[future]
+            try:
+                results[symbol] = future.result()
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception("MCI calculation failed for %s", symbol)
+                results[symbol] = {
+                    "symbol": symbol,
+                    "asset_class": MCI_ASSET_PROFILES[symbol]["asset_class"],
+                    "timeframe": "1w", "status": "OFFLINE", "score": None,
+                    "source_status": "OFFLINE", "reason": "Weekly history is unavailable.",
+                    "research_only": True, "trade_signal": False,
+                }
+    ready_count = sum(item.get("status") == "READY" for item in results.values())
+    available_count = sum(item.get("status") != "OFFLINE" for item in results.values())
+    overall_status = (
+        "READY" if ready_count == len(MCI_SYMBOLS)
+        else "PARTIAL" if available_count > 0
+        else "UNAVAILABLE"
+    )
+    ordered_assets = {symbol: results[symbol] for symbol in MCI_SYMBOLS}
+    return {
+        "status": overall_status,
+        "timeframe": "1w",
+        "asset_count": len(MCI_SYMBOLS),
+        "ready_count": ready_count,
+        "research_only": True,
+        "trade_signal": False,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "assets": ordered_assets,
+        "note": "MCI uses completed weekly history only. Its normalized score is research context, not a trade signal or probability.",
+    }
 
 
 @app.get("/api/v1/gci/xauusd")

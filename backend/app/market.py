@@ -1367,6 +1367,194 @@ def biquote_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, A
     })
     return quote
 
+def _binance_weekly_history(limit: int = 500) -> dict[str, Any]:
+    """Fetch BTC weekly OHLC from Binance public history without requiring a live quote."""
+    query = urllib.parse.urlencode({
+        "symbol": "BTCUSDT",
+        "interval": "1w",
+        "limit": str(max(45, min(int(limit), 1000))),
+    })
+    errors: list[str] = []
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    for base in _binance_base_urls():
+        try:
+            rows = _http_json(f"{base}/api/v3/klines?{query}")
+            if not isinstance(rows, list):
+                raise MarketUnavailable("Binance returned an invalid weekly candle payload.")
+            candles_by_time: dict[int, dict[str, Any]] = {}
+            for row in rows:
+                if not isinstance(row, (list, tuple)) or len(row) < 7:
+                    continue
+                try:
+                    raw_stamp, raw_close = row[0], row[6]
+                    if (
+                        isinstance(raw_stamp, bool) or isinstance(raw_close, bool)
+                        or not isinstance(raw_stamp, (int, float))
+                        or not isinstance(raw_close, (int, float))
+                        or not math.isfinite(raw_stamp) or not math.isfinite(raw_close)
+                        or not float(raw_stamp).is_integer() or not float(raw_close).is_integer()
+                    ):
+                        continue
+                    stamp_ms, close_ms = int(raw_stamp), int(raw_close)
+                    values = [float(value) for value in row[1:6]]
+                    opening, high, low, close, volume = values
+                    if (
+                        stamp_ms < 0 or close_ms < stamp_ms or close_ms >= now_ms
+                        or stamp_ms > now_ms or not all(math.isfinite(value) for value in values)
+                        or opening <= 0 or low <= 0 or volume < 0
+                        or high < max(opening, close, low) or low > min(opening, close, high)
+                    ):
+                        continue
+                    stamp = stamp_ms // 1000
+                    candles_by_time[stamp] = {
+                        "time": stamp, "open": opening, "high": high, "low": low,
+                        "close": close, "volume": volume, "closed": True,
+                    }
+                except (TypeError, ValueError, OverflowError):
+                    continue
+            candles = [candles_by_time[stamp] for stamp in sorted(candles_by_time)]
+            if len(candles) < 2:
+                raise MarketUnavailable("Binance returned fewer than two completed BTC weekly candles.")
+            _remember_binance_host(base)
+            return {
+                "symbol": "BTCUSD", "provider_symbol": "BTCUSDT",
+                "provider": "Binance public spot weekly OHLC",
+                "status": "HISTORY_ONLY", "timeframe": "1w",
+                "candles": candles[-max(1, min(int(limit), 1000)):],
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+        except (MarketUnavailable, KeyError, TypeError, ValueError) as exc:
+            errors.append(f"{base}: {exc}")
+    raise MarketUnavailable("Binance BTC weekly history is unavailable. " + " | ".join(errors))
+
+
+def _oanda_weekly_history(symbol: str, limit: int = 500) -> dict[str, Any]:
+    """Fetch completed OANDA weekly candles without requiring a current FX quote."""
+    instrument_defaults = {
+        "EURUSD": "EUR_USD", "GBPUSD": "GBP_USD", "USDJPY": "USD_JPY",
+        "AUDUSD": "AUD_USD", "USDCAD": "USD_CAD", "USDCHF": "USD_CHF",
+        "NZDUSD": "NZD_USD", "EURGBP": "EUR_GBP",
+    }
+    if symbol not in instrument_defaults:
+        raise MarketUnavailable("OANDA weekly history is not configured for this instrument.")
+    account = os.getenv("OANDA_ACCOUNT_ID", "").strip()
+    if not account:
+        raise MarketUnavailable("OANDA is not configured for weekly history.")
+    instrument = os.getenv("OANDA_INSTRUMENT_" + symbol, instrument_defaults[symbol]).strip().upper()
+    if instrument not in _oanda_available_instruments(account):
+        raise MarketUnavailable(f"{instrument} is not available on this OANDA account/region.")
+    payload = _oanda_json(
+        f"/v3/accounts/{urllib.parse.quote(account, safe='')}/instruments/{urllib.parse.quote(instrument, safe='')}/candles",
+        {"granularity": "W", "count": str(max(45, min(int(limit), 500))), "price": "M"},
+    )
+    rows = payload.get("candles") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise MarketUnavailable("OANDA returned an invalid weekly candle payload.")
+    candles = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("complete") is not True:
+            continue
+        try:
+            candles.append(_validated_oanda_candle(row))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    candles = normalize_candles(candles)
+    if len(candles) < 2:
+        raise MarketUnavailable(f"OANDA returned fewer than two completed weekly candles for {instrument}.")
+    return {
+        "symbol": symbol, "provider_symbol": instrument,
+        "provider": "OANDA v20 API · completed weekly OHLC",
+        "status": "HISTORY_ONLY", "timeframe": "1w",
+        "candles": candles[-max(1, min(int(limit), 500)):],
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _biquote_weekly_history(limit: int = 500) -> dict[str, Any]:
+    """Build completed USDNGN UTC weeks from BiQuote's real daily candles."""
+    symbol = "USDNGN"
+    payload = _http_json(
+        f"https://biquote.io/api/{symbol}/ohlc?"
+        + urllib.parse.urlencode({"interval": "1d", "limit": "500"})
+    )
+    if (
+        not isinstance(payload, dict)
+        or str(payload.get("symbol") or "").upper() != symbol
+        or not isinstance(payload.get("bars"), list)
+    ):
+        raise MarketUnavailable("BiQuote returned an invalid USDNGN daily history payload.")
+    daily = []
+    for bar in payload["bars"]:
+        if not isinstance(bar, dict) or bar.get("isOpen") is True:
+            continue
+        try:
+            stamp = datetime.fromisoformat(str(bar["openTime"]).replace("Z", "+00:00"))
+            if stamp.tzinfo is None or stamp.utcoffset() is None:
+                continue
+            row = {
+                "time": int(stamp.timestamp()), "open": bar["open"],
+                "high": bar["high"], "low": bar["low"], "close": bar["close"],
+                "volume": bar.get("tickVolume", 0),
+            }
+            # Reuse the common OHLC geometry and finite-number validator.
+            normalized = normalize_candles([row])
+            if normalized:
+                daily.append(normalized[0])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+    now_ts = datetime.now(timezone.utc).timestamp()
+    buckets: dict[int, list[dict[str, Any]]] = {}
+    for candle in normalize_candles(daily):
+        candle_dt = datetime.fromtimestamp(int(candle["time"]), timezone.utc)
+        week_start = candle_dt.replace(
+            hour=0, minute=0, second=0, microsecond=0
+        ) - timedelta(days=candle_dt.weekday())
+        bucket = int(week_start.timestamp())
+        if bucket + 604800 <= now_ts:
+            buckets.setdefault(bucket, []).append(candle)
+    weekly = []
+    for bucket, parts_unsorted in sorted(buckets.items()):
+        parts = sorted(parts_unsorted, key=lambda item: int(item["time"]))
+        if not parts:
+            continue
+        weekly.append({
+            "time": bucket,
+            "open": float(parts[0]["open"]),
+            "high": max(float(part["high"]) for part in parts),
+            "low": min(float(part["low"]) for part in parts),
+            "close": float(parts[-1]["close"]),
+            "volume": sum(float(part.get("volume", 0) or 0) for part in parts),
+            "closed": True,
+        })
+    weekly = normalize_candles(weekly)
+    if len(weekly) < 2:
+        raise MarketUnavailable("BiQuote returned fewer than two completed USDNGN weekly candles.")
+    return {
+        "symbol": symbol, "provider_symbol": symbol,
+        "provider": "BiQuote daily OHLC · completed UTC weekly aggregation",
+        "status": "HISTORY_ONLY", "timeframe": "1w",
+        "candles": weekly[-max(1, min(int(limit), 500)):],
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def fetch_cycle_weekly_history(symbol: str, limit: int = 500) -> dict[str, Any]:
+    """Dedicated weekly-history routes for MCI; no live quote is required.
+
+    BTC uses the single public Binance spot history source, liquid FX pairs use
+    OANDA completed weekly candles, and USDNGN uses BiQuote daily bars aggregated
+    into completed UTC weeks. These candles are research inputs, never execution
+    quotes or trade-signal inputs.
+    """
+    normalized = str(symbol).upper()
+    if normalized == "BTCUSD":
+        return _binance_weekly_history(limit)
+    if normalized == "USDNGN":
+        return _biquote_weekly_history(limit)
+    if normalized in {"EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP"}:
+        return _oanda_weekly_history(normalized, limit)
+    raise MarketUnavailable("MCI weekly history is supported for BTCUSD and the configured FX instruments; XAUUSD remains on GCI.")
+
 def xaus_quote(symbol: str) -> dict[str, Any]:
     """Fetch XAUS indicative XAU/USD spot reference quote (not tradable)."""
     if symbol != "XAUUSD":

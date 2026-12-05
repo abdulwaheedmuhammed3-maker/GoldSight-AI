@@ -679,3 +679,44 @@ def test_xau_siftingio_worker_stays_disabled_for_legacy_override(monkeypatch):
     main._start_xau_stream_if_selected()
 
     assert called == []
+
+
+def test_multi_asset_cycle_endpoint_returns_non_gold_research_indices(monkeypatch) -> None:
+    from datetime import datetime, timezone
+    import math
+    from app import main as main_module
+    from app.main import app, MCI_SYMBOLS
+    from fastapi.testclient import TestClient
+
+    now = int(datetime.now(timezone.utc).timestamp())
+    week = 7 * 24 * 60 * 60
+    bars = []
+    for index in range(160):
+        center = 2_000 + 2 * index - 75 * math.cos(2 * math.pi * index / 26)
+        bars.append({
+            "time": now - (163 - index) * week,
+            "open": center - 1, "high": center + 5,
+            "low": center - 5, "close": center, "closed": True,
+        })
+
+    main_module._MCI_WEEKLY_HISTORY_CACHE.clear()
+    monkeypatch.setattr(
+        main_module,
+        "fetch_cycle_weekly_history",
+        lambda symbol, limit=500: {
+            "symbol": symbol, "provider": "test weekly history",
+            "status": "HISTORY_ONLY", "timeframe": "1w",
+            "candles": bars, "updated_at": "2026-12-05T00:00:00Z",
+        },
+    )
+    response = TestClient(app).get("/api/v1/mci")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["status"] == "READY"
+    assert payload["asset_count"] == len(MCI_SYMBOLS) == 10
+    assert set(payload["assets"]) == set(MCI_SYMBOLS)
+    assert "XAUUSD" not in payload["assets"]
+    assert payload["assets"]["BTCUSD"]["asset_class"] == "CRYPTO"
+    assert payload["assets"]["EURUSD"]["status"] == "READY"
+    assert payload["research_only"] is True
+    assert payload["trade_signal"] is False
