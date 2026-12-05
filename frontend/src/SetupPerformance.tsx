@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { demoApiFetch } from './demoApi'
 import { readDataCache, writeDataCache } from './dataCache'
 
 type Metrics = { wins: number; losses: number; void: number; resolved: number; win_rate_pct: number }
@@ -20,7 +21,7 @@ export default function SetupPerformance() {
     setLoading(true)
     setError('')
     try {
-      const response = await fetch(`${API}/api/v1/setups/performance?limit=200`)
+      const response = await demoApiFetch(`${API}/api/v1/setups/performance?limit=200`)
       if (!response.ok) {
         const body = await response.json().catch(() => null)
         throw new Error(body?.detail || `Performance request failed (${response.status})`)
