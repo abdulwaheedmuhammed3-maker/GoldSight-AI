@@ -33,7 +33,7 @@ const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
 
 // All Render frontends use this one shared backend; do not allow per-site API overrides.
 const API = 'https://goldsight-ai-api.onrender.com'
-type TF = '5m' | '15m' | '1h' | '4h' | '1w'
+type TF = '1m' | '5m' | '15m' | '30m' | '45m' | '1h' | '2h' | '4h' | '1d' | '1w' | '1M'
 
 const STOCK_LOGO_DOMAINS: Record<string, string> = {
   GTCO: 'gtco.com',
@@ -255,7 +255,7 @@ const readCachedQuote = (marketSymbol: Symbol): CachedQuote | null => {
   }
   try { addCandidate(JSON.parse(window.localStorage.getItem(quoteCacheKey(marketSymbol)) || 'null')) } catch {}
   // Older builds also stored the last price inside timeframe forecast snapshots.
-  for (const tf of ['1w', '4h', '1h', '15m', '5m'] as TF[]) {
+  for (const tf of ['1M', '1w', '1d', '4h', '2h', '1h', '45m', '30m', '15m', '5m', '1m'] as TF[]) {
     try { addCandidate(JSON.parse(window.localStorage.getItem(`${marketSymbol}:${tf}:forecastSnapshot`) || 'null')) } catch {}
   }
   candidates.sort((a, b) => {
@@ -419,6 +419,24 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
 function trendDirectionLabel(value: unknown): 'BULLISH' | 'BEARISH' | 'RANGE' {
   const trend = String(value ?? '').trim().toUpperCase()
   return trend === 'BULLISH' || trend === 'BEARISH' ? trend : 'RANGE'
+}
+
+function currentChartTrend(candles: readonly Candle[] | undefined): 'BULLISH' | 'BEARISH' | 'RANGE' | '—' {
+  const closes = (candles || [])
+    .filter(candle => candle.closed !== false && Number.isFinite(candle.close) && candle.close > 0)
+    .slice(-120)
+    .map(candle => candle.close);
+  if (closes.length < 21) return '—';
+  const ema = (values: number[], period: number) => {
+    const alpha = 2 / (period + 1);
+    return values.slice(1).reduce((value, item) => alpha * item + (1 - alpha) * value, values[0]);
+  };
+  const fast = ema(closes, 9);
+  const slow = ema(closes, 21);
+  const separation = Math.abs(fast - slow);
+  const range = Math.max(...closes.slice(-21)) - Math.min(...closes.slice(-21));
+  if (range > 0 && separation / range < 0.015) return 'RANGE';
+  return fast > slow ? 'BULLISH' : fast < slow ? 'BEARISH' : 'RANGE';
 }
 
 function trendToneClass(value: unknown): 'bullish' | 'bearish' | 'neutral' {
@@ -718,7 +736,7 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
 
  return <div className="setup-chart-backdrop" role="dialog" aria-modal="true" aria-label="Trade setup chart"><section className="setup-chart-modal">
    <div className="panel-head"><div><p className="eyebrow">SAVED TRADE SETUP</p><h2>{setup.symbol} · {setup.side} · {String(setup.tf).toUpperCase()}</h2><p className="muted">{dateFmt(setup.time)}</p></div><button className="refresh" onClick={onClose}>Close ✕</button></div>
-   <div className="setup-chart-timeframes" role="group" aria-label="Chart timeframe">{(['5m','15m','1h','4h','1w'] as TF[]).map(tf=><button key={tf} className={chartTf===tf?'selected':''} onClick={()=>setChartTf(tf)} disabled={busy}>{tf.toUpperCase()}</button>)}</div>
+   <div className="setup-chart-timeframes" role="group" aria-label="Chart timeframe">{(['1m','5m','15m','30m','45m','1h','2h','4h','1d','1w','1M'] as TF[]).map(tf=><button key={tf} className={chartTf===tf?'selected':''} onClick={()=>setChartTf(tf)} disabled={busy}>{tf.toUpperCase()}</button>)}</div>
    <div className="setup-chart-legend"><span className="entry-key">ENTRY</span><span className="sl-key">STOP LOSS</span>{(setup.take_profits||[]).map((_:number,index:number)=><span className="tp-key" key={index}>TP{index+1}</span>)}{setup.outcomePrice!=null&&<span style={{color:'#a78bfa'}}>RECORDED EXIT</span>}</div>
    <div className="setup-chart-controls" role="group" aria-label="Chart navigation">
      <button type="button" onClick={()=>zoomChart(1)} disabled={!candles.length} aria-label="Zoom in">＋</button>
@@ -903,7 +921,7 @@ export default function App() {
   }, [symbol, activeTab])
   const [timeframe, setTimeframe] = useState<TF>(() => {
     const saved = readAppCache<string>('goldsight-selected-timeframe-v1', '15m')
-    return (['5m','15m','1h','4h'] as string[]).includes(saved) ? saved as TF : '15m'
+    return (['1m','5m','15m','30m','45m','1h','2h','4h','1d','1w','1M'] as string[]).includes(saved) ? saved as TF : '15m'
   })
   const [data, setData] = useState<Market | null>(() => readCachedMarkets(symbol)[timeframe] || readCachedMarkets(symbol)['15m'] || null)
   const [liquidityDeliverySnapshots, setLiquidityDeliverySnapshots] = useState<Record<string, LiquidityDeliverySnapshot>>(
@@ -1159,7 +1177,7 @@ export default function App() {
     if (marketLoadInFlight.current[symbol]) return false
     marketLoadInFlight.current[symbol] = true
     const requestId = ++marketRequestId.current
-    const tfs: TF[] = ['4h', '1h', '15m', '5m']
+    const tfs: TF[] = ['1M', '1w', '1d', '4h', '2h', '1h', '45m', '30m', '15m', '5m', '1m']
     // Restore the complete last-known market snapshots before waiting for the provider.
     // This combines candles with the saved signal/reasons instead of letting chart-cache
     // restoration overwrite the more complete forecast snapshot.
@@ -2391,10 +2409,11 @@ export default function App() {
     ? `${mt5Account?.account_currency || ''} ${value.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`.trim()
     : '—'
   const digits = priceDigitsFor(symbol)
-  const trendRows = useMemo(() => (['1w', '4h', '1h', '15m', '5m'] as TF[]).map(tf => ({
-    tf,
-    trend: trendDirectionLabel(allTf[tf]?.signal?.trend),
-  })), [allTf])
+  const trendRows = useMemo(() => (['1M', '1w', '1d', '4h'] as TF[]).map(tf => {
+    const raw = String(allTf[tf]?.signal?.trend || 'UNKNOWN').trim().toUpperCase();
+    return { tf, trend: ['BULLISH', 'BEARISH', 'RANGE'].includes(raw) ? raw : '—' };
+  }), [allTf])
+  const selectedChartTrend = currentChartTrend(current?.candles)
 
 
   const latestSetupForUi = useMemo<{ signal: Signal; timeframe: TF | null }>(() => {
@@ -2412,7 +2431,7 @@ export default function App() {
     // The batch endpoint scans every execution timeframe and publishes the
     // validated trade on its selected trade timeframe. Do not bind this card
     // to the chart timeframe currently selected by the user.
-    const executionTimeframes: TF[] = ['4h', '1h', '15m', '5m']
+    const executionTimeframes: TF[] = ['1M', '1w', '1d', '4h', '2h', '1h', '45m', '30m', '15m', '5m', '1m']
     const candidates = executionTimeframes.flatMap((tf, priority) => {
       const market = allTf[tf]
       const signal = market?.signal
@@ -2949,7 +2968,7 @@ export default function App() {
     <section className="intro" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}><div><p className="eyebrow">MARKET OVERVIEW / {symbol}</p><h1>Trade the evidence.<br/><em>Not the impulse.</em></h1><p className="muted">Confirmed-candle analysis with transparent entry, risk and invalidation levels.</p></div></section>
     <section className="metrics" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}>
       <article className="metric"><span>{isLive ? `PRICE · ${symbol}` : `LAST PRICE · ${symbol}`}</span><strong className="forecast-price-value">{displayedQuote?.price != null ? fmt(displayedQuote.price, priceDigitsFor(symbol)) : '—'}</strong></article>
-      <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(trendRows.find(row => row.tf === timeframe)?.trend)}`}>{trendRows.find(row => row.tf === timeframe)?.trend || 'RANGE'}</strong></article>
+      <article className="metric"><span>MARKET TREND · {timeframe.toUpperCase()}</span><strong className={`trend ${trendToneClass(selectedChartTrend)}`}>{selectedChartTrend}</strong></article>
       <article className="metric"><span>SPREAD</span><strong className="forecast-spread-value">{displayedSpread != null ? fmt(displayedSpread, priceDigitsFor(symbol)) : '—'}</strong></article>
       <article className="metric"><span>LAST PROVIDER UPDATE</span><strong className="time-value">{dateFmt(lastProviderUpdateAt)}</strong></article>
     </section>
@@ -2961,7 +2980,7 @@ export default function App() {
     <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
         <div><p className="eyebrow">PRICE ACTION</p><h2>{`${({XAUUSD:'Gold',BTCUSD:'Bitcoin',EURGBP:'Euro / British Pound',EURUSD:'Euro / US Dollar',GBPUSD:'British Pound / US Dollar',USDJPY:'US Dollar / Japanese Yen',AUDUSD:'Australian Dollar / US Dollar',USDCAD:'US Dollar / Canadian Dollar',USDCHF:'US Dollar / Swiss Franc',NZDUSD:'New Zealand Dollar / US Dollar',USDNGN:'US Dollar / Nigerian Naira'} as Partial<Record<Symbol,string>>)[symbol] || symbol} candlestick chart`}</h2></div>
-        <div className="timeframes">{(['5m', '15m', '1h', '4h', '1w'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div>
+        <div className="timeframes">{(['1m', '5m', '15m', '30m', '45m', '1h', '2h', '4h', '1d', '1w', '1M'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{tf.toUpperCase()}</button>)}</div>
       </div>
       <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {timeframe.toUpperCase()}</span></div>
       {current?.candles?.length ? <PriceChart data={current.candles} digits={digits} theme={theme} livePrice={displayedQuote?.price ?? null} livePriceState={isLive ? 'LIVE' : 'STALE'} livePriceProvider={displayedQuote?.provider} candleProvider={current?.provider} /> : <div className="chart" aria-label="Chart unavailable" />}
