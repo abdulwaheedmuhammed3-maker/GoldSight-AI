@@ -1369,3 +1369,15 @@ html[data-theme="light"] .market-session-banner>span:not(.market-session-banner-
 .demo-summary-footer time{display:block;font-size:10px;color:#84958e}
 .demo-summary-exit{flex:0 0 auto;padding:6px 10px;font-size:10px}
 @media(max-width:600px){.demo-row.demo-row-compact{grid-template-columns:minmax(0,1fr);gap:6px}.demo-summary-heading{gap:9px}.demo-summary-heading b{font-size:13px}}
+
+/* Demo history result colours must override the generic bold history-row text. */
+.history-row .demo-summary-outcome.buy,
+.history-row .demo-summary-outcome.buy b,
+.history-row .demo-summary-outcome .buy {
+  color: #43dca9 !important;
+}
+.history-row .demo-summary-outcome.sell,
+.history-row .demo-summary-outcome.sell b,
+.history-row .demo-summary-outcome .sell {
+  color: #ff7188 !important;
+}
