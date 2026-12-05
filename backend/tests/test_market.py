@@ -1259,7 +1259,7 @@ def test_analyze_blocks_structure_confirmed_buy_when_zone_is_weak(monkeypatch):
 
     assert result["status"] == "NO SETUP"
     assert result["entry"] is None
-    assert "no sufficiently strong matching supply/demand zone" in result["reasons"][0].lower()
+    assert "no sufficiently strong matching supply/demand zone" in result["reasons"][0].lower().lower()
 
 
 def test_analyze_blocks_structure_confirmed_buy_when_zone_is_distant(monkeypatch):
@@ -1354,7 +1354,7 @@ def test_breakout_extension_filter_blocks_entry_far_beyond_confirmed_pivot(monke
 
     context = {
         "side": "DEMAND", "status": "NEAR_ZONE",
-        "nearest_zone": {"lower": 111.0, "upper": 112.0, "strength_score": 60},
+        "nearest_zone": {"lower": 109.5, "upper": 110.5, "strength_score": 60},
         "distance_atr": 0.5, "evidence_label": "Historical zone-strength ranking; not win probability",
     }
     _patch_signal_candidate(monkeypatch, context)
