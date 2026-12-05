@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { analyzeTradingSignal } from "../domain/signals/signal-engine";
-import type { TradingSignal, SignalTimeframe } from "../domain/signals/signal-engine";
+import type { TradingSignal, SignalContextTimeframe, SignalTimeframe } from "../domain/signals/signal-engine";
 import { isSnapshotQuote } from "../domain/market-data/types";
 import { isMarketSessionOpen } from "../domain/market-data/market-session";
 import type { VisibleInstrumentSymbol } from "../domain/market-data/feed-preferences";
@@ -25,7 +25,9 @@ import {
 
 type Instrument = VisibleInstrumentSymbol;
 const TIMEFRAMES: SignalTimeframe[] = ["4h", "1h", "15m", "5m"];
-const TIMEFRAME_SECONDS: Record<SignalTimeframe, number> = {
+const HISTORY_TIMEFRAMES: SignalContextTimeframe[] = ["1w", ...TIMEFRAMES];
+const TIMEFRAME_SECONDS: Record<SignalContextTimeframe, number> = {
+  "1w": 604_800,
   "5m": 300,
   "15m": 900,
   "1h": 3_600,
@@ -148,6 +150,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
   const providerId = instrumentId === "BTCUSD" ? "Binance Spot" : "SiftingIO Market Data";
   const quoteSubscription = useCanonicalQuote(instrumentId);
 
+  const candles1w = useCandles(instrumentId, "1w", providerId);
   const candles4h = useCandles(instrumentId, "4h", providerId);
   const candles1h = useCandles(instrumentId, "1h", providerId);
   const candles15m = useCandles(instrumentId, "15m", providerId);
@@ -165,21 +168,21 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
     setHistoryMessage(null);
 
     Promise.allSettled(
-      TIMEFRAMES.map((timeframe) => marketEngine.loadHistory(instrumentId, providerId, timeframe, 240)),
+      HISTORY_TIMEFRAMES.map((timeframe) => marketEngine.loadHistory(instrumentId, providerId, timeframe, 240)),
     ).then((results) => {
       if (!active) return;
       const failures = results
         .map((result, index) => ({
-          timeframe: TIMEFRAMES[index],
+          timeframe: HISTORY_TIMEFRAMES[index],
           result,
         }))
-        .filter((item): item is { timeframe: SignalTimeframe; result: PromiseRejectedResult } =>
+        .filter((item): item is { timeframe: SignalContextTimeframe; result: PromiseRejectedResult } =>
           item.result.status === "rejected",
         );
       const historyIssues = results
         .map((result, index) => {
           if (result.status !== "fulfilled") return null;
-          const timeframe = TIMEFRAMES[index];
+          const timeframe = HISTORY_TIMEFRAMES[index];
           const seconds = TIMEFRAME_SECONDS[timeframe];
           const completed = result.value.filter((candle) =>
             candle.closed !== false &&
@@ -190,7 +193,10 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
           }
           const latest = completed[completed.length - 1];
           const latestAgeMs = Date.now() - (latest.time + seconds) * 1_000;
-          return latestAgeMs > seconds * 2_000
+          const freshnessLimitMs = timeframe === "1w"
+            ? 10 * 24 * 60 * 60 * 1_000
+            : seconds * 2_000;
+          return latestAgeMs > freshnessLimitMs
             ? timeframe.toUpperCase() + " candles delayed (" + formatAge(latestAgeMs) + ")"
             : null;
         })
@@ -232,6 +238,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       instrumentId,
       quoteState: analysisQuoteState,
       candles: {
+        "1w": candles1w,
         "4h": candles4h,
         "1h": candles1h,
         "15m": candles15m,
@@ -242,7 +249,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       nowMs: clock,
       targetTimeframe: timeframe,
     }),
-  })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles4h, candles1h, candles15m, candles5m, providerId, clock]);
+  })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles1w, candles4h, candles1h, candles15m, candles5m, providerId, clock]);
 
   const result = timeframeResults.find((item) => item.timeframe === "5m")?.result ?? timeframeResults[0].result;
   const selectedQuote = quoteState.quote;
@@ -326,7 +333,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         <div>
           <span className="card-kicker">TRADE OPPORTUNITIES · MULTI-TIMEFRAME</span>
           <h2>Signal centre</h2>
-          <p>Independent 4H · 1H · 15M · 5M opportunity scans</p>
+          <p>1W directional context · 4H · 1H · 15M · 5M execution scans</p>
         </div>
       </div>
 
@@ -353,6 +360,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
       </div>
 
       <div className="signal-trend-grid">
+        <TrendPill label="1W" value={result.diagnostics.trend1w} />
         <TrendPill label="4H" value={result.diagnostics.trend4h} />
         <TrendPill label="1H" value={result.diagnostics.trend1h} />
         <TrendPill label="15M" value={result.diagnostics.structure15m} />
