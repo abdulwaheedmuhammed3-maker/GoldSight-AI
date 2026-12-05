@@ -129,16 +129,18 @@ export function summarizeDemoPnl(balance, startingBalance, marks, openCount) {
   );
   const totalOpen = Math.max(0, Number(openCount) || 0);
   const pricedCount = Math.min(totalOpen, validMarks.length);
-  const floatingPnl = validMarks.reduce((total, mark) => total + mark.pnl, 0);
+  const roundMoney = (value) => Number(value.toFixed(2));
+  const floatingPnlRaw = validMarks.reduce((total, mark) => total + mark.pnl, 0);
+  const floatingPnl = roundMoney(floatingPnlRaw);
   const available = totalOpen === 0 || pricedCount > 0;
   const partial = pricedCount < totalOpen;
   const accountBalance = Number(balance);
   const initialBalance = Number(startingBalance);
   const equity = Number.isFinite(accountBalance) && available
-    ? accountBalance + floatingPnl
+    ? roundMoney(accountBalance + floatingPnl)
     : null;
   const totalPnl = equity != null && Number.isFinite(initialBalance)
-    ? equity - initialBalance
+    ? roundMoney(equity - initialBalance)
     : null;
 
   return {
