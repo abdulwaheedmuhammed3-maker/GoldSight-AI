@@ -1747,3 +1747,13 @@ body,
   .journal-history-heading h2 { font-size: 14px; }
   .journal-history-filter { min-width: 118px; flex-basis: 128px; }
 }
+
+/* Feed diagnostics remain readable inside two-column mobile market cards. */
+.market-card-foot .quote-note {
+  max-width: 100%;
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.market-card-foot .state-pill { flex: 0 0 auto; }
