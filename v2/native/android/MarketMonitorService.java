@@ -248,8 +248,8 @@ public final class MarketMonitorService extends Service {
         if (!serviceRunning || appForeground || backgroundEngine != null) return;
 
         try {
-            WebView.resumeTimers();
             WebView webView = new WebView(this);
+            webView.resumeTimers();
             backgroundEngine = webView;
             WebSettings settings = webView.getSettings();
             settings.setJavaScriptEnabled(true);
