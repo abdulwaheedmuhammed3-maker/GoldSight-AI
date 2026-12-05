@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { analyzeTradingSignal } from "../domain/signals/signal-engine";
-import type { TradingSignal, SignalContextTimeframe, SignalTimeframe } from "../domain/signals/signal-engine";
+import { analyzeTradingSignal, SIGNAL_TIMEFRAMES } from "../domain/signals/signal-engine";
+import type { TradingSignal, SignalTimeframe } from "../domain/signals/signal-engine";
 import { isSnapshotQuote } from "../domain/market-data/types";
 import { isMarketSessionOpen } from "../domain/market-data/market-session";
 import type { VisibleInstrumentSymbol } from "../domain/market-data/feed-preferences";
@@ -23,9 +23,9 @@ import {
 } from "../native/market-monitor";
 
 type Instrument = VisibleInstrumentSymbol;
-const TIMEFRAMES: SignalTimeframe[] = ["1M", "1w", "1d", "4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m"];
-const HISTORY_TIMEFRAMES: SignalContextTimeframe[] = [...TIMEFRAMES];
-const TIMEFRAME_SECONDS: Record<SignalContextTimeframe, number> = {
+const TIMEFRAMES: SignalTimeframe[] = [...SIGNAL_TIMEFRAMES];
+const HISTORY_TIMEFRAMES: SignalTimeframe[] = [...SIGNAL_TIMEFRAMES];
+const TIMEFRAME_SECONDS: Record<SignalTimeframe, number> = {
   "1m": 60, "5m": 300, "15m": 900, "30m": 1_800, "45m": 2_700,
   "1h": 3_600, "2h": 7_200, "4h": 14_400, "1d": 86_400,
   "1w": 604_800, "1M": 2_592_000,
@@ -198,7 +198,7 @@ export default function SignalCentre() {
           timeframe: HISTORY_TIMEFRAMES[index],
           result,
         }))
-        .filter((item): item is { timeframe: SignalContextTimeframe; result: PromiseRejectedResult } =>
+        .filter((item): item is { timeframe: SignalTimeframe; result: PromiseRejectedResult } =>
           item.result.status === "rejected",
         );
       const historyIssues = results
