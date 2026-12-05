@@ -56,3 +56,6 @@ export function summarizeDemoPnl(
   marks: DemoPositionMark[],
   openCount: number,
 ): DemoPnlSummary;
+
+export function resolveDemoCloseLabel(closeReason: string | null | undefined, pnl: number | string | null | undefined): string;
+export function demoPnlTone(pnl: number | string | null | undefined): "profit" | "loss" | "neutral";
