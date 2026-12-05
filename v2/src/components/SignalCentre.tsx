@@ -439,9 +439,7 @@ export default function SignalCentre() {
                 </span>
               </div>
               {!marketOpen ? (
-                <div className="signal-timeframe-rejection">
-                  <p>Market is closed. Saved candles remain available, but new zone confirmations are paused.</p>
-                </div>
+                <div className="signal-timeframe-rejection" aria-hidden="true" />
               ) : displayedSignal ? (
                 <SignalResultCard signal={displayedSignal} />
               ) : developingCandidate ? (
@@ -463,9 +461,6 @@ export default function SignalCentre() {
               ) : (
                 <div className="signal-timeframe-rejection">
                   <p>{zoneDiagnostics?.pendingConditions[0] ?? "No active confirmed supply/demand zone is close enough for a candidate."}</p>
-                  {candidate.diagnostics.rejectionCodes.length > 0 ? (
-                    <small>{candidate.diagnostics.rejectionCodes.map((code) => code.replaceAll("_", " ")).join(" · ")}</small>
-                  ) : null}
                 </div>
               )}
             </section>
