@@ -1,16 +1,4 @@
-export type MarketDisplayStatus = 'LIVE' | 'STALE' | 'PARTIAL' | 'OFFLINE' | 'MARKET_CLOSED';
-
-export interface MarketDisplaySnapshot {
-  status?: string | null;
-  market_status?: string | null;
-  signal?: {
-    status?: string | null;
-    side?: string | null;
-    signal_fresh?: boolean;
-  } | null;
-}
-
-export function marketDisplayState(market: MarketDisplaySnapshot | null | undefined): MarketDisplayStatus {
+export function marketDisplayState(market) {
   const scheduled = String(market?.market_status || '').toUpperCase();
   const feed = String(market?.status || '').toUpperCase();
   if (scheduled === 'MARKET_CLOSED' || feed === 'MARKET_CLOSED') return 'MARKET_CLOSED';
@@ -18,7 +6,7 @@ export function marketDisplayState(market: MarketDisplaySnapshot | null | undefi
   return 'OFFLINE';
 }
 
-export function marketHasActionableSetup(market: MarketDisplaySnapshot | null | undefined): boolean {
+export function marketHasActionableSetup(market) {
   if (marketDisplayState(market) !== 'LIVE' || String(market?.status || '').toUpperCase() !== 'LIVE') return false;
   const signal = market?.signal;
   const side = String(signal?.status || signal?.side || '').toUpperCase();
