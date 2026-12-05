@@ -23,6 +23,9 @@ SUPPORTED_SETUP_TIMEFRAMES = frozenset({
     "1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M",
 })
 
+MAX_ACTIVE_SETUPS_PER_SYMBOL = 2
+ACTIVE_SETUP_STATUSES = ("DETECTED", "ACTIVE", "TP1_HIT", "TP2_HIT")
+
 
 def normalize_setup_timeframe(value: Any) -> str:
     """Normalize timeframe identifiers without collapsing monthly 1M into 1m."""
@@ -208,6 +211,29 @@ def initialize_history_store() -> None:
         conn.commit()
 
 
+def active_setup_count(symbol: str) -> int:
+    """Count unresolved setups for one instrument; TP3 and SL release a slot."""
+    if not database_configured():
+        return 0
+    try:
+        with _get_pool().connection() as conn:
+            row = conn.execute(
+                """SELECT COUNT(*) FROM goldsight_setup_history
+                   WHERE UPPER(symbol)=UPPER(%s) AND status = ANY(%s)""",
+                (symbol, list(ACTIVE_SETUP_STATUSES)),
+            ).fetchone()
+        return max(0, int(row[0] if row else 0))
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning(
+            "Active setup capacity could not be verified for %s: %s",
+            symbol, type(exc).__name__,
+        )
+        # Fail closed: do not advertise a new setup when its per-symbol slot
+        # count cannot be checked against the persistent history.
+        return MAX_ACTIVE_SETUPS_PER_SYMBOL
+
+
 def is_symbol_in_setup_cooldown(symbol: str, cooldown_minutes: int = 10) -> bool:
     """Apply cooldown only when persistence is healthy; DB outages never block signal analysis."""
     if not database_configured():
@@ -253,6 +279,31 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
     side = signal["status"]
     key = f"{symbol}:{timeframe}:{side}:{parsed_signal_time.isoformat()}"
     with _get_pool().connection() as conn:
+        # Serialize admissions by instrument. Parallel timeframe scans for the
+        # same symbol must observe one shared two-slot capacity.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (symbol.upper(),))
+        existing = conn.execute(
+            "SELECT 1 FROM goldsight_setup_history WHERE signal_key=%s LIMIT 1",
+            (key,),
+        ).fetchone()
+        if existing is not None:
+            conn.commit()
+            return False
+        active_row = conn.execute(
+            """SELECT COUNT(*) FROM goldsight_setup_history
+               WHERE UPPER(symbol)=UPPER(%s) AND status = ANY(%s)""",
+            (symbol, list(ACTIVE_SETUP_STATUSES)),
+        ).fetchone()
+        active_count = int(active_row[0] if active_row else 0)
+        if active_count >= MAX_ACTIVE_SETUPS_PER_SYMBOL:
+            import logging
+            logging.getLogger(__name__).info(
+                "Setup admission blocked: symbol=%s active=%s limit=%s",
+                symbol, active_count, MAX_ACTIVE_SETUPS_PER_SYMBOL,
+            )
+            conn.commit()
+            return False
+
         # signal_key uniquely identifies symbol + timeframe + side + completed
         # signal candle. This blocks duplicate alerts, not distinct opportunities.
         result = conn.execute("""
