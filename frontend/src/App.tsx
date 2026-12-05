@@ -201,7 +201,7 @@ type LiquidityDeliveryResearch = {
   reasons: string[]; pending_conditions: string[]; method_note?: string;
 }
 type LiquidityDeliverySnapshot = { data: LiquidityDeliveryResearch; saved_at: string }
-type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'STALE' | 'PARTIAL' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; schedule_source?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence; liquidity_delivery?: LiquidityDeliveryResearch }
+type Market = { symbol: string; provider_symbol?: string; provider?: string; provider_note?: string; quote_status?: 'LIVE' | 'STALE' | 'OFFLINE' | 'SNAPSHOT'; status: 'LIVE' | 'STALE' | 'PARTIAL' | 'OFFLINE' | 'MARKET_CLOSED'; market_status?: 'OPEN' | 'MARKET_CLOSED' | 'OFFLINE'; context_trend?: string; context_status?: string; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; schedule_source?: string | null; price: number | null; bid: number | null; ask: number | null; spread: number | null; digits?: number; updated_at: string | null; timeframe: TF; candles: Candle[]; signal: Signal; market_intelligence?: MarketIntelligence; liquidity_delivery?: LiquidityDeliveryResearch }
 type MarketSessionSnapshot = { symbol: Symbol; market_status: 'OPEN' | 'MARKET_CLOSED'; market_phase?: string | null; next_open_at?: string | null; schedule_timezone?: string | null; schedule_source?: string | null }
 const emptySignal: Signal = { status: 'NO SETUP', side: 'NO SETUP', entry: null, stop_loss: null, take_profits: [], rr: null, confidence: null, reasons: ['Waiting for market data.'], invalidation: 'No active setup.', signal_time: null, trend: 'UNKNOWN' }
 const decodeHtmlEntities = (value: string) => { const node = document.createElement('textarea'); let decoded = value; for (let i = 0; i < 2; i++) { node.innerHTML = decoded; if (node.value === decoded) break; decoded = node.value } return decoded }
@@ -2437,7 +2437,11 @@ export default function App() {
     : '—'
   const digits = priceDigitsFor(symbol)
   const trendRows = useMemo(() => (['1M', '1w', '1d', '4h'] as TF[]).map(tf => {
-    const raw = String(allTf[tf]?.signal?.trend || 'UNKNOWN').trim().toUpperCase();
+    const market = allTf[tf];
+    // Use the backend's independently validated higher-timeframe context.
+    // signal.trend may be UNKNOWN while setup validation waits for another frame.
+    const rawValue = market?.context_trend ?? market?.signal?.trend;
+    const raw = String(rawValue || 'UNKNOWN').trim().toUpperCase();
     return { tf, trend: ['BULLISH', 'BEARISH', 'RANGE'].includes(raw) ? raw : '—' };
   }), [allTf])
   const selectedChartTrend = currentChartTrend(current?.candles)
