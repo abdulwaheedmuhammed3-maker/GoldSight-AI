@@ -2295,6 +2295,7 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
     fetched: dict[str, dict] = {}
     errors: dict[str, str] = {}
     fetch_timings_ms: dict[str, float] = {}
+    batch_fetch_started = perf_counter()
     with ThreadPoolExecutor(max_workers=6) as executor:
         pending = {}
         fetch_started = {}
@@ -2328,8 +2329,6 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
     context = {}
     trend_by_timeframe: dict[str, str] = {}
     candle_counts: dict[str, int] = {}
-    context_ages: dict[str, float | None] = {}
-
     for timeframe in frame_names:
         market_data = fetched.get(timeframe) or {}
         candles = market_data.get("candles") or []
@@ -2415,8 +2414,8 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
                 "candles": len(completed),
                 "required_candles": 40,
             }
-            context_ages[timeframe] = age_seconds
-
+    
+    fetch_elapsed_ms = round((perf_counter() - batch_fetch_started) * 1000, 1)
     liquidity_alignment = {
         timeframe: {
             "trend": trend_by_timeframe.get(timeframe, "UNKNOWN"),
@@ -2490,9 +2489,9 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
         "selected_trade": None,
         "provider_fetches": len(fetched),
         "provider_fetch_timings_ms": fetch_timings_ms,
-        "provider_batch_fetch_elapsed_ms": round(sum(fetch_timings_ms.values()), 1),
+        "provider_batch_fetch_elapsed_ms": fetch_elapsed_ms,
         "timeframe_analysis_timings_ms": {},
-        "market_batch_total_elapsed_ms": round(sum(fetch_timings_ms.values()), 1),
+        "market_batch_total_elapsed_ms": fetch_elapsed_ms,
         "provider_errors": errors,
         "quote_error": quote_snapshot.get("detail") if quote_status != "LIVE" else None,
         "updated_at": datetime.now(timezone.utc).isoformat(),
