@@ -676,7 +676,10 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       }
     };
 
-    socket.onerror = () => this.notifyStreamSymbols("ERROR", "SiftingIO WebSocket error.");
+    socket.onerror = () => {
+      this.notifyStreamSymbols("ERROR", "SiftingIO WebSocket error.");
+      try { socket.close(); } catch { /* onclose schedules the retry */ }
+    };
     socket.onclose = (event: CloseEvent) => {
       if (this.connectTimer !== null) clearTimeout(this.connectTimer);
       this.connectTimer = null;
