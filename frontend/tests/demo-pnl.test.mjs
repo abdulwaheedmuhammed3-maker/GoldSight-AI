@@ -1,0 +1,131 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  calculateDemoPositionMark,
+  sameDemoPriceSource,
+  summarizeDemoPnl,
+} from "../src/demoPnl.js";
+
+const NOW = Date.parse("2026-12-05T20:49:30.000Z");
+
+const btcTrade = {
+  symbol: "BTCUSD",
+  side: "SELL",
+  entry: 43621.55,
+  stop_loss: 43713.31,
+  risk_amount: 1000,
+  lot_size: 0.03,
+  contract_size: 1,
+  quote_to_account_rate: 1500,
+  setup_provider: "Binance public spot API (Vision fallback)",
+};
+
+test("reference quote from the setup's original provider calculates an indicative paper P/L", () => {
+  const mark = calculateDemoPositionMark(btcTrade, {
+    status: "LIVE",
+    provider: "Binance public spot API",
+    price: 43391.02,
+    bid: 43390.90,
+    ask: 43391.10,
+    updated_at: "2026-12-05T20:49:00.000Z",
+  }, NOW);
+
+  assert.equal(mark.reference, true);
+  assert.equal(mark.price, 43391.10);
+  assert.ok(Math.abs(mark.pnl - ((43621.55 - 43391.10) * 0.03 * 1500)) < 0.001);
+});
+
+test("a quote from a different provider cannot mark the position", () => {
+  const mark = calculateDemoPositionMark(btcTrade, {
+    status: "LIVE",
+    provider: "OANDA v20 API",
+    price: 43391.02,
+    updated_at: "2026-12-05T20:49:00.000Z",
+  }, NOW);
+
+  assert.equal(mark.pnl, null);
+  assert.equal(mark.reason, "WAITING FOR ORIGINAL PRICE SOURCE");
+});
+
+test("stale and offline quotes cannot contribute to floating P/L", () => {
+  const stale = calculateDemoPositionMark(btcTrade, {
+    status: "LIVE",
+    provider: "Binance public spot API",
+    price: 43391.02,
+    updated_at: "2026-12-05T20:47:00.000Z",
+  }, NOW);
+  const offline = calculateDemoPositionMark(btcTrade, {
+    status: "OFFLINE",
+    provider: "Binance public spot API",
+    price: 43391.02,
+    updated_at: "2026-12-05T20:49:00.000Z",
+  }, NOW);
+
+  assert.equal(stale.pnl, null);
+  assert.equal(offline.pnl, null);
+});
+
+test("risk-based fallback scales floating P/L to remaining volume after TP1", () => {
+  const mark = calculateDemoPositionMark({
+    symbol: "EURUSD",
+    side: "SELL",
+    entry: 1.1000,
+    stop_loss: 1.1100,
+    risk_amount: 1000,
+    tp1_done: true,
+    tp1_close_pct: 50,
+    setup_provider: "OANDA v20 API",
+  }, {
+    status: "LIVE",
+    provider: "OANDA v20 API",
+    price: 1.0950,
+    updated_at: "2026-12-05T20:49:00.000Z",
+  }, NOW);
+
+  assert.equal(mark.reference, true);
+  assert.ok(Math.abs(mark.pnl - 250) < 0.000001);
+});
+
+test("partial account summary shows priced P/L without treating unpriced trades as zero", () => {
+  const summary = summarizeDemoPnl(306987.69, 300000, [
+    { pnl: 500, reference: true },
+    { pnl: null, reference: false },
+  ], 2);
+
+  assert.equal(summary.available, true);
+  assert.equal(summary.partial, true);
+  assert.equal(summary.complete, false);
+  assert.equal(summary.pricedCount, 1);
+  assert.equal(summary.totalOpen, 2);
+  assert.equal(summary.floatingPnl, 500);
+  assert.equal(summary.equity, 307487.69);
+  assert.equal(summary.totalPnl, 7487.69);
+});
+
+test("no open positions means zero floating P/L and complete account values", () => {
+  const summary = summarizeDemoPnl(306987.69, 300000, [], 0);
+
+  assert.equal(summary.complete, true);
+  assert.equal(summary.floatingPnl, 0);
+  assert.equal(summary.equity, 306987.69);
+  assert.equal(summary.totalPnl, 6987.69);
+});
+
+test("all unavailable quotes remain unavailable rather than inventing a value", () => {
+  const summary = summarizeDemoPnl(306987.69, 300000, [
+    { pnl: null },
+    { pnl: null },
+  ], 2);
+
+  assert.equal(summary.available, false);
+  assert.equal(summary.floatingPnl, null);
+  assert.equal(summary.equity, null);
+  assert.equal(summary.totalPnl, null);
+});
+
+test("provider family matching tolerates descriptive suffixes but not cross-provider data", () => {
+  assert.equal(sameDemoPriceSource("Exness Trader API", "Exness tick stream"), true);
+  assert.equal(sameDemoPriceSource("Binance public spot API (Vision fallback)", "Binance public spot API"), true);
+  assert.equal(sameDemoPriceSource("Binance public spot API", "OANDA v20 API"), false);
+  assert.equal(sameDemoPriceSource(null, "Exness Trader API"), false);
+});
