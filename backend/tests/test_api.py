@@ -1232,3 +1232,65 @@ def test_market_endpoint_exposes_zone_candidates_for_all_eleven_timeframes(monke
     assert candidate["setup_state"] == "WATCHING"
     assert candidate["supply_demand_context"]["side"] == "SUPPLY"
     assert candidate["is_confirmed"] is False
+
+
+def test_developing_zone_shortlist_keeps_three_strongest_distinct_zones():
+    from app.main import _rank_developing_zone_opportunities
+
+    def candidate(timeframe, strength, lower, upper, *, side="BUY", distance=0.2):
+        return {
+            "timeframe": timeframe,
+            "status": "NO SETUP",
+            "setup_state": "WATCHING",
+            "candidate_side": side,
+            "is_confirmed": False,
+            "higher_timeframe_trend": "BULLISH" if side == "BUY" else "BEARISH",
+            "supply_demand_context": {
+                "side": "DEMAND" if side == "BUY" else "SUPPLY",
+                "distance_atr": distance,
+                "nearest_zone": {
+                    "lower": lower, "upper": upper, "strength_score": strength,
+                    "touch_count": 3, "pivot_count": 3,
+                },
+            },
+        }
+
+    existing = [
+        candidate("2h", 50, 100, 110),
+        candidate("1h", 60, 100, 109),  # overlaps the 2H zone; keep the stronger one
+        candidate("30m", 100, 118, 128),
+        candidate("15m", 98, 118, 128),  # duplicate of the 30M zone
+        candidate("5m", 90, 140, 150),
+        candidate("4h", 40, 160, 170),
+    ]
+    selected = _rank_developing_zone_opportunities(existing, limit=3)
+
+    assert len(selected) == 3
+    assert [item["timeframe"] for item in selected] == ["30m", "5m", "1h"]
+    assert [item["quality_score"] for item in selected] == sorted(
+        [item["quality_score"] for item in selected], reverse=True
+    )
+
+    # A materially stronger distinct zone takes a slot from the weakest prior candidate.
+    stronger_new_zone = candidate("1w", 99, 180, 190)
+    refreshed = _rank_developing_zone_opportunities(existing + [stronger_new_zone], limit=3)
+    assert [item["timeframe"] for item in refreshed] == ["30m", "1w", "5m"]
+
+
+def test_developing_zone_shortlist_excludes_confirmed_and_unmapped_candidates():
+    from app.main import _rank_developing_zone_opportunities
+
+    candidates = [
+        {
+            "timeframe": "1h", "candidate_side": "BUY", "setup_state": "WATCHING",
+            "is_confirmed": True, "supply_demand_context": {
+                "nearest_zone": {"lower": 10, "upper": 11, "strength_score": 99}
+            },
+        },
+        {
+            "timeframe": "15m", "candidate_side": "SELL", "setup_state": "WATCHING",
+            "is_confirmed": False, "supply_demand_context": None,
+        },
+    ]
+
+    assert _rank_developing_zone_opportunities(candidates) == []
