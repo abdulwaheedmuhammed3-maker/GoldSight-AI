@@ -50,7 +50,16 @@ export default function MarketChartPanel({
   const visibleCommoditySymbols = visibleInstrumentSymbols.filter((symbol) =>
     (COMMODITY_SYMBOLS as readonly string[]).includes(symbol),
   );
-  const [instrumentId, setInstrumentId] = useState<ChartInstrument>("BTCUSD");
+  const [instrumentId, setInstrumentId] = useState<ChartInstrument>(() => {
+    try {
+      const saved = window.localStorage.getItem("tradesight-v2-chart-instrument-v1");
+      return saved && visibleInstrumentSymbols.includes(saved as ChartInstrument)
+        ? saved as ChartInstrument
+        : "BTCUSD";
+    } catch {
+      return "BTCUSD";
+    }
+  });
   const [clock, setClock] = useState(() => Date.now());
   const providerId = instrumentId === "BTCUSD" ? "Binance Spot" : "SiftingIO Market Data";
   const quote = useCanonicalQuote(instrumentId);
@@ -61,6 +70,12 @@ export default function MarketChartPanel({
   useEffect(() => {
     if (!visibleInstrumentSymbols.includes(instrumentId)) {
       setInstrumentId("XAUUSD");
+      return;
+    }
+    try {
+      window.localStorage.setItem("tradesight-v2-chart-instrument-v1", instrumentId);
+    } catch {
+      // Keep chart interaction available when local storage is unavailable.
     }
   }, [instrumentId, visibleInstrumentSymbols]);
 
