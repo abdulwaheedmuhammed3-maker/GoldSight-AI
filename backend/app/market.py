@@ -248,6 +248,56 @@ def normalize_candles(candles: list[dict[str, Any]]) -> list[dict[str, Any]]:
         by_time[stamp] = normalized
     return [by_time[stamp] for stamp in sorted(by_time)]
 
+def aggregate_45m_candles(
+    source_candles: list[dict[str, Any]],
+    *,
+    now_ts: float | None = None,
+    limit: int = 1000,
+) -> list[dict[str, Any]]:
+    """Build exact 45m bars from aligned 15m provider bars; never invent missing intervals."""
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+        raise MarketUnavailable("45m candle limit must be a positive integer.")
+    now = datetime.now(timezone.utc).timestamp() if now_ts is None else now_ts
+    if isinstance(now, bool) or not isinstance(now, (int, float)) or not math.isfinite(float(now)):
+        raise MarketUnavailable("45m aggregation clock must be a finite timestamp.")
+
+    source_seconds = TIMEFRAME_SECONDS["15m"]
+    target_seconds = TIMEFRAME_SECONDS["45m"]
+    grouped: dict[int, list[dict[str, Any]]] = {}
+    for candle in normalize_candles(source_candles):
+        stamp = int(candle["time"])
+        bucket = (stamp // target_seconds) * target_seconds
+        grouped.setdefault(bucket, []).append(candle)
+
+    result: list[dict[str, Any]] = []
+    for bucket, unsorted in sorted(grouped.items()):
+        expected_count = min(
+            target_seconds // source_seconds,
+            math.floor((float(now) - bucket) / source_seconds) + 1,
+        )
+        if expected_count <= 0:
+            continue
+        expected_times = [bucket + index * source_seconds for index in range(expected_count)]
+        parts = sorted(unsorted, key=lambda item: int(item["time"]))
+        if len(parts) != expected_count or any(
+            int(part["time"]) != expected_times[index] for index, part in enumerate(parts)
+        ):
+            continue
+        result.append({
+            "time": bucket,
+            "open": float(parts[0]["open"]),
+            "high": max(float(part["high"]) for part in parts),
+            "low": min(float(part["low"]) for part in parts),
+            "close": float(parts[-1]["close"]),
+            "volume": sum(float(part.get("volume", 0) or 0) for part in parts),
+            "closed": (
+                expected_count == target_seconds // source_seconds
+                and all(part.get("closed") is not False for part in parts)
+            ),
+        })
+    return result[-limit:]
+
+
 def candle_close_timestamp(timestamp: int | float, timeframe: str) -> int:
     """Return the UTC close boundary, including calendar-month boundaries."""
     stamp = int(timestamp)
@@ -1728,6 +1778,24 @@ def _quote_from_provider(symbol: str, provider: str) -> dict[str, Any]:
 
 def _market_from_provider(symbol: str, timeframe: str, limit: int, provider: str) -> dict[str, Any]:
     """Fetch one symbol/timeframe from a named provider."""
+    if timeframe == "45m":
+        source_limit = min(1000, max(135, limit * 3 + 6))
+        source = _market_from_provider(symbol, "15m", source_limit, provider)
+        candles = aggregate_45m_candles(source.get("candles") or [], limit=limit)
+        if len(candles) < 40:
+            raise MarketUnavailable(
+                f"{provider} returned only {len(candles)} valid 45m candles aggregated from 15m history for {symbol}."
+            )
+        history = source.get("history_diagnostics")
+        diagnostics = dict(history) if isinstance(history, dict) else {}
+        diagnostics["timeframe_aggregation"] = {
+            "source_timeframe": "15m", "target_timeframe": "45m",
+            "source_candles_requested": source_limit,
+            "target_candles_returned": len(candles),
+            "method": "three exact aligned provider 15m candles; missing intervals are omitted",
+        }
+        return {**source, "timeframe": "45m", "source_timeframe": "15m",
+                "candles": candles, "history_diagnostics": diagnostics}
     if provider == "exness" and symbol in {"XAUUSD", "BTCUSD"}:
         from app.exness import exness_market
         return exness_market(symbol, timeframe, limit=limit)
