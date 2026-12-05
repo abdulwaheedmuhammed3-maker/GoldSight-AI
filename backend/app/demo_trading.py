@@ -496,6 +496,7 @@ def initialize_demo_store() -> None:
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS quote_to_account_rate DOUBLE PRECISION")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS contract_size DOUBLE PRECISION")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS last_mark_price DOUBLE PRECISION")
+        conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS last_mark_at TIMESTAMPTZ")
         conn.execute("""
           CREATE TABLE IF NOT EXISTS goldsight_demo_trade_events (
             id BIGSERIAL PRIMARY KEY,
@@ -749,8 +750,8 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             if not hit_sl and not hit_targets:
                 if mark_price is not None and math.isfinite(mark_price) and mark_price > 0:
                     conn.execute(
-                        "UPDATE goldsight_demo_trades SET last_mark_price=%s WHERE id=%s",
-                        (mark_price, trade["id"]),
+                        "UPDATE goldsight_demo_trades SET last_mark_price=%s,last_mark_at=%s WHERE id=%s",
+                        (mark_price, quote_stamp if quote_matches_setup and quote_stamp else now, trade["id"]),
                     )
                 continue
 
@@ -841,9 +842,11 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             elif newly_realized:
                 partial_pnl += newly_realized
                 conn.execute("""UPDATE goldsight_demo_trades SET lot_size=%s,stop_loss=%s,
-                  tp1_done=%s,tp2_done=%s,tp3_done=%s,partial_pnl=%s,pnl=%s,close_reason=%s,last_mark_price=%s WHERE id=%s""",
+                  tp1_done=%s,tp2_done=%s,tp3_done=%s,partial_pnl=%s,pnl=%s,close_reason=%s,last_mark_price=%s,last_mark_at=%s WHERE id=%s""",
                   (remaining_lot, float(trade["entry"]) if tp1_done else float(trade["stop_loss"]),
-                   tp1_done, tp2_done, tp3_done, partial_pnl, partial_pnl, reason, float(bar["close"]), trade["id"]))
+                   tp1_done, tp2_done, tp3_done, partial_pnl, partial_pnl, reason,
+                   float(mark_price if mark_price is not None else bar["close"]),
+                   quote_stamp if quote_matches_setup and quote_stamp else now, trade["id"]))
             for event_type, event_price, volume_closed, event_pnl in realized_events:
                 conn.execute(
                     """INSERT INTO goldsight_demo_trade_events
@@ -1665,7 +1668,7 @@ def get_demo_account() -> dict[str, Any]:
           "supported_demo_symbols":list(DEMO_FIXED_LOTS) + list(DEMO_DYNAMIC_SYMBOLS),
           "pending_orders":[{**p,"created_at":p["created_at"].isoformat()} for p in pending_orders],
           "pending_order_count":len(pending_orders),
-          "trades":[{**t,"opened_at":t["opened_at"].isoformat(),"closed_at":t["closed_at"].isoformat() if t["closed_at"] else None} for t in trades]
+          "trades":[{**t,"opened_at":t["opened_at"].isoformat(),"closed_at":t["closed_at"].isoformat() if t["closed_at"] else None,"last_mark_at":t["last_mark_at"].isoformat() if t.get("last_mark_at") else None} for t in trades]
         }
 
 def reset_demo_account() -> dict[str, Any]:
