@@ -9,8 +9,6 @@ import CurrencyConverter from './CurrencyConverter'
 import BrokerBridge from './BrokerBridge'
 import BrokerConnection from './BrokerConnection'
 import WorkspaceManager from './WorkspaceManager'
-import { quoteStore, isDirectFeedConfigured } from './market-data/runtime'
-import { isSnapshotQuote } from './market-data/types'
 
 const Education = lazy(() => import('./Education'))
 const StockPortfolio = lazy(() => import('./StockPortfolio'))
@@ -225,6 +223,17 @@ function useQuoteAgeClock() {
 const chartCacheKey = (symbol: string, timeframe: TF) => `tradesight-chart:${symbol}:${timeframe}`
 const quoteCacheKey = (symbol: Symbol) => `tradesight-last-quote:${symbol}`
 type CachedQuote = { price: number; updated_at: string | null; provider?: string | null; bid?: number | null; ask?: number | null; spread?: number | null; digits?: number }
+type SharedProviderQuote = {
+  status: 'LIVE' | 'OFFLINE' | 'MARKET_CLOSED' | 'UNKNOWN';
+  price: number | null;
+  bid: number | null;
+  ask: number | null;
+  spread: number | null;
+  digits?: number;
+  updated_at: string | null;
+  provider: string | null;
+  quote_age_seconds?: number | null;
+};
 const readCachedQuote = (marketSymbol: Symbol): CachedQuote | null => {
   try {
     const saved = JSON.parse(window.localStorage.getItem(quoteCacheKey(marketSymbol)) || 'null') as CachedQuote | null
@@ -865,15 +874,36 @@ export default function App() {
   const [liquidityReferenceSnapshots, setLiquidityReferenceSnapshots] = useState<Record<string, {price:number; price_basis:string; analysis_time:string; reference_timeframe?:string|null}>>(
     () => readAppCache<Record<string, {price:number; price_basis:string; analysis_time:string; reference_timeframe?:string|null}>>('goldsight-v1-liquidity-reference-v1', {})
   )
-  const [homeMarkets, setHomeMarkets] = useState<Record<string, any>>(() => {
-    const saved = readAppCache<Record<string, any>>('goldsight-home-markets-v1', {})
-    return Object.fromEntries((['XAUUSD','BTCUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','USDNGN','EURGBP'] as Symbol[]).map(marketSymbol => {
-      const cached = saved[marketSymbol]
-      const quote = readCachedQuote(marketSymbol)
-      if (cached && typeof cached.price === 'number' && Number.isFinite(cached.price)) return [marketSymbol, { ...cached, status: 'OFFLINE', last_known: true }]
-      return [marketSymbol, quote ? { ...quote, status: 'OFFLINE', last_known: true, signal: { trend: 'UNKNOWN' } } : { status: 'OFFLINE', price: null, signal: { trend: 'UNKNOWN' } }]
-    }))
-  })
+  const [sharedProviderQuotes, setSharedProviderQuotes] = useState<Partial<Record<Symbol, SharedProviderQuote>>>({});
+  const rememberSharedProviderQuote = useCallback((marketSymbol: Symbol, raw: any) => {
+    const updatedAt = typeof raw?.updated_at === 'string' && Number.isFinite(Date.parse(raw.updated_at))
+      ? raw.updated_at
+      : null;
+    const price = typeof raw?.price === 'number' && Number.isFinite(raw.price) && raw.price > 0 ? raw.price : null;
+    const bid = typeof raw?.bid === 'number' && Number.isFinite(raw.bid) && raw.bid > 0 ? raw.bid : null;
+    const ask = typeof raw?.ask === 'number' && Number.isFinite(raw.ask) && raw.ask > 0 ? raw.ask : null;
+    const spread = typeof raw?.spread === 'number' && Number.isFinite(raw.spread) && raw.spread >= 0 ? raw.spread : null;
+    const snapshot: SharedProviderQuote = {
+      status: raw?.status === 'LIVE' ? 'LIVE' : raw?.status === 'MARKET_CLOSED' ? 'MARKET_CLOSED' : raw?.status === 'OFFLINE' ? 'OFFLINE' : 'UNKNOWN',
+      price, bid, ask, spread,
+      digits: typeof raw?.digits === 'number' && Number.isFinite(raw.digits) ? raw.digits : undefined,
+      updated_at: updatedAt,
+      provider: typeof raw?.provider === 'string' ? raw.provider : null,
+      quote_age_seconds: typeof raw?.quote_age_seconds === 'number' && Number.isFinite(raw.quote_age_seconds) ? raw.quote_age_seconds : null,
+    };
+    setSharedProviderQuotes(previous => {
+      const previousTimestamp = previous[marketSymbol]?.updated_at ? Date.parse(previous[marketSymbol]!.updated_at!) : Number.NaN;
+      const incomingTimestamp = updatedAt ? Date.parse(updatedAt) : Number.NaN;
+      if (Number.isFinite(previousTimestamp) && Number.isFinite(incomingTimestamp) && incomingTimestamp < previousTimestamp) return previous;
+      return { ...previous, [marketSymbol]: snapshot };
+    });
+  }, []);
+  const [homeMarkets, setHomeMarkets] = useState<Record<string, any>>(() =>
+    Object.fromEntries((['XAUUSD','BTCUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','USDNGN','EURGBP'] as Symbol[]).map(marketSymbol => [
+      marketSymbol,
+      { status: 'OFFLINE', price: null, updated_at: null, provider: null, last_known: false, signal: { trend: 'UNKNOWN' } },
+    ]))
+  )
   const [allTf, setAllTf] = useState<Partial<Record<TF, Market>>>(() => readCachedMarkets(symbol))
   // Keep the latest in-memory forecast per instrument so market switches paint instantly.
   const marketMemoryRef = useRef<Record<string, Partial<Record<TF, Market>>>>({})
@@ -1065,46 +1095,42 @@ export default function App() {
     try {
       // Fetch the independent provider quote in parallel with the slower candle batch.
       // Keep its promise so the batch cannot later overwrite a newer quote with an older cache.
-      const quoteRefresh: Promise<CachedQuote | null> = !isDirectFeedConfigured(symbol)
-        ? fetch(`${API}/api/v1/quotes/${symbol}`, { cache: 'no-store' })
-            .then(async response => {
-              const quote = await response.json()
-              const updatedAt = typeof quote.updated_at === 'string' ? quote.updated_at : null
-              const updatedAtMs = updatedAt ? Date.parse(updatedAt) : Number.NaN
-              const sourceAgeSeconds = Number.isFinite(updatedAtMs) ? (Date.now() - updatedAtMs) / 1000 : Number.POSITIVE_INFINITY
-              if (!response.ok || quote.status !== 'LIVE' ||
-                  typeof quote.price !== 'number' || !Number.isFinite(quote.price) || quote.price <= 0 ||
-                  !Number.isFinite(updatedAtMs) || sourceAgeSeconds < -5 || sourceAgeSeconds > 60) return null
-              if (requestId !== marketRequestId.current) return null
+      const quoteRefresh: Promise<CachedQuote | null> =
+        fetch(`${API}/api/v1/quotes/${symbol}`, { cache: 'no-store' })
+          .then(async response => {
+            const quote = await response.json()
+            rememberSharedProviderQuote(symbol, quote)
+            const updatedAt = typeof quote.updated_at === 'string' ? quote.updated_at : null
+            const updatedAtMs = updatedAt ? Date.parse(updatedAt) : Number.NaN
+            const sourceAgeSeconds = Number.isFinite(updatedAtMs) ? (Date.now() - updatedAtMs) / 1000 : Number.POSITIVE_INFINITY
+            if (!response.ok || quote.status !== 'LIVE' ||
+                typeof quote.price !== 'number' || !Number.isFinite(quote.price) || quote.price <= 0 ||
+                !Number.isFinite(updatedAtMs) || sourceAgeSeconds < -5 || sourceAgeSeconds > 30) return null
+            if (requestId !== marketRequestId.current) return null
 
-              const incoming: CachedQuote = {
-                price: quote.price,
-                bid: typeof quote.bid === 'number' && Number.isFinite(quote.bid) ? quote.bid : null,
-                ask: typeof quote.ask === 'number' && Number.isFinite(quote.ask) ? quote.ask : null,
-                spread: getLastValidSpread(symbol, quote.spread),
-                digits: typeof quote.digits === 'number' ? quote.digits : undefined,
-                updated_at: updatedAt,
-                provider: typeof quote.provider === 'string' ? quote.provider : null,
-              }
-              const saved = newestVerifiedQuote(readCachedQuote(symbol), incoming) || incoming
-              try { window.localStorage.setItem(quoteCacheKey(symbol), JSON.stringify(saved)) } catch {}
-              setLastLiveQuotes(previous => ({
-                ...previous,
-                [symbol]: newestVerifiedQuote(previous[symbol] as CachedQuote | undefined, saved) || saved,
-              }))
-              setData(current => current?.symbol === symbol
-                ? { ...current, price: saved.price, bid: saved.bid ?? current.bid, ask: saved.ask ?? current.ask,
-                    spread: saved.spread ?? current.spread, updated_at: saved.updated_at,
-                    quote_status: 'LIVE', provider: saved.provider || current.provider }
-                : { symbol, status: 'OFFLINE', quote_status: 'LIVE', price: saved.price, bid: saved.bid ?? null,
-                    ask: saved.ask ?? null, spread: saved.spread ?? null, updated_at: saved.updated_at, timeframe,
-                    candles: [], signal: { ...emptySignal, reasons: ['Quote received; waiting for fresh candle analysis.'] },
-                    provider: saved.provider || undefined })
-              setUpdatedAt(saved.updated_at)
-              return saved
-            })
-            .catch(() => null)
-        : Promise.resolve(null)
+            const incoming: CachedQuote = {
+              price: quote.price,
+              bid: typeof quote.bid === 'number' && Number.isFinite(quote.bid) ? quote.bid : null,
+              ask: typeof quote.ask === 'number' && Number.isFinite(quote.ask) ? quote.ask : null,
+              spread: getLastValidSpread(symbol, quote.spread),
+              digits: typeof quote.digits === 'number' ? quote.digits : undefined,
+              updated_at: updatedAt,
+              provider: typeof quote.provider === 'string' ? quote.provider : null,
+            }
+            try { window.localStorage.setItem(quoteCacheKey(symbol), JSON.stringify(incoming)) } catch {}
+            setLastLiveQuotes(previous => ({ ...previous, [symbol]: incoming }))
+            setData(current => current?.symbol === symbol
+              ? { ...current, price: incoming.price, bid: incoming.bid ?? current.bid, ask: incoming.ask ?? current.ask,
+                  spread: incoming.spread ?? current.spread, updated_at: incoming.updated_at,
+                  quote_status: 'LIVE', provider: incoming.provider || current.provider }
+              : { symbol, status: 'OFFLINE', quote_status: 'LIVE', price: incoming.price, bid: incoming.bid ?? null,
+                  ask: incoming.ask ?? null, spread: incoming.spread ?? null, updated_at: incoming.updated_at, timeframe,
+                  candles: [], signal: { ...emptySignal, reasons: ['Quote received; waiting for fresh candle analysis.'] },
+                  provider: incoming.provider || undefined })
+            setUpdatedAt(incoming.updated_at)
+            return incoming
+          })
+          .catch(() => null)
 
       // The batch response carries market/provider status; avoid an extra health request.
       const response = await fetch(`${API}/api/v1/market/${symbol}/batch`, { cache: 'no-store' })
@@ -1183,17 +1209,9 @@ export default function App() {
           }
         }
       }
-      const directSnapshot = quoteStore.getSnapshot(symbol);
-      const directQuote = directSnapshot.quote;
-      const directFresh = Boolean(directQuote && directSnapshot.freshness === 'LIVE' && !isSnapshotQuote(directQuote));
-      const directVerifiedQuote: CachedQuote | null = directFresh && directQuote
-        ? { price: directQuote.price, bid: directQuote.bid, ask: directQuote.ask,
-            spread: directQuote.bid != null && directQuote.ask != null ? directQuote.ask - directQuote.bid : null,
-            digits: directQuote.digits, updated_at: new Date(directQuote.sourceTimeMs).toISOString(), provider: directQuote.provider }
-        : null;
-      // Compare provider timestamps across live, just-refreshed and persisted quotes.
-      // Response arrival order is not a reliable way to decide which quote is newer.
-      const savedQuote = newestVerifiedQuote(directVerifiedQuote, refreshedQuote, readCachedQuote(symbol));
+      // The backend quote tracker is the shared source for every browser and device.
+      // Never merge a device-local cache or browser-owned WebSocket quote into it.
+      const savedQuote = refreshedQuote;
       if (savedQuote && typeof savedQuote.price === 'number' && Number.isFinite(savedQuote.price)) {
         for (const tf of tfs) {
           if (next[tf].status === 'LIVE') {
@@ -1245,7 +1263,7 @@ export default function App() {
       marketLoadInFlight.current[symbol] = false
       if (requestId === marketRequestId.current) setLoading(false)
     }
-  }, [symbol, timeframe])
+  }, [symbol, timeframe, rememberSharedProviderQuote])
 
   const refreshMarketDataFromSettings = async () => {
     if (settingsMarketRefreshing) return
@@ -1302,36 +1320,31 @@ export default function App() {
       if (cancelled || refreshInFlight || document.visibilityState !== 'visible') return
       refreshInFlight = true
       try {
-        const symbols = (['XAUUSD', 'BTCUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD', 'USDNGN', 'EURGBP'] as Symbol[]).filter(marketSymbol => !isDirectFeedConfigured(marketSymbol))
+        const symbols = ['XAUUSD', 'BTCUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD', 'USDNGN', 'EURGBP'] as Symbol[]
         const results = await Promise.all(symbols.map(async marketSymbol => {
           try {
             // Live Market Watch deliberately uses the tick-only quote API.
             // This request is independent from forecast candles and setup analysis.
             const response = await fetch(`${API}/api/v1/quotes/${marketSymbol}`, { cache: 'no-store' })
             const json = await response.json()
+            rememberSharedProviderQuote(marketSymbol, json)
             const sourceTimeMs = typeof json.updated_at === 'string' ? Date.parse(json.updated_at) : Number.NaN
             const quoteAgeSeconds = Number.isFinite(sourceTimeMs) ? (Date.now() - sourceTimeMs) / 1000 : Number.POSITIVE_INFINITY
-            if (!response.ok || json.status !== 'LIVE' ||
-                typeof json.price !== 'number' || !Number.isFinite(json.price) || json.price <= 0 ||
-                !Number.isFinite(sourceTimeMs) || quoteAgeSeconds < -5 || quoteAgeSeconds > 30) {
-              throw new Error(json.detail || 'Independent quote feed unavailable or older than 30 seconds')
-            }
+            const live = response.ok && json.status === 'LIVE' &&
+              typeof json.price === 'number' && Number.isFinite(json.price) && json.price > 0 &&
+              Number.isFinite(sourceTimeMs) && quoteAgeSeconds >= -5 && quoteAgeSeconds <= 30
             const quote = {
               ...json,
+              status: live ? 'LIVE' : 'OFFLINE',
+              price: typeof json.price === 'number' && Number.isFinite(json.price) && json.price > 0 ? json.price : null,
+              updated_at: typeof json.updated_at === 'string' ? json.updated_at : null,
               signal: { trend: 'UNKNOWN' },
               quote_type: json.quote_type || 'broker_quote',
+              last_known: !live && typeof json.price === 'number' && Number.isFinite(json.price),
             }
-            const verifiedQuote: CachedQuote = {
-              price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null,
-              spread: getLastValidSpread(marketSymbol, quote.spread), digits: quote.digits,
-              updated_at: quote.updated_at, provider: quote.provider || null,
-            }
-            const newestQuote = newestVerifiedQuote(verifiedQuote, readCachedQuote(marketSymbol)) || verifiedQuote
-            writeAppCache(quoteCacheKey(marketSymbol), newestQuote)
             return [marketSymbol, quote] as const
           } catch (error) {
-            const saved = readCachedQuote(marketSymbol)
-            return [marketSymbol, { status: 'OFFLINE', price: saved?.price ?? null, updated_at: saved?.updated_at ?? null, last_known: Boolean(saved), signal: { trend: 'UNKNOWN' }, error: error instanceof Error ? error.message : 'Feed unavailable' }] as const
+            return [marketSymbol, { status: 'OFFLINE', price: null, updated_at: null, provider: null, last_known: false, signal: { trend: 'UNKNOWN' }, error: error instanceof Error ? error.message : 'Feed unavailable' }] as const
           }
         }))
         if (!cancelled) {
@@ -1341,33 +1354,16 @@ export default function App() {
             const next = { ...(previous || {}) } as Record<Symbol, any>
             for (const [marketSymbol, quote] of results) {
               const prior = next[marketSymbol]
-              const hasIncomingPrice = typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0
-              const hasPriorPrice = typeof prior?.price === 'number' && Number.isFinite(prior.price) && prior.price > 0
-              const incomingStamp = typeof quote.updated_at === 'string' ? Date.parse(quote.updated_at) : Number.NaN
-              const priorStamp = typeof prior?.updated_at === 'string' ? Date.parse(prior.updated_at) : Number.NaN
-              const incomingAge = Number.isFinite(incomingStamp) ? (Date.now() - incomingStamp) / 1000 : Number.POSITIVE_INFINITY
-              const priorAge = Number.isFinite(priorStamp) ? (Date.now() - priorStamp) / 1000 : Number.POSITIVE_INFINITY
-              const incomingIsFresh = quote.status === 'LIVE' && hasIncomingPrice &&
-                Number.isFinite(incomingStamp) && incomingAge >= -5 && incomingAge <= 30
-              const priorIsFresh = prior?.status === 'LIVE' && hasPriorPrice &&
-                Number.isFinite(priorStamp) && priorAge >= -5 && priorAge <= 30
-              const incomingIsNewest = !Number.isFinite(priorStamp) || incomingStamp >= priorStamp
-
-              if (incomingIsFresh && incomingIsNewest) {
-                next[marketSymbol] = { ...prior, ...quote, status: 'LIVE', last_known: false }
-                continue
-              }
-
-              // Never let an older response replace a newer quote received by
-              // the priority poll. Retain the last accepted price, but mark it
-              // offline once its original source timestamp exceeds 30 seconds.
+              const hasQuotePrice = typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0
               next[marketSymbol] = {
-                ...(prior || quote),
-                status: priorIsFresh ? 'LIVE' : 'OFFLINE',
-                price: hasPriorPrice ? prior.price : (hasIncomingPrice ? quote.price : null),
-                updated_at: hasPriorPrice ? prior.updated_at : (quote.updated_at || null),
-                provider: hasPriorPrice ? prior.provider : (quote.provider || null),
-                last_known: Boolean(hasPriorPrice || quote.last_known),
+                ...(prior || {}),
+                ...quote,
+                status: quote.status === 'LIVE' ? 'LIVE' : 'OFFLINE',
+                price: hasQuotePrice ? quote.price : null,
+                updated_at: typeof quote.updated_at === 'string' ? quote.updated_at : null,
+                provider: typeof quote.provider === 'string' ? quote.provider : null,
+                last_known: quote.status !== 'LIVE' && hasQuotePrice,
+                signal: prior?.signal || quote.signal || { trend: 'UNKNOWN' },
               }
             }
             return next
@@ -1411,11 +1407,12 @@ export default function App() {
       if (cancelled || inFlight || document.visibilityState !== 'visible') return
       inFlight = true
       try {
-        const symbols: Symbol[] = (activeTab === 'home' ? ['XAUUSD', 'BTCUSD'] as Symbol[] : [symbol]).filter(marketSymbol => !isDirectFeedConfigured(marketSymbol))
+        const symbols: Symbol[] = activeTab === 'home' ? ['XAUUSD', 'BTCUSD'] as Symbol[] : [symbol]
         await Promise.all(symbols.map(async marketSymbol => {
           try {
             const response = await fetch(`${API}/api/v1/quotes/${marketSymbol}`, { cache: 'no-store' })
             const quote = await response.json()
+            rememberSharedProviderQuote(marketSymbol, quote)
             const stamp = typeof quote.updated_at === 'string' ? new Date(quote.updated_at).getTime() : NaN
             const age = Number.isFinite(stamp) ? (Date.now() - stamp) / 1000 : Infinity
             const live = response.ok && quote.status === 'LIVE'
@@ -2030,7 +2027,12 @@ export default function App() {
     ? demoEquity - Number(demoAccount?.starting_balance ?? 300000)
     : null
   const current = data?.symbol === symbol && data?.timeframe === timeframe ? data : allTf[timeframe] ?? data
-  const isLive = current?.status === 'LIVE' && current.price != null
+  const quoteAgeNow = useQuoteAgeClock()
+  const sharedProviderQuote = sharedProviderQuotes[symbol]
+  const sharedProviderQuoteTimestamp = sharedProviderQuote?.updated_at ? Date.parse(sharedProviderQuote.updated_at) : Number.NaN
+  const sharedProviderQuoteAgeSeconds = Number.isFinite(sharedProviderQuoteTimestamp) ? (quoteAgeNow - sharedProviderQuoteTimestamp) / 1000 : Number.POSITIVE_INFINITY
+  const isLive = sharedProviderQuote?.status === 'LIVE' && sharedProviderQuote.price != null &&
+    sharedProviderQuoteAgeSeconds >= -5 && sharedProviderQuoteAgeSeconds <= 30
   // Liquidity Delivery is symbol-wide batch research. Always read it from
   // the refreshed 5M batch snapshot, not whichever chart timeframe is selected.
   const liquidityBatchMarket = allTf['5m']?.symbol === symbol ? allTf['5m'] : current
@@ -2194,24 +2196,16 @@ export default function App() {
     if (!isLive || current?.price == null) return
     setLastLiveQuotes(previous => ({ ...previous, [symbol]: { price: current.price, bid: current.bid, ask: current.ask, spread: getLastValidSpread(symbol, current.spread, previous[symbol]?.spread), digits: current.digits, updated_at: current.updated_at } }))
   }, [isLive, current?.price, current?.bid, current?.ask, current?.spread, current?.digits, current?.updated_at, symbol])
-  const displayedQuote = isLive ? current : lastLiveQuotes[symbol]
-  const lastProviderUpdateAt = newestProviderTimestamp(
-    current?.symbol === symbol ? current?.updated_at : null,
-    lastLiveQuotes[symbol]?.updated_at,
-    readCachedQuote(symbol)?.updated_at,
-  )
+  // All client sites read the same provider timestamp from the shared backend snapshot.
+  // Device-local localStorage/IndexedDB timestamps are deliberately excluded.
+  const displayedQuote = sharedProviderQuote
+  const lastProviderUpdateAt = sharedProviderQuote?.updated_at || null
   const latestDemoChecks = (
     Array.isArray(demoRecorderStatus?.scan_diagnostics_last_poll)
       ? demoRecorderStatus.scan_diagnostics_last_poll
       : []
   ).filter((item: any) => ['BUY', 'SELL'].includes(String(item.signal_status || '').toUpperCase())).slice(-6).reverse()
-  const displayedSpread = getLastValidSpread(
-    symbol,
-    isLive ? current?.spread : null,
-    lastLiveQuotes[symbol]?.spread,
-    current?.spread,
-  )
-  const quoteAgeNow = useQuoteAgeClock()
+  const displayedSpread = sharedProviderQuote?.spread ?? null
   const mt5Account = mt5BridgeStatus?.snapshot && typeof mt5BridgeStatus.snapshot === 'object' ? mt5BridgeStatus.snapshot : null
   const mt5OpenPnl = Array.isArray(mt5Account?.position_items) &&
     (mt5Account.position_items.length > 0 || mt5Account?.open_positions === 0)
@@ -2233,61 +2227,7 @@ export default function App() {
     tf,
     trend: trendDirectionLabel(allTf[tf]?.signal?.trend),
   })), [allTf])
-  useEffect(() => {
-    const symbols: Symbol[] = ['XAUUSD', 'BTCUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD', 'USDCAD', 'USDCHF', 'NZDUSD', 'USDNGN', 'EURGBP'];
-    const unsubscribers = symbols.map((marketSymbol) => quoteStore.subscribe(marketSymbol, (state) => {
-      const quote = state.quote;
-      if (!quote) return;
-      const snapshot = isSnapshotQuote(quote);
-      const live = state.freshness === 'LIVE' && !snapshot;
-      const updatedAt = new Date(quote.sourceTimeMs).toISOString();
-      const observedSpread = quote.bid != null && quote.ask != null ? quote.ask - quote.bid : null
-      const spread = getLastValidSpread(marketSymbol, observedSpread);
-      const quoteStatus = snapshot ? 'SNAPSHOT' : state.freshness === 'WAITING' ? 'OFFLINE' : state.freshness;
-      const patch = {
-        symbol: marketSymbol, status: live ? 'LIVE' : 'OFFLINE',
-        quote_status: quoteStatus, price: quote.price, bid: quote.bid, ask: quote.ask,
-        spread, digits: quote.digits, updated_at: updatedAt, provider: quote.provider,
-        quote_type: quote.transport === 'WEBSOCKET' ? 'direct_stream' : 'reference_snapshot',
-        last_known: !live, signal: { trend: 'UNKNOWN' },
-      };
-      if (live) {
-        const verifiedQuote: CachedQuote = {
-          price: quote.price, bid: quote.bid, ask: quote.ask, spread,
-          digits: quote.digits, updated_at: updatedAt, provider: quote.provider,
-        };
-        writeAppCache(quoteCacheKey(marketSymbol), verifiedQuote);
-        setLastLiveQuotes(previous => ({
-          ...previous,
-          [marketSymbol]: newestVerifiedQuote(
-            verifiedQuote,
-            previous[marketSymbol] as CachedQuote | undefined,
-          ) || verifiedQuote,
-        }));
-      }
-      setHomeMarkets(previous => ({
-        ...previous, [marketSymbol]: {
-          ...(previous[marketSymbol] || {}), ...patch,
-          signal: previous[marketSymbol]?.signal || { trend: 'UNKNOWN' },
-        },
-      }));
-      if (marketSymbol !== symbol) return;
-      setData(current => current?.symbol === marketSymbol ? {
-        ...current, status: live ? 'LIVE' : 'OFFLINE',
-        price: quote.price, bid: quote.bid, ask: quote.ask, spread,
-        digits: quote.digits, updated_at: updatedAt, quote_status: quoteStatus, provider: quote.provider,
-      } : current);
-      setAllTf(previous => Object.fromEntries(Object.entries(previous).map(([tf, market]) => [
-        tf, market?.symbol === marketSymbol ? {
-          ...market, status: live ? 'LIVE' : 'OFFLINE',
-          price: quote.price, bid: quote.bid, ask: quote.ask, spread,
-          digits: quote.digits, updated_at: updatedAt, quote_status: quoteStatus, provider: quote.provider,
-        } : market,
-      ])) as Partial<Record<TF, Market>>);
-      setUpdatedAt(updatedAt);
-    }));
-    return () => unsubscribers.forEach(unsubscribe => unsubscribe());
-  }, [symbol]);
+
 
   const latestSetupForUi = useMemo<{ signal: Signal; timeframe: TF | null }>(() => {
     // The batch endpoint scans every execution timeframe and publishes the
