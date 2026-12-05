@@ -47,6 +47,22 @@ public final class MarketMonitorPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void enterBackground(PluginCall call) {
+        MarketMonitorService.enterBackground(getContext());
+        JSObject result = status();
+        result.put("handoffRequested", true);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void enterForeground(PluginCall call) {
+        MarketMonitorService.enterForeground(getContext());
+        JSObject result = status();
+        result.put("handoffRequested", false);
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void getStatus(PluginCall call) {
         call.resolve(status());
     }
@@ -54,6 +70,7 @@ public final class MarketMonitorPlugin extends Plugin {
     private JSObject status() {
         JSObject result = new JSObject();
         result.put("running", MarketMonitorService.isRunning(getContext()));
+        result.put("engineRunning", MarketMonitorService.isHeadlessEngineRunning(getContext()));
         long startedAt = MarketMonitorService.getStartedAt(getContext());
         result.put("startedAtMs", startedAt > 0 ? startedAt : null);
         String stopReason = MarketMonitorService.getStopReason(getContext());

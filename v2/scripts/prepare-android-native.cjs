@@ -28,7 +28,7 @@ for (const filename of [...pluginClasses.map((name) => name + ".java"), "MarketM
 let manifest = fs.readFileSync(manifestPath, "utf8");
 const permissions = [
   "android.permission.FOREGROUND_SERVICE",
-  "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+  "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
   "android.permission.POST_NOTIFICATIONS",
   "android.permission.WAKE_LOCK",
 ];
@@ -45,9 +45,60 @@ if (!manifest.includes("com.tradesight.mobile.MarketMonitorService")) {
     '            android:name="com.tradesight.mobile.MarketMonitorService"',
     '            android:enabled="true"',
     '            android:exported="false"',
-    '            android:foregroundServiceType="dataSync" />',
+    '            android:foregroundServiceType="specialUse">',
+    "            <property",
+    '                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"',
+    '                android:value="User-initiated continuous trading-signal monitoring with live market data, setup detection and TP/SL alerts; shown with a persistent notification and user stop control." />',
+    "        </service>",
   ].join("\n");
   manifest = manifest.replace("</application>", service + "\n    </application>");
+}
+
+// Upgrade an already-generated local Android project as well as fresh CI
+// projects. The service owns a user-visible continuous monitoring session,
+// not a finite data-transfer job.
+{
+  const serviceName = "com.tradesight.mobile.MarketMonitorService";
+  const nameIndex = manifest.indexOf('android:name="' + serviceName + '"');
+  if (nameIndex >= 0) {
+    const serviceStart = manifest.lastIndexOf("<service", nameIndex);
+    const serviceTagEnd = manifest.indexOf(">", serviceStart) + 1;
+    const serviceTag = manifest.slice(serviceStart, serviceTagEnd);
+    const selfClosingService = serviceTag.trimEnd().endsWith("/>");
+    const closingTagIndex = selfClosingService
+      ? -1
+      : manifest.indexOf("</service>", serviceTagEnd);
+    const serviceEnd = selfClosingService
+      ? serviceTagEnd
+      : closingTagIndex >= 0 ? closingTagIndex + "</service>".length : -1;
+
+    if (serviceStart < 0 || serviceTagEnd <= 0 || serviceEnd < 0) {
+      fail("Could not normalize the existing MarketMonitorService manifest entry.");
+      return;
+    }
+
+    let serviceBlock = manifest.slice(serviceStart, serviceEnd);
+    serviceBlock = serviceBlock.replace(
+      /android:foregroundServiceType="[^"]+"/,
+      'android:foregroundServiceType="specialUse"',
+    );
+
+    const specialUseProperty = [
+      "            <property",
+      '                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"',
+      '                android:value="User-initiated continuous trading-signal monitoring with live market data, setup detection and TP/SL alerts; shown with a persistent notification and user stop control." />',
+    ].join("\n");
+
+    if (!serviceBlock.includes("android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE")) {
+      if (selfClosingService) {
+        serviceBlock = serviceBlock.replace(/\s*\/>$/, ">");
+        serviceBlock += "\n" + specialUseProperty + "\n        </service>";
+      } else {
+        serviceBlock = serviceBlock.replace("</service>", specialUseProperty + "\n        </service>");
+      }
+    }
+    manifest = manifest.slice(0, serviceStart) + serviceBlock + manifest.slice(serviceEnd);
+  }
 }
 // Generate native launcher icons from the TradeSight brand mark on every
 // fresh Capacitor Android project. Capacitor's default placeholder icon is

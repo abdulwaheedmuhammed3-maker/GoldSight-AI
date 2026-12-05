@@ -1,36 +1,40 @@
 # Android background monitoring
 
-## What the current native integration does
+## What the current Android integration does
 
-TradeSight includes a user-started Android foreground service (MarketMonitorService) exposed through the Capacitor MarketMonitor plugin.
+TradeSight has a user-started Android foreground service (MarketMonitorService), exposed through the Capacitor MarketMonitor plugin.
 
 When the user presses **Start background monitoring** in Signal Centre:
 
-1. TradeSight asks for notification permission if needed.
-2. Android starts a foreground dataSync service.
-3. The service displays an ongoing notification and holds a time-limited partial wake lock.
-4. The service raises the app process importance while the TradeSight WebView and its JavaScript market engine are expected to continue.
-5. The user can stop the session from TradeSight.
+1. TradeSight starts a foreground service with an ongoing notification and a visible Stop action.
+2. The visible Activity WebView remains the feed owner while the app is in front.
+3. When Android backgrounds the Activity, V2 closes the Activity-owned feed sockets before asking the service to load `background-monitor.html` in a second, service-owned WebView.
+4. That page imports the same V2 `startMarketDataRuntime()` bundle. It runs the existing signal scanner, candle aggregation, setup persistence, demo listeners and TP/SL outcome monitor; it does not use a second or simplified strategy implementation.
+5. The service-owned WebView uses the same `https://localhost` origin and IndexedDB database as the visible app, and retrieves the SiftingIO key through the existing Android Keystore encrypted store.
+6. Detection and TP1–TP4/SL notifications are posted through a private JavaScript-to-Android bridge while the Activity is suspended.
+7. When the app returns to the foreground, the service-owned WebView is destroyed first; the visible Activity runtime then reconnects its provider feeds.
 
-The native service is a process-continuity aid. The quote WebSockets, signal scanner and TP2/SL evaluation still run in the TradeSight JavaScript engine. This integration does **not** move the complete market feed and outcome engine into a standalone native process. Reliable monitoring with the WebView destroyed, after force-stop, or under every manufacturer battery policy is therefore not yet guaranteed.
+Only one V2 WebView owns the provider connections at a time. This is important for SiftingIO accounts with a one-connection limit.
 
-## Recovery after a connection or app interruption
+The background engine deliberately reuses the V2 TypeScript signal engine. It is a second WebView hosted by the Android Service, not a separate Java reimplementation of the SMC strategy. Android holds the service process at foreground priority and the service holds a partial wake lock while the user-requested session is active.
 
-The V2 runtime now reconciles its active market feeds when the WebView returns to the foreground, receives a browser `online` event, regains focus, or is restored from the back-forward cache. When the browser reports `offline`, active feeds are closed cleanly to stop retry loops; the last valid prices remain visible as OFFLINE until recovery.
+## Recovery and persistence
 
-- BTCUSD reconnects when its live quote is missing, stale, or disconnected.
-- Selected SiftingIO instruments are checked together. If any selected stream is stale or disconnected, TradeSight recreates the shared adapter/socket using the credential already stored in Android Keystore.
-- A healthy feed is left alone, and repeated resume events are coalesced to avoid reconnect storms.
-- Replaced socket callbacks are ignored, so a late close/error from an old connection cannot overwrite the status of its replacement.
-- The last valid quote and cached candles remain visible during recovery, but cached/reference snapshots remain STALE/OFFLINE and cannot generate signals or TP/SL milestones.
+- Active setups, quote history, candles and outcome events use the existing V2 IndexedDB stores, so the Activity and service-owned WebView share the same saved state.
+- The SiftingIO key remains encrypted with Android Keystore; it is provided to the service-owned WebView only in memory and is not copied into localStorage or IndexedDB.
+- Replaced Activity feed connections are closed before the service engine opens its own feeds, preventing competing SiftingIO sessions.
+- When the Activity returns, the service engine is stopped before the foreground runtime reconnects.
+- The current feed recovery watchdog remains active within whichever V2 runtime owns the feeds.
 
-This improves recovery after ordinary network changes and app suspension. It does not provide a permanently independent monitor after Android destroys the WebView/process, the user force-stops the app, the foreground-service time quota is exhausted, or the manufacturer blocks background execution. Those cases still require reopening TradeSight and starting a new monitoring session. Outcome milestones that occur entirely during a network outage cannot be reconstructed from ticks the device never received.
+This is more resilient than relying on the Activity WebView remaining active while another app is open. It is not a guarantee against force-stop, loss of network, Android/OEM process termination, WebView renderer failure, or all Doze/manufacturer power policies. The APK must be tested on the target phone with the screen locked and with another app in the foreground.
 
-## Android limits
+## Android limits and foreground-service policy
 
-The service declares the dataSync foreground-service type and its matching permission. On Android 15 / API 35 and later, Android applies a six-hour total time limit per 24-hour period to dataSync foreground services. TradeSight also schedules its partial wake lock to release just before that limit. After Android ends a session, the user must reopen TradeSight and start a new session.
+The monitoring service is declared as `specialUse`, with a service-level subtype explaining that it provides a user-started, continuous market-monitoring session with live quotes, setup detection and TP/SL alerts. This use case is visible to the user through the ongoing notification and can be stopped from that notification or from TradeSight.
 
-The service must be started from the visible app through an explicit user action. Do not start it silently at device boot. Android notification permission, foreground-service restrictions, Doze, network availability and manufacturer battery management can interrupt alerts.
+Unlike the `dataSync` type, `specialUse` is not subject to Android 15's six-hour-per-24-hour `dataSync` quota. However, `specialUse` is restricted and Google Play reviews the declared subtype and app use case. Play approval is not assumed by a successful APK build. If the app is distributed through Google Play, the service declaration must be explained accurately in Play Console and accepted by review.
+
+The service must be started from a visible user action. Do not start it silently at device boot. Android notification permission, foreground-service restrictions, Doze, network availability, WebView renderer behaviour and manufacturer battery management can still interrupt monitoring. Force-stopping TradeSight always stops its services.
 
 ## APK preparation
 

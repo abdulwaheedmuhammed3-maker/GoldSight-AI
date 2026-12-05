@@ -4,12 +4,15 @@ export interface MarketMonitorStatus {
   running: boolean;
   startedAtMs: number | null;
   stopReason: string | null;
+  engineRunning: boolean;
 }
 
 export interface MarketMonitorPlugin {
   start(options?: { title?: string; body?: string }): Promise<MarketMonitorStatus>;
   stop(): Promise<MarketMonitorStatus>;
   getStatus(): Promise<MarketMonitorStatus>;
+  enterBackground(): Promise<MarketMonitorStatus & { handoffRequested?: boolean }>;
+  enterForeground(): Promise<MarketMonitorStatus & { handoffRequested?: boolean }>;
 }
 
 const NativeMarketMonitor = registerPlugin<MarketMonitorPlugin>("MarketMonitor");
@@ -37,7 +40,19 @@ export async function stopNativeMarketMonitor(): Promise<MarketMonitorStatus> {
 
 export async function getNativeMarketMonitorStatus(): Promise<MarketMonitorStatus> {
   if (!isNativeMarketMonitorAvailable()) {
-    return { running: false, startedAtMs: null, stopReason: "Android APK required" };
+    return { running: false, startedAtMs: null, stopReason: "Android APK required", engineRunning: false };
   }
   return NativeMarketMonitor.getStatus();
+}
+
+/** Hand provider sockets and the V2 scanner from the Activity WebView to the service WebView. */
+export async function enterNativeBackgroundMode(): Promise<void> {
+  if (!isNativeMarketMonitorAvailable()) return;
+  await NativeMarketMonitor.enterBackground();
+}
+
+/** Stop the service-owned WebView before the visible app reconnects its market feeds. */
+export async function enterNativeForegroundMode(): Promise<void> {
+  if (!isNativeMarketMonitorAvailable()) return;
+  await NativeMarketMonitor.enterForeground();
 }

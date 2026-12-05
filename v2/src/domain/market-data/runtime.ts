@@ -72,7 +72,6 @@ marketEngine.addQuoteObserver((quote) => {
 });
 
 export const signalScanner = new SignalScanner(marketEngine, quoteStore, outcomeMonitor);
-signalScanner.start();
 
 export const demoTradingEngine = new DemoTradingEngine();
 signalScanner.subscribeNewSignals((signal) => {
@@ -140,7 +139,7 @@ function feedNeedsRecovery(
  * CONNECTED flag. Cached quotes remain visible but cannot be used as live input.
  */
 export function recoverMarketDataConnections(reason = "app resumed"): Promise<void> {
-  if (typeof window === "undefined" || typeof navigator !== "undefined" && navigator.onLine === false) {
+  if (!runtimeEnabled || typeof window === "undefined" || typeof navigator !== "undefined" && navigator.onLine === false) {
     return Promise.resolve();
   }
   if (runtimeRecoveryInFlight) return runtimeRecoveryInFlight;
@@ -154,6 +153,7 @@ export function recoverMarketDataConnections(reason = "app resumed"): Promise<vo
 
     const allowDisconnectedRetry = reason !== "feed freshness watchdog";
     if (feedNeedsRecovery("BTCUSD", 5_000, 15_000, 20_000, allowDisconnectedRetry)) {
+      if (!runtimeEnabled) return;
       marketEngine.connect("BTCUSD", "Binance Spot");
       restarted.push("BTCUSD");
     }
@@ -168,6 +168,7 @@ export function recoverMarketDataConnections(reason = "app resumed"): Promise<vo
     })) {
       try {
         const savedKey = await readSiftingIoCredential();
+        if (!runtimeEnabled) return;
         if (savedKey && selectedSymbols.length > 0) {
           // Recreate the shared provider adapter/socket once, rather than
           // attempting to reuse a possibly half-open WebSocket after Doze.
@@ -222,9 +223,19 @@ function installRuntimeRecoveryListeners(): void {
 }
 
 let startup: Promise<void> | null = null;
+let runtimeEnabled = false;
+let runtimeGeneration = 0;
 
+/**
+ * Start the shared V2 market, signal and demo engines in this WebView.
+ * The Android service starts the same bundle in its own WebView when the
+ * Activity becomes hidden, so only one instance owns provider connections.
+ */
 export function startMarketDataRuntime(): Promise<void> {
   if (startup) return startup;
+  runtimeEnabled = true;
+  const generation = ++runtimeGeneration;
+  signalScanner.start();
   startup = (async () => {
     try {
       await demoTradingEngine.hydrate();
@@ -256,12 +267,14 @@ export function startMarketDataRuntime(): Promise<void> {
       console.error("TradeSight could not restore saved setup outcomes", error);
     }
 
+    if (!runtimeEnabled || generation !== runtimeGeneration) return;
     marketEngine.connect("BTCUSD", "Binance Spot");
 
     // The key is retrieved only from Android Keystore-backed storage.
     // Browser/PWA sessions intentionally do not persist this credential.
     try {
       const savedKey = await readSiftingIoCredential();
+      if (!runtimeEnabled || generation !== runtimeGeneration) return;
       if (savedKey) {
         connectSiftingIoFeeds(savedKey, readSavedSiftingIoSelection());
         console.info("TradeSight restored the saved SiftingIO feed connection.");
@@ -270,7 +283,17 @@ export function startMarketDataRuntime(): Promise<void> {
       console.warn("TradeSight could not restore the saved SiftingIO connection.", error);
     }
 
-    installRuntimeRecoveryListeners();
+    if (runtimeEnabled) installRuntimeRecoveryListeners();
   })();
   return startup;
+}
+
+/** Stop this WebView's scanner and feeds before the service-owned engine starts. */
+export function stopMarketDataRuntime(): void {
+  runtimeEnabled = false;
+  runtimeGeneration += 1;
+  signalScanner.stop();
+  marketEngine.disconnectAll();
+  disconnectSiftingIoFeeds();
+  startup = null;
 }

@@ -5,6 +5,27 @@ import type { TradingSignal } from "./signal-engine";
 
 const CHANNEL_ID = "tradesight-trade-events";
 
+function notifyFromHeadlessEngine(
+  key: string,
+  title: string,
+  body: string,
+  expandedBody?: string,
+): boolean {
+  if (typeof window === "undefined" || !window.TradeSightNative?.postNotification) return false;
+  try {
+    const posted = window.TradeSightNative.postNotification(key, title, body, expandedBody) === true;
+    if (!posted) {
+      console.error("TradeSight Android background notification was not posted. Check notification permission and channel settings.");
+    }
+    // The native bridge owns delivery in the service WebView. Do not fall
+    // through to the Activity-only Capacitor LocalNotifications plugin.
+    return true;
+  } catch (error) {
+    console.error("TradeSight background notification bridge failed", error);
+    return false;
+  }
+}
+
 function notificationId(eventId: string): number {
   let hash = 0x811c9dc5;
   for (let index = 0; index < eventId.length; index += 1) {
@@ -87,6 +108,13 @@ export async function notifySignalSetups(signals: readonly TradingSignal[]): Pro
   const largeBody = grouped.map(signalSetupLine).join("\n\n");
   const groupId = "setup:" + first.instrumentId + ":" + first.side;
 
+  if (notifyFromHeadlessEngine(
+    groupId + ":" + grouped.map((signal) => signal.id).join("|"),
+    title,
+    body,
+    largeBody,
+  )) return;
+
   if (Capacitor.isNativePlatform()) {
     const permission = await LocalNotifications.checkPermissions();
     if (permission.display !== "granted") return;
@@ -129,6 +157,8 @@ export class DeviceOutcomeNotification implements OutcomeNotification {
   async notify(event: OutcomeEvent): Promise<void> {
     const title = eventTitle(event);
     const body = eventBody(event);
+
+    if (notifyFromHeadlessEngine(event.id, title, body)) return;
 
     if (Capacitor.isNativePlatform()) {
       const permission = await LocalNotifications.checkPermissions();
