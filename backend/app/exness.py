@@ -164,7 +164,8 @@ def _signed_headers(method: str, path: str, body: bytes = b"") -> dict[str, str]
         "path": path,
         "body_hash": _b64url(hashlib.sha256(body).digest()),
     }
-    payload_bytes = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+    # Serialize once: EXN-DATA and EXN-SIGN must be built from these exact bytes.
+    payload_bytes = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     signature = _private_key().sign(payload_bytes)
     return {
         "Accept": "application/json",
@@ -176,6 +177,70 @@ def _signed_headers(method: str, path: str, body: bytes = b"") -> dict[str, str]
         "EXN-SIGN": _b64url(signature),
         "User-Agent": "GoldSightAI/1.0",
     }
+
+
+def _request_auth_diagnostics(
+    request: Request,
+    expected_path: str,
+    headers: dict[str, str],
+    response_headers: Any = None,
+) -> dict[str, Any]:
+    """Return safe signing/path/clock checks without exposing credentials or account IDs."""
+    result: dict[str, Any] = {
+        "signed_path_matches_transmitted_path": False,
+        "payload_matches_auth_headers": False,
+        "local_ed25519_signature_valid": False,
+        "server_date_present": False,
+        "signed_timestamp_minus_server_date_ms": None,
+    }
+    try:
+        actual_url = urlsplit(request.full_url)
+        actual_path = actual_url.path + (("?" + actual_url.query) if actual_url.query else "")
+        result["signed_path_matches_transmitted_path"] = (
+            expected_path == actual_path
+            and request.get_method().upper() == str(headers.get("EXN-DATA", "") and "GET" or request.get_method()).upper()
+        )
+
+        encoded_data = headers["EXN-DATA"]
+        encoded_signature = headers["EXN-SIGN"]
+        payload_bytes = base64.urlsafe_b64decode(
+            encoded_data + "=" * (-len(encoded_data) % 4)
+        )
+        signature = base64.urlsafe_b64decode(
+            encoded_signature + "=" * (-len(encoded_signature) % 4)
+        )
+        payload = json.loads(payload_bytes.decode("utf-8"))
+        request_body = getattr(request, "data", None) or b""
+        body_hash = _b64url(hashlib.sha256(request_body).digest())
+        result["payload_matches_auth_headers"] = all((
+            payload.get("api_key") == headers.get("EXN-API-KEY"),
+            payload.get("idempotency_key") == headers.get("EXN-IDEMPOTENCY-KEY", ""),
+            str(payload.get("timestamp")) == headers.get("EXN-TIMESTAMP"),
+            str(payload.get("sign_version")) == headers.get("EXN-SIGN-VERSION"),
+            payload.get("method") == request.get_method().upper(),
+            payload.get("path") == actual_path == expected_path,
+            payload.get("body_hash") == body_hash,
+        ))
+        _private_key().public_key().verify(signature, payload_bytes)
+        result["local_ed25519_signature_valid"] = True
+    except Exception:
+        # Diagnostics must never interrupt normal error handling or expose inputs.
+        pass
+
+    date_value = response_headers.get("Date") if response_headers is not None else None
+    if isinstance(date_value, str) and date_value.strip():
+        try:
+            server_date = parsedate_to_datetime(date_value)
+            if server_date.tzinfo is None:
+                server_date = server_date.replace(tzinfo=timezone.utc)
+            timestamp_ms = int(headers.get("EXN-TIMESTAMP", ""))
+            result["server_date_present"] = True
+            result["signed_timestamp_minus_server_date_ms"] = round(
+                timestamp_ms - server_date.timestamp() * 1000
+            )
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return result
 
 
 def _json_request(base_url: str, path: str) -> dict[str, Any]:
@@ -236,9 +301,22 @@ def _json_request(base_url: str, path: str) -> dict[str, Any]:
                             provider_code = str(raw_code)[:80]
                 except (TypeError, ValueError):
                     pass
+                auth_diagnostics = _request_auth_diagnostics(
+                    request, path, headers, exc.headers,
+                )
                 logger.error(
-                    "Exness REST authentication rejected: host=%s path=%s status=%s provider_code=%s",
-                    base_url, path.split("?", 1)[0], exc.code, provider_code or "unknown",
+                    "Exness REST authentication rejected: host=%s path=%s status=%s provider_code=%s "
+                    "signed_path_match=%s payload_headers_match=%s local_signature_valid=%s "
+                    "server_date_present=%s signed_timestamp_minus_server_date_ms=%s",
+                    urlsplit(base_url).hostname or "unknown",
+                    path.split("?", 1)[0],
+                    exc.code,
+                    provider_code or "unknown",
+                    auth_diagnostics["signed_path_matches_transmitted_path"],
+                    auth_diagnostics["payload_matches_auth_headers"],
+                    auth_diagnostics["local_ed25519_signature_valid"],
+                    auth_diagnostics["server_date_present"],
+                    auth_diagnostics["signed_timestamp_minus_server_date_ms"],
                 )
                 # Keep credentials and provider response bodies out of logs and
                 # client responses while making the error code actionable.
@@ -263,8 +341,16 @@ def _json_request(base_url: str, path: str) -> dict[str, Any]:
                         " Exness rejected the authenticated request. Check the provider "
                         "code and signed-request diagnostics; do not expose secrets."
                     )
+                diagnostic_hint = (
+                    " Runtime checks: "
+                    f"path_match={auth_diagnostics['signed_path_matches_transmitted_path']}, "
+                    f"payload_headers_match={auth_diagnostics['payload_matches_auth_headers']}, "
+                    f"local_signature_valid={auth_diagnostics['local_ed25519_signature_valid']}, "
+                    f"signed_timestamp_minus_server_date_ms={auth_diagnostics['signed_timestamp_minus_server_date_ms']}."
+                )
                 raise MarketUnavailable(
-                    f"Exness REST authentication failed (HTTP {exc.code}, provider_code={provider_code or 'unknown'}).{auth_hint}"
+                    f"Exness REST authentication failed (HTTP {exc.code}, provider_code={provider_code or 'unknown'})."
+                    f"{auth_hint}{diagnostic_hint}"
                 ) from exc
             hint = " Rate limit reached; retry after a short pause or reduce request frequency." if exc.code == 429 else ""
             raise MarketUnavailable(f"Exness REST request failed (HTTP {exc.code}): {details}.{hint}") from exc
