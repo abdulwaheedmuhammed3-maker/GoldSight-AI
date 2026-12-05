@@ -14,12 +14,20 @@ def test_recorder_reports_non_dict_market_responses(monkeypatch):
 
     def fake_demo_batch(items):
         demo_batch_seen.extend(items)
-        for _, _, market_data, allow_new_entries in items:
-            assert allow_new_entries is False
-            market_data["demo_entry_diagnostics"] = {
-                "status": "WAITING_FOR_SOURCE_MATCH",
-                "reason": "No fresh source-matched tick was available in this test.",
-            }
+        for symbol, timeframe, market_data, allow_new_entries in items:
+            if market_data.get("status") == "OFFLINE":
+                # Failed candle scans may only run management on existing
+                # positions. They must never be used for new entries.
+                assert allow_new_entries is False
+                market_data["demo_entry_diagnostics"] = {
+                    "status": "WAITING_FOR_SOURCE_MATCH",
+                    "reason": "No fresh source-matched tick was available in this test.",
+                }
+            else:
+                market_data["demo_entry_diagnostics"] = {
+                    "status": "NO_NEW_SETUP",
+                    "reason": "No setup was supplied.",
+                }
         return {"duration_seconds": 0.0, "item_durations_seconds": [0.0] * len(items)}
 
     monkeypatch.setattr("app.demo_trading.process_demo_market_batch", fake_demo_batch)
