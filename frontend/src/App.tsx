@@ -2225,10 +2225,20 @@ export default function App() {
         quote_type: quote.transport === 'WEBSOCKET' ? 'direct_stream' : 'reference_snapshot',
         last_known: !live, signal: { trend: 'UNKNOWN' },
       };
-      if (live) writeAppCache(quoteCacheKey(marketSymbol), {
-        price: quote.price, bid: quote.bid, ask: quote.ask, spread,
-        digits: quote.digits, updated_at: updatedAt, provider: quote.provider,
-      });
+      if (live) {
+        const verifiedQuote: CachedQuote = {
+          price: quote.price, bid: quote.bid, ask: quote.ask, spread,
+          digits: quote.digits, updated_at: updatedAt, provider: quote.provider,
+        };
+        writeAppCache(quoteCacheKey(marketSymbol), verifiedQuote);
+        setLastLiveQuotes(previous => ({
+          ...previous,
+          [marketSymbol]: newestVerifiedQuote(
+            verifiedQuote,
+            previous[marketSymbol] as CachedQuote | undefined,
+          ) || verifiedQuote,
+        }));
+      }
       setHomeMarkets(previous => ({
         ...previous, [marketSymbol]: {
           ...(previous[marketSymbol] || {}), ...patch,
@@ -2237,12 +2247,14 @@ export default function App() {
       }));
       if (marketSymbol !== symbol) return;
       setData(current => current?.symbol === marketSymbol ? {
-        ...current, price: quote.price, bid: quote.bid, ask: quote.ask, spread,
+        ...current, status: live ? 'LIVE' : 'OFFLINE',
+        price: quote.price, bid: quote.bid, ask: quote.ask, spread,
         digits: quote.digits, updated_at: updatedAt, quote_status: quoteStatus, provider: quote.provider,
       } : current);
       setAllTf(previous => Object.fromEntries(Object.entries(previous).map(([tf, market]) => [
         tf, market?.symbol === marketSymbol ? {
-          ...market, price: quote.price, bid: quote.bid, ask: quote.ask, spread,
+          ...market, status: live ? 'LIVE' : 'OFFLINE',
+          price: quote.price, bid: quote.bid, ask: quote.ask, spread,
           digits: quote.digits, updated_at: updatedAt, quote_status: quoteStatus, provider: quote.provider,
         } : market,
       ])) as Partial<Record<TF, Market>>);
