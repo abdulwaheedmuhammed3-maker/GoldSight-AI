@@ -72,11 +72,6 @@ def _discovery_gateway() -> str:
             "EXN_DISCOVERY_BASE_URL must be the HTTPS Gateway base URL from the "
             "Exness Key Management DNS widget, without a path or query."
         )
-    if parsed.hostname.lower() in {"api.exness.com", "api.exness-api.com"}:
-        raise MarketUnavailable(
-            "EXN_DISCOVERY_BASE_URL is set to a documentation example host. "
-            "Copy the actual Gateway host from Exness Key Management's DNS widget."
-        )
     return configured.rstrip("/")
 
 
