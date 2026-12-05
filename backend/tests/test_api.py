@@ -870,3 +870,20 @@ def test_quote_tracker_session_gate_skips_weekend_forex_but_keeps_crypto_open() 
     saturday = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
     assert _instrument_session_open("EURUSD", now=saturday) is False
     assert _instrument_session_open("BTCUSD", now=saturday) is True
+
+
+def test_storage_health_checks_database_without_returning_private_setup_rows(monkeypatch) -> None:
+    from app import main
+
+    monkeypatch.setattr(main, "database_configured", lambda: True)
+    monkeypatch.setattr(
+        main,
+        "list_setups",
+        lambda limit: [{"symbol": "PRIVATE-SYMBOL", "secret": "must not be returned"}],
+    )
+
+    response = client.get("/api/v1/health/storage")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "storage": "available"}
+    assert "PRIVATE-SYMBOL" not in response.text
