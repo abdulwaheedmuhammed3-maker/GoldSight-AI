@@ -108,9 +108,10 @@ def test_two_active_setups_allowed_per_symbol_but_a_third_is_blocked(monkeypatch
 
     # A third unresolved setup for Gold is rejected, even on a new timeframe/candle.
     third_gold = _valid_market()
+    from datetime import timedelta
     third_gold["signal"]["signal_time"] = (
-        datetime.fromisoformat(five_minute["signal"]["signal_time"]) 
-    ).replace(minute=(datetime.fromisoformat(five_minute["signal"]["signal_time"]).minute + 1) % 60).isoformat()
+        datetime.fromisoformat(five_minute["signal"]["signal_time"]) + timedelta(minutes=5)
+    ).isoformat()
     assert record_setup("XAUUSD", "1h", third_gold) is False
 
     # Capacity is per instrument, not global: another symbol can still use its two slots.
