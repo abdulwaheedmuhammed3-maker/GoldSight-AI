@@ -258,6 +258,7 @@ public final class MarketMonitorService extends Service {
                     return true;
                 }
             });
+            webView.resumeTimers();
             webView.loadUrl("http://localhost/background-monitor.html");
         } catch (RuntimeException error) {
             stopBackgroundWorker("FAILED");
