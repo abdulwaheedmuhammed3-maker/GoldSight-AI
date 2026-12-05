@@ -95,6 +95,11 @@ function SignalResultCard({ signal }: { signal: TradingSignal }) {
         <div><small>TP3 · 3R</small><b>{formatPrice(signal.takeProfits.tp3, digits)}</b></div>
         <div><small>TP4 · 4R</small><b>{formatPrice(signal.takeProfits.tp4, digits)}</b></div>
       </div>
+      <div className="signal-zone-summary">
+        <small>{signal.zone.kind === "DEMAND_SUPPORT" ? "DEMAND / SUPPORT ZONE" : "SUPPLY / RESISTANCE ZONE"}</small>
+        <strong>{formatPrice(signal.zone.lower, digits)} – {formatPrice(signal.zone.upper, digits)}</strong>
+        <span>Zone strength {signal.zone.strengthScore}/100 · {signal.zone.touchCount} reactions</span>
+      </div>
       <div className="signal-meta-row">
         <span>{formatTimeframeLabel(signal.timeframe)} execution</span>
         <span>{signal.structure}</span>
@@ -414,21 +419,54 @@ export default function SignalCentre() {
           // Once validated, display the immutable registered entry/SL/TP levels,
           // not the recalculated candidate values from each incoming price tick.
           const displayedSignal = registeredSetup?.signal ?? candidate.signal;
+          const developingCandidate = candidate.candidate;
+          const candidateTone = developingCandidate?.side === "BUY" ? "buy" : "sell";
+          const zoneDiagnostics = candidate.diagnostics.zoneAnalysis;
 
           return (
             <section className="signal-timeframe-card" key={timeframe}>
               <div className="signal-timeframe-heading">
                 <strong>{formatTimeframeLabel(timeframe)} candidate</strong>
-                <span className={"signal-scan-status " + (marketOpen && displayedSignal ? "has-signal" : "no-signal")}>
-                  {!marketOpen ? "MARKET CLOSED" : registeredSetup ? "ACTIVE · LEVELS LOCKED" : displayedSignal ? "SETUP VALIDATED" : "NO SETUP"}
+                <span className={"signal-scan-status " + (
+                  !marketOpen ? "no-signal" :
+                  registeredSetup || displayedSignal ? "has-signal" :
+                  developingCandidate ? "has-candidate " + candidateTone : "no-signal"
+                )}>
+                  {!marketOpen ? "MARKET CLOSED" : registeredSetup ? "ACTIVE · LEVELS LOCKED" :
+                    displayedSignal ? "SETUP VALIDATED" :
+                    developingCandidate ? developingCandidate.state + " · " + developingCandidate.side :
+                    "NO ACTIVE ZONE"}
                 </span>
               </div>
               {!marketOpen ? (
-                <div className="signal-timeframe-rejection" aria-hidden="true" />
+                <div className="signal-timeframe-rejection">
+                  <p>Market is closed. Saved candles remain available, but new zone confirmations are paused.</p>
+                </div>
               ) : displayedSignal ? (
                 <SignalResultCard signal={displayedSignal} />
+              ) : developingCandidate ? (
+                <div className={"signal-candidate-card signal-candidate-" + developingCandidate.side.toLowerCase()}>
+                  <div className="signal-candidate-zone-heading">
+                    <strong>{developingCandidate.zone.kind === "DEMAND_SUPPORT" ? "DEMAND / SUPPORT" : "SUPPLY / RESISTANCE"}</strong>
+                    <span>{developingCandidate.distanceAtr.toFixed(2)} ATR away</span>
+                  </div>
+                  <b className="signal-candidate-zone-range">
+                    {formatPrice(developingCandidate.zone.lower, selectedQuote?.digits ?? 2)} – {formatPrice(developingCandidate.zone.upper, selectedQuote?.digits ?? 2)}
+                  </b>
+                  <div className="signal-candidate-zone-meta">
+                    Zone strength {developingCandidate.zone.strengthScore}/100 · {developingCandidate.zone.touchCount} reactions
+                  </div>
+                  <div className="signal-candidate-pending">
+                    {developingCandidate.pendingConditions.map((condition) => <p key={condition}>{condition}</p>)}
+                  </div>
+                </div>
               ) : (
-                <div className="signal-timeframe-rejection" aria-hidden="true" />
+                <div className="signal-timeframe-rejection">
+                  <p>{zoneDiagnostics?.pendingConditions[0] ?? "No active confirmed supply/demand zone is close enough for a candidate."}</p>
+                  {candidate.diagnostics.rejectionCodes.length > 0 ? (
+                    <small>{candidate.diagnostics.rejectionCodes.map((code) => code.replaceAll("_", " ")).join(" · ")}</small>
+                  ) : null}
+                </div>
               )}
             </section>
           );
