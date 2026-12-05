@@ -141,6 +141,70 @@ describe("SignalScanner", () => {
 
 
 
+  it("retains developing zone candidates without registering or notifying them as trades", () => {
+    const quote = createQuote();
+    const base = resultFor("5m", null);
+    const candidateResult: SignalEngineResult = {
+      ...base,
+      candidate: {
+        side: "SELL",
+        timeframe: "5m",
+        state: "WATCHING",
+        zone: {
+          kind: "SUPPLY_RESISTANCE",
+          lower: 102,
+          upper: 104,
+          midpoint: 103,
+          pivotCount: 3,
+          touchCount: 2,
+          strengthScore: 80,
+          lastSeen: now - 300,
+          lastReaction: now - 300,
+          invalidated: false,
+        },
+        distanceAtr: 0.25,
+        pendingConditions: ["Wait for a completed rejection candle at supply/resistance."],
+      },
+    };
+    const outcomes = { register: vi.fn(() => true) };
+    const notifySetup = vi.fn();
+    const scanner = new SignalScanner(
+      { getCandles: vi.fn(() => []) } as never,
+      { getSnapshot: vi.fn(() => ({
+        instrumentId: "XAUUSD",
+        freshness: "LIVE",
+        connected: true,
+        connectionStartedAtMs: now - 100,
+        refreshing: false,
+        version: 1,
+        lastError: null,
+        persistenceError: null,
+        activeProvider: "feed-a",
+        quoteAgeMs: 0,
+        quote,
+      })) } as never,
+      outcomes as never,
+      () => now,
+      vi.fn((input: SignalEngineInput) =>
+        input.targetTimeframe === "5m"
+          ? candidateResult
+          : resultFor(input.targetTimeframe ?? "5m", null),
+      ),
+      notifySetup,
+    );
+
+    const record = scanner.scanQuote(quote);
+    const fiveMinute = record.timeframeResults.find((item) => item.timeframe === "5m");
+
+    expect(record.status).toBe("NO_SETUP");
+    expect(record.generatedCount).toBe(0);
+    expect(fiveMinute?.candidate?.side).toBe("SELL");
+    expect(fiveMinute?.candidate?.state).toBe("WATCHING");
+    expect(fiveMinute?.candidate?.zone.kind).toBe("SUPPLY_RESISTANCE");
+    expect(outcomes.register).not.toHaveBeenCalled();
+    expect(notifySetup).not.toHaveBeenCalled();
+  });
+
   it("sends one grouped notification for same-direction setups across timeframes", () => {
     const quote = createQuote();
     const makeSignal = (timeframe: "4h" | "1h" | "15m"): TradingSignal => ({
