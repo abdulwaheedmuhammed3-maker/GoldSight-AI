@@ -1130,7 +1130,10 @@ export default function App() {
             setUpdatedAt(incoming.updated_at)
             return incoming
           })
-          .catch(() => null)
+          .catch(() => {
+            rememberSharedProviderQuote(symbol, { status: 'OFFLINE', price: null, updated_at: null, provider: null })
+            return null
+          })
 
       // The batch response carries market/provider status; avoid an extra health request.
       const response = await fetch(`${API}/api/v1/market/${symbol}/batch`, { cache: 'no-store' })
@@ -1344,6 +1347,7 @@ export default function App() {
             }
             return [marketSymbol, quote] as const
           } catch (error) {
+            rememberSharedProviderQuote(marketSymbol, { status: 'OFFLINE', price: null, updated_at: null, provider: null })
             return [marketSymbol, { status: 'OFFLINE', price: null, updated_at: null, provider: null, last_known: false, signal: { trend: 'UNKNOWN' }, error: error instanceof Error ? error.message : 'Feed unavailable' }] as const
           }
         }))
@@ -1420,12 +1424,19 @@ export default function App() {
               && age >= -5 && age <= 30
             if (cancelled) return
             if (activeTab === 'home') {
-              setHomeMarkets(previous => {
-                const prior = previous[marketSymbol] || {}
-                return { ...previous, [marketSymbol]: live
-                  ? { ...prior, ...quote, status: 'LIVE', signal: prior.signal || { trend: 'UNKNOWN' } }
-                  : { ...prior, status: 'OFFLINE', last_known: typeof prior.price === 'number', signal: prior.signal || { trend: 'UNKNOWN' } } }
-              })
+              const hasServerPrice = typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0
+              setHomeMarkets(previous => ({
+                ...previous,
+                [marketSymbol]: {
+                  ...quote,
+                  status: live ? 'LIVE' : 'OFFLINE',
+                  price: hasServerPrice ? quote.price : null,
+                  updated_at: typeof quote.updated_at === 'string' ? quote.updated_at : null,
+                  provider: typeof quote.provider === 'string' ? quote.provider : null,
+                  last_known: !live && hasServerPrice,
+                  signal: previous[marketSymbol]?.signal || { trend: 'UNKNOWN' },
+                },
+              }))
             }
             if (marketSymbol === symbol && activeTab !== 'home') {
               const nextQuote = live ? quote : null
@@ -1445,14 +1456,15 @@ export default function App() {
             }
           } catch {
             if (cancelled) return
+            rememberSharedProviderQuote(marketSymbol, { status: 'OFFLINE', price: null, updated_at: null, provider: null })
             if (activeTab === 'home') {
-              setHomeMarkets(previous => {
-                const prior = previous[marketSymbol] || {}
-                return { ...previous, [marketSymbol]: { ...prior, status: 'OFFLINE', last_known: typeof prior.price === 'number' } }
-              })
+              setHomeMarkets(previous => ({
+                ...previous,
+                [marketSymbol]: { status: 'OFFLINE', price: null, updated_at: null, provider: null, last_known: false, signal: previous[marketSymbol]?.signal || { trend: 'UNKNOWN' } },
+              }))
             } else if (marketSymbol === symbol) {
-              setData(current => current?.symbol === marketSymbol ? { ...current, status: 'OFFLINE' } : current)
-              setAllTf(previous => Object.fromEntries(Object.entries(previous).map(([tf, market]) => [tf, market?.symbol === marketSymbol ? { ...market, status: 'OFFLINE' } : market])) as Partial<Record<TF, Market>>)
+              setData(current => current?.symbol === marketSymbol ? { ...current, status: 'OFFLINE', price: null, updated_at: null } : current)
+              setAllTf(previous => Object.fromEntries(Object.entries(previous).map(([tf, market]) => [tf, market?.symbol === marketSymbol ? { ...market, status: 'OFFLINE', price: null, updated_at: null } : market])) as Partial<Record<TF, Market>>)
             }
           }
         }))
@@ -1486,7 +1498,7 @@ export default function App() {
       window.removeEventListener('focus', onOnline)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [activeTab, symbol])
+  }, [activeTab, symbol, rememberSharedProviderQuote])
 
   useEffect(() => {
     let cancelled = false
@@ -2781,7 +2793,7 @@ export default function App() {
       </div>
       <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {timeframe.toUpperCase()}</span></div>
       {current?.candles?.length ? <PriceChart data={current.candles} digits={digits} theme={theme} livePrice={displayedQuote?.price ?? null} livePriceState={isLive ? 'LIVE' : 'STALE'} livePriceProvider={displayedQuote?.provider} candleProvider={current?.provider} /> : <div className="chart" aria-label="Chart unavailable" />}
-      {isLive && <p className="chart-foot">{`Last update: ${dateFmt(updatedAt)} · Source: ${current?.provider}`}</p>}
+      {isLive && <p className="chart-foot">{`Last update: ${dateFmt(lastProviderUpdateAt)} · Source: ${displayedQuote?.provider || current?.provider}`}</p>}
     </section>
     
     <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} signalTimeframe={signalForUiTimeframe} />
