@@ -13,7 +13,6 @@ import { notifySignalSetups } from "./notification-service";
 import {
   analyzeTradingSignal,
   SIGNAL_TIMEFRAMES,
-  SIGNAL_CONTEXT_TIMEFRAMES,
   type SignalEngineInput,
   type SignalEngineResult,
   type SignalRejectionCode,
@@ -241,12 +240,13 @@ export class SignalScanner {
       return record;
     }
 
-    const candles = Object.fromEntries(
-      SIGNAL_CONTEXT_TIMEFRAMES.map((timeframe) => [
-        timeframe,
-        this.market.getCandles(quote.instrumentId, timeframe, quote.provider),
-      ]),
-    ) as SignalEngineInput["candles"];
+    const candles = {
+      "1w": this.market.getCandles(quote.instrumentId, "1w", quote.provider),
+      "4h": this.market.getCandles(quote.instrumentId, "4h", quote.provider),
+      "1h": this.market.getCandles(quote.instrumentId, "1h", quote.provider),
+      "15m": this.market.getCandles(quote.instrumentId, "15m", quote.provider),
+      "5m": this.market.getCandles(quote.instrumentId, "5m", quote.provider),
+    };
 
     const baseInput: SignalEngineInput = {
       instrumentId: quote.instrumentId,
