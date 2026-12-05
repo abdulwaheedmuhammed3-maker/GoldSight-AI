@@ -28,15 +28,14 @@ const instruments = [
 ];
 
 const navigation = [
-  { id: "overview", label: "Overview", icon: "home" },
+  { id: "overview", label: "Home", icon: "home" },
   { id: "markets", label: "Markets", icon: "markets" },
   { id: "signals", label: "Signals", icon: "signals" },
   { id: "portfolio", label: "Portfolio", icon: "portfolio" },
-  { id: "news", label: "News", icon: "more" },
   { id: "settings", label: "Settings", icon: "settings" },
 ] as const;
 
-type AppIconName = "home" | "markets" | "signals" | "portfolio" | "more" | "settings";
+type AppIconName = "home" | "markets" | "signals" | "portfolio" | "settings";
 
 function AppIcon({ name, className }: { name: AppIconName; className?: string }) {
   return (
@@ -97,10 +96,9 @@ function AppIcon({ name, className }: { name: AppIconName; className?: string })
 const pageDescriptions: Record<string, string> = {
   overview: "Market prices, clear setups and one focused trading workspace.",
   markets: "Track your selected instruments, plus Gold and Bitcoin, without losing the last accepted quote.",
-  signals: "Multi-timeframe analysis, setup reasoning and TP/SL outcome monitoring.",
-  portfolio: "Review performance from your completed trades, measured in risk multiples.",
-  news: "A sourced market news feed is planned for the next build stage.",
-  settings: "Connect permitted market-data feeds and manage your local workspace.",
+  signals: "Multi-timeframe analysis, validated setups, setup history and TP/SL outcome monitoring.",
+  portfolio: "Manage paper trading, review performance and maintain your trade journal.",
+  settings: "Manage demo execution, market-data feeds and local backups.",
 };
 
 function MarketGrid({ items = instruments }: { items?: (typeof instruments)[number][] }) {
@@ -131,17 +129,6 @@ function SectionHeading({
     <section className="section-heading">
       <div><h2>{title}</h2><p>{description}</p></div>
       {action ? <button className="text-action" onClick={action.onClick} type="button">{action.label} <span>↗</span></button> : null}
-    </section>
-  );
-}
-
-function ComingSoon() {
-  return (
-    <section className="surface coming-soon-panel">
-      <span className="coming-soon-icon">◉</span>
-      <span className="card-kicker">PLANNED · SOURCE VERIFICATION</span>
-      <h2>Market news</h2>
-      <p>A sourced news reader with publication times and instrument relevance is planned for a later build stage.</p>
     </section>
   );
 }
@@ -288,9 +275,8 @@ export default function App() {
             </>
           ) : null}
 
-          {activePage === "signals" ? <SignalCentre showDemoAccount /> : null}
+          {activePage === "signals" ? <SignalCentre /> : null}
           {activePage === "portfolio" ? <PortfolioDashboard /> : null}
-          {activePage === "news" ? <ComingSoon /> : null}
           {activePage === "settings" ? (
             <>
               <DemoExecutionSettings />
@@ -307,7 +293,7 @@ export default function App() {
           { id: "markets", label: "Markets", icon: "markets" },
           { id: "signals", label: "Signals", icon: "signals" },
           { id: "portfolio", label: "Portfolio", icon: "portfolio" },
-          { id: "settings", label: "More", icon: "more" },
+          { id: "settings", label: "Settings", icon: "settings" },
         ].map((item) => (
           <button className={activePage === item.id ? "active" : ""} key={item.id} onClick={() => setActivePage(item.id)} type="button" aria-current={activePage === item.id ? "page" : undefined}>
             <AppIcon name={item.icon as AppIconName} className="mobile-nav-icon" /><small>{item.label}</small>

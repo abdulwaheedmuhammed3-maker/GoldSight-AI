@@ -66,7 +66,13 @@ function DemoPositionCard({
         ))}
       </div>
       <div className="demo-position-foot">
-        <span>{position.status === "OPEN" ? "Open R: " + (openR > 0 ? "+" : "") + openR.toFixed(2) + "R" : position.closeReason === "TP3" ? "All targets reached" : "Remaining risk stopped"}</span>
+        <span>{position.status === "OPEN"
+          ? "Open R: " + (openR > 0 ? "+" : "") + openR.toFixed(2) + "R"
+          : position.closeReason === "TP3" || position.closeReason === "TP4"
+            ? "All targets reached"
+            : position.closeReason === "MANUAL"
+              ? "Manually exited"
+              : "Remaining position stopped"}</span>
         <strong className={pnlClass}>{pnl > 0 ? "+" : ""}{formatNgn(pnl)}</strong>
       </div>
       {onOpen ? <div className="demo-position-view-hint">VIEW CURRENT CHART <span>↗</span></div> : null}
@@ -240,6 +246,7 @@ export default function DemoAccountPanel() {
             <div className="demo-capacity-track"><span style={{ width: (openPositions.length / DEMO_MAX_OPEN_POSITIONS * 100) + "%" }} /></div>
             <small>{availableSlots} slot{availableSlots === 1 ? "" : "s"} available · {formatNgn(totalRisk)} remaining risk currently open</small>
           </div>
+          <p className="demo-scale-out-plan">Scale-out plan: TP1 15% · TP2 25% · TP3 30% · TP4 30%</p>
 
           <div className="demo-ledger-section">
             <div className="journal-history-heading"><div><span className="card-kicker">PAPER POSITIONS</span><h3>Open trades</h3></div><span>{openPositions.length} open</span></div>
@@ -282,7 +289,7 @@ export default function DemoAccountPanel() {
       {error ? <p className="demo-message error" role="alert">{error}</p> : null}
       <details className="demo-disclaimer-details">
         <summary>Demo account details</summary>
-        <p className="demo-disclaimer">Simulation only; no broker orders are sent. Risk is capped at 5% per position and three positions can be open at once. Targets are simulated as one-third exits at 1R, 2R and 3R. Spread, commission, swap, slippage, contract-size and currency-conversion differences are not modeled. Auto Trade is controlled in Settings.</p>
+        <p className="demo-disclaimer">Simulation only; no broker orders are sent. Risk is capped at 5% per position and three positions can be open at once. New four-target positions scale out 15% at TP1, 25% at TP2, 30% at TP3 and 30% at TP4. Positions opened before this plan keep their original scale-out behaviour. Spread, commission, swap, slippage, contract-size and currency-conversion differences are not modeled. Auto Trade is controlled in Settings.</p>
       </details>
     </section>
   );

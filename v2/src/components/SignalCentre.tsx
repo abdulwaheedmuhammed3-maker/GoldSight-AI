@@ -13,7 +13,6 @@ import {
 import type { OutcomeMonitorSnapshot } from "../domain/signals/outcome-monitor";
 import type { SignalScannerSnapshot } from "../domain/signals/signal-scanner";
 import TradeSetupChart from "./TradeSetupChart";
-import DemoAccountPanel from "./DemoAccountPanel";
 import { useCanonicalQuote, useCandles } from "../hooks/use-market-data";
 import {
   getNativeMarketMonitorStatus,
@@ -105,7 +104,7 @@ function SignalResultCard({ signal }: { signal: TradingSignal }) {
   );
 }
 
-export default function SignalCentre({ showDemoAccount = false }: { showDemoAccount?: boolean }) {
+export default function SignalCentre() {
   const visibleInstrumentSymbols = useVisibleInstrumentSymbols();
   const [instrumentId, setInstrumentId] = useState<Instrument>("XAUUSD");
   const [clock, setClock] = useState(() => Date.now());
@@ -115,6 +114,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
   const [selectedActiveSetupId, setSelectedActiveSetupId] = useState<string | null>(null);
   const [scannerSnapshot, setScannerSnapshot] = useState<SignalScannerSnapshot>(() => signalScanner.getSnapshot());
   const [demoAccountSnapshot, setDemoAccountSnapshot] = useState(() => demoTradingEngine.getSnapshot());
+  const [tradeActionMessage, setTradeActionMessage] = useState<string | null>(null);
   const [notificationPermission, setNotificationPermission] = useState<"unknown" | "granted" | "denied" | "unsupported">("unknown");
   const [notificationBusy, setNotificationBusy] = useState(false);
   const [nativeMonitor, setNativeMonitor] = useState<MarketMonitorStatus>({
@@ -140,6 +140,9 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
   const activeSetups = outcomeSnapshot.setups
     .filter((setup) => setup.status === "ACTIVE" && visibleSymbolSet.has(setup.signal.instrumentId))
     .slice(0, 8);
+  const completedSetups = outcomeSnapshot.setups
+    .filter((setup) => setup.status !== "ACTIVE" && visibleSymbolSet.has(setup.signal.instrumentId))
+    .slice(0, 20);
   const activeSetupCounts = activeSetups.reduce<Record<string, number>>((counts, setup) => {
     counts[setup.signal.instrumentId] = (counts[setup.signal.instrumentId] ?? 0) + 1;
     return counts;
@@ -305,10 +308,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         permission = await requestOutcomeNotificationPermission();
         setNotificationPermission(permission);
       }
-      if (permission !== "granted") {
-        setMonitorMessage("Allow notifications first so Android can display the required monitoring notification.");
-        return;
-      }
+      if (permission !== "granted") return;
 
       const requested = await startNativeMarketMonitor();
       setNativeMonitor(requested);
@@ -317,7 +317,8 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         void getNativeMarketMonitorStatus().then(setNativeMonitor);
       }, 750);
     } catch (error) {
-      setMonitorMessage(error instanceof Error ? error.message : "Android could not start the monitoring session.");
+      console.error("TradeSight could not start Android background monitoring", error);
+      setMonitorMessage(null);
     } finally {
       setMonitorBusy(false);
     }
@@ -405,7 +406,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         </div>
         {activeSetups.length === 0 ? (
           <p className="outcome-history-empty">
-            No active setups right now. TradeSight will add a setup here only after a validated market tick, sufficient 4H/1H/15M/5M history and a confirmed structure trigger.
+            No active setups right now. TradeSight adds a setup after a validated market tick, sufficient 1W/4H/1H/15M/5M history and a confirmed structure trigger.
           </p>
         ) : (
           <>
@@ -441,8 +442,15 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
                       type="button"
                       className="primary-btn signal-take-trade"
                       disabled={!demoAccountSnapshot.account}
-                      title={!demoAccountSnapshot.account ? "Create your demo account below the setups first." : undefined}
-                      onClick={() => void demoTradingEngine.takeTrade(signal, quoteStore.getSnapshot(signal.instrumentId)).catch((error: unknown) => window.alert(error instanceof Error ? error.message : "Could not open this demo trade."))}
+                      title={!demoAccountSnapshot.account ? "Create your demo account in Portfolio first." : undefined}
+                      onClick={() => {
+                        setTradeActionMessage(null);
+                        void demoTradingEngine.takeTrade(signal, quoteStore.getSnapshot(signal.instrumentId))
+                          .then(() => setTradeActionMessage("Demo trade opened."))
+                          .catch((error: unknown) => setTradeActionMessage(
+                            error instanceof Error ? error.message : "Demo trade could not be opened.",
+                          ));
+                      }}
                     >Take This Trade</button>
                   )}
                   {selected && selectedActiveSetupId === signal.id ? (
@@ -461,9 +469,57 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         )}
       </section>
 
-      {showDemoAccount ? <DemoAccountPanel /> : null}
+      {tradeActionMessage ? <p className="signal-action-message" role="status">{tradeActionMessage}</p> : null}
 
-
+      <section className="outcome-history signal-setup-history" aria-label="Setup history">
+        <div className="outcome-history-heading">
+          <strong>Setup history</strong>
+          <span>{completedSetups.length} completed</span>
+        </div>
+        {completedSetups.length === 0 ? (
+          <p className="outcome-history-empty">Completed setup outcomes will appear here as TP3, TP4 or Stop Loss is confirmed.</p>
+        ) : (
+          <div className="signal-active-setup-list">
+            {completedSetups.map((setup) => {
+              const signal = setup.signal;
+              const selected = selectedActiveSetupId === signal.id;
+              const outcomeLabel = setup.status === "SL_HIT"
+                ? "STOP LOSS"
+                : setup.status === "TP4_HIT"
+                  ? "TP4 HIT"
+                  : "TP3 HIT";
+              return (
+                <article className="signal-active-setup" key={signal.id}>
+                  <button
+                    type="button"
+                    className="signal-active-setup-button"
+                    aria-expanded={selected}
+                    aria-label={"View " + signal.instrumentId + " " + signal.side + " completed setup chart"}
+                    onClick={() => setSelectedActiveSetupId((current) => current === signal.id ? null : signal.id)}
+                  >
+                    <SignalResultCard signal={signal} />
+                    <span className="signal-active-setup-meta">
+                      <span>{outcomeLabel} · {new Date(setup.closedAt ?? setup.lastEvaluatedSourceTimeMs).toLocaleString()}</span>
+                      <span>{setup.reachedTargets.length ? "Reached " + setup.reachedTargets.join(" · ") : "No targets reached"}</span>
+                    </span>
+                    <span className="signal-active-setup-chart-hint">
+                      {selected ? "HIDE MARKET CHART" : "TAP TO VIEW MARKET CHART"} <b>↗</b>
+                    </span>
+                  </button>
+                  {selected ? (
+                    <TradeSetupChart
+                      key={signal.id}
+                      signal={signal}
+                      contextLabel="SETUP HISTORY"
+                      onClose={() => setSelectedActiveSetupId(null)}
+                    />
+                  ) : null}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <div className="outcome-alert-controls">
         <div>
@@ -482,7 +538,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
             <span>
               {nativeMonitor.running
                 ? "Foreground session active since " + (nativeMonitor.startedAtMs ? new Date(nativeMonitor.startedAtMs).toLocaleTimeString() : "recently")
-                : "Keeps a visible Android monitoring session active while the screen is off."}
+                : "Manage the Android background monitoring session."}
             </span>
           </div>
           <span className={"monitor-state " + (nativeMonitor.running ? "monitor-active" : "monitor-stopped")}>
@@ -497,12 +553,6 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
         >
           {monitorBusy ? "Please wait…" : nativeMonitor.running ? "Stop background monitoring" : "Start background monitoring"}
         </button>
-        {!isNativeMarketMonitorAvailable() ? (
-          <p className="monitor-note">This control is available in the Android APK, not the browser/PWA preview.</p>
-        ) : (
-          <p className="monitor-note">Android limits data-sync foreground sessions to six hours per 24 hours on Android 15+. This service keeps the app process important and holds a partial wake lock; the JavaScript feed and outcome engine still need real-device screen-off testing. Force-stop, battery policy or network loss can interrupt monitoring. It is not a 24/7 guarantee.</p>
-        )}
-        {nativeMonitor.stopReason ? <p className="monitor-note">{nativeMonitor.stopReason}</p> : null}
         {monitorMessage ? <p className="monitor-message" role="status">{monitorMessage}</p> : null}
       </div>
 
@@ -512,7 +562,7 @@ export default function SignalCentre({ showDemoAccount = false }: { showDemoAcco
           <span>{recentEvents.length} shown</span>
         </div>
         {recentEvents.length === 0 ? (
-          <p className="outcome-history-empty">TP2 and Stop Loss events for this instrument will appear here.</p>
+          <p className="outcome-history-empty">TP1, TP2, TP3, TP4 and Stop Loss events will appear here.</p>
         ) : (
           recentEvents.map((event) => (
             <div className="outcome-history-row" key={event.id}>

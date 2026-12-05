@@ -163,7 +163,7 @@ export default function FeedSettingsPanel() {
             credentialNote = " This key will be used for this app session only.";
           }
         } catch (storageError) {
-          credentialNote = " Secure saving failed, so this connection will last only until the app closes.";
+          credentialNote = " Session-only connection.";
           console.warn("TradeSight could not persist the SiftingIO credential.", storageError);
         }
       } else {

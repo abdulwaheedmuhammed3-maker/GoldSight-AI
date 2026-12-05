@@ -5,6 +5,9 @@ import type { TradingSignal } from "../signals/signal-engine";
 export const DEMO_MAX_RISK_PERCENT = 5;
 export const DEMO_MAX_OPEN_POSITIONS = 3;
 export const DEMO_DEFAULT_RISK_PERCENT = 1;
+/** Fractions of the original demo position closed at each target for new trades. */
+export const DEMO_DEFAULT_SCALE_OUT_PLAN = [0.15, 0.25, 0.30, 0.30] as const;
+const LEGACY_FOUR_TARGET_SCALE_OUT_PLAN = [0.50, 0.25, 0.125, 0.125] as const;
 const DEMO_ACCOUNT_ID = "primary";
 const DEMO_DATABASE = "tradesight-v2-demo-account";
 
@@ -30,6 +33,8 @@ export interface DemoPosition {
   readonly entryPrice: number;
   readonly stopLoss: number;
   readonly takeProfits: TradingSignal["takeProfits"];
+  /** Per-target fractions of the original position. Missing on pre-plan legacy positions. */
+  readonly scaleOutPlan?: readonly [number, number, number, number];
   readonly riskPercent: number;
   readonly riskAmount: number;
   readonly realizedPnl: number;
@@ -363,6 +368,7 @@ export class DemoTradingEngine {
         entryPrice: executableEntry,
         stopLoss: signal.stopLoss,
         takeProfits: signal.takeProfits,
+        scaleOutPlan: DEMO_DEFAULT_SCALE_OUT_PLAN,
         riskPercent: account.riskPercent,
         riskAmount,
         realizedPnl: 0,
@@ -424,6 +430,7 @@ export class DemoTradingEngine {
         entryPrice: executableEntry,
         stopLoss: signal.stopLoss,
         takeProfits: signal.takeProfits,
+        scaleOutPlan: DEMO_DEFAULT_SCALE_OUT_PLAN,
         riskPercent: account.riskPercent,
         riskAmount,
         realizedPnl: 0,
@@ -547,14 +554,15 @@ export class DemoTradingEngine {
             { key: "TP3" as const, price: position.takeProfits.tp3, rewardR: 3 },
             ...(!legacyThreeTarget ? [{ key: "TP4" as const, price: position.takeProfits.tp4, rewardR: 4 }] : []),
           ];
-          for (const target of targets) {
+          const scaleOutPlan = position.scaleOutPlan ?? LEGACY_FOUR_TARGET_SCALE_OUT_PLAN;
+          for (const [targetIndex, target] of targets.entries()) {
             if (reachedTargets.includes(target.key)) continue;
             const hit = direction > 0
               ? executablePrice >= target.price
               : executablePrice <= target.price;
             if (!hit) break;
             const fraction = Math.min(
-              legacyThreeTarget ? 1 / 3 : target.key === "TP1" ? 0.5 : target.key === "TP2" ? 0.25 : 0.125,
+              legacyThreeTarget ? 1 / 3 : scaleOutPlan[targetIndex],
               remainingFraction,
             );
             const profit = position.riskAmount * fraction * target.rewardR;
