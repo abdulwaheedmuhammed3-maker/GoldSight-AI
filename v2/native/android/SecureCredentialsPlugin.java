@@ -79,6 +79,30 @@ public final class SecureCredentialsPlugin extends Plugin {
         call.resolve(result);
     }
 
+    /** Read the existing Keystore-encrypted SiftingIO key for the service-owned monitor. */
+    public static String readStoredSiftingIoKey(android.content.Context context) throws Exception {
+        String encoded = context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .getString(KEY_SIFTING, null);
+        if (encoded == null || encoded.isEmpty()) return null;
+
+        byte[] encrypted = Base64.decode(encoded, Base64.NO_WRAP);
+        if (encrypted.length <= 12) throw new IllegalArgumentException("Saved credential is invalid.");
+        byte[] iv = new byte[12];
+        byte[] ciphertext = new byte[encrypted.length - iv.length];
+        System.arraycopy(encrypted, 0, iv, 0, iv.length);
+        System.arraycopy(encrypted, iv.length, ciphertext, 0, ciphertext.length);
+
+        KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
+        keyStore.load(null);
+        java.security.Key existing = keyStore.getKey(KEY_ALIAS, null);
+        if (!(existing instanceof SecretKey)) {
+            throw new IllegalStateException("SiftingIO Keystore key is unavailable.");
+        }
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE, (SecretKey) existing, new GCMParameterSpec(128, iv));
+        return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
+    }
+
     private byte[] encrypt(byte[] plaintext) throws Exception {
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey());
