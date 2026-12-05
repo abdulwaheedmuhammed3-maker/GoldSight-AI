@@ -406,6 +406,10 @@ def refresh_setup_outcomes_from_quote(
                           status, entered_at, reached_target, targets_hit, outcome_at
                    FROM goldsight_setup_history
                    WHERE symbol=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')
+                     AND NOT EXISTS (
+                         SELECT 1 FROM goldsight_notifications n
+                         WHERE n.event_key = 'trade-outcome:' || goldsight_setup_history.id::text || ':SL'
+                     )
                    ORDER BY signal_time""",
                 (symbol,),
             )
