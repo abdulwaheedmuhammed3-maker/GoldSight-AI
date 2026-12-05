@@ -3492,10 +3492,13 @@ export default function App() {
 
       <div className="panel-head demo-trades-head"><h2>Positions & history</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
       {demoAccount?.trades?.length ? <div className="history-list">{demoAccount.trades.map((trade: any) => {
-        const mark = trade.status === 'OPEN' ? getDemoMark(trade) : null
-        const pnlLabel = trade.status === 'OPEN'
-          ? mark?.pnl == null ? mark?.reason || 'WAITING FOR PRICE' : `₦${fmt(mark.pnl, 2)}`
-          : `${trade.close_reason} · ₦${fmt(trade.pnl, 2)}`
+        const isOpen = trade.status === 'OPEN'
+        let targetLevels: number[] = []
+        try {
+          const rawTargets = Array.isArray(trade.target_levels) ? trade.target_levels : JSON.parse(trade.target_levels || '[]')
+          targetLevels = Array.isArray(rawTargets) ? rawTargets.map(Number).filter((value: number) => Number.isFinite(value) && value > 0) : []
+        } catch { targetLevels = [] }
+        if (!targetLevels.length && Number(trade.take_profit) > 0) targetLevels = [Number(trade.take_profit)]
         const reachedTargets = new Set<number>([
           ...(trade.tp1_done ? [1] : []), ...(trade.tp2_done ? [2] : []), ...(trade.tp3_done ? [3] : []),
           ...(trade.tp_events || []).flatMap((event: any) => {
@@ -3503,29 +3506,38 @@ export default function App() {
             return match ? [Number(match[1])] : []
           }),
         ])
-        let targetLevels: number[] = []
-        try {
-          const rawTargets = Array.isArray(trade.target_levels) ? trade.target_levels : JSON.parse(trade.target_levels || '[]')
-          targetLevels = Array.isArray(rawTargets) ? rawTargets.map(Number).filter((value: number) => Number.isFinite(value) && value > 0) : []
-        } catch { targetLevels = [] }
-        if (!targetLevels.length && Number(trade.take_profit) > 0) targetLevels = [Number(trade.take_profit)]
-        const tpProgress = reachedTargets.size ? `TP${Math.max(...reachedTargets)} HIT` : 'TP1 PENDING'
-        const targetSummary = targetLevels.map((level, index) => `TP${index + 1} ${reachedTargets.has(index + 1) ? 'HIT' : 'PENDING'} ${fmt(level, priceDigitsFor(trade.symbol))}`).join(' · ')
-        return <div className="history-row demo-row" key={trade.id}>
-          <span className={trade.side.toLowerCase()}>{trade.side}</span>
-          <b>{trade.symbol}</b>
-          <span>{formatTimeframeLabel(trade.timeframe)}</span>
-          <span>{fmt(trade.entry, priceDigitsFor(trade.symbol))}</span>
-          <span className={trade.status === 'OPEN' ? 'history-count' : (trade.pnl >= 0 ? 'buy' : 'sell')}>{pnlLabel}</span>
-          {trade.tp_events?.length > 0 && <small className="demo-quote-detail demo-tp-events">
-            {trade.tp_events.map((event: any, eventIndex: number) => {
-              const label = /^TP[1-4]$/.test(String(event.event_type)) ? `${event.event_type} HIT` : event.event_type === 'SL' ? 'STOP LOSS HIT' : event.event_type === 'MANUAL' ? 'MANUAL EXIT' : String(event.event_type)
-              return <span key={`${trade.id}-event-${eventIndex}`}>{label} · ₦{fmt(event.pnl, 2)} · {event.price == null ? '—' : fmt(event.price, priceDigitsFor(trade.symbol))}</span>
-            })}
-          </small>}
-          {trade.status === 'OPEN' && <small className="demo-quote-detail">Remaining lot: {trade.lot_size ?? 'legacy R-based'} · Margin: {trade.estimated_margin == null ? '—' : `₦${fmt(trade.estimated_margin, 2)}`} · Mark: {mark?.price == null ? '—' : fmt(mark.price, priceDigitsFor(trade.symbol))} · SL {fmt(trade.stop_loss, priceDigitsFor(trade.symbol))} · {tpProgress}{targetSummary ? ` · ${targetSummary}` : ''} · Source: {trade.setup_provider || 'unverified legacy setup'}</small>}
-          <time>{dateFmt(trade.opened_at)}</time>
-          {trade.status === 'OPEN' && <button type="button" className="refresh" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit Trade'}</button>}
+        const highestReached = reachedTargets.size ? Math.max(...reachedTargets) : 0
+        const nextTargetIndex = Math.min(highestReached, Math.max(0, targetLevels.length - 1))
+        const nextTarget = targetLevels[nextTargetIndex]
+        const partialPnl = Number(trade.partial_pnl || 0)
+        const signedAmount = (value: number) => (value > 0 ? '+' : value < 0 ? '−' : '') + '₦' + fmt(Math.abs(value), 2)
+        const closeReason = String(trade.close_reason || 'CLOSED').toUpperCase()
+        const closeLabel = closeReason.startsWith('TP') ? closeReason + ' HIT'
+          : closeReason === 'SL' ? 'SL HIT'
+          : closeReason === 'MANUAL' ? 'MANUAL EXIT'
+          : closeReason.replace(/_/g, ' ')
+        const exitPrice = trade.exit_price == null ? null : fmt(trade.exit_price, priceDigitsFor(trade.symbol))
+        const totalPnl = Number(trade.pnl || 0)
+        return <div className="history-row demo-row demo-row-compact" key={trade.id}>
+          <div className="demo-summary-heading">
+            <span className={trade.side.toLowerCase()}>{trade.side}</span>
+            <b>{trade.symbol}</b>
+            <span className="demo-summary-timeframe">{formatTimeframeLabel(trade.timeframe)}</span>
+            {isOpen && <span className="demo-summary-open">OPEN</span>}
+          </div>
+          <div className="demo-summary-entry">
+            <span>ENTRY</span> {fmt(trade.entry, priceDigitsFor(trade.symbol))}
+          </div>
+          {isOpen ? <div className="demo-summary-outcome">
+            {highestReached > 0 && <b className="buy">TP{highestReached} HIT · {signedAmount(partialPnl)}</b>}
+            <span>SL {fmt(trade.stop_loss, priceDigitsFor(trade.symbol))}{nextTarget != null ? ' · TP' + (nextTargetIndex + 1) + ' ' + fmt(nextTarget, priceDigitsFor(trade.symbol)) : ''}</span>
+          </div> : <div className={totalPnl >= 0 ? 'demo-summary-outcome buy' : 'demo-summary-outcome sell'}>
+            <b>{closeLabel}{exitPrice ? ' · ' + exitPrice : ''} · {signedAmount(totalPnl)}</b>
+          </div>}
+          <div className="demo-summary-footer">
+            <time>{dateFmt(trade.opened_at)}</time>
+            {isOpen && <button type="button" className="refresh demo-summary-exit" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit trade'}</button>}
+          </div>
         </div>
       })}</div> : <div className="history-empty">No positions yet. TradeSight will wait for a fresh, fully aligned setup.</div>}
       <p className="chart-foot">{demoStatus}. Position history shown here is simulated. Place and manage broker orders in MT5. If the backend sleeps, automatic monitoring pauses too.</p>
