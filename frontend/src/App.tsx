@@ -240,6 +240,16 @@ const targetProgressLabel = (item: { status?: string; reachedTarget?: number | n
   if (highestHit > 0) return item.status === 'ACTIVE' ? `ACTIVE · TP${highestHit} HIT` : `TP${highestHit} HIT`
   return item.status === 'DETECTED' ? 'WAITING ENTRY' : (item.status || 'UNKNOWN').replace('_',' ')
 }
+const isBrokerOutcomeProvider = (provider: unknown) => {
+  const source = String(provider || '').toLowerCase()
+  return source.includes('exness') || source.includes('metatrader') || source.includes('mt5')
+}
+const historyProgressLabel = (item: { status?: string; reachedTarget?: number | null; targetsHit?: number[]; provider?: string | null }) => {
+  const label = targetProgressLabel(item)
+  const status = String(item.status || '').toUpperCase()
+  const resolved = status === 'SL_HIT' || /^TP[1-4]_HIT$/.test(status)
+  return resolved && !isBrokerOutcomeProvider(item.provider) ? `REFERENCE · ${label}` : label
+}
 const priceDigitsFor = (symbol: string) => symbol === 'XAUUSD' || symbol === 'BTCUSD' ? 2 : symbol === 'USDJPY' ? 3 : symbol === 'USDNGN' ? 2 : 5
 const dateFmt = (s: string | null) => s && !Number.isNaN(new Date(s).getTime()) ? new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date(s)) + ' WAT' : '—'
 const lagosDayKey = (value: string | Date) => {
@@ -2303,27 +2313,34 @@ export default function App() {
   const demoMarkPrices = useMemo(() => {
     const prices: Record<string, { price: number; bid: number | null; ask: number | null; updated: number; fresh: boolean; brokerQuote: boolean }> = {}
     const now = Date.now()
-    for (const market of Object.values(allTf) as Market[]) {
-      if (market.status !== 'LIVE' || market.price == null || !Number.isFinite(market.price)) continue
-      const updated = market.updated_at ? new Date(market.updated_at).getTime() : 0
-      const prior = prices[market.symbol]
-      if (!prior || updated > prior.updated) {
-        prices[market.symbol] = {
-          price: market.price, bid: market.bid, ask: market.ask, updated,
+    const rememberMark = (marketSymbol: string, raw: { status?: string; price?: number | null; bid?: number | null; ask?: number | null; updated_at?: string | null; provider?: string | null }) => {
+      if (raw.status !== 'LIVE' || typeof raw.price !== 'number' || !Number.isFinite(raw.price) || raw.price <= 0) return
+      const updated = raw.updated_at ? Date.parse(raw.updated_at) : Number.NaN
+      const prior = prices[marketSymbol]
+      if (!prior || (Number.isFinite(updated) && updated > prior.updated)) {
+        prices[marketSymbol] = {
+          price: raw.price, bid: raw.bid ?? null, ask: raw.ask ?? null, updated,
           fresh: Number.isFinite(updated) && updated > 0 && now - updated >= -30000 && now - updated <= 60000,
-          // Binance BTCUSDT is an analysis reference, not an Exness BTCUSD CFD quote.
-          brokerQuote: (market.provider || '').toLowerCase().includes('exness'),
+          brokerQuote: String(raw.provider || '').toLowerCase().includes('exness'),
         }
       }
     }
+    // Tick quotes are the primary source for the open-position mark; chart batches
+    // remain a fallback when the independent quote endpoint has no fresh tick.
+    for (const [marketSymbol, quote] of Object.entries(sharedProviderQuotes) as [Symbol, SharedProviderQuote][]) {
+      rememberMark(marketSymbol, quote)
+    }
+    for (const market of Object.values(allTf) as Market[]) {
+      rememberMark(market.symbol, market)
+    }
     return prices
-  }, [allTf])
+  }, [allTf, sharedProviderQuotes])
   const demoOpenTrades = (demoAccount?.trades || []).filter((trade: any) => trade.status === 'OPEN')
   const getDemoMark = (trade: any) => {
     const quote = demoMarkPrices[trade.symbol]
     if (!quote) return { price: null, reason: 'NO CURRENT QUOTE FOR THIS SYMBOL', pnl: null }
-    if (!quote.brokerQuote) return { price: null, reason: 'ANALYSIS FEED ONLY · NO VERIFIED EXNESS CFD QUOTE', pnl: null }
     if (!quote.fresh) return { price: null, reason: 'QUOTE NOT CURRENT', pnl: null }
+    if (!quote.brokerQuote) return { price: quote.price, reason: 'REFERENCE PRICE ONLY · NOT A VERIFIED EXNESS CFD QUOTE', pnl: null }
     const closePrice = trade.side === 'BUY' ? quote.bid : quote.ask
     if (typeof closePrice !== 'number' || !Number.isFinite(closePrice) || closePrice <= 0) {
       return { price: null, reason: 'BID/ASK UNAVAILABLE', pnl: null }
@@ -3070,7 +3087,7 @@ export default function App() {
           <span className={item.side === 'BUY' ? 'buy' : 'sell'}>{item.side}</span>
           <b className="home-history-symbol">{item.symbol}</b>
           <span className="home-history-entry">{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</span>
-          <span className={`history-outcome outcome-${(item.status || 'DETECTED').toLowerCase()}`}>{targetProgressLabel(item)}</span>
+          <span className={`history-outcome outcome-${(item.status || 'DETECTED').toLowerCase()}`}>{historyProgressLabel(item)}</span>
           <span className="home-history-meta">{formatTimeframeLabel(item.tf)} · {dateFmt(item.time)} <span>View chart ↗</span></span>
         </button>)}</div> : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
         {history.length > 5 && <button className="refresh history-toggle" onClick={() => setActiveTab('trade')}>View all</button>}
@@ -3381,7 +3398,7 @@ export default function App() {
         const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
         const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
         const yesterdayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit' }).format(yesterday);
-        return <div className="history-groups">
+        return <><p className="chart-foot">TP/SL outcomes follow each setup's original price source. Non-Exness feeds are reference outcomes and may differ from an Exness MT5 CFD execution.</p><div className="history-groups">
           {Object.entries(groups).map(([dateKey, items]) => {
             const heading = dateKey === todayKey ? 'Today' : dateKey === yesterdayKey ? 'Yesterday' : dateKey === 'Unknown date' ? dateKey : new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', dateStyle: 'full' }).format(new Date(dateKey + 'T12:00:00+01:00'));
             return <section className="history-day" key={dateKey}>
@@ -3389,7 +3406,7 @@ export default function App() {
               {items.map(item => <div className="history-entry-wrap" key={item.key}>
                 <button type="button" className="history-row history-row-button" aria-expanded={selectedHistoryKey === item.key} onClick={() => { const isOpen = selectedHistoryKey === item.key; setSelectedHistoryKey(isOpen ? null : item.key); if (!isOpen) setSelectedSetup(item) }}>
                   <span className={item.side.toLowerCase()}>{item.side}</span>{item.entry_style === 'SNIPER' && <span className="signal-badge buy">SNIPER</span>}<b>{item.symbol}</b><span>{formatTimeframeLabel(item.tf)}</span>
-                  <span>{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</span><span className={`history-outcome outcome-${(item.status || 'DETECTED').toLowerCase()}`}>{targetProgressLabel(item)}</span>
+                  <span>{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</span><span className={`history-outcome outcome-${(item.status || 'DETECTED').toLowerCase()}`}>{historyProgressLabel(item)}</span>
                 </button>
                 {selectedHistoryKey === item.key && <div className="history-detail">
                   <div className="history-levels">
@@ -3406,12 +3423,12 @@ export default function App() {
                   )}
                   <div className="history-meta"><span>Trend: <b className={trendToneClass(item.trend)}>{trendDirectionLabel(item.trend)}</b></span><span>R:R: {item.rr?.length ? item.rr.map(value => value + ':1').join(' / ') : '—'}</span><span>Provider: {item.provider || '—'}</span></div>
                   {item.targetsHit?.length ? <p className="history-invalidation"><b>Targets reached:</b> {item.targetsHit.map(index => `TP${index + 1}`).join(' · ')}</p> : null}
-                  {item.outcomeAt && <p className="history-invalidation"><b>Final outcome:</b> {item.status?.replace('_',' ')} at {item.outcomePrice == null ? '—' : fmt(item.outcomePrice, priceDigitsFor(item.symbol))} · {dateFmt(item.outcomeAt)}</p>}
+                  {item.outcomeAt && <p className="history-invalidation"><b>{isBrokerOutcomeProvider(item.provider) ? 'Broker-feed outcome:' : 'Reference-feed outcome:'}</b> {item.status?.replace('_',' ')} at {item.outcomePrice == null ? '—' : fmt(item.outcomePrice, priceDigitsFor(item.symbol))} · {dateFmt(item.outcomeAt)}</p>}
                 </div>}
               </div>)}
             </section>;
           })}
-        </div>;
+        </div></>;
       })() : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
       {history.length > 5 && <button className="refresh history-toggle" onClick={() => setShowAllHistory(value => !value)}>{showAllHistory ? 'Show less' : 'View more'}</button>}
       {serverHistoryCount !== null && history.length > serverHistoryCount && <div className="history-sync-notice">
@@ -3478,6 +3495,21 @@ export default function App() {
         const pnlLabel = trade.status === 'OPEN'
           ? mark?.pnl == null ? mark?.reason || 'WAITING FOR PRICE' : `₦${fmt(mark.pnl, 2)}`
           : `${trade.close_reason} · ₦${fmt(trade.pnl, 2)}`
+        const reachedTargets = new Set<number>([
+          ...(trade.tp1_done ? [1] : []), ...(trade.tp2_done ? [2] : []), ...(trade.tp3_done ? [3] : []),
+          ...(trade.tp_events || []).flatMap((event: any) => {
+            const match = String(event.event_type || '').match(/^TP([1-4])$/)
+            return match ? [Number(match[1])] : []
+          }),
+        ])
+        let targetLevels: number[] = []
+        try {
+          const rawTargets = Array.isArray(trade.target_levels) ? trade.target_levels : JSON.parse(trade.target_levels || '[]')
+          targetLevels = Array.isArray(rawTargets) ? rawTargets.map(Number).filter((value: number) => Number.isFinite(value) && value > 0) : []
+        } catch { targetLevels = [] }
+        if (!targetLevels.length && Number(trade.take_profit) > 0) targetLevels = [Number(trade.take_profit)]
+        const tpProgress = reachedTargets.size ? `TP${Math.max(...reachedTargets)} HIT` : 'TP1 PENDING'
+        const targetSummary = targetLevels.map((level, index) => `TP${index + 1} ${reachedTargets.has(index + 1) ? 'HIT' : 'PENDING'} ${fmt(level, priceDigitsFor(trade.symbol))}`).join(' · ')
         return <div className="history-row demo-row" key={trade.id}>
           <span className={trade.side.toLowerCase()}>{trade.side}</span>
           <b>{trade.symbol}</b>
@@ -3490,7 +3522,7 @@ export default function App() {
               return <span key={`${trade.id}-event-${eventIndex}`}>{label} · ₦{fmt(event.pnl, 2)} · {event.price == null ? '—' : fmt(event.price, priceDigitsFor(trade.symbol))}</span>
             })}
           </small>}
-          {trade.status === 'OPEN' && <small className="demo-quote-detail">Remaining lot: {trade.lot_size ?? 'legacy R-based'} · Margin: {trade.estimated_margin == null ? '—' : `₦${fmt(trade.estimated_margin, 2)}`} · Mark: {mark?.price == null ? '—' : fmt(mark.price, priceDigitsFor(trade.symbol))} · SL {fmt(trade.stop_loss, priceDigitsFor(trade.symbol))} · TP1 {fmt(trade.take_profit, priceDigitsFor(trade.symbol))}</small>}
+          {trade.status === 'OPEN' && <small className="demo-quote-detail">Remaining lot: {trade.lot_size ?? 'legacy R-based'} · Margin: {trade.estimated_margin == null ? '—' : `₦${fmt(trade.estimated_margin, 2)}`} · Mark: {mark?.price == null ? '—' : fmt(mark.price, priceDigitsFor(trade.symbol))} · SL {fmt(trade.stop_loss, priceDigitsFor(trade.symbol))} · {tpProgress}{targetSummary ? ` · ${targetSummary}` : ''} · Source: {trade.setup_provider || 'unverified legacy setup'}</small>}
           <time>{dateFmt(trade.opened_at)}</time>
           {trade.status === 'OPEN' && <button type="button" className="refresh" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit Trade'}</button>}
         </div>
