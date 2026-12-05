@@ -4,6 +4,8 @@ import {
   calculateDemoPositionMark,
   sameDemoPriceSource,
   summarizeDemoPnl,
+  resolveDemoCloseLabel,
+  demoPnlTone,
 } from "../src/demoPnl.js";
 
 const NOW = Date.parse("2026-12-05T20:49:30.000Z");
@@ -128,4 +130,23 @@ test("provider family matching tolerates descriptive suffixes but not cross-prov
   assert.equal(sameDemoPriceSource("Binance public spot API (Vision fallback)", "Binance public spot API"), true);
   assert.equal(sameDemoPriceSource("Binance public spot API", "OANDA v20 API"), false);
   assert.equal(sameDemoPriceSource(null, "Exness Trader API"), false);
+});
+
+
+test("breakeven stop with non-negative net realised P/L is recorded as PROFIT", () => {
+  assert.equal(resolveDemoCloseLabel("SL", 4253.24), "PROFIT");
+  assert.equal(resolveDemoCloseLabel("SL", 0), "PROFIT");
+  assert.equal(resolveDemoCloseLabel("SL", -1470.15), "SL HIT");
+});
+
+test("target and manual exit labels remain unchanged", () => {
+  assert.equal(resolveDemoCloseLabel("TP4", 10174.60), "TP4 HIT");
+  assert.equal(resolveDemoCloseLabel("MANUAL", 50), "MANUAL EXIT");
+});
+
+test("realised profit is green, realised loss is red, and unknown P/L is neutral", () => {
+  assert.equal(demoPnlTone(4253.24), "profit");
+  assert.equal(demoPnlTone(0), "profit");
+  assert.equal(demoPnlTone(-1470.15), "loss");
+  assert.equal(demoPnlTone(null), "neutral");
 });

@@ -154,3 +154,20 @@ export function summarizeDemoPnl(balance, startingBalance, marks, openCount) {
     totalPnl,
   };
 }
+
+
+export function resolveDemoCloseLabel(closeReason, pnl) {
+  const reason = String(closeReason || "CLOSED").toUpperCase();
+  const hasRealisedPnl = pnl !== null && pnl !== undefined && Number.isFinite(Number(pnl));
+  const profitable = hasRealisedPnl && Number(pnl) >= 0;
+  if (reason === "SL" && profitable) return "PROFIT";
+  if (reason.startsWith("TP")) return reason + " HIT";
+  if (reason === "SL") return "SL HIT";
+  if (reason === "MANUAL") return "MANUAL EXIT";
+  return reason.replace(/_/g, " ");
+}
+
+export function demoPnlTone(pnl) {
+  if (pnl === null || pnl === undefined || !Number.isFinite(Number(pnl))) return "neutral";
+  return Number(pnl) >= 0 ? "profit" : "loss";
+}
