@@ -2824,9 +2824,8 @@ export default function App() {
           .filter(item => marketCategory === 'ALL' || (marketCategory === 'COMMODITIES' ? item === 'XAUUSD' || item === 'BTCUSD' : item !== 'XAUUSD' && item !== 'BTCUSD'))
           .filter(item => !marketSearch.trim() || item.toLowerCase().includes(marketSearch.trim().toLowerCase()) || ({XAUUSD:'gold',BTCUSD:'bitcoin',EURGBP:'euro pound',EURUSD:'euro dollar',GBPUSD:'pound dollar',USDJPY:'dollar yen',AUDUSD:'australian dollar',USDCAD:'canadian dollar',USDCHF:'swiss franc',NZDUSD:'new zealand dollar',USDNGN:'nigerian naira'} as Record<Symbol,string>)[item].includes(marketSearch.trim().toLowerCase()))
           .map(marketSymbol => {
-            const q = homeMarkets[marketSymbol]
-            const isSelectedLive = symbol === marketSymbol && current?.status === 'LIVE' && typeof current?.price === 'number'
-            const price = isSelectedLive ? current?.price : q?.price
+            const sharedQuote = sharedProviderQuotes[marketSymbol]
+            const price = sharedQuote?.price
             const title = ({XAUUSD:'Gold',BTCUSD:'Bitcoin',EURGBP:'Euro / British Pound',EURUSD:'Euro / US Dollar',GBPUSD:'British Pound / US Dollar',USDJPY:'US Dollar / Japanese Yen',AUDUSD:'Australian Dollar / US Dollar',USDCAD:'US Dollar / Canadian Dollar',USDCHF:'US Dollar / Swiss Franc',NZDUSD:'New Zealand Dollar / US Dollar',USDNGN:'US Dollar / Nigerian Naira'} as Record<Symbol,string>)[marketSymbol]
             return <button type="button" className="reference-market-row" key={marketSymbol} onClick={() => { switchMarket(marketSymbol); setActiveTab('forecast') }}>
               <span className={`reference-market-coin ${marketSymbol === 'BTCUSD' ? 'bitcoin' : marketSymbol === 'XAUUSD' ? 'gold' : 'fx'}`}>{marketSymbol === 'XAUUSD' ? 'Au' : marketSymbol === 'BTCUSD' ? '₿' : marketSymbol.slice(0,2)}</span>
