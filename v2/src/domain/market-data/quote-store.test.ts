@@ -82,6 +82,54 @@ describe("QuoteStore", () => {
     expect(store.getSnapshot("XAUUSD").quote?.price).toBe(4_073.12);
   });
 
+  it("allows a live tick to replace a locally timestamped REST snapshot even when its event time is slightly earlier", () => {
+    const store = new QuoteStore({ now: () => now, maxAgeMs: () => 5_000 });
+    const snapshot = makeQuote({
+      transport: "REST_SNAPSHOT",
+      priceBasis: "last",
+      price: 4_073.50,
+      bid: null,
+      ask: null,
+      last: 4_073.50,
+      sourceTimeMs: now + 200,
+      receivedTimeMs: now + 200,
+      sequence: null,
+    });
+    expect(store.ingest(snapshot)).toBe(true);
+
+    const liveTick = makeQuote({
+      transport: "WEBSOCKET",
+      price: 4_073.60,
+      bid: 4_073.60,
+      ask: 4_073.80,
+      sourceTimeMs: now + 100,
+      receivedTimeMs: now + 300,
+      sequence: 5,
+    });
+    expect(store.ingest(liveTick)).toBe(true);
+    expect(store.getSnapshot("XAUUSD").quote?.price).toBe(4_073.60);
+    expect(store.getSnapshot("XAUUSD").quote?.transport).toBe("WEBSOCKET");
+  });
+
+  it("does not allow a later REST snapshot to replace an already accepted live tick", () => {
+    const store = new QuoteStore({ now: () => now, maxAgeMs: () => 5_000 });
+    expect(store.ingest(makeQuote({ transport: "WEBSOCKET" }))).toBe(true);
+    const snapshot = makeQuote({
+      transport: "REST_SNAPSHOT",
+      priceBasis: "last",
+      price: 4_074,
+      bid: null,
+      ask: null,
+      last: 4_074,
+      sourceTimeMs: now + 100,
+      receivedTimeMs: now + 100,
+      sequence: null,
+    });
+    expect(store.ingest(snapshot)).toBe(false);
+    expect(store.getSnapshot("XAUUSD").quote?.price).toBe(4_073.12);
+    expect(store.getSnapshot("XAUUSD").quote?.transport).toBe("WEBSOCKET");
+  });
+
   it("rejects a provider change until it is explicitly selected", () => {
     const store = new QuoteStore({ now: () => now, maxAgeMs: () => 5_000 });
     expect(store.ingest(makeQuote())).toBe(true);
