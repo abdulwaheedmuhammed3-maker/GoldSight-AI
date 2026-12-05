@@ -42,9 +42,10 @@ describe("supply, demand, support and resistance zone analysis", () => {
     const result = analyzeZoneContext(candles("BUY"), 99.5);
     expect(result.candidateSide).toBe("BUY");
     expect(result.selected?.kind).toBe("DEMAND_SUPPORT");
-    expect(result.selected?.status).toBe("NEAR_ZONE");
+    expect(result.selected?.status).toBe("IN_ZONE");
     expect(result.selected?.rejectionConfirmed).toBe(true);
     expect(result.selected?.zone?.invalidated).toBe(false);
+    expect(result.selected?.zone?.upper).toBeGreaterThan(result.selected?.zone?.lower ?? Number.POSITIVE_INFINITY);
   });
 
   it("identifies a completed supply/resistance rejection as a SELL candidate", () => {
@@ -52,6 +53,7 @@ describe("supply, demand, support and resistance zone analysis", () => {
     expect(result.candidateSide).toBe("SELL");
     expect(result.selected?.kind).toBe("SUPPLY_RESISTANCE");
     expect(result.selected?.rejectionConfirmed).toBe(true);
+    expect(result.selected?.zone?.upper).toBeGreaterThan(result.selected?.zone?.lower ?? Number.POSITIVE_INFINITY);
   });
 
   it("keeps a zone touch visible as a candidate while waiting for rejection", () => {

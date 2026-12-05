@@ -87,8 +87,8 @@ export function calculateZoneAtr(bars: readonly HistoricalCandle[], period = 14)
 function pivotPrices(
   bars: readonly HistoricalCandle[],
   side: "DEMAND" | "SUPPLY",
-): Array<{ time: number; price: number }> {
-  const pivots: Array<{ time: number; price: number }> = [];
+): Array<{ time: number; price: number; lower: number; upper: number }> {
+  const pivots: Array<{ time: number; price: number; lower: number; upper: number }> = [];
   for (let index = PIVOT_LEFT; index < bars.length - PIVOT_RIGHT; index += 1) {
     const candidate = bars[index];
     let confirmed = true;
@@ -104,10 +104,25 @@ function pivotPrices(
         break;
       }
     }
-    if (confirmed) pivots.push({
-      time: candidate.time,
-      price: side === "SUPPLY" ? candidate.high : candidate.low,
-    });
+    if (confirmed) {
+      const bodyLow = Math.min(candidate.open, candidate.close);
+      const bodyHigh = Math.max(candidate.open, candidate.close);
+      // Supply is the upper wick plus candle body; demand is the lower wick
+      // plus candle body. Keep the full candle range as a fallback for a
+      // zero-height body-to-wick boundary (for example, an exact marubozu).
+      let lower = side === "SUPPLY" ? bodyLow : candidate.low;
+      let upper = side === "SUPPLY" ? candidate.high : bodyHigh;
+      if (!(upper > lower)) {
+        lower = candidate.low;
+        upper = candidate.high;
+      }
+      pivots.push({
+        time: candidate.time,
+        price: side === "SUPPLY" ? candidate.high : candidate.low,
+        lower,
+        upper,
+      });
+    }
   }
   return pivots;
 }
@@ -120,7 +135,7 @@ function buildZones(
   const tolerance = atr * CLUSTER_TOLERANCE_ATR;
   if (!finite(tolerance) || tolerance <= 0) return [];
   const pivots = pivotPrices(bars, side).sort((a, b) => a.price - b.price);
-  const groups: Array<Array<{ time: number; price: number }>> = [];
+  const groups: Array<Array<{ time: number; price: number; lower: number; upper: number }>> = [];
   for (const pivot of pivots) {
     const current = groups[groups.length - 1];
     if (!current || pivot.price - current[0].price > tolerance) groups.push([pivot]);
@@ -128,14 +143,14 @@ function buildZones(
   }
 
   return groups.map((group) => {
-    const lower = group[0].price;
-    const upper = group[group.length - 1].price;
+    const lower = Math.min(...group.map((pivot) => pivot.lower));
+    const upper = Math.max(...group.map((pivot) => pivot.upper));
     const midpoint = (lower + upper) / 2;
     let touchCount = 0;
     let lastTouchIndex = -3;
     let lastReaction: number | null = null;
     bars.forEach((bar, index) => {
-      const overlaps = bar.low <= upper + tolerance && bar.high >= lower - tolerance;
+      const overlaps = bar.low <= upper && bar.high >= lower;
       const reaction = side === "DEMAND" ? bar.close > midpoint : bar.close < midpoint;
       if (overlaps && reaction && index - lastTouchIndex >= 3) {
         touchCount += 1;

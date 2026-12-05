@@ -42,9 +42,23 @@ def confirmed_pivots(
         window = bars[i-left:i+right+1]
         high, low = bars[i]["high"], bars[i]["low"]
         if all(high > b["high"] for j, b in enumerate(window) if j != left):
-            highs.append({"time": bars[i]["time"], "price": high, "index": float(i)})
+            body_low = min(bars[i]["open"], bars[i]["close"])
+            zone_lower = body_low
+            if not high > zone_lower:
+                zone_lower = low
+            highs.append({
+                "time": bars[i]["time"], "price": high, "index": float(i),
+                "lower": zone_lower, "upper": high,
+            })
         if all(low < b["low"] for j, b in enumerate(window) if j != left):
-            lows.append({"time": bars[i]["time"], "price": low, "index": float(i)})
+            body_high = max(bars[i]["open"], bars[i]["close"])
+            zone_upper = body_high
+            if not zone_upper > low:
+                zone_upper = high
+            lows.append({
+                "time": bars[i]["time"], "price": low, "index": float(i),
+                "lower": low, "upper": zone_upper,
+            })
     return {"highs": highs, "lows": lows}
 
 
@@ -73,14 +87,17 @@ def cluster_zones(
     bars = _valid_bars(candles or [])
     zones: list[dict[str, Any]] = []
     for group in groups:
-        lower, upper = group[0]["price"], group[-1]["price"]
+        # Real detections carry the originating candle's body/wick bounds.
+        # Retain point-level fallback for external callers supplying only pivots.
+        lower = min(float(p.get("lower", p["price"])) for p in group)
+        upper = max(float(p.get("upper", p["price"])) for p in group)
         midpoint = (lower + upper) / 2
         touches = 0
         last_touch: float | None = None
         # Count independent reaction bars, separated by at least 3 bars.
         last_touch_index = -3
         for i, bar in enumerate(bars):
-            intersects = bar["low"] <= upper + tolerance and bar["high"] >= lower - tolerance
+            intersects = bar["low"] <= upper and bar["high"] >= lower
             reaction = bar["close"] > midpoint if side == "DEMAND" else bar["close"] < midpoint
             if intersects and reaction and i - last_touch_index >= 3:
                 touches += 1
