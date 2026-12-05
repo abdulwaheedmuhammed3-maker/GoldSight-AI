@@ -50,7 +50,7 @@ export default function MarketChartPanel({
   }, [instrumentId, visibleInstrumentSymbols]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(Date.now()), 15_000);
+    const timer = window.setInterval(() => setClock(Date.now()), 1_000);
     return () => window.clearInterval(timer);
   }, []);
 
