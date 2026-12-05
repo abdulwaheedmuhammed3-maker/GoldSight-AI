@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from typing import Any
 import psycopg
 from psycopg.rows import dict_row
-from app.setup_history import database_configured, _database_url
+from app.setup_history import database_configured, _database_url, same_provider_source
 
 STARTING_BALANCE = 300_000.0
 RISK_FRACTION = 0.01
@@ -55,6 +55,21 @@ def _signal_matches_latest_bar(signal_time: str | None, bar_time: int) -> bool:
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return int(parsed.timestamp()) == int(bar_time)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _candle_started_after_trade_open(candle_open_time: int, opened_at: Any) -> bool:
+    """Only use bars that began at or after the simulated position was opened."""
+    try:
+        opened = opened_at
+        if isinstance(opened, str):
+            opened = datetime.fromisoformat(opened.replace("Z", "+00:00"))
+        if not isinstance(opened, datetime):
+            return False
+        if opened.tzinfo is None:
+            opened = opened.replace(tzinfo=timezone.utc)
+        return int(candle_open_time) >= int(opened.timestamp())
     except (TypeError, ValueError, OverflowError):
         return False
 
@@ -463,9 +478,29 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
         # process_demo_market. Keep the legacy lock only for direct entry mode.
         if allow_new_entries:
             account = _account(conn, for_update=True)
-        open_trades = conn.execute("SELECT * FROM goldsight_demo_trades WHERE status='OPEN' ORDER BY opened_at").fetchall()
+        open_trades = conn.execute(
+            """SELECT d.*, h.provider AS setup_provider
+               FROM goldsight_demo_trades d
+               LEFT JOIN goldsight_setup_history h
+                 ON h.id=d.setup_id OR (
+                    d.setup_id IS NULL AND h.symbol=d.symbol AND h.timeframe=d.timeframe
+                    AND h.side=d.side AND EXTRACT(EPOCH FROM h.signal_time)::BIGINT=d.signal_candle_time
+                 )
+               WHERE d.status='OPEN'
+               ORDER BY d.opened_at"""
+        ).fetchall()
         for trade in open_trades:
             if trade["symbol"] != symbol or trade["timeframe"] != timeframe or int(bar["time"]) <= int(trade.get("signal_candle_time") or 0):
+                continue
+            if not same_provider_source(trade.get("setup_provider"), market_data.get("provider")):
+                diagnostics.update(
+                    status="WAITING_FOR_SOURCE_MATCH",
+                    reason="Position management paused because the latest candle source does not match the setup's original provider.",
+                )
+                continue
+            # If the trade opened part-way through this timeframe candle, its
+            # high/low may include prices from before the position existed.
+            if not _candle_started_after_trade_open(int(bar["time"]), trade.get("opened_at")):
                 continue
             high, low = float(bar["high"]), float(bar["low"])
             hit_sl = low <= trade["stop_loss"] if trade["side"] == "BUY" else high >= trade["stop_loss"]
@@ -1344,7 +1379,16 @@ def get_demo_account() -> dict[str, Any]:
         account = _account(conn)
         # Keep the history payload bounded, but calculate account-wide metrics
         # independently so the 100-row display limit cannot distort totals.
-        trades = conn.execute("SELECT * FROM goldsight_demo_trades ORDER BY opened_at DESC LIMIT 100").fetchall()
+        trades = conn.execute(
+            """SELECT d.*, h.provider AS setup_provider
+               FROM goldsight_demo_trades d
+               LEFT JOIN goldsight_setup_history h
+                 ON h.id=d.setup_id OR (
+                    d.setup_id IS NULL AND h.symbol=d.symbol AND h.timeframe=d.timeframe
+                    AND h.side=d.side AND EXTRACT(EPOCH FROM h.signal_time)::BIGINT=d.signal_candle_time
+                 )
+               ORDER BY d.opened_at DESC LIMIT 100"""
+        ).fetchall()
         pending_orders = conn.execute("SELECT * FROM goldsight_demo_pending_orders WHERE status='PENDING' ORDER BY created_at DESC LIMIT 100").fetchall()
         local_now = datetime.now(ZoneInfo("Africa/Lagos"))
         local_day_start_utc = local_now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)

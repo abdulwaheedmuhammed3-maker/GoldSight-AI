@@ -585,7 +585,9 @@ def test_demo_position_management_fast_path_skips_legacy_entry_queries(monkeypat
 
     assert changed is False
     assert len(connection.queries) == 1
-    assert "SELECT * FROM goldsight_demo_trades WHERE status='OPEN'" in connection.queries[0]
+    assert "SELECT d.*, h.provider AS setup_provider" in connection.queries[0]
+    assert "LEFT JOIN goldsight_setup_history h" in connection.queries[0]
+    assert "WHERE d.status='OPEN'" in connection.queries[0]
 
 
 def test_demo_pending_result_reports_rejection_and_expiry_reasons() -> None:
@@ -624,3 +626,38 @@ def test_demo_pending_result_reports_open_and_already_executed_states() -> None:
         {"status": "TRIGGERED", "reason": "This setup already has a demo trade; duplicate execution prevented."},
         0, False,
     ) == ("ALREADY_EXECUTED", "This setup already has a demo trade; duplicate execution was prevented.")
+
+
+def test_demo_position_management_ignores_candles_that_started_before_open():
+    from datetime import datetime, timezone
+    from app.demo_trading import _candle_started_after_trade_open
+
+    opened_at = datetime(2026, 12, 5, 20, 32, tzinfo=timezone.utc)
+    assert not _candle_started_after_trade_open(
+        int(datetime(2026, 12, 5, 20, 0, tzinfo=timezone.utc).timestamp()),
+        opened_at,
+    )
+    assert _candle_started_after_trade_open(
+        int(datetime(2026, 12, 6, 0, 0, tzinfo=timezone.utc).timestamp()),
+        opened_at,
+    )
+
+
+def test_demo_position_management_matches_setup_provider_before_using_candles():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    management = code[code.index("def _manage_demo_market"):code.index("\ndef _demo_pending_result")]
+    assert "h.provider AS setup_provider" in management
+    assert "same_provider_source(trade.get(\"setup_provider\"), market_data.get(\"provider\"))" in management
+    assert "_candle_started_after_trade_open" in management
+
+
+def test_demo_account_exposes_setup_provider_for_each_position():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    account = code[code.index("def get_demo_account"):code.index("\ndef reset_demo_account")]
+    assert "h.provider AS setup_provider" in account

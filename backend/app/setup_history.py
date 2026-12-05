@@ -30,6 +30,26 @@ def normalize_setup_timeframe(value: Any) -> str:
     return "1M" if raw == "1M" else raw.lower()
 
 
+def provider_family(value: Any) -> str | None:
+    """Return a stable provider identity, ignoring REST/tick/host display suffixes."""
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return None
+    for family in ("exness", "binance", "oanda", "biquote", "siftingio"):
+        if family in raw:
+            return family
+    if "metatrader" in raw or raw == "mt5" or raw.startswith("mt5 "):
+        return "mt5"
+    return raw
+
+
+def same_provider_source(expected: Any, observed: Any) -> bool:
+    """Only advance an outcome with the same identifiable market-data source."""
+    expected_family = provider_family(expected)
+    observed_family = provider_family(observed)
+    return bool(expected_family and observed_family and expected_family == observed_family)
+
+
 def _database_pool_settings() -> tuple[int, float]:
     """Return a bounded pool size and wait timeout for the API's concurrent recorder work."""
     try:
@@ -122,6 +142,17 @@ def initialize_history_store() -> None:
         conn.execute("ALTER TABLE goldsight_setup_history ADD COLUMN IF NOT EXISTS entered_at TIMESTAMPTZ")
         conn.execute("ALTER TABLE goldsight_setup_history ADD COLUMN IF NOT EXISTS reached_target INTEGER")
         conn.execute("ALTER TABLE goldsight_setup_history ADD COLUMN IF NOT EXISTS targets_hit JSONB NOT NULL DEFAULT '[]'::jsonb")
+        # Older candle-based monitoring could activate and stop/target a setup
+        # inside the same OHLC candle. OHLC cannot prove whether that extreme
+        # happened before or after entry, so reopen those ambiguous outcomes;
+        # subsequent completed candles will resolve them without deleting history.
+        conn.execute("""
+            UPDATE goldsight_setup_history
+            SET status='ACTIVE', outcome_at=NULL, outcome_price=NULL,
+                reached_target=NULL, targets_hit='[]'::jsonb
+            WHERE status IN ('SL_HIT','TP1_HIT','TP2_HIT','TP3_HIT','TP4_HIT')
+              AND entered_at IS NOT NULL AND outcome_at=entered_at
+        """)
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_setup_detected_at_idx ON goldsight_setup_history (detected_at DESC)")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS goldsight_push_subscriptions (
@@ -413,7 +444,7 @@ def refresh_setup_outcomes_from_quote(
         with conn.cursor(row_factory=dict_row) as cursor:
             cursor.execute(
                 """SELECT id, timeframe, side, signal_time, entry, stop_loss, take_profits,
-                          status, entered_at, reached_target, targets_hit, outcome_at
+                          status, entered_at, reached_target, targets_hit, outcome_at, provider
                    FROM goldsight_setup_history
                    WHERE symbol=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')
                      AND NOT EXISTS (
@@ -426,6 +457,8 @@ def refresh_setup_outcomes_from_quote(
             rows = cursor.fetchall()
 
         for row in rows:
+            if not same_provider_source(row.get("provider"), quote.get("provider")):
+                continue
             side = str(row["side"]).upper()
             timeframe = str(row["timeframe"])
             entry = float(row["entry"])
@@ -571,13 +604,15 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
         with conn.cursor(row_factory=dict_row) as cursor:
             cursor.execute(
                 """SELECT id, side, signal_time, entry, stop_loss, take_profits,
-                          status, entered_at, reached_target, targets_hit, outcome_at, outcome_price
+                          status, entered_at, reached_target, targets_hit, outcome_at, outcome_price, provider
                    FROM goldsight_setup_history
                    WHERE symbol=%s AND timeframe=%s AND status IN ('DETECTED','ACTIVE','TP1_HIT','TP2_HIT','TP3_HIT')
                    ORDER BY signal_time""", (symbol, timeframe)
             )
             rows = cursor.fetchall()
         for row in rows:
+            if not same_provider_source(row.get("provider"), market_data.get("provider")):
+                continue
             side = row["side"]
             entry, stop = float(row["entry"]), float(row["stop_loss"])
             targets = [float(v) for v in (row["take_profits"] or [])]
@@ -618,6 +653,9 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                             break
                         continue
                     entered_at = stamp
+                    # This OHLC bar may contain extremes that occurred before
+                    # entry was reached. Do not infer TP/SL from the activation bar.
+                    continue
                 candle_status, candle_price, touched = _same_candle_outcome(side, low, high, stop, targets)
                 new_events = _new_outcome_events(hit_indices, touched, candle_status == "SL_HIT")
                 for event_kind, target_number in new_events:
