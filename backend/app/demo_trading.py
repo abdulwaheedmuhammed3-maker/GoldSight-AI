@@ -481,7 +481,11 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
         open_trades = conn.execute(
             """SELECT d.*, h.provider AS setup_provider
                FROM goldsight_demo_trades d
-               LEFT JOIN goldsight_setup_history h ON h.id=d.setup_id
+               LEFT JOIN goldsight_setup_history h
+                 ON h.id=d.setup_id OR (
+                    d.setup_id IS NULL AND h.symbol=d.symbol AND h.timeframe=d.timeframe
+                    AND h.side=d.side AND EXTRACT(EPOCH FROM h.signal_time)::BIGINT=d.signal_candle_time
+                 )
                WHERE d.status='OPEN'
                ORDER BY d.opened_at"""
         ).fetchall()
@@ -1378,7 +1382,11 @@ def get_demo_account() -> dict[str, Any]:
         trades = conn.execute(
             """SELECT d.*, h.provider AS setup_provider
                FROM goldsight_demo_trades d
-               LEFT JOIN goldsight_setup_history h ON h.id=d.setup_id
+               LEFT JOIN goldsight_setup_history h
+                 ON h.id=d.setup_id OR (
+                    d.setup_id IS NULL AND h.symbol=d.symbol AND h.timeframe=d.timeframe
+                    AND h.side=d.side AND EXTRACT(EPOCH FROM h.signal_time)::BIGINT=d.signal_candle_time
+                 )
                ORDER BY d.opened_at DESC LIMIT 100"""
         ).fetchall()
         pending_orders = conn.execute("SELECT * FROM goldsight_demo_pending_orders WHERE status='PENDING' ORDER BY created_at DESC LIMIT 100").fetchall()
