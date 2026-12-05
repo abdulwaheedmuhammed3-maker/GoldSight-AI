@@ -318,7 +318,8 @@ describe("multi-timeframe signal engine", () => {
     const result = analyzeTradingSignal(input);
     expect(result.status).toBe("SIGNAL");
     expect(result.signal?.timeframe).toBe("4h");
-    expect(result.diagnostics.structure1h).toBe("NOT_REQUIRED");
+    expect(result.diagnostics.candles["1h"].required).toBe(false);
+    expect(result.diagnostics.structure1h).toBe("BUY_BOS");
   });
 
   it("can validate a 1H opportunity without requiring 15M or 5M history", () => {
