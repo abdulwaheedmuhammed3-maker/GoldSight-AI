@@ -463,3 +463,117 @@ def test_monthly_timeframe_is_not_normalized_to_one_minute():
     assert normalize_setup_timeframe("1M") == "1M"
     assert normalize_setup_timeframe("1m") == "1m"
     assert normalize_setup_timeframe(" 15M ") == "15m"
+
+
+def test_provider_source_matching_normalizes_feed_labels_without_crossing_sources():
+    from app.setup_history import same_provider_source
+
+    assert same_provider_source(
+        "Binance public spot API (Vision fallback)",
+        "Binance public spot API · book ticker",
+    )
+    assert same_provider_source("Exness Trader API", "Exness Trader API · tick feed")
+    assert same_provider_source("Test provider", "Test provider")
+    assert not same_provider_source("Binance public spot API", "Exness Trader API")
+    assert not same_provider_source(None, "Exness Trader API")
+    assert not same_provider_source("OANDA v20 API", None)
+
+
+def test_history_startup_reopens_ambiguous_same_entry_candle_outcomes():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "setup_history.py"
+    code = source.read_text(encoding="utf-8")
+    startup = code[code.index("def initialize_history_store"):code.index("\ndef is_symbol_in_setup_cooldown")]
+    assert "SET status='ACTIVE', outcome_at=NULL, outcome_price=NULL" in startup
+    assert "AND entered_at IS NOT NULL AND outcome_at=entered_at" in startup
+    assert "'SL_HIT','TP1_HIT','TP2_HIT','TP3_HIT','TP4_HIT'" in startup
+
+
+def test_activation_candle_cannot_immediately_stop_a_sell_setup(monkeypatch):
+    from datetime import datetime, timezone
+    import app.setup_history as history
+    import app.push_notifications as notifications
+
+    monkeypatch.setattr(history, "database_configured", lambda: True)
+    monkeypatch.setattr(notifications, "queue_trade_outcome_notification", lambda *args, **kwargs: None)
+    monkeypatch.setattr(notifications, "send_trade_outcome_notification", lambda *args, **kwargs: None)
+
+    now_ts = int(datetime.now(timezone.utc).timestamp())
+    four_hours = 4 * 60 * 60
+    candle_time = (now_ts // four_hours) * four_hours - four_hours
+    signal_time = datetime.fromtimestamp(candle_time - four_hours, timezone.utc)
+    row = {
+        "id": 73,
+        "side": "SELL",
+        "signal_time": signal_time,
+        "entry": 43212.93,
+        "stop_loss": 43545.69,
+        "take_profits": [42880.17, 42547.40, 42214.64, 41881.87],
+        "status": "DETECTED",
+        "entered_at": None,
+        "reached_target": None,
+        "targets_hit": [],
+        "outcome_at": None,
+        "outcome_price": None,
+        "provider": "Binance public spot API (Vision fallback)",
+    }
+    statements = []
+
+    class FakeCursor:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, sql, params=None):
+            self.connection.statements.append((sql, params))
+
+        def fetchall(self):
+            return [row]
+
+    class FakeConnection:
+        def __init__(self):
+            self.statements = statements
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def cursor(self, row_factory=None):
+            return FakeCursor(self)
+
+        def execute(self, sql, params=None):
+            self.statements.append((sql, params))
+
+        def commit(self):
+            self.statements.append(("COMMIT", None))
+
+    class FakePool:
+        def connection(self):
+            return FakeConnection()
+
+    monkeypatch.setattr(history, "_get_pool", lambda: FakePool())
+    market_data = {
+        "status": "LIVE",
+        "provider": "Binance public spot API (Vision fallback)",
+        "candles": [{
+            "time": candle_time,
+            "open": 43300.0,
+            "high": 43600.0,  # SL was touched somewhere in this candle.
+            "low": 43100.0,   # Entry was also touched; OHLC cannot establish order.
+            "close": 43250.0,
+            "closed": True,
+        }],
+    }
+
+    assert history.refresh_setup_outcomes("BTCUSD", "4h", market_data) == 1
+    updates = [sql for sql, _ in statements if "UPDATE goldsight_setup_history" in sql]
+    assert any("SET status='ACTIVE'" in sql for sql in updates)
+    assert not any("SET status=%s" in sql and "outcome_price" in sql for sql in updates)
