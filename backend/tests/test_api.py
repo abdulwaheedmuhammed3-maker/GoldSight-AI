@@ -1210,6 +1210,13 @@ def test_market_endpoint_exposes_zone_candidates_for_all_eleven_timeframes(monke
         "symbol": "BTCUSD",
         "timeframes": frames,
         "selected_trade_timeframe": None,
+        "setup_capacity": {
+            "maximum_per_instrument": 2,
+            "active_count": 1,
+            "available_slots": 1,
+            "blocked": False,
+            "scope": "PER_INSTRUMENT",
+        },
         "liquidity_delivery": None,
         "gci_context": None,
     }
@@ -1227,6 +1234,9 @@ def test_market_endpoint_exposes_zone_candidates_for_all_eleven_timeframes(monke
     assert response.status_code == 200
     payload = response.json()
     assert len(payload["timeframe_candidates"]) == 11
+    assert [item["timeframe"] for item in payload["developing_zone_opportunities"]] == ["1h"]
+    assert payload["setup_capacity"]["maximum_per_instrument"] == 2
+    assert payload["setup_capacity"]["scope"] == "PER_INSTRUMENT"
     candidate = next(item for item in payload["timeframe_candidates"] if item["timeframe"] == "1h")
     assert candidate["candidate_side"] == "SELL"
     assert candidate["setup_state"] == "WATCHING"
