@@ -255,6 +255,34 @@ describe("Demo automatic execution", () => {
     expect(engine.getSnapshot().account?.balance).toBeCloseTo(289_500);
   });
 
+  it("keeps the pre-upgrade TP1 allocation for a restored open position", async () => {
+    const repository = new MemoryDemoRepository();
+    const firstEngine = new DemoTradingEngine(repository, () => 1_000);
+    await firstEngine.createAccount(300_000);
+    await firstEngine.setAutoTrading(true);
+    await firstEngine.setRiskPercent(5);
+    const signal = makeSignal("XAUUSD", "legacy-open-position");
+    const initial = makeQuote("XAUUSD", 1_000, 99.99, 100);
+    await firstEngine.onValidatedSignal(signal, makeState(initial));
+
+    const created = firstEngine.getSnapshot().positions[0];
+    expect(created).toBeDefined();
+    await repository.savePosition({
+      ...created!,
+      scaleOutPlan: undefined,
+      remainingFraction: 1,
+      reachedTargets: [],
+    });
+
+    const restoredEngine = new DemoTradingEngine(repository, () => 2_000);
+    await restoredEngine.hydrate();
+    const tp1 = makeQuote("XAUUSD", 2_000, 105, 105.01);
+    await restoredEngine.onQuote(tp1, makeState(tp1));
+
+    expect(restoredEngine.getSnapshot().positions[0]?.remainingFraction).toBeCloseTo(0.5);
+    expect(restoredEngine.getSnapshot().account?.balance).toBeCloseTo(307_500);
+  });
+
   it("keeps the last 30% open after TP3 and closes it only at TP4", async () => {
     const repository = new MemoryDemoRepository();
     const engine = new DemoTradingEngine(repository, () => 1_000);
