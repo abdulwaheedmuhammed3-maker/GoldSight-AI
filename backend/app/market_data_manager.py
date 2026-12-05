@@ -158,6 +158,17 @@ def _persist_verified_quote(symbol: str, quote: dict[str, Any]) -> None:
         )
 
 
+def _refresh_live_quote_outcomes(
+    symbol: str,
+    quote: dict[str, Any],
+    previous_quote: dict[str, Any] | None = None,
+) -> int:
+    """Advance persisted setup entry/TP/SL state from one accepted quote."""
+    from app.setup_history import refresh_setup_outcomes_from_quote
+
+    return refresh_setup_outcomes_from_quote(symbol, quote, previous_quote)
+
+
 def _offline(symbol: str, detail: str, last_quote: dict[str, Any] | None = None) -> dict[str, Any]:
     """Mark feed offline while retaining the last provider snapshot for display only."""
     retained = dict(last_quote or {})
@@ -200,6 +211,17 @@ async def _track_symbol(symbol: str) -> None:
                     await asyncio.to_thread(_persist_verified_quote, symbol, validated_quote)
                 except Exception:
                     LOGGER.exception("Could not persist verified quote for %s.", symbol)
+                try:
+                    await asyncio.to_thread(
+                        _refresh_live_quote_outcomes,
+                        symbol,
+                        validated_quote,
+                        previous_quote,
+                    )
+                except Exception:
+                    # Outcome tracking must not interrupt the independent quote
+                    # tracker or prevent the next provider refresh.
+                    LOGGER.exception("Live-quote setup outcome processing failed for %s.", symbol)
             else:
                 # An invalid/newly stale provider response must not erase the
                 # last verified price already held by this tracker.
