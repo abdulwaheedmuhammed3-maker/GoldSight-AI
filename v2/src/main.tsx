@@ -83,7 +83,7 @@ async function initializeForegroundRuntime(): Promise<void> {
     status.workerStatus !== "STOPPED" &&
     status.workerStatus !== "SERVICE_STOPPED" &&
     status.workerStatus !== "UNAVAILABLE");
-  if (status?.workerRunning || workerMayBeActive) await stopNativeBackgroundWorker();
+  if (status?.running && (status.workerRunning || workerMayBeActive)) await stopNativeBackgroundWorker();
   await startMarketDataRuntime();
 }
 
