@@ -82,7 +82,7 @@ export default function FeedSettingsPanel() {
       .then((savedKey) => {
         if (active) setHasSavedCredential(Boolean(savedKey));
       })
-      .catch((error: unknown) => {
+      .catch(() => {
         if (active) setMessage("Saved market-data key could not be read. Re-enter the key to reconnect.");
       });
     return () => { active = false; };
