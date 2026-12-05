@@ -108,7 +108,7 @@ export default function BackupRestorePanel() {
         placeholder="At least 8 characters"
       />
       <p className="feed-plan-note">
-        Encrypted with AES-256-GCM. Keep the password available when you restore; the SiftingIO API key is not included. On Android, choose Downloads or another folder in the save window.
+        AES-256-GCM encryption. Restore with the same password. The SiftingIO API key is not included. On Android, choose Downloads or another folder in the system save window.
       </p>
 
       <div className="backup-actions">
