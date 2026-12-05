@@ -937,3 +937,16 @@ def test_closed_batch_skips_all_candle_fetches_and_preserves_last_quote(monkeypa
     assert payload["timeframes"]["1w"]["status"] == "MARKET_CLOSED"
     assert payload["selected_trade"] is None
     assert payload["timeframes"]["5m"]["signal"]["signal_fresh"] is False
+
+
+def test_demo_reset_token_cannot_authorize_shared_demo_api(monkeypatch) -> None:
+    monkeypatch.delenv("DEMO_API_TOKEN", raising=False)
+    monkeypatch.setenv("DEMO_RESET_TOKEN", "separate-reset-secret-with-more-than-24-chars")
+
+    response = client.get(
+        "/api/v1/demo/account",
+        headers={"X-Demo-API-Token": "separate-reset-secret-with-more-than-24-chars"},
+    )
+
+    assert response.status_code == 503
+    assert "dedicated DEMO_API_TOKEN" in response.json()["detail"]
