@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 
 from app.market import MarketUnavailable, fetch_live_quote
 from app.market_hours import instrument_market_status
-from app.setup_history import database_configured, _database_url, _get_pool
+from app.setup_history import database_configured, _database_url, _get_pool, same_provider_source
 
 SUPPORTED_SYMBOLS = ("XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP")
 # Backward-compatible alias used by quote monitoring and market-data diagnostics.
@@ -196,7 +196,11 @@ async def _track_symbol(symbol: str) -> None:
             validated_quote = get_tracked_quote(symbol)
             if validated_quote.get("status") == "LIVE":
                 previous_price = None
-                if previous_quote and previous_quote.get("status") == "LIVE":
+                if (
+                    previous_quote
+                    and previous_quote.get("status") == "LIVE"
+                    and same_provider_source(previous_quote.get("provider"), validated_quote.get("provider"))
+                ):
                     try:
                         previous_price = float(previous_quote.get("price"))
                     except (TypeError, ValueError, OverflowError):
