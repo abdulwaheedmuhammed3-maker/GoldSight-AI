@@ -2434,44 +2434,34 @@ def market_session(symbol: str):
 
 
 def market_batch(symbol: str):
-    """Fetch the four supported signal timeframes once and return all analyses together."""
+    """Return chart candles and independently evaluated setup candidates for all supported frames."""
     symbol = symbol.upper()
     if symbol not in {"XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP"}:
-        raise HTTPException(status_code=404, detail="Supported symbols: XAUUSD, BTCUSD, EURUSD, GBPUSD and EURGBP.")
+        raise HTTPException(status_code=404, detail="Unsupported market symbol.")
 
-    # Resolve the market schedule before any candle-history request. A
-    # confirmed closure is a no-scan state: serve the last quote and let the
-    # client retain completed historical candles from its validated cache.
     preflight_quote = get_tracked_quote(symbol)
     configured_provider = _configured_market_session_provider(symbol, preflight_quote)
     preflight_session = instrument_market_status(symbol, provider=configured_provider)
     if preflight_session["market_status"] == "MARKET_CLOSED":
         return _closed_market_batch(symbol, preflight_session, preflight_quote)
 
-    # Analyze all supported timeframes on every open-session batch request.
-    # Persistence deduplicates an identical signal candle without suppressing other setups.
-    scan_setups = True
-
-    timeframes = ("5m", "15m", "1h", "4h")
-    context_timeframes = (*timeframes, "1w")
-    fetched = {}
-    errors = {}
-    fetch_timings_ms = {}
+    # Every chart timeframe is scanned independently. Only 1M/1W/1D/4H
+    # supply the higher-timeframe trend context used to validate candidates.
+    timeframes = EXECUTION_TIMEFRAMES
+    context_timeframes = CONTEXT_TIMEFRAMES
+    fetched: dict[str, dict] = {}
+    errors: dict[str, str] = {}
+    fetch_timings_ms: dict[str, float] = {}
     batch_fetch_started = perf_counter()
     batch_route_started = batch_fetch_started
-    analysis_timings_ms = {}
+    analysis_timings_ms: dict[str, float] = {}
 
-    # Weekly direction is fetched once alongside the four execution charts and
-    # reused as context; it is not an independent weekly entry signal.
-    with ThreadPoolExecutor(max_workers=5) as executor:
+    with ThreadPoolExecutor(max_workers=6) as executor:
         pending = {}
         fetch_started = {}
-        for tf in context_timeframes:
+        for tf in timeframes:
             fetch_started[tf] = perf_counter()
-            # Route execution-frame reads through the shared timeframe wrapper.
-            # This preserves 45M aggregation compatibility and provider monkeypatching
-            # in diagnostics/tests; weekly remains a cached context-only request.
-            fetcher = _fetch_cached_context_market if tf == "1w" else fetch_timeframe_market
+            fetcher = _fetch_cached_context_market if tf in context_timeframes else fetch_timeframe_market
             pending[executor.submit(fetcher, symbol, tf)] = tf
         for future in as_completed(pending):
             tf = pending[future]
@@ -2482,13 +2472,12 @@ def market_batch(symbol: str):
             finally:
                 fetch_timings_ms[tf] = round((perf_counter() - fetch_started[tf]) * 1000, 1)
 
-    # The quote/session preflight above establishes the reference state.
-    # Prefer the actual candle provider if it differs from the configured hint.
-    quote_snapshot = preflight_quote
-    session_provider = (
-        (fetched.get("5m") or fetched.get("4h") or {}).get("provider")
-        or configured_provider
-    )
+    # The quote/session preflight is independent of candle freshness.
+    session_provider = next((
+        (fetched.get(tf) or {}).get("provider")
+        for tf in ("5m", "15m", "1h", "4h", "1w")
+        if (fetched.get(tf) or {}).get("provider")
+    ), configured_provider)
     session = instrument_market_status(symbol, provider=session_provider)
     session_closed = session["market_status"] == "MARKET_CLOSED"
 
@@ -2497,78 +2486,89 @@ def market_batch(symbol: str):
         for tf in context_timeframes
     }
     trends = {tf: item["trend"] for tf, item in context_diagnostics.items()}
-    results = {}
+    results: dict[str, dict] = {}
+    higher_timeframe_map = {
+        "1M": None,
+        "1w": "1M",
+        "1d": "1w",
+        "4h": "1d",
+        "2h": "4h",
+        "1h": "4h",
+        "45m": "1h",
+        "30m": "1h",
+        "15m": "1h",
+        "5m": "15m",
+        "1m": "5m",
+    }
 
     for timeframe in timeframes:
         analysis_started = perf_counter()
-        if timeframe not in fetched:
+        market_data = fetched.get(timeframe)
+        if market_data is None:
             reason = errors.get(timeframe, "Market data unavailable.")
-            market_closed = session_closed
-            results[timeframe] = {
-                "symbol": symbol, "timeframe": timeframe,
-                "status": "MARKET_CLOSED" if market_closed else "OFFLINE",
+            market_status = "MARKET_CLOSED" if session_closed else "OFFLINE"
+            data = {
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "status": market_status,
+                "candle_status": market_status,
                 "market_status": session["market_status"],
                 "market_phase": session["market_phase"],
                 "next_open_at": session["next_open_at"],
                 "schedule_timezone": session["schedule_timezone"],
                 "schedule_source": session["schedule_source"],
                 "market_session": dict(session),
-                "provider": quote_snapshot.get("provider") or "none",
-                "price": quote_snapshot.get("price"),
-                "bid": quote_snapshot.get("bid"),
-                "ask": quote_snapshot.get("ask"),
-                "spread": quote_snapshot.get("spread"),
-                "updated_at": quote_snapshot.get("updated_at"),
-                "quote_status": quote_snapshot.get("status", "OFFLINE"),
+                "provider": preflight_quote.get("provider") or "none",
+                "price": preflight_quote.get("price"),
+                "bid": preflight_quote.get("bid"),
+                "ask": preflight_quote.get("ask"),
+                "spread": preflight_quote.get("spread"),
+                "updated_at": preflight_quote.get("updated_at"),
+                "quote_status": preflight_quote.get("status", "OFFLINE"),
                 "candles": [],
-                "candle_status": "MARKET_CLOSED" if market_closed else "OFFLINE",
-                "signal": {
-                    "status": "NO SETUP", "side": "NO SETUP", "entry": None,
-                    "stop_loss": None, "take_profits": [], "rr": None,
-                    "confidence": None,
-                    "reasons": [f"{symbol} market is closed; fresh signals are paused."] if market_closed else [reason],
-                    "invalidation": "No setup is available while the market is closed." if market_closed else "No setup is available while live data is offline.",
-                    "signal_time": None, "trend": "UNKNOWN",
-                    "signal_fresh": False, "signal_age_seconds": None,
-                },
+                "signal": no_setup(reason if not session_closed else f"{symbol} market is closed; fresh signals are paused."),
             }
-            results[timeframe]["market_intelligence"] = _market_intelligence(results[timeframe], timeframe)
+            data["signal"]["signal_fresh"] = False
+            data["signal"]["signal_age_seconds"] = None
+            data["market_intelligence"] = _market_intelligence(data, timeframe)
+            results[timeframe] = data
             analysis_timings_ms[timeframe] = round((perf_counter() - analysis_started) * 1000, 1)
             continue
 
-        data = dict(fetched[timeframe])
+        data = dict(market_data)
         data["timeframe"] = timeframe
         data["candles"] = normalize_candles(data.get("candles", []))
-        higher_tf = {"5m": "15m", "15m": "1h", "1h": "4h"}.get(timeframe)
-        higher_candles = fetched.get(higher_tf, {}).get("candles", []) if higher_tf else None
+        higher_tf = higher_timeframe_map[timeframe]
+        higher_candles = (fetched.get(higher_tf) or {}).get("candles", []) if higher_tf else None
         if higher_tf:
             data["higher_timeframe"] = higher_tf
-            data["higher_timeframe_status"] = fetched.get(higher_tf, {}).get("status", "UNAVAILABLE")
+            data["higher_timeframe_status"] = (fetched.get(higher_tf) or {}).get("status", "UNAVAILABLE")
 
         signal_candles = completed_candles(data["candles"], timeframe)
-        signal_higher_candles = completed_candles(higher_candles, higher_tf) if higher_tf and higher_candles else higher_candles
-        if scan_setups:
-            signal = analyze(
-                signal_candles, symbol, timeframe, data.get("spread"),
-                signal_higher_candles, include_last_completed=True,
+        signal_higher_candles = (
+            completed_candles(higher_candles, higher_tf)
+            if higher_tf and higher_candles else higher_candles
+        )
+        signal = analyze(
+            signal_candles, symbol, timeframe, data.get("spread"),
+            signal_higher_candles, include_last_completed=True,
+        )
+        if higher_tf and not higher_candles:
+            signal = no_setup(
+                f"Higher-timeframe data unavailable ({higher_tf}); waiting before evaluating an actionable trade."
             )
-        else:
-            signal = no_setup("Setup scan paused: symbol-wide 10-minute cooldown is active.")
-            signal["signal_fresh"] = False
-            signal["signal_age_seconds"] = None
-            signal["last_completed_candle_time"] = None
-        if higher_tf and higher_tf not in fetched:
-            signal = no_setup(f"Higher-timeframe data unavailable ({higher_tf}); waiting before evaluating an actionable trade.")
-            signal["higher_timeframe_trend"] = "UNKNOWN"
+            signal["higher_timeframe_trend"] = trends.get(higher_tf, "UNKNOWN")
             signal["setup_state"] = "WATCHING"
-            signal["pending_conditions"] = [f"Waiting for live {higher_tf} candles before confirming direction."]
+            signal["pending_conditions"] = [
+                f"Waiting for live {higher_tf} candles before confirming direction."
+            ]
         signal = _require_live_spread(signal, data)
 
-        seconds = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1w": 604800}[timeframe]
         if signal_candles:
             completed_bar = signal_candles[-1]
             candle_time = int(completed_bar.get("time", 0))
-            age = int(datetime.now(timezone.utc).timestamp() - (candle_time + seconds))
+            close_time = candle_close_timestamp(candle_time, timeframe)
+            age = int(datetime.now(timezone.utc).timestamp() - close_time)
             signal["last_completed_candle_time"] = datetime.fromtimestamp(candle_time, timezone.utc).isoformat()
             signal["signal_age_seconds"] = max(0, age)
             freshness_window = _signal_freshness_window_seconds(timeframe)
@@ -2589,14 +2589,9 @@ def market_batch(symbol: str):
 
         candle_feed_fresh = False
         if signal_candles:
-            latest_candle = signal_candles[-1]
-            candle_seconds = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}[timeframe]
-            candle_age = datetime.now(timezone.utc).timestamp() - (
-                int(latest_candle["time"]) + candle_seconds
-            )
-            candle_feed_fresh = (
-                -30 <= candle_age <= _signal_freshness_window_seconds(timeframe)
-            )
+            close_time = candle_close_timestamp(int(signal_candles[-1]["time"]), timeframe)
+            candle_age = datetime.now(timezone.utc).timestamp() - close_time
+            candle_feed_fresh = -30 <= candle_age <= _signal_freshness_window_seconds(timeframe)
 
         signal = _apply_batch_timeframe_context(
             signal, timeframe, trends, context_diagnostics=context_diagnostics,
@@ -2608,9 +2603,6 @@ def market_batch(symbol: str):
             signal["news_context"] = None
             signal["news_context_status"] = "NO_ACTIVE_SETUP"
 
-        # Preserve the actual independent quote-feed state, but let a confirmed
-        # scheduled closure override chart-feed freshness and every actionable
-        # setup state. Last prices and completed candles remain displayable.
         data["quote_status"] = data.get("status")
         data["market_status"] = session["market_status"]
         data["market_phase"] = session["market_phase"]
@@ -2622,120 +2614,66 @@ def market_batch(symbol: str):
             signal = no_setup(f"{symbol} market is closed; fresh signals are paused.")
             signal["signal_fresh"] = False
             signal["signal_age_seconds"] = None
-            data["price"] = data.get("price") if data.get("price") is not None else quote_snapshot.get("price")
-            data["bid"] = data.get("bid") if data.get("bid") is not None else quote_snapshot.get("bid")
-            data["ask"] = data.get("ask") if data.get("ask") is not None else quote_snapshot.get("ask")
-            data["spread"] = data.get("spread") if data.get("spread") is not None else quote_snapshot.get("spread")
-            data["updated_at"] = data.get("updated_at") or quote_snapshot.get("updated_at")
+            data["price"] = data.get("price") if data.get("price") is not None else preflight_quote.get("price")
+            data["bid"] = data.get("bid") if data.get("bid") is not None else preflight_quote.get("bid")
+            data["ask"] = data.get("ask") if data.get("ask") is not None else preflight_quote.get("ask")
+            data["spread"] = data.get("spread") if data.get("spread") is not None else preflight_quote.get("spread")
+            data["updated_at"] = data.get("updated_at") or preflight_quote.get("updated_at")
             data["candle_status"] = "MARKET_CLOSED"
             data["status"] = "MARKET_CLOSED"
         else:
             data["candle_status"] = "LIVE" if candle_feed_fresh else "STALE"
             data["status"] = data["candle_status"]
         data["signal"] = signal
+        if timeframe in context_timeframes:
+            diagnostic = context_diagnostics[timeframe]
+            data["context_status"] = diagnostic["status"]
+            data["context_age_seconds"] = diagnostic["age_seconds"]
+            data["context_trend"] = diagnostic["trend"]
         data["market_intelligence"] = _market_intelligence(data, timeframe)
         results[timeframe] = data
         analysis_timings_ms[timeframe] = round((perf_counter() - analysis_started) * 1000, 1)
 
-    # Trend candles and Live Market Watch ticks are distinct provider reads.
-    # A batch is LIVE only when every required timeframe has fresh completed candles.
     selected_trade_timeframe = _select_highest_correlated_trade_timeframe(results)
-    weekly_data = fetched.get("1w") or {}
-    weekly_diagnostics = context_diagnostics["1w"]
-    weekly_state = (
-        "LIVE" if weekly_diagnostics["status"] == "LIVE"
-        else "STALE" if weekly_diagnostics["status"] in {"STALE", "INSUFFICIENT"}
-        else "OFFLINE"
-    )
-    weekly_quote = fetched.get("4h") or {}
-    results["1w"] = {
-        "symbol": symbol,
-        "timeframe": "1w",
-        "status": weekly_state,
-        "candle_status": weekly_state,
-        "quote_status": quote_snapshot.get("status", "OFFLINE"),
-        "provider": weekly_data.get("provider", "none"),
-        "price": weekly_quote.get("price") or quote_snapshot.get("price"),
-        "bid": weekly_quote.get("bid") or quote_snapshot.get("bid"),
-        "ask": weekly_quote.get("ask") or quote_snapshot.get("ask"),
-        "spread": weekly_quote.get("spread") or quote_snapshot.get("spread"),
-        "digits": weekly_quote.get("digits", 2),
-        "updated_at": quote_snapshot.get("updated_at") or weekly_quote.get("updated_at"),
-        "candles": normalize_candles(weekly_data.get("candles", [])),
-        "signal": {
-            "status": "NO SETUP", "side": "NO SETUP",
-            "entry": None, "stop_loss": None, "take_profits": [],
-            "rr": None, "confidence": None, "reasons": [
-                "Weekly candles provide directional context only; entries use the 4H, 1H, 15M and 5M execution chain."
-                if weekly_state == "LIVE" else
-                f"Weekly directional context is {weekly_state.lower()}; actionable setups are paused."
-            ],
-            "invalidation": "Weekly trend is context, not a weekly entry signal.",
-            "signal_time": None, "trend": weekly_diagnostics["trend"],
-            "signal_fresh": False, "signal_age_seconds": weekly_diagnostics["age_seconds"],
-        },
-        "context_status": weekly_diagnostics["status"],
-        "context_age_seconds": weekly_diagnostics["age_seconds"],
-        "market_status": session["market_status"],
-        "market_phase": session["market_phase"],
-        "next_open_at": session["next_open_at"],
-        "schedule_timezone": session["schedule_timezone"],
-        "schedule_source": session["schedule_source"],
-        "market_session": dict(session),
-    }
-    if session_closed:
-        results["1w"].update({
-            "status": "MARKET_CLOSED",
-            "candle_status": "MARKET_CLOSED",
-            "price": results["1w"].get("price") if results["1w"].get("price") is not None else quote_snapshot.get("price"),
-            "bid": results["1w"].get("bid") if results["1w"].get("bid") is not None else quote_snapshot.get("bid"),
-            "ask": results["1w"].get("ask") if results["1w"].get("ask") is not None else quote_snapshot.get("ask"),
-            "spread": results["1w"].get("spread") if results["1w"].get("spread") is not None else quote_snapshot.get("spread"),
-            "updated_at": results["1w"].get("updated_at") or quote_snapshot.get("updated_at"),
-            "signal": no_setup(f"{symbol} market is closed; weekly candles remain directional context only."),
-        })
-        results["1w"]["signal"]["signal_fresh"] = False
-
     candle_states = [results[tf].get("candle_status", "OFFLINE") for tf in timeframes]
     candle_status = _batch_candle_feed_status(candle_states, session_closed=session_closed)
 
-    # Experimental parallel model: this payload is research-only and is never
-    # copied into signal, Setup History, push notifications, or demo execution.
+    # Liquidity Delivery consumes exactly the four designated higher-timeframe
+    # contexts. It does not read the intraday scanner frames.
     liquidity_frames = {
         tf: completed_candles(
             normalize_candles((fetched.get(tf) or {}).get("candles", [])), tf,
         ) if fetched.get(tf) else []
-        for tf in ("1w", "4h", "1h", "15m", "5m")
+        for tf in context_timeframes
     }
     liquidity_statuses = {
-        "1w": weekly_state,
-        **{tf: str(results[tf].get("candle_status") or "OFFLINE") for tf in timeframes},
+        tf: str(context_diagnostics[tf]["status"])
+        for tf in context_timeframes
     }
     liquidity_delivery = analyze_liquidity_delivery(
         symbol=symbol,
         candles_by_timeframe=liquidity_frames,
         timeframe_statuses=liquidity_statuses,
-        quote=quote_snapshot,
+        quote=preflight_quote,
         now=datetime.now(timezone.utc),
         market_open=not session_closed,
     )
     gci_context = None
     if symbol == "XAUUSD":
-        # One current point only; avoid rebuilding the historical chart series
-        # during each 30-second scanner pass.
         gci_context = calculate_gold_cycle_index(
             liquidity_frames["1w"],
             symbol="XAUUSD",
             provider=(fetched.get("1w") or {}).get("provider"),
             max_history_points=1,
         )
+
     return {
         "symbol": symbol,
         "status": candle_status,
         "candle_feed_status": candle_status,
-        "quote_status": quote_snapshot.get("status", "OFFLINE"),
-        "live_market_watch_quote": quote_snapshot,
-        "feed_relationship": "Trend uses provider candles; Live Market Watch uses an independent tick tracker. Statuses may differ during provider outages or candle delays.",
+        "quote_status": preflight_quote.get("status", "OFFLINE"),
+        "live_market_watch_quote": preflight_quote,
+        "feed_relationship": "Chart and setup scans use their selected timeframe candles; Trend Alignment and Liquidity Delivery use only 1M, 1W, 1D and 4H.",
         "market_status": session["market_status"],
         "market_phase": session["market_phase"],
         "next_open_at": session["next_open_at"],
@@ -2743,9 +2681,7 @@ def market_batch(symbol: str):
         "schedule_source": session["schedule_source"],
         "market_session": dict(session),
         "timeframes": results,
-        "context_timeframes": {
-            tf: context_diagnostics[tf] for tf in ("5m", "15m", "1h", "4h", "1w")
-        },
+        "context_timeframes": context_diagnostics,
         "selected_trade_timeframe": selected_trade_timeframe,
         "liquidity_delivery": liquidity_delivery,
         "gci_context": gci_context,
@@ -2762,10 +2698,10 @@ def market_batch(symbol: str):
         "provider_batch_fetch_elapsed_ms": round((perf_counter() - batch_fetch_started) * 1000, 1),
         "timeframe_analysis_timings_ms": analysis_timings_ms,
         "market_batch_total_elapsed_ms": round((perf_counter() - batch_route_started) * 1000, 1),
-        "provider_errors": _batch_provider_errors(errors, quote_snapshot),
+        "provider_errors": _batch_provider_errors(errors, preflight_quote),
         "quote_error": (
-            quote_snapshot.get("detail")
-            if quote_snapshot.get("status") != "LIVE" else None
+            preflight_quote.get("detail")
+            if preflight_quote.get("status") != "LIVE" else None
         ),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
