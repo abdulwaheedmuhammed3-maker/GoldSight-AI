@@ -184,10 +184,13 @@ export default function JournalWorkspace() {
       <section className="journal-history-panel surface">
         <div className="journal-history-heading">
           <div><span className="card-kicker">YOUR RECORDS</span><h2>Trade history</h2></div>
-          <select aria-label="Filter trades by instrument" value={filter} onChange={(event) => setFilter(event.target.value)}>
-            <option value="ALL">All instruments</option>
-            {instruments.map((symbol) => <option key={symbol} value={symbol}>{symbol}</option>)}
-          </select>
+          <label className="journal-history-filter">
+            <span>INSTRUMENT</span>
+            <select id="journal-instrument-filter" aria-label="Filter trades by instrument" value={filter} onChange={(event) => setFilter(event.target.value)}>
+              <option value="ALL">All instruments</option>
+              {instruments.map((symbol) => <option key={symbol} value={symbol}>{symbol}</option>)}
+            </select>
+          </label>
         </div>
         {loading ? <p className="journal-empty">Loading your local trades…</p> : null}
         {loadError ? <p className="journal-error">{loadError}</p> : null}
