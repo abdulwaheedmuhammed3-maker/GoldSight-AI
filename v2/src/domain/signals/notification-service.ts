@@ -144,7 +144,7 @@ export async function notifyActiveSetups(signals: readonly TradingSignal[]): Pro
     (timeframes.length > 1 ? " (" + timeframes.join(" / ") + ")" : "");
   const body = timeframes.length + " timeframe setup" + (timeframes.length === 1 ? "" : "s") +
     " · Live price monitoring started";
-  const largeBody = grouped.map(signalSetupLine).join("\\n\\n");
+  const largeBody = grouped.map(signalSetupLine).join("\n\n");
   const groupId = "active:" + first.instrumentId + ":" + first.side;
 
   if (Capacitor.isNativePlatform()) {
