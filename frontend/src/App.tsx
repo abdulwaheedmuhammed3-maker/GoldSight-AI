@@ -1309,15 +1309,25 @@ export default function App() {
             // This request is independent from forecast candles and setup analysis.
             const response = await fetch(`${API}/api/v1/quotes/${marketSymbol}`, { cache: 'no-store' })
             const json = await response.json()
-            if (!response.ok || json.status !== 'LIVE' || typeof json.price !== 'number' || !Number.isFinite(json.price)) {
-              throw new Error(json.detail || 'Independent quote feed unavailable')
+            const sourceTimeMs = typeof json.updated_at === 'string' ? Date.parse(json.updated_at) : Number.NaN
+            const quoteAgeSeconds = Number.isFinite(sourceTimeMs) ? (Date.now() - sourceTimeMs) / 1000 : Number.POSITIVE_INFINITY
+            if (!response.ok || json.status !== 'LIVE' ||
+                typeof json.price !== 'number' || !Number.isFinite(json.price) || json.price <= 0 ||
+                !Number.isFinite(sourceTimeMs) || quoteAgeSeconds < -5 || quoteAgeSeconds > 30) {
+              throw new Error(json.detail || 'Independent quote feed unavailable or older than 30 seconds')
             }
             const quote = {
               ...json,
               signal: { trend: 'UNKNOWN' },
               quote_type: json.quote_type || 'broker_quote',
             }
-            writeAppCache(quoteCacheKey(marketSymbol), { price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null, spread: getLastValidSpread(marketSymbol, quote.spread), digits: quote.digits, updated_at: quote.updated_at, provider: quote.provider || null })
+            const verifiedQuote: CachedQuote = {
+              price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null,
+              spread: getLastValidSpread(marketSymbol, quote.spread), digits: quote.digits,
+              updated_at: quote.updated_at, provider: quote.provider || null,
+            }
+            const newestQuote = newestVerifiedQuote(verifiedQuote, readCachedQuote(marketSymbol)) || verifiedQuote
+            writeAppCache(quoteCacheKey(marketSymbol), newestQuote)
             return [marketSymbol, quote] as const
           } catch (error) {
             const saved = readCachedQuote(marketSymbol)
@@ -1331,16 +1341,32 @@ export default function App() {
             const next = { ...(previous || {}) } as Record<Symbol, any>
             for (const [marketSymbol, quote] of results) {
               const prior = next[marketSymbol]
-              const hasFreshPrice = typeof quote.price === 'number' && Number.isFinite(quote.price)
-              const hasPriorPrice = typeof prior?.price === 'number' && Number.isFinite(prior.price)
-              const priorUpdatedAt = prior?.updated_at ? new Date(prior.updated_at).getTime() : 0
-              const cachedUpdatedAt = quote.updated_at ? new Date(quote.updated_at).getTime() : 0
-              const cachedQuoteIsNewer = cachedUpdatedAt > priorUpdatedAt
-              const useCachedQuote = hasPriorPrice && cachedQuoteIsNewer && typeof quote.price === 'number' && Number.isFinite(quote.price)
-              next[marketSymbol] = hasFreshPrice ? quote : {
-                ...quote,                price: useCachedQuote ? quote.price : hasPriorPrice ? prior.price : quote.price,
-                updated_at: useCachedQuote ? quote.updated_at : hasPriorPrice ? prior.updated_at : quote.updated_at,
-                provider: useCachedQuote ? quote.provider : prior?.provider || quote.provider,
+              const hasIncomingPrice = typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0
+              const hasPriorPrice = typeof prior?.price === 'number' && Number.isFinite(prior.price) && prior.price > 0
+              const incomingStamp = typeof quote.updated_at === 'string' ? Date.parse(quote.updated_at) : Number.NaN
+              const priorStamp = typeof prior?.updated_at === 'string' ? Date.parse(prior.updated_at) : Number.NaN
+              const incomingAge = Number.isFinite(incomingStamp) ? (Date.now() - incomingStamp) / 1000 : Number.POSITIVE_INFINITY
+              const priorAge = Number.isFinite(priorStamp) ? (Date.now() - priorStamp) / 1000 : Number.POSITIVE_INFINITY
+              const incomingIsFresh = quote.status === 'LIVE' && hasIncomingPrice &&
+                Number.isFinite(incomingStamp) && incomingAge >= -5 && incomingAge <= 30
+              const priorIsFresh = prior?.status === 'LIVE' && hasPriorPrice &&
+                Number.isFinite(priorStamp) && priorAge >= -5 && priorAge <= 30
+              const incomingIsNewest = !Number.isFinite(priorStamp) || incomingStamp >= priorStamp
+
+              if (incomingIsFresh && incomingIsNewest) {
+                next[marketSymbol] = { ...prior, ...quote, status: 'LIVE', last_known: false }
+                continue
+              }
+
+              // Never let an older response replace a newer quote received by
+              // the priority poll. Retain the last accepted price, but mark it
+              // offline once its original source timestamp exceeds 30 seconds.
+              next[marketSymbol] = {
+                ...(prior || quote),
+                status: priorIsFresh ? 'LIVE' : 'OFFLINE',
+                price: hasPriorPrice ? prior.price : (hasIncomingPrice ? quote.price : null),
+                updated_at: hasPriorPrice ? prior.updated_at : (quote.updated_at || null),
+                provider: hasPriorPrice ? prior.provider : (quote.provider || null),
                 last_known: Boolean(hasPriorPrice || quote.last_known),
               }
             }
@@ -1355,7 +1381,7 @@ export default function App() {
     const startPolling = () => {
       if (cancelled || document.visibilityState !== 'visible' || refreshTimer !== undefined) return
       void refreshHomeMarkets()
-      refreshTimer = window.setInterval(() => { void refreshHomeMarkets() }, 30000)
+      refreshTimer = window.setInterval(() => { void refreshHomeMarkets() }, 15000)
     }
     const stopPolling = () => {
       if (refreshTimer !== undefined) { window.clearInterval(refreshTimer); refreshTimer = undefined }
