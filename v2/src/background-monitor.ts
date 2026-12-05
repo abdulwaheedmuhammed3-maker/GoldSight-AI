@@ -1,18 +1,7 @@
 import { startMarketDataRuntime } from "./domain/market-data/runtime";
+import type { BackgroundMarketBridge } from "./domain/market-data/secure-credentials";
 
-interface BackgroundMarketBridge {
-  getSiftingIoKey(): string | null;
-  notifyTradeEvent(title: string, body: string, eventId: string): void;
-  reportWorkerStatus(status: string): void;
-}
-
-declare global {
-  interface Window {
-    TradeSightBackground?: BackgroundMarketBridge;
-  }
-}
-
-const bridge = window.TradeSightBackground;
+const bridge: BackgroundMarketBridge | undefined = window.TradeSightBackground;
 if (!bridge) {
   throw new Error("TradeSight native background bridge is unavailable.");
 }
@@ -24,7 +13,7 @@ class BackgroundNotification {
   static readonly permission = "granted";
 
   constructor(title: string, options?: NotificationOptions) {
-    bridge?.notifyTradeEvent(
+    bridge.notifyTradeEvent(
       title,
       options?.body ?? "",
       options?.tag ?? title,
