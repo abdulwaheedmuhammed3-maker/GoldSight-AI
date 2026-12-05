@@ -2955,8 +2955,8 @@ export default function App() {
     </section>
     {marketClosed && <section className="market-session-banner" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}} role="status" aria-live="polite">
       <div className="market-session-banner-title"><span aria-hidden="true">⏸</span><strong>MARKET CLOSED</strong></div>
-      <span>{(current?.market_phase || 'SCHEDULED CLOSURE').replace(/_/g, ' ')}</span>
-      {current?.next_open_at && <span>Next open · {dateFmt(current.next_open_at)}</span>}
+      <span>{(marketSessions[symbol]?.market_phase || current?.market_phase || 'SCHEDULED CLOSURE').replace(/_/g, ' ')}</span>
+      {(marketSessions[symbol]?.next_open_at || current?.next_open_at) && <span>Next open · {dateFmt(marketSessions[symbol]?.next_open_at || current?.next_open_at || null)}</span>}
     </section>}
     <section className="panel" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       <div className="panel-head">
