@@ -12,7 +12,24 @@ export function useInstrumentMarketState(instrumentId: string): InstrumentMarket
 
 export function useCanonicalQuote(instrumentId: string): InstrumentQuoteState {
   const [state, setState] = useState<InstrumentQuoteState>(() => quoteStore.getSnapshot(instrumentId));
-  useEffect(() => quoteStore.subscribe(instrumentId, setState), [instrumentId]);
+  useEffect(() => {
+    const refresh = () => {
+      const next = quoteStore.getSnapshot(instrumentId);
+      setState((current) =>
+        current.version === next.version &&
+        current.freshness === next.freshness &&
+        current.quoteAgeMs === next.quoteAgeMs
+          ? current
+          : next,
+      );
+    };
+    const unsubscribe = quoteStore.subscribe(instrumentId, refresh);
+    const timer = window.setInterval(refresh, 1_000);
+    return () => {
+      window.clearInterval(timer);
+      unsubscribe();
+    };
+  }, [instrumentId]);
   return state;
 }
 

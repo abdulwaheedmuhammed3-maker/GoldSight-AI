@@ -26,6 +26,26 @@ export interface TradeJournalRecord extends TradeJournalDraft {
   readonly signalId: string | null;
 }
 
+export interface TradeJournalSummary {
+  readonly count: number;
+  readonly winRate: number;
+  readonly netR: number;
+}
+
+/** Summarize exactly the records supplied by the active instrument filter. */
+export function summarizeTradeJournalRecords(
+  records: readonly TradeJournalRecord[],
+): TradeJournalSummary {
+  const count = records.length;
+  const wins = records.filter((record) => record.outcome === "WIN").length;
+  const netR = records.reduce((sum, record) => sum + record.resultR, 0);
+  return {
+    count,
+    winRate: count ? wins / count * 100 : 0,
+    netR,
+  };
+}
+
 export interface TradeJournalRepository {
   list(): Promise<readonly TradeJournalRecord[]>;
   save(record: TradeJournalRecord): Promise<void>;

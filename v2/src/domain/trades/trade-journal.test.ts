@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createTradeJournalRecord } from "./trade-journal";
+import { createTradeJournalRecord, summarizeTradeJournalRecords } from "./trade-journal";
 
 const base = {
   instrumentId: "XAUUSD",
@@ -12,6 +12,28 @@ const base = {
   closedAtMs: 1_800_000_060_000,
   notes: "London session sweep",
 };
+
+describe("trade journal summaries", () => {
+  it("calculates win rate and net R from only the records supplied by the active filter", () => {
+    const goldWin = createTradeJournalRecord(base, { id: "gold-win" });
+    const goldLoss = createTradeJournalRecord({ ...base, exitPrice: 2_635 }, { id: "gold-loss" });
+    const bitcoinWin = createTradeJournalRecord({
+      ...base,
+      instrumentId: "BTCUSD",
+      entryPrice: 100,
+      exitPrice: 120,
+      stopLoss: 90,
+    }, { id: "bitcoin-win" });
+
+    const goldSummary = summarizeTradeJournalRecords([goldWin, goldLoss]);
+    expect(goldSummary).toEqual({ count: 2, winRate: 50, netR: 0.5 });
+
+    const bitcoinSummary = summarizeTradeJournalRecords([bitcoinWin]);
+    expect(bitcoinSummary).toEqual({ count: 1, winRate: 100, netR: 2 });
+
+    expect(summarizeTradeJournalRecords([])).toEqual({ count: 0, winRate: 0, netR: 0 });
+  });
+});
 
 describe("trade journal calculations", () => {
   it("calculates a BUY result in R without guessing contract value", () => {

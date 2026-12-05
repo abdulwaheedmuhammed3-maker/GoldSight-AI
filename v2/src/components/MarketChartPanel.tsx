@@ -5,6 +5,7 @@ import {
 } from "../domain/market-data/instrument-catalog";
 import type { VisibleInstrumentSymbol } from "../domain/market-data/feed-preferences";
 import { getMarketSessionStatus } from "../domain/market-data/market-session";
+import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
 import { marketEngine } from "../domain/market-data/runtime";
 import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
 import { useCanonicalQuote } from "../hooks/use-market-data";
@@ -49,7 +50,7 @@ export default function MarketChartPanel({
   }, [instrumentId, visibleInstrumentSymbols]);
 
   useEffect(() => {
-    const timer = window.setInterval(() => setClock(Date.now()), 15_000);
+    const timer = window.setInterval(() => setClock(Date.now()), 1_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -70,6 +71,14 @@ export default function MarketChartPanel({
   const price = quote.quote;
   const session = getMarketSessionStatus(instrumentId, clock);
   const marketClosed = !session.isOpen;
+  const priceIsCurrent = Boolean(
+    price && !marketClosed && getQuoteDisplayFreshness(quote) === "LIVE",
+  );
+  const priceLabel = !price
+    ? "WAITING FOR PRICE"
+    : priceIsCurrent
+      ? "CURRENT PRICE"
+      : "LAST ACCEPTED PRICE";
 
   return (
     <article className="surface chart-panel">
@@ -83,7 +92,7 @@ export default function MarketChartPanel({
 
       <div className="chart-price-strip">
         <div>
-          <span className="chart-price-label">{marketClosed ? "LAST ACCEPTED PRICE" : "CURRENT PRICE"} · {price?.priceBasis.toUpperCase() ?? "WAITING"}</span>
+          <span className="chart-price-label">{priceLabel}{price ? " · " + price.priceBasis.toUpperCase() : ""}</span>
           <strong>{price ? formatPrice(price.price, price.digits) : "—"}</strong>
         </div>
         <div className="chart-price-meta">
