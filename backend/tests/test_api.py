@@ -603,22 +603,25 @@ def test_health_reports_btc_analysis_and_demo_provider_separately(monkeypatch):
     assert "Exness CFD only" in btc["demo_execution"]
 
 
-def test_batch_timeframe_context_rejects_actionable_signal_when_weekly_context_missing():
+def test_batch_timeframe_context_does_not_veto_zone_signal_when_weekly_context_missing():
     from app.main import _apply_batch_timeframe_context
 
     signal = {
         "status": "BUY", "side": "BUY", "entry": 4050.0,
         "stop_loss": 4040.0, "take_profits": [4060.0, 4070.0, 4080.0],
+        "reasons": ["Completed demand/support rejection."],
     }
     result = _apply_batch_timeframe_context(
         signal, "15m",
         {"1h": "BULLISH", "4h": "BULLISH", "1w": "UNKNOWN"},
     )
 
-    assert result["status"] == "NO SETUP"
-    assert result["candidate_side"] == "BUY"
-    assert result["entry"] is None
-    assert any("1w context alignment" in item for item in result["pending_conditions"])
+    assert result["status"] == "BUY"
+    assert result["candidate_side"] is None
+    assert result["entry"] == 4050.0
+    assert result["timeframe_confluence"]["passed"] is False
+    assert any("1w context is OFFLINE" in reason for reason in result["reasons"])
+    assert result["pending_conditions"] == []
 
 
 def test_context_frame_diagnostics_accepts_fresh_completed_weekly_history():
