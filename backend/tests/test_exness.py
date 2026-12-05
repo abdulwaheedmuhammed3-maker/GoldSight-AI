@@ -28,12 +28,11 @@ def test_discovery_gateway_requires_configured_dns_widget_host(monkeypatch):
     "https://api.exness.com",
     "https://api.exness-api.com",
 ])
-def test_discovery_gateway_rejects_documentation_example_hosts(monkeypatch, host):
+def test_discovery_gateway_accepts_hostnames_shown_in_exness_dns_widget(monkeypatch, host):
     from app.exness import _discovery_gateway
 
     monkeypatch.setenv("EXN_DISCOVERY_BASE_URL", host)
-    with pytest.raises(MarketUnavailable, match="documentation example host"):
-        _discovery_gateway()
+    assert _discovery_gateway() == host
 
 
 def test_discovery_gateway_accepts_configured_https_dns_widget_host(monkeypatch):
