@@ -263,15 +263,25 @@ export default function SignalCentre() {
 
   useEffect(() => {
     let active = true;
+    const refreshMonitorStatus = () => {
+      if (!isNativeMarketMonitorAvailable()) return;
+      void getNativeMarketMonitorStatus().then((status) => {
+        if (active) setNativeMonitor(status);
+      }).catch((error: unknown) => {
+        console.error("TradeSight could not read Android monitor status", error);
+      });
+    };
     void getOutcomeNotificationPermission().then((permission) => {
       if (active) setNotificationPermission(permission);
     });
-    if (isNativeMarketMonitorAvailable()) {
-      void getNativeMarketMonitorStatus().then((status) => {
-        if (active) setNativeMonitor(status);
-      });
-    }
-    return () => { active = false; };
+    refreshMonitorStatus();
+    window.addEventListener("focus", refreshMonitorStatus);
+    document.addEventListener("visibilitychange", refreshMonitorStatus);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", refreshMonitorStatus);
+      document.removeEventListener("visibilitychange", refreshMonitorStatus);
+    };
   }, []);
 
   useEffect(() => {
@@ -313,10 +323,10 @@ export default function SignalCentre() {
 
       const requested = await startNativeMarketMonitor();
       setNativeMonitor(requested);
-      setMonitorMessage("Android accepted the monitoring-session request. Confirm the persistent TradeSight notification appears in the notification shade.");
+      setMonitorMessage("Monitoring session started. Move TradeSight to the background to transfer scanning to the independent V2 engine.");
       window.setTimeout(() => {
         void getNativeMarketMonitorStatus().then(setNativeMonitor);
-      }, 750);
+      }, 1_000);
     } catch (error) {
       console.error("TradeSight could not start Android background monitoring", error);
       setMonitorMessage(null);
@@ -538,12 +548,14 @@ export default function SignalCentre() {
             <strong>Android background monitoring</strong>
             <span>
               {nativeMonitor.running
-                ? "Foreground session active since " + (nativeMonitor.startedAtMs ? new Date(nativeMonitor.startedAtMs).toLocaleTimeString() : "recently")
-                : "Manage the Android background monitoring session."}
+                ? nativeMonitor.engineRunning
+                  ? "Independent V2 scanner active · " + (nativeMonitor.startedAtMs ? new Date(nativeMonitor.startedAtMs).toLocaleTimeString() : "session running")
+                  : "Monitoring armed · scanning stays in the visible app until you switch away"
+                : "Start a user-controlled V2 monitoring session that continues when you switch apps."}
             </span>
           </div>
           <span className={"monitor-state " + (nativeMonitor.running ? "monitor-active" : "monitor-stopped")}>
-            {nativeMonitor.running ? "ACTIVE" : "STOPPED"}
+            {nativeMonitor.running ? nativeMonitor.engineRunning ? "SCANNING" : "ARMED" : "STOPPED"}
           </span>
         </div>
         <button
