@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'frontend/**'
+      - 'backend/**'
       - '.github/workflows/android-build.yml'
 
 permissions:
