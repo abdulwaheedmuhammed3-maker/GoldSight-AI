@@ -289,6 +289,18 @@ def _demo_slice_pnl(
         return 0.0
 
 
+def _demo_result_reason(exit_reason: str, total_pnl: float) -> str:
+    """Report the net result; a non-negative breakeven-stop close is PROFIT."""
+    reason = str(exit_reason or "CLOSED").upper()
+    try:
+        net = float(total_pnl)
+    except (TypeError, ValueError, OverflowError):
+        return reason
+    if reason == "SL" and math.isfinite(net) and net >= 0:
+        return "PROFIT"
+    return reason
+
+
 def _quote_to_ngn_demo_rate(symbol: str) -> tuple[float | None, str]:
     """Return NGN per unit of an instrument's quote currency.
 
@@ -769,7 +781,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 total_pnl = partial_pnl + final_pnl
                 # close_reason is the overall trade result; trade_events keeps
                 # the mechanical exit trigger (SL) for auditability.
-                result_reason = "PROFIT" if reason == "SL" and total_pnl >= 0 else reason
+                result_reason = _demo_result_reason(reason, total_pnl)
                 conn.execute("""UPDATE goldsight_demo_trades SET status='CLOSED',closed_at=%s,
                   exit_price=%s,pnl=%s,close_reason=%s,lot_size=0 WHERE id=%s""",
                   (now, exit_price, total_pnl, result_reason, trade["id"]))
