@@ -2724,6 +2724,8 @@ def analyze(
         "status": side,
         "side": side,
         "setup_state": "CONFIRMED",
+        "candidate_side": None,
+        "pending_conditions": [],
         "entry_style": "SNIPER" if sniper else "STANDARD",
         "supply_demand_context": zone_context,
         "support_resistance_context": zone_context,
