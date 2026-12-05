@@ -2447,7 +2447,11 @@ def market_session(symbol: str):
     supported = {"XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP"}
     if symbol not in supported:
         raise HTTPException(status_code=404, detail="Unsupported market symbol.")
-    provider = _configured_market_session_provider(symbol)
+    try:
+        quote_snapshot = get_tracked_quote(symbol)
+    except Exception:
+        quote_snapshot = {}
+    provider = _configured_market_session_provider(symbol, quote_snapshot)
     return {"symbol": symbol, **instrument_market_status(symbol, provider=provider)}
 
 
