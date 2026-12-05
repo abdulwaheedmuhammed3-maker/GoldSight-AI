@@ -53,7 +53,7 @@ function getDemoWriteToken(): string {
 
 /** Adds the private shared-account header without storing the key in app caches. */
 export async function demoApiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
-  const token = getDemoApiToken();
+  const token = getDemoWriteToken();
   const headers = new Headers(init.headers);
   headers.set('X-Demo-Write-Token', token);
   const response = await fetch(input, { ...init, headers });
