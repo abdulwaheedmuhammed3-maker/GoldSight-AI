@@ -258,6 +258,37 @@ def _remaining_trade_fraction(trade: dict[str, Any]) -> float:
     return max(0.0, (100.0 - realized_pct) / 100.0)
 
 
+def _demo_slice_pnl(
+    trade: dict[str, Any],
+    lot: float,
+    exit_price: float,
+    original_lot: float,
+) -> float:
+    """Calculate signed realised P/L; a stop at entry is zero, not a full loss."""
+    if lot <= 0:
+        return 0.0
+    try:
+        entry = float(trade["entry"])
+        exit_value = float(exit_price)
+        direction = 1.0 if str(trade["side"]).upper() == "BUY" else -1.0
+        signed_move = (exit_value - entry) * direction
+        if not math.isfinite(signed_move):
+            return 0.0
+        if trade.get("lot_size") and trade.get("contract_size") and trade.get("quote_to_account_rate"):
+            return signed_move * lot * float(trade["contract_size"]) * float(trade["quote_to_account_rate"])
+        # A moved-to-entry stop has no remaining loss distance. Its residual
+        # position closes at zero P/L; previously realised TP slices are kept.
+        if abs(signed_move) <= 1e-12:
+            return 0.0
+        risk_distance = abs(entry - float(trade["stop_loss"]))
+        if not math.isfinite(risk_distance) or risk_distance <= 0:
+            return 0.0
+        fraction = lot / original_lot if original_lot > 0 else 0.0
+        return float(trade["risk_amount"]) * fraction * signed_move / risk_distance
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return 0.0
+
+
 def _quote_to_ngn_demo_rate(symbol: str) -> tuple[float | None, str]:
     """Return NGN per unit of an instrument's quote currency.
 
@@ -466,6 +497,15 @@ def initialize_demo_store() -> None:
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_trade_events_time_idx ON goldsight_demo_trade_events(occurred_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_trade_events_trade_idx ON goldsight_demo_trade_events(trade_id, occurred_at)")
+        # Overall result reflects total net realised P/L, not just the mechanical
+        # stop trigger. A breakeven stop after profitable scale-outs is PROFIT.
+        # Keep the original stop trigger in the separate trade-event ledger.
+        conn.execute("""
+          UPDATE goldsight_demo_trades
+          SET close_reason='PROFIT'
+          WHERE status='CLOSED' AND UPPER(COALESCE(close_reason,''))='SL'
+            AND COALESCE(pnl,0) >= 0
+        """)
         # Preserve today's/all-time reporting for trades closed before event logging shipped.
         conn.execute("""
           INSERT INTO goldsight_demo_trade_events (trade_id,event_type,price,pnl,occurred_at)
@@ -716,15 +756,9 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             partial_pnl = float(trade.get("partial_pnl") or 0)
 
             def _slice_pnl(lot, price, is_win):
-                if lot <= 0:
-                    return 0.0
-                if trade.get("lot_size") and trade.get("contract_size") and trade.get("quote_to_account_rate"):
-                    direction = 1.0 if trade["side"] == "BUY" else -1.0
-                    return (price - float(trade["entry"])) * direction * lot * float(trade["contract_size"]) * float(trade["quote_to_account_rate"])
-                risk_distance = abs(float(trade["entry"]) - float(trade["stop_loss"]))
-                reward_distance = abs(price - float(trade["entry"]))
-                fraction = lot / original_lot if original_lot > 0 else 0
-                return float(trade["risk_amount"]) * fraction * reward_distance / risk_distance if is_win and risk_distance > 0 else -float(trade["risk_amount"]) * fraction
+                # is_win is retained at the call sites for clarity, but P/L is
+                # always derived from signed movement relative to entry.
+                return _demo_slice_pnl(trade, lot, price, original_lot)
 
             if not won or not staged:
                 # For an SL after earlier scale-outs, close/P&L only the
@@ -733,9 +767,12 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 final_lot = current_lot
                 final_pnl = _slice_pnl(final_lot, exit_price, won)
                 total_pnl = partial_pnl + final_pnl
+                # close_reason is the overall trade result; trade_events keeps
+                # the mechanical exit trigger (SL) for auditability.
+                result_reason = "PROFIT" if reason == "SL" and total_pnl >= 0 else reason
                 conn.execute("""UPDATE goldsight_demo_trades SET status='CLOSED',closed_at=%s,
                   exit_price=%s,pnl=%s,close_reason=%s,lot_size=0 WHERE id=%s""",
-                  (now, exit_price, total_pnl, reason, trade["id"]))
+                  (now, exit_price, total_pnl, result_reason, trade["id"]))
                 conn.execute(
                     """INSERT INTO goldsight_demo_trade_events
                        (trade_id,event_type,price,volume_closed,pnl,occurred_at)
