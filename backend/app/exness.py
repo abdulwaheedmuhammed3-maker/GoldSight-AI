@@ -196,10 +196,7 @@ def _request_auth_diagnostics(
     try:
         actual_url = urlsplit(request.full_url)
         actual_path = actual_url.path + (("?" + actual_url.query) if actual_url.query else "")
-        result["signed_path_matches_transmitted_path"] = (
-            expected_path == actual_path
-            and request.get_method().upper() == str(headers.get("EXN-DATA", "") and "GET" or request.get_method()).upper()
-        )
+        result["signed_path_matches_transmitted_path"] = expected_path == actual_path
 
         encoded_data = headers["EXN-DATA"]
         encoded_signature = headers["EXN-SIGN"]
