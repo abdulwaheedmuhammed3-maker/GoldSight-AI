@@ -19,7 +19,16 @@ export default function TradeSetupChart({
   contextLabel = "TRADE VIEW",
   onClose,
 }: TradeSetupChartProps) {
-  const [timeframe, setTimeframe] = useState<SupportedTimeframe>(signal.timeframe);
+  const [timeframe, setTimeframe] = useState<SupportedTimeframe>(() => {
+    const key = "tradesight-v2-trade-chart-timeframe:" + signal.id;
+    try {
+      const saved = window.localStorage.getItem(key);
+      const allowed: readonly string[] = ["1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M"];
+      return saved && allowed.includes(saved) ? saved as SupportedTimeframe : signal.timeframe;
+    } catch {
+      return signal.timeframe;
+    }
+  });
   const [historyMessage, setHistoryMessage] = useState<string | null>(null);
   const providerId = signal.source;
 
@@ -38,6 +47,14 @@ export default function TradeSetupChart({
     signal.takeProfits.tp3,
     signal.takeProfits.tp4,
   ]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("tradesight-v2-trade-chart-timeframe:" + signal.id, timeframe);
+    } catch {
+      // Keep the chart usable when device storage is unavailable.
+    }
+  }, [signal.id, timeframe]);
 
   useEffect(() => {
     let active = true;
