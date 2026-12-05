@@ -66,7 +66,13 @@ function DemoPositionCard({
         ))}
       </div>
       <div className="demo-position-foot">
-        <span>{position.status === "OPEN" ? "Open R: " + (openR > 0 ? "+" : "") + openR.toFixed(2) + "R" : position.closeReason === "TP3" ? "All targets reached" : "Remaining risk stopped"}</span>
+        <span>{position.status === "OPEN"
+          ? "Open R: " + (openR > 0 ? "+" : "") + openR.toFixed(2) + "R"
+          : position.closeReason === "TP3" || position.closeReason === "TP4"
+            ? "All targets reached"
+            : position.closeReason === "MANUAL"
+              ? "Manually exited"
+              : "Remaining position stopped"}</span>
         <strong className={pnlClass}>{pnl > 0 ? "+" : ""}{formatNgn(pnl)}</strong>
       </div>
       {onOpen ? <div className="demo-position-view-hint">VIEW CURRENT CHART <span>↗</span></div> : null}
