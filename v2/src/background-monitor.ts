@@ -1,13 +1,5 @@
 import { startMarketDataRuntime } from "./domain/market-data/runtime";
 
-declare global {
-  interface Window {
-    TradeSightNative?: {
-      setEngineState?: (state: string) => void;
-    };
-  }
-}
-
 function setState(state: string): void {
   try {
     window.TradeSightNative?.setEngineState?.(state);
