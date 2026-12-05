@@ -274,13 +274,12 @@ export class SignalScanner {
       return record;
     }
 
-    const candles = {
-      "1w": this.market.getCandles(quote.instrumentId, "1w", quote.provider),
-      "4h": this.market.getCandles(quote.instrumentId, "4h", quote.provider),
-      "1h": this.market.getCandles(quote.instrumentId, "1h", quote.provider),
-      "15m": this.market.getCandles(quote.instrumentId, "15m", quote.provider),
-      "5m": this.market.getCandles(quote.instrumentId, "5m", quote.provider),
-    };
+    const candles = Object.fromEntries(
+      SIGNAL_TIMEFRAMES.map((timeframe) => [
+        timeframe,
+        this.market.getCandles(quote.instrumentId, timeframe, quote.provider),
+      ]),
+    ) as SignalEngineInput["candles"];
 
     const baseInput: SignalEngineInput = {
       instrumentId: quote.instrumentId,
@@ -311,9 +310,8 @@ export class SignalScanner {
       }
     }
 
-    // The four timeframe candidates can validate on the same market tick.
-    // Send one device alert per direction, containing every newly registered
-    // timeframe setup, instead of vibrating once per timeframe.
+    // Multiple timeframe candidates can validate on the same market tick.
+    // Send one device alert per direction instead of vibrating once per timeframe.
     const bySide = new Map<TradingSignal["side"], TradingSignal[]>();
     for (const signal of newlyRegisteredSignals) {
       const group = bySide.get(signal.side) ?? [];
