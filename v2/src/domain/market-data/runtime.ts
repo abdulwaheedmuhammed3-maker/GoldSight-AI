@@ -72,7 +72,6 @@ marketEngine.addQuoteObserver((quote) => {
 });
 
 export const signalScanner = new SignalScanner(marketEngine, quoteStore, outcomeMonitor);
-signalScanner.start();
 
 export const demoTradingEngine = new DemoTradingEngine();
 signalScanner.subscribeNewSignals((signal) => {
@@ -140,7 +139,7 @@ function feedNeedsRecovery(
  * CONNECTED flag. Cached quotes remain visible but cannot be used as live input.
  */
 export function recoverMarketDataConnections(reason = "app resumed"): Promise<void> {
-  if (typeof window === "undefined" || typeof navigator !== "undefined" && navigator.onLine === false) {
+  if (!runtimeEnabled || typeof window === "undefined" || typeof navigator !== "undefined" && navigator.onLine === false) {
     return Promise.resolve();
   }
   if (runtimeRecoveryInFlight) return runtimeRecoveryInFlight;
@@ -154,7 +153,8 @@ export function recoverMarketDataConnections(reason = "app resumed"): Promise<vo
 
     const allowDisconnectedRetry = reason !== "feed freshness watchdog";
     if (feedNeedsRecovery("BTCUSD", 5_000, 15_000, 20_000, allowDisconnectedRetry)) {
-      marketEngine.connect("BTCUSD", "Binance Spot");
+      if (!runtimeEnabled) return;
+    marketEngine.connect("BTCUSD", "Binance Spot");
       restarted.push("BTCUSD");
     }
 
@@ -222,9 +222,17 @@ function installRuntimeRecoveryListeners(): void {
 }
 
 let startup: Promise<void> | null = null;
+let runtimeEnabled = false;
 
+/**
+ * Start the shared V2 market, signal and demo engines in this WebView.
+ * The Android service starts the same bundle in its own WebView when the
+ * Activity becomes hidden, so only one instance owns provider connections.
+ */
 export function startMarketDataRuntime(): Promise<void> {
   if (startup) return startup;
+  runtimeEnabled = true;
+  signalScanner.start();
   startup = (async () => {
     try {
       await demoTradingEngine.hydrate();
@@ -270,7 +278,16 @@ export function startMarketDataRuntime(): Promise<void> {
       console.warn("TradeSight could not restore the saved SiftingIO connection.", error);
     }
 
-    installRuntimeRecoveryListeners();
+    if (runtimeEnabled) installRuntimeRecoveryListeners();
   })();
   return startup;
+}
+
+/** Stop this WebView's scanner and feeds before the service-owned engine starts. */
+export function stopMarketDataRuntime(): void {
+  runtimeEnabled = false;
+  signalScanner.stop();
+  marketEngine.disconnectAll();
+  disconnectSiftingIoFeeds();
+  startup = null;
 }
