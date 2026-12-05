@@ -16,6 +16,33 @@ def test_base64url_is_unpadded():
     assert "=" not in _b64url(b"goldsight")
 
 
+def test_discovery_gateway_requires_configured_dns_widget_host(monkeypatch):
+    from app.exness import _discovery_gateway
+
+    monkeypatch.delenv("EXN_DISCOVERY_BASE_URL", raising=False)
+    with pytest.raises(MarketUnavailable, match="DNS widget"):
+        _discovery_gateway()
+
+
+@pytest.mark.parametrize("host", [
+    "https://api.exness.com",
+    "https://api.exness-api.com",
+])
+def test_discovery_gateway_rejects_documentation_example_hosts(monkeypatch, host):
+    from app.exness import _discovery_gateway
+
+    monkeypatch.setenv("EXN_DISCOVERY_BASE_URL", host)
+    with pytest.raises(MarketUnavailable, match="documentation example host"):
+        _discovery_gateway()
+
+
+def test_discovery_gateway_accepts_configured_https_dns_widget_host(monkeypatch):
+    from app.exness import _discovery_gateway
+
+    monkeypatch.setenv("EXN_DISCOVERY_BASE_URL", "https://gateway.region.exness.example/")
+    assert _discovery_gateway() == "https://gateway.region.exness.example"
+
+
 def test_private_key_missing_fails_closed(monkeypatch):
     monkeypatch.delenv("EXN_PRIVATE_KEY", raising=False)
     with pytest.raises(MarketUnavailable, match="EXN_PRIVATE_KEY"):
