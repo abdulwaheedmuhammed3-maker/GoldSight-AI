@@ -20,6 +20,9 @@ interface PriceChartProps {
   timeframe: SupportedTimeframe;
   providerId: string;
   levels?: readonly PriceChartLevel[];
+  historyLoading?: boolean;
+  historyError?: string | null;
+  onRetryHistory?: () => void;
 }
 
 interface CandlePoint {
@@ -50,6 +53,9 @@ export default function PriceChart({
   timeframe,
   providerId,
   levels = [],
+  historyLoading = false,
+  historyError = null,
+  onRetryHistory,
 }: PriceChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const quote = useCanonicalQuote(instrumentId);
@@ -175,10 +181,25 @@ export default function PriceChart({
   return (
     <div className="price-chart-wrap">
       {candles.length === 0 ? (
-        <div className="chart-loading">
-          <span className="chart-loader" />
-          <strong>Loading verified candle history</strong>
-          <p>Last price remains available above while chart history loads.</p>
+        <div className="chart-loading" role="status" aria-live="polite">
+          {historyLoading ? (
+            <>
+              <span className="chart-loader" />
+              <strong>Loading verified candle history</strong>
+              <p>Last price remains available above while chart history loads.</p>
+            </>
+          ) : (
+            <>
+              <span className="chart-empty-icon" aria-hidden="true">{historyError ? "!" : "⌁"}</span>
+              <strong>{historyError ? "Candle history unavailable" : "No verified candle history yet"}</strong>
+              <p>{historyError || "Waiting for enough verified source data to populate this chart. Your saved price remains visible above."}</p>
+              {onRetryHistory ? (
+                <button type="button" className="chart-history-retry" onClick={onRetryHistory}>
+                  Retry history
+                </button>
+              ) : null}
+            </>
+          )}
         </div>
       ) : null}
       <div ref={containerRef} className={"price-chart " + (candles.length === 0 ? "chart-muted" : "")} />
