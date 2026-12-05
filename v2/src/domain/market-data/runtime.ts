@@ -115,12 +115,18 @@ function feedNeedsRecovery(
   maxLiveQuoteAgeMs: number,
   noQuoteGraceMs: number,
   snapshotGraceMs: number,
+  allowDisconnectedRetry = true,
 ): boolean {
   const now = Date.now();
   // Closed FX and commodity sessions should retain their last accepted price
   // without reconnect loops. BTCUSD remains checked continuously.
   if (!isMarketSessionOpen(instrumentId, now)) return false;
   const state = marketEngine.getState(instrumentId);
+  // Adapters already retry after explicit socket errors. The periodic
+  // watchdog only repairs a socket that claims CONNECTED but stopped ticking;
+  // foreground/network-resume events may also force a disconnected feed.
+  if (!allowDisconnectedRetry &&
+      (state.feedStatus === "DISCONNECTED" || state.feedStatus === "ERROR")) return false;
   return shouldRecoverFeed(state.feedStatus, state.quote, now, {
     maxLiveQuoteAgeMs,
     noQuoteGraceMs,
@@ -146,7 +152,8 @@ export function recoverMarketDataConnections(reason = "app resumed"): Promise<vo
   runtimeRecoveryInFlight = (async () => {
     const restarted: string[] = [];
 
-    if (feedNeedsRecovery("BTCUSD", 5_000, 15_000, 20_000)) {
+    const allowDisconnectedRetry = reason !== "feed freshness watchdog";
+    if (feedNeedsRecovery("BTCUSD", 5_000, 15_000, 20_000, allowDisconnectedRetry)) {
       marketEngine.connect("BTCUSD", "Binance Spot");
       restarted.push("BTCUSD");
     }
@@ -157,7 +164,7 @@ export function recoverMarketDataConnections(reason = "app resumed"): Promise<vo
       const snapshotGrace = state.quote.quote?.transport === "REST_SNAPSHOT"
         ? 6 * 60_000 + 30_000
         : 45_000;
-      return feedNeedsRecovery(symbol, 30_000, 30_000, snapshotGrace);
+      return feedNeedsRecovery(symbol, 30_000, 30_000, snapshotGrace, allowDisconnectedRetry);
     })) {
       try {
         const savedKey = await readSiftingIoCredential();
