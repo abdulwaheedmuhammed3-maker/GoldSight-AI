@@ -1353,3 +1353,19 @@ html[data-theme="light"] .market-session-banner>span:not(.market-session-banner-
 @media (max-width: 600px) {
   .v1-zone-summary, .v1-zone-candidate { padding: 9px; }
 }
+
+/* Compact demo positions/history: trade essentials only. */
+.demo-row.demo-row-compact{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:13px 0;align-items:start}
+.demo-row-compact .demo-summary-heading{display:flex;align-items:center;gap:11px;min-width:0}
+.demo-summary-heading b{font-size:14px;font-weight:750}
+.demo-summary-timeframe{font-size:10px;color:#8c9b9b}
+.demo-summary-open{margin-left:auto;font-size:9px;letter-spacing:.7px;font-weight:800;color:#45dfae}
+.demo-summary-entry{font-size:12px;color:#c5d0cc}
+.demo-summary-entry>span{margin-right:5px;font-size:9px;letter-spacing:.8px;color:#84958e;font-weight:700}
+.demo-summary-outcome{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:12px;line-height:1.45}
+.demo-summary-outcome b{font-size:12px}
+.demo-summary-outcome>span{color:#b3c0ba}
+.demo-summary-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.demo-summary-footer time{display:block;font-size:10px;color:#84958e}
+.demo-summary-exit{flex:0 0 auto;padding:6px 10px;font-size:10px}
+@media(max-width:600px){.demo-row.demo-row-compact{grid-template-columns:minmax(0,1fr);gap:6px}.demo-summary-heading{gap:9px}.demo-summary-heading b{font-size:13px}}
