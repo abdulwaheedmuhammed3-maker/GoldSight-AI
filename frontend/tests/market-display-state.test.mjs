@@ -11,6 +11,32 @@ test('closed session remains explicit when candle data is stale or offline', () 
   assert.equal(marketDisplayState({ status: 'OFFLINE', market_status: 'MARKET_CLOSED' }), 'MARKET_CLOSED');
 });
 
+test('fresh session response restores the normal display at market reopen without an open badge', () => {
+  assert.equal(
+    marketDisplayState(
+      { status: 'MARKET_CLOSED', market_status: 'MARKET_CLOSED' },
+      { market_status: 'OPEN' },
+    ),
+    'OFFLINE',
+  );
+  assert.equal(
+    marketDisplayState(
+      { status: 'LIVE', market_status: 'OPEN' },
+      { market_status: 'OPEN' },
+    ),
+    'LIVE',
+  );
+});
+
+test('an explicit session closure overrides stale or live cached instrument data', () => {
+  for (const status of ['LIVE', 'STALE', 'OFFLINE']) {
+    assert.equal(
+      marketDisplayState({ status, market_status: 'OPEN' }, { market_status: 'MARKET_CLOSED' }),
+      'MARKET_CLOSED',
+    );
+  }
+});
+
 test('unknown feed status fails closed for display state', () => {
   assert.equal(marketDisplayState({ status: 'UNKNOWN' }), 'OFFLINE');
 });
