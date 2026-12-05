@@ -581,6 +581,7 @@ def test_live_quote_stop_loss_event_is_once_only_and_preserves_prior_tp_history(
     prior_tp_time = now - timedelta(seconds=20)
     stop_time = now - timedelta(seconds=10)
     row = _quote_outcome_row(
+        signal_time=signal_time,
         status="TP1_HIT",
         entered_at=signal_time + timedelta(minutes=1),
         reached_target=1,
