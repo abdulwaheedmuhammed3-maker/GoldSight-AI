@@ -11,7 +11,7 @@ import "@fontsource/manrope/600.css";
 import "@fontsource/manrope/700.css";
 import "@fontsource/manrope/800.css";
 import App from "./App";
-import { startMarketDataRuntime } from "./domain/market-data/runtime";
+import { installNativeBackgroundHandover } from "./native/background-handover";
 import "./styles.css";
 
 const rootElement = document.getElementById("root");
@@ -19,7 +19,7 @@ if (!rootElement) {
   throw new Error("TradeSight root element was not found.");
 }
 
-void startMarketDataRuntime();
+installNativeBackgroundHandover();
 
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {
