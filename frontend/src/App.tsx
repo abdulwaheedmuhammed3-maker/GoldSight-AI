@@ -234,7 +234,7 @@ const decodeHtmlEntities = (value: string) => { const node = document.createElem
 const fmt = (n: number | null | undefined, digits = 2) => n == null || !Number.isFinite(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 const targetProgressLabel = (item: { status?: string; reachedTarget?: number | null; targetsHit?: number[] }) => {
   const hitFromList = (item.targetsHit || []).filter(Number.isInteger).reduce((highest, index) => Math.max(highest, index + 1), 0)
-  const statusMatch = (item.status || '').match(/^TP(\\d+)_HIT$/i)
+  const statusMatch = (item.status || '').match(/^TP([0-9]+)_HIT$/i)
   const hitFromStatus = statusMatch ? Number(statusMatch[1]) : 0
   const highestHit = Math.max(hitFromList, Number(item.reachedTarget || 0), hitFromStatus)
   if (highestHit > 0) return item.status === 'ACTIVE' ? `ACTIVE · TP${highestHit} HIT` : `TP${highestHit} HIT`
