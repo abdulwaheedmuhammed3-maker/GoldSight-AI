@@ -292,7 +292,16 @@ def test_offline_gold_never_returns_fabricated_price(monkeypatch) -> None:
         raise MarketUnavailable("provider disconnected")
 
     monkeypatch.setattr(main, "fetch_market", offline)
-    monkeypatch.setattr(main, "xauusd_market_status", lambda: {"market_status": "OPEN", "market_phase": "TRADING", "next_open_at": None, "schedule_timezone": "UTC"})
+    main._MARKET_SCAN_BATCH_CACHE.clear()
+    monkeypatch.setattr(
+        main,
+        "instrument_market_status",
+        lambda symbol, provider=None: {
+            "market_status": "OPEN", "market_phase": "TRADING",
+            "next_open_at": None, "schedule_timezone": "UTC",
+            "schedule_source": "test session",
+        },
+    )
     response = client.get("/api/v1/market/XAUUSD?timeframe=15m")
     assert response.status_code == 503
     payload = response.json()
