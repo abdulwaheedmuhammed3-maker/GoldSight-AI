@@ -31,6 +31,36 @@ describe("SiftingIO weekly candle aggregation", () => {
     expect(weekly.every((bar) => bar.closed === true)).toBe(true);
   });
 
+  it("does not count a one-to-three-day partial source week as completed", () => {
+    const start = Date.parse("2024-01-01T00:00:00Z") / 1_000;
+    const now = Date.parse("2024-01-15T00:00:00Z");
+    const daily = [
+      ...Array.from({ length: 3 }, (_, index) => ({
+        time: start + index * 86_400,
+        open: 100,
+        high: 102,
+        low: 99,
+        close: 101 + index,
+        volume: 1,
+        closed: true,
+      })),
+      ...Array.from({ length: 5 }, (_, index) => ({
+        time: start + 7 * 86_400 + index * 86_400,
+        open: 110,
+        high: 112,
+        low: 109,
+        close: 111 + index,
+        volume: 1,
+        closed: true,
+      })),
+    ];
+
+    const weekly = aggregateWeeklyCandles(daily, now);
+
+    expect(weekly).toHaveLength(1);
+    expect(weekly[0].time).toBe(start + 7 * 86_400);
+  });
+
   it("does not publish the current unfinished week", () => {
     const start = Date.parse("2024-01-01T00:00:00Z") / 1_000;
     const now = Date.parse("2024-01-10T00:00:00Z");
