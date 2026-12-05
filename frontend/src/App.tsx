@@ -2384,7 +2384,7 @@ export default function App() {
     }
     const nowSeconds = Date.now() / 1000
     let latest: { close: number; closeTime: number; timeframe: ContextTF } | null = null
-    for (const tf of ['1w','4h','1h','15m','5m'] as TF[]) {
+    for (const tf of ['1M','1w','1d','4h'] as ContextTF[]) {
       const market = allTf[tf]?.symbol === symbol ? allTf[tf] : null
       for (const candle of market?.candles || []) {
         const stamp = Number(candle.time)
