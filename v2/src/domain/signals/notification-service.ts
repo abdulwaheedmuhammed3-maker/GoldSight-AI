@@ -13,7 +13,13 @@ function notifyFromHeadlessEngine(
 ): boolean {
   if (typeof window === "undefined" || !window.TradeSightNative?.postNotification) return false;
   try {
-    return window.TradeSightNative.postNotification(key, title, body, expandedBody) === true;
+    const posted = window.TradeSightNative.postNotification(key, title, body, expandedBody) === true;
+    if (!posted) {
+      console.error("TradeSight Android background notification was not posted. Check notification permission and channel settings.");
+    }
+    // The native bridge owns delivery in the service WebView. Do not fall
+    // through to the Activity-only Capacitor LocalNotifications plugin.
+    return true;
   } catch (error) {
     console.error("TradeSight background notification bridge failed", error);
     return false;
