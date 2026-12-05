@@ -12,7 +12,7 @@ import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
 import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
-import { calculateDemoPositionMark, summarizeDemoPnl, resolveDemoCloseLabel, demoPnlTone } from './demoPnl.js'
+import { calculateDemoPositionMark, calculateDemoStoredPositionMark, summarizeDemoPnl, resolveDemoCloseLabel, demoPnlTone } from './demoPnl.js'
 
 const Education = lazy(() => import('./Education'))
 const StockPortfolio = lazy(() => import('./StockPortfolio'))
@@ -2335,9 +2335,13 @@ export default function App() {
     return prices
   }, [allTf, sharedProviderQuotes])
   const demoOpenTrades = (demoAccount?.trades || []).filter((trade: any) => trade.status === 'OPEN')
-  const demoMarks = demoOpenTrades.map((trade: any) =>
-    calculateDemoPositionMark(trade, demoMarkPrices[trade.symbol] || null)
-  )
+  const demoMarks = demoOpenTrades.map((trade: any) => {
+    const liveMark = calculateDemoPositionMark(trade, demoMarkPrices[trade.symbol] || null)
+    // The demo backend also persists its latest mark after checking the setup's
+    // original provider. Use it when the browser has no current quote, but only
+    // while its server timestamp remains fresh.
+    return liveMark.pnl != null ? liveMark : calculateDemoStoredPositionMark(trade)
+  })
   const demoPnlSummary = summarizeDemoPnl(
     Number(demoAccount?.balance ?? 300000),
     Number(demoAccount?.starting_balance ?? 300000),
