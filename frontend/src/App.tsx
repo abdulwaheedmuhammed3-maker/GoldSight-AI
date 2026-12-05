@@ -1171,27 +1171,6 @@ export default function App() {
     }
     if (initial && !hasCache) setLoading(true)
     try {
-      // Resolve the instrument's scheduled session independently of candle
-      // availability. This prevents closed status being delayed by slow feeds.
-      void fetch(`${API}/api/v1/market/${symbol}/session`, { cache: 'no-store' })
-        .then(async sessionResponse => {
-          const session = await sessionResponse.json() as MarketSessionSnapshot
-          if (!sessionResponse.ok ||
-              session.symbol !== symbol ||
-              !['OPEN', 'MARKET_CLOSED'].includes(session.market_status)) {
-            throw new Error('Market session response is invalid.')
-          }
-          if (requestId !== marketRequestId.current) return
-          setMarketSessions(previous => {
-            const next = { ...previous, [symbol]: session }
-            writeAppCache('tradesight-instrument-market-sessions-v1', next)
-            return next
-          })
-        })
-        .catch(() => {
-          // The last known session and instrument snapshot remain in place.
-        })
-
       // Fetch the independent provider quote in parallel with the slower candle batch.
       // Keep its promise so the batch cannot later overwrite a newer quote with an older cache.
       const quoteRefresh: Promise<CachedQuote | null> =
@@ -1398,6 +1377,31 @@ export default function App() {
       setSettingsMarketRefreshing(false)
     }
   }
+
+  useEffect(() => {
+    // Refresh the schedule immediately on instrument switches, independently
+    // from quote/candle scan locks and provider response times.
+    let active = true
+    const refreshSession = async () => {
+      try {
+        const response = await fetch(`${API}/api/v1/market/${symbol}/session`, { cache: 'no-store' })
+        const session = await response.json() as MarketSessionSnapshot
+        if (!response.ok ||
+            session.symbol !== symbol ||
+            !['OPEN', 'MARKET_CLOSED'].includes(session.market_status)) return
+        if (!active) return
+        setMarketSessions(previous => {
+          const next = { ...previous, [symbol]: session }
+          writeAppCache('tradesight-instrument-market-sessions-v1', next)
+          return next
+        })
+      } catch {
+        // Keep the last known schedule until the API is reachable again.
+      }
+    }
+    void refreshSession()
+    return () => { active = false }
+  }, [symbol])
 
   useEffect(() => {
     // Keep the selected market and timeframe warm even while another dashboard
