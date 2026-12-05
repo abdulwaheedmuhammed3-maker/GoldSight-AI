@@ -58,14 +58,13 @@ def _require_demo_api_token(supplied_token: str | None) -> None:
     a temporary compatibility fallback for deployments already using the
     existing protected demo controls.
     """
-    configured_token = (
-        os.getenv("DEMO_API_TOKEN", "").strip()
-        or os.getenv("DEMO_RESET_TOKEN", "").strip()
-    )
+    # This key is deliberately separate from DEMO_RESET_TOKEN. Knowing the
+    # ordinary demo-access key must never grant permission to reset the account.
+    configured_token = os.getenv("DEMO_API_TOKEN", "").strip()
     if len(configured_token) < DEMO_API_TOKEN_MIN_LENGTH:
         raise HTTPException(
             status_code=503,
-            detail="Shared demo access is locked. Configure a strong DEMO_API_TOKEN in the backend environment.",
+            detail="Shared demo access is locked. Configure a dedicated DEMO_API_TOKEN in the backend environment.",
         )
     if not supplied_token or not hmac.compare_digest(supplied_token, configured_token):
         raise HTTPException(status_code=403, detail="Demo API authorization failed.")
