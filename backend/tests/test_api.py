@@ -683,6 +683,7 @@ def test_xau_siftingio_worker_stays_disabled_for_legacy_override(monkeypatch):
 
 def test_multi_asset_cycle_endpoint_returns_non_gold_research_indices(monkeypatch) -> None:
     from datetime import datetime, timezone
+    import math
     from app import main as main_module
     from app.main import app, MCI_SYMBOLS
     from fastapi.testclient import TestClient
