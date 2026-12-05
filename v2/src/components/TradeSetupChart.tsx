@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { marketEngine } from "../domain/market-data/runtime";
 import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
 import type { TradingSignal } from "../domain/signals/signal-engine";
@@ -34,7 +34,8 @@ export default function TradeSetupChart({
       return signal.timeframe;
     }
   });
-  const [historyMessage, setHistoryMessage] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const historyRequestVersion = useRef(0);
   const providerId = signal.source;
 
   const levels = useMemo<readonly PriceChartLevel[]>(() => [
@@ -67,18 +68,28 @@ export default function TradeSetupChart({
   }, [signal.id, timeframe]);
 
   useEffect(() => {
-    let active = true;
-    setHistoryMessage(null);
+    const requestVersion = ++historyRequestVersion.current;
+    setHistoryLoading(true);
     void marketEngine.loadHistory(signal.instrumentId, providerId, timeframe, 240)
-      .catch((error: unknown) => {
-        if (active) {
-          setHistoryMessage(error instanceof Error
-            ? error.message
-            : "Historical candles are temporarily unavailable.");
-        }
+      .catch(() => undefined)
+      .finally(() => {
+        if (historyRequestVersion.current === requestVersion) setHistoryLoading(false);
       });
-    return () => { active = false; };
+    return () => {
+      // Ignore history requests belonging to an older timeframe or closed chart.
+      historyRequestVersion.current += 1;
+    };
   }, [signal.instrumentId, providerId, timeframe]);
+
+  const retryHistory = () => {
+    const requestVersion = ++historyRequestVersion.current;
+    setHistoryLoading(true);
+    void marketEngine.loadHistory(signal.instrumentId, providerId, timeframe, 240)
+      .catch(() => undefined)
+      .finally(() => {
+        if (historyRequestVersion.current === requestVersion) setHistoryLoading(false);
+      });
+  };
 
   return (
     <section className="surface demo-trade-chart-panel" aria-label={signal.instrumentId + " trade setup chart"}>
@@ -91,26 +102,28 @@ export default function TradeSetupChart({
         <button type="button" className="demo-chart-close" onClick={onClose} aria-label="Close setup chart">✕</button>
       </div>
 
-      <div className="timeframe-list" role="group" aria-label="Chart timeframe">
-        {(["1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M"] as const).map((item) => (
-          <button
-            key={item}
-            type="button"
-            className={timeframe === item ? "selected" : ""}
-            onClick={() => setTimeframe(item)}
-          >
-            {formatTimeframeLabel(item)}
-          </button>
-        ))}
-      </div>
+      <label className="chart-timeframe-select demo-trade-chart-timeframe">
+        <span>TIMEFRAME</span>
+        <select
+          aria-label="Trade chart timeframe"
+          value={timeframe}
+          onChange={(event) => setTimeframe(event.target.value as SupportedTimeframe)}
+        >
+          {(["1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M"] as const).map((item) => (
+            <option key={item} value={item}>{formatTimeframeLabel(item)}</option>
+          ))}
+        </select>
+        <i aria-hidden="true">⌄</i>
+      </label>
 
       <PriceChart
         instrumentId={signal.instrumentId}
         timeframe={timeframe}
         providerId={providerId}
         levels={levels}
+        historyLoading={historyLoading}
+        onRetryHistory={retryHistory}
       />
-      {historyMessage ? <details><summary>Chart history details</summary><p>{historyMessage}</p></details> : null}
     </section>
   );
 }

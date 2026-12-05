@@ -1513,6 +1513,7 @@ button { cursor: pointer; }
   font: 800 13px Manrope,sans-serif;
 }
 .demo-trade-chart-panel .price-chart { height: 290px; }
+.demo-trade-chart-timeframe { width: 142px; max-width: 100%; }
 
 @media (max-width: 420px) {
   .demo-trade-chart-panel { padding: 10px; }
