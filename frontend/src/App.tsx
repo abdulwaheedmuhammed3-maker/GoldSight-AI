@@ -118,7 +118,9 @@ type SetupHistoryEntry = {
 
 const mapSetupHistoryItem = (item: any): SetupHistoryEntry => {
   const symbol = String(item.symbol || '').toUpperCase();
-  const timeframe = String(item.timeframe || item.tf || '15m').toLowerCase() as TF;
+  const rawTimeframe = String(item.timeframe || item.tf || '15m').trim()
+  // Preserve the case-sensitive monthly key: 1M is monthly, while 1m is one minute.
+  const timeframe = (rawTimeframe === '1M' ? '1M' : rawTimeframe.toLowerCase()) as TF;
   const side = String(item.side || '').toUpperCase();
   const candleTime = item.signal_time || item.candleTime || item.time || '';
   return {
