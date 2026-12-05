@@ -235,23 +235,16 @@ const emptySignal: Signal = { status: 'NO SETUP', side: 'NO SETUP', entry: null,
 const decodeHtmlEntities = (value: string) => { const node = document.createElement('textarea'); let decoded = value; for (let i = 0; i < 2; i++) { node.innerHTML = decoded; if (node.value === decoded) break; decoded = node.value } return decoded }
 const fmt = (n: number | null | undefined, digits = 2) => n == null || !Number.isFinite(n) ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 const targetProgressLabel = (item: { status?: string; reachedTarget?: number | null; targetsHit?: number[] }) => {
-  const hitFromList = (item.targetsHit || []).filter(Number.isInteger).reduce((highest, index) => Math.max(highest, index + 1), 0)
-  const statusMatch = (item.status || '').match(/^TP([0-9]+)_HIT$/i)
-  const hitFromStatus = statusMatch ? Number(statusMatch[1]) : 0
-  const highestHit = Math.max(hitFromList, Number(item.reachedTarget || 0), hitFromStatus)
-  if (highestHit > 0) return item.status === 'ACTIVE' ? `ACTIVE · TP${highestHit} HIT` : `TP${highestHit} HIT`
-  return item.status === 'DETECTED' ? 'WAITING ENTRY' : (item.status || 'UNKNOWN').replace('_',' ')
-}
-const isBrokerOutcomeProvider = (provider: unknown) => {
-  const source = String(provider || '').toLowerCase()
-  return source.includes('exness') || source.includes('metatrader') || source.includes('mt5')
-}
-const historyProgressLabel = (item: { status?: string; reachedTarget?: number | null; targetsHit?: number[]; provider?: string | null }) => {
-  const label = targetProgressLabel(item)
   const status = String(item.status || '').toUpperCase()
-  const resolved = status === 'SL_HIT' || /^TP[1-4]_HIT$/.test(status)
-  return resolved && !isBrokerOutcomeProvider(item.provider) ? `REFERENCE · ${label}` : label
+  if (status === 'SL_HIT') return 'SL HIT'
+  const statusMatch = status.match(/^TP([1-4])_HIT$/)
+  if (statusMatch) return `TP${statusMatch[1]} HIT`
+  const hitFromList = (item.targetsHit || []).filter(Number.isInteger).reduce((highest, index) => Math.max(highest, index + 1), 0)
+  const highestHit = Math.max(hitFromList, Number(item.reachedTarget || 0))
+  if (highestHit > 0) return `TP${Math.min(4, highestHit)} HIT`
+  return status === 'DETECTED' ? 'WAITING ENTRY' : status.replace('_',' ')
 }
+const historyProgressLabel = (item: { status?: string; reachedTarget?: number | null; targetsHit?: number[] }) => targetProgressLabel(item)
 const priceDigitsFor = (symbol: string) => symbol === 'XAUUSD' || symbol === 'BTCUSD' ? 2 : symbol === 'USDJPY' ? 3 : symbol === 'USDNGN' ? 2 : 5
 const dateFmt = (s: string | null) => s && !Number.isNaN(new Date(s).getTime()) ? new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: true }).format(new Date(s)) + ' WAT' : '—'
 const lagosDayKey = (value: string | Date) => {
@@ -3406,7 +3399,7 @@ export default function App() {
         const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
         const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
         const yesterdayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit' }).format(yesterday);
-        return <><p className="chart-foot">TP/SL outcomes follow each setup's original price source. Non-Exness feeds are reference outcomes and may differ from an Exness MT5 CFD execution.</p><div className="history-groups">
+        return <><div className="history-groups">
           {Object.entries(groups).map(([dateKey, items]) => {
             const heading = dateKey === todayKey ? 'Today' : dateKey === yesterdayKey ? 'Yesterday' : dateKey === 'Unknown date' ? dateKey : new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', dateStyle: 'full' }).format(new Date(dateKey + 'T12:00:00+01:00'));
             return <section className="history-day" key={dateKey}>
@@ -3431,7 +3424,7 @@ export default function App() {
                   )}
                   <div className="history-meta"><span>Trend: <b className={trendToneClass(item.trend)}>{trendDirectionLabel(item.trend)}</b></span><span>R:R: {item.rr?.length ? item.rr.map(value => value + ':1').join(' / ') : '—'}</span><span>Provider: {item.provider || '—'}</span></div>
                   {item.targetsHit?.length ? <p className="history-invalidation"><b>Targets reached:</b> {item.targetsHit.map(index => `TP${index + 1}`).join(' · ')}</p> : null}
-                  {item.outcomeAt && <p className="history-invalidation"><b>{isBrokerOutcomeProvider(item.provider) ? 'Broker-feed outcome:' : 'Reference-feed outcome:'}</b> {item.status?.replace('_',' ')} at {item.outcomePrice == null ? '—' : fmt(item.outcomePrice, priceDigitsFor(item.symbol))} · {dateFmt(item.outcomeAt)}</p>}
+                  {item.outcomeAt && <p className="history-invalidation"><b>Outcome:</b> {targetProgressLabel(item)} at {item.outcomePrice == null ? '—' : fmt(item.outcomePrice, priceDigitsFor(item.symbol))} · {dateFmt(item.outcomeAt)}</p>}
                 </div>}
               </div>)}
             </section>;
