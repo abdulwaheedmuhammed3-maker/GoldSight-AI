@@ -87,31 +87,32 @@ def test_gis_gci_shadow_report_endpoint_is_separate_from_trade_history(monkeypat
     assert response.json() == expected
 
 
-def test_batch_timeframe_context_uses_only_monthly_weekly_daily_and_four_hour_context() -> None:
+def test_zone_confirmed_signal_survives_missing_or_conflicting_weekly_and_four_hour_context() -> None:
     from app.main import _apply_batch_timeframe_context
 
     signal = {
         "status": "BUY", "side": "BUY", "entry": 4050.0,
         "stop_loss": 4040.0, "take_profits": [4060.0, 4070.0, 4080.0],
         "rr": [1.0, 2.0, 3.0], "confidence": 72,
-        "reasons": ["Bullish structure and candle confirmation."],
+        "reasons": ["Completed demand/support rejection."],
     }
     result = _apply_batch_timeframe_context(
         signal, "15m",
         {"1M": "BULLISH", "1w": "BULLISH", "1d": "BEARISH", "4h": "UNKNOWN"},
     )
 
-    assert result["status"] == "NO SETUP"
-    assert result["setup_state"] == "DEVELOPING"
-    assert result["candidate_side"] == "BUY"
-    assert result["entry"] is None
-    assert result["stop_loss"] is None
-    assert result["take_profits"] == []
-    assert result["confidence"] is None
+    assert result["status"] == "BUY"
+    assert result["side"] == "BUY"
+    assert result["entry"] == 4050.0
+    assert result["stop_loss"] == 4040.0
+    assert result["take_profits"] == [4060.0, 4070.0, 4080.0]
+    assert result["confidence"] < 72
     assert result["timeframe_confluence"]["aligned_count"] == 2
-    assert result["timeframe_confluence"]["minimum_required"] == 2
-    assert result["timeframe_confluence"]["aligned_timeframes"] == ["1M", "1w"]
-    assert any("4h context alignment" in item for item in result["pending_conditions"])
+    assert result["timeframe_confluence"]["minimum_required"] == 0
+    assert result["timeframe_confluence"]["passed"] is False
+    assert result["timeframe_confluence"]["role"] == "CONTEXT_ONLY"
+    assert result["pending_conditions"] == []
+    assert any("4h context is UNKNOWN" in reason for reason in result["reasons"])
     assert result["higher_timeframe_alignment"] == [
         {"timeframe": "1M", "trend": "BULLISH"},
         {"timeframe": "1w", "trend": "BULLISH"},
@@ -135,29 +136,33 @@ def test_weekly_and_four_hour_context_allow_setup_when_monthly_daily_disagree() 
     assert result["status"] == "BUY"
     assert result["entry"] == 4050.0
     assert result["timeframe_confluence"]["aligned_count"] == 2
-    assert result["timeframe_confluence"]["minimum_required"] == 2
+    assert result["timeframe_confluence"]["minimum_required"] == 0
     assert result["timeframe_confluence"]["aligned_timeframes"] == ["1w", "4h"]
     assert [item["timeframe"] for item in result["higher_timeframe_alignment"]] == [
         "1M", "1w", "1d", "4h",
     ]
 
-def test_weekly_must_still_agree_even_when_monthly_daily_and_four_hour_align() -> None:
+def test_counter_weekly_context_does_not_veto_zone_confirmed_sell() -> None:
     from app.main import _apply_batch_timeframe_context
 
     signal = {
-        "status": "BUY", "side": "BUY", "trend": "BULLISH",
-        "entry": 4050.0, "stop_loss": 4040.0,
-        "take_profits": [4060.0, 4070.0, 4080.0],
+        "status": "SELL", "side": "SELL", "trend": "BEARISH",
+        "entry": 4050.0, "stop_loss": 4060.0,
+        "take_profits": [4040.0, 4030.0, 4020.0],
+        "confidence": 78, "reasons": ["Completed supply/resistance rejection."],
     }
     result = _apply_batch_timeframe_context(
         signal, "1h",
-        {"1M": "BULLISH", "1w": "BEARISH", "1d": "BULLISH", "4h": "BULLISH"},
+        {"1M": "BULLISH", "1w": "BULLISH", "1d": "BULLISH", "4h": "BEARISH"},
     )
 
-    assert result["status"] == "NO SETUP"
-    assert result["entry"] is None
-    assert result["timeframe_confluence"]["aligned_count"] == 3
-    assert any("1w context alignment" in item for item in result["pending_conditions"])
+    assert result["status"] == "SELL"
+    assert result["entry"] == 4050.0
+    assert result["stop_loss"] == 4060.0
+    assert result["timeframe_confluence"]["aligned_count"] == 1
+    assert result["timeframe_confluence"]["passed"] is False
+    assert result["pending_conditions"] == []
+    assert any("1w context is BULLISH against this SELL" in reason for reason in result["reasons"])
 
 def test_highest_aligned_execution_timeframe_becomes_trade_name() -> None:
     from app.main import _select_highest_correlated_trade_timeframe
