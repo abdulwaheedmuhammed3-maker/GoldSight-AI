@@ -87,6 +87,13 @@ public final class SecureCredentialsPlugin extends Plugin {
             // A broken or invalidated Android Keystore key must not block app startup.
             getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().remove(KEY_DEMO_SESSION).commit();
+            try {
+                KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
+                keyStore.load(null);
+                if (keyStore.containsAlias(DEMO_KEY_ALIAS)) keyStore.deleteEntry(DEMO_KEY_ALIAS);
+            } catch (Exception ignored) {
+                // Leave the app usable; the next secure save will report if the key remains unavailable.
+            }
             JSObject result = new JSObject();
             result.put("token", "");
             call.resolve(result);
