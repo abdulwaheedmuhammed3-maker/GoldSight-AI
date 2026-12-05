@@ -102,6 +102,48 @@ interface BinanceRestTicker {
   closeTime?: number;
 }
 
+interface BinanceRestPrice {
+  symbol?: string;
+  price?: string;
+}
+
+/**
+ * The public ticker/price response has no provider timestamp. We timestamp
+ * the successful observation locally and keep it explicitly REST_SNAPSHOT,
+ * so it can populate Market Watch but never drive signals or trade outcomes.
+ */
+export function normalizeBinanceRestPrice(
+  instrumentId: string,
+  message: BinanceRestPrice,
+  receivedTimeMs: number,
+): CanonicalQuote | null {
+  const providerSymbol = SYMBOLS[instrumentId];
+  const price = parsePrice(message.price);
+  if (
+    !providerSymbol ||
+    message.symbol !== providerSymbol ||
+    !price ||
+    !Number.isSafeInteger(receivedTimeMs) ||
+    receivedTimeMs <= 0
+  ) return null;
+
+  return Object.freeze({
+    instrumentId,
+    provider: "Binance Spot",
+    providerSymbol,
+    transport: "REST_SNAPSHOT",
+    priceBasis: "last",
+    price,
+    bid: null,
+    ask: null,
+    last: price,
+    sourceTimeMs: receivedTimeMs,
+    receivedTimeMs,
+    sequence: null,
+    digits: Math.max(DIGITS, sourceDigits(message.price ?? "")),
+  });
+}
+
 export function normalizeBinanceRestTicker(
   instrumentId: string,
   message: BinanceRestTicker,
@@ -203,8 +245,8 @@ function normalizeHistoryRow(row: unknown): HistoricalCandle | null {
 }
 
 /**
- * Public BTCUSDT spot data. WebSocket is preferred; a public REST 24-hour
- * ticker snapshot is polled while the stream is unavailable.
+ * Public BTCUSDT spot data. WebSocket is preferred; the public latest-price
+ * REST endpoint is polled as a display-only reference while the stream is unavailable.
  */
 export class BinanceSpotAdapter implements MarketFeedAdapter {
   readonly providerId = "Binance Spot";
@@ -244,13 +286,13 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
 
       try {
         const payload = await fetchBinanceJson(
-          "/api/v3/ticker/24hr",
+          "/api/v3/ticker/price",
           new URLSearchParams({ symbol: providerSymbol }),
           controller.signal,
         );
-        if (!payload || typeof payload !== "object") throw new Error("Binance returned an invalid ticker snapshot.");
-        const quote = normalizeBinanceRestTicker(instrumentId, payload as BinanceRestTicker, Date.now());
-        if (!quote) throw new Error("Binance returned an invalid or stale BTC ticker snapshot.");
+        if (!payload || typeof payload !== "object") throw new Error("Binance returned an invalid price snapshot.");
+        const quote = normalizeBinanceRestPrice(instrumentId, payload as BinanceRestPrice, Date.now());
+        if (!quote) throw new Error("Binance returned an invalid BTC price snapshot.");
         if (stopped || controller.signal.aborted) return;
 
         callbacks.onQuote(quote);
@@ -270,7 +312,7 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
       if (stopped || restPollTimer !== null) return;
       callbacks.onStatus("CONNECTING", "Loading a public BTC price snapshot while the live stream connects.");
       void pollRestQuote();
-      restPollTimer = setInterval(() => void pollRestQuote(), 4_000);
+      restPollTimer = setInterval(() => void pollRestQuote(), 10_000);
     };
 
     const stopRestFallback = () => {
