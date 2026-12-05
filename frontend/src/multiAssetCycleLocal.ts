@@ -20,7 +20,6 @@ export type MciReading = {
   provider?:string|null
   history_weeks:number
   minimum_history_weeks:number
-  confidence?:string
   source_status?:string
   source_updated_at?:string|null
   source_age_days?:number|null
