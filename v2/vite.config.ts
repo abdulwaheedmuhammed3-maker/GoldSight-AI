@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+import { resolve } from "node:path";
 
 function offlineShellPlugin(): Plugin {
   let basePath = "/";
@@ -40,6 +41,14 @@ export default defineConfig(({ mode }) => {
   return {
     base,
     plugins: [react(), offlineShellPlugin()],
+    build: {
+      rollupOptions: {
+        input: {
+          app: resolve(process.cwd(), "index.html"),
+          backgroundMonitor: resolve(process.cwd(), "background-monitor.html"),
+        },
+      },
+    },
     test: {
       environment: "node",
       include: ["src/**/*.test.ts"],
