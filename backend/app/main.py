@@ -26,7 +26,7 @@ from app.cost_sensitivity import run_cost_sensitivity
 from app.regime_analysis import run_regime_analysis
 from app.timeframes import aggregate_15m_to_45m
 from app.exness import exness_historical_candles, exness_quote
-from app.exness import _json_request
+from app.exness import _json_request, _discovery_gateway
 from app.market_hours import xauusd_market_status, instrument_market_status
 from app.setup_history import database_configured, list_setups, import_local_setups
 from app.database_diagnostics import run_database_diagnostics
@@ -44,6 +44,26 @@ from app.stock_intelligence import get_stock_intelligence, get_stock_fundamental
 from app.stock_portfolio import initialize_portfolio_store, get_portfolio, deposit as stock_wallet_deposit, trade as stock_portfolio_trade
 from app.mt5_bridge import initialize_bridge_store, pair_device, record_heartbeat, list_devices, revoke_device
 from app.siftingio_proxy import router as siftingio_direct_feed_router
+
+
+import logging
+
+LOGGER = logging.getLogger("tradesight.market_data")
+_CLOSED_HISTORY_ERROR_LOCK = Lock()
+_CLOSED_HISTORY_LAST_ERRORS: dict[tuple[str, str], str] = {}
+
+
+def _log_closed_market_history_failure(symbol: str, timeframe: str, detail: str) -> None:
+    """Log a new provider history failure once, without flooding request logs."""
+    key = (symbol.upper(), timeframe)
+    with _CLOSED_HISTORY_ERROR_LOCK:
+        if _CLOSED_HISTORY_LAST_ERRORS.get(key) == detail:
+            return
+        _CLOSED_HISTORY_LAST_ERRORS[key] = detail
+    LOGGER.warning(
+        "CLOSED_MARKET_HISTORY_UNAVAILABLE symbol=%s timeframe=%s detail=%s",
+        symbol.upper(), timeframe, detail,
+    )
 
 
 LIVE_QUOTE_MAX_AGE_SECONDS = 60
@@ -624,9 +644,9 @@ def exness_auth_diagnostics():
             return "PRIVATE_KEY_FORMAT_INVALID"
         return "AUTH_OR_REQUEST_FAILED"
 
-    gateway = os.getenv("EXN_DISCOVERY_BASE_URL", "https://api.exness.com").strip()
     discovery_path = f"/v1/trading/access-point?account_id={account_id}"
     try:
+        gateway = _discovery_gateway()
         discovery = _json_request(gateway, discovery_path)
         access_point = discovery.get("access_point")
         if not isinstance(access_point, str) or not access_point.strip():
@@ -2319,7 +2339,9 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
                     raise MarketUnavailable("Provider returned insufficient historical candles.")
                 fetched[timeframe] = {**result, "candles": normalized}
             except (MarketUnavailable, TypeError, ValueError, OverflowError) as exc:
-                errors[timeframe] = str(exc)[:500]
+                detail = str(exc)[:500]
+                errors[timeframe] = detail
+                _log_closed_market_history_failure(symbol, timeframe, detail)
             finally:
                 fetch_timings_ms[timeframe] = round(
                     (perf_counter() - fetch_started[timeframe]) * 1000, 1
