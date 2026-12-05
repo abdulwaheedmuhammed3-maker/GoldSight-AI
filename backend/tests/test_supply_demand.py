@@ -18,6 +18,19 @@ def test_pivot_requires_right_side_confirmation_and_strict_extreme():
     assert all(p["index"] <= len(bars) - 3 for p in found["highs"])
 
 
+def test_confirmed_pivots_keep_originating_supply_and_demand_candle_boundaries():
+    bars = _bars([8, 9, 12, 9, 8, 9, 10], [6, 5, 4, 5, 6, 5, 4])
+    found = confirmed_pivots(bars, left=2, right=2)
+
+    supply = cluster_zones(found["highs"], side="SUPPLY", tolerance=0.5, candles=bars)[0]
+    demand = cluster_zones(found["lows"], side="DEMAND", tolerance=0.5, candles=bars)[0]
+
+    assert supply["lower"] == 8
+    assert supply["upper"] == 12
+    assert demand["lower"] == 4
+    assert demand["upper"] == 8
+
+
 def test_pivots_do_not_include_unconfirmed_tail():
     bars = _bars([8, 9, 10, 9, 8, 15], [6, 5, 4, 5, 6, 1])
     found = confirmed_pivots(bars, left=2, right=2)
