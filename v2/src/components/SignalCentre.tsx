@@ -121,6 +121,7 @@ export default function SignalCentre() {
     running: false,
     startedAtMs: null,
     stopReason: null,
+    engineRunning: false,
   });
   const [monitorBusy, setMonitorBusy] = useState(false);
   const [monitorMessage, setMonitorMessage] = useState<string | null>(null);
