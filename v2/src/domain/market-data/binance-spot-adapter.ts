@@ -29,22 +29,39 @@ export function buildBinanceWebSocketUrls(instrumentId: string): string[] {
 const REST_BASE_URLS = [
   "https://data-api.binance.vision",
   "https://api.binance.com",
+  "https://api1.binance.com",
+  "https://api2.binance.com",
+  "https://api3.binance.com",
+  "https://api4.binance.com",
 ] as const;
 
-async function fetchBinanceJson(
+export const BINANCE_REST_REQUEST_TIMEOUT_MS = 5_000;
+
+/**
+ * Binance's first REST host can stall on some mobile networks without
+ * rejecting the request. Bound each attempt so the next official host is
+ * actually tried instead of leaving BTCUSD without its reference quote.
+ */
+export async function fetchBinanceJson(
   path: string,
   params: URLSearchParams,
   signal?: AbortSignal,
 ): Promise<unknown> {
   const failures: string[] = [];
   for (const baseUrl of REST_BASE_URLS) {
+    if (signal?.aborted) throw new Error("Binance request was cancelled.");
+    const requestController = new AbortController();
+    const forwardAbort = () => requestController.abort();
+    signal?.addEventListener("abort", forwardAbort, { once: true });
+    const timeout = setTimeout(() => requestController.abort(), BINANCE_REST_REQUEST_TIMEOUT_MS);
+
     try {
       const url = new URL(path, baseUrl);
       params.forEach((value, key) => url.searchParams.set(key, value));
       const response = await fetch(url, {
         headers: { Accept: "application/json" },
         cache: "no-store",
-        ...(signal ? { signal } : {}),
+        signal: requestController.signal,
       });
       if (!response.ok) {
         throw new Error("HTTP " + response.status + " from " + new URL(baseUrl).hostname + ".");
@@ -52,7 +69,15 @@ async function fetchBinanceJson(
       return await response.json();
     } catch (error) {
       if (signal?.aborted) throw error;
-      failures.push(error instanceof Error ? error.message : "Unknown Binance request failure.");
+      failures.push(
+        (requestController.signal.aborted
+          ? "Request timed out at "
+          : "") +
+        (error instanceof Error ? error.message : "Unknown Binance request failure."),
+      );
+    } finally {
+      clearTimeout(timeout);
+      signal?.removeEventListener("abort", forwardAbort);
     }
   }
   throw new Error("All official Binance REST hosts failed: " + failures.join(" · "));
