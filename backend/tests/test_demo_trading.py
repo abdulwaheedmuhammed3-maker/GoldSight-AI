@@ -648,7 +648,7 @@ def test_demo_position_management_uses_setup_history_and_same_provider_market_da
 
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
-    management = code[code.index("def _manage_demo_market"):code.index("\\ndef _demo_pending_result")]
+    management = code[code.index("def _manage_demo_market"):code.index("\ndef _demo_pending_result")]
     assert "h.provider AS setup_provider" in management
     assert "h.status AS setup_status" in management
     assert "h.reached_target AS setup_reached_target" in management
@@ -780,3 +780,90 @@ def test_demo_account_exposes_setup_provider_for_each_position():
     account = code[code.index("def get_demo_account"):code.index("\ndef reset_demo_account")]
     assert "h.provider AS setup_provider" in account
 
+
+
+def test_demo_position_replays_same_provider_finer_candles_to_recover_tp4_after_retrace(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.demo_trading import _manage_demo_market
+
+    now = datetime.now(timezone.utc)
+    trade = {
+        "id": 72, "symbol": "BTCUSD", "timeframe": "4h", "side": "SELL",
+        "entry": 43621.55, "stop_loss": 43713.31, "take_profit": 43529.79,
+        "risk_amount": 1000.0, "status": "OPEN",
+        "opened_at": now - timedelta(hours=2),
+        "signal_candle_time": int((now - timedelta(hours=4)).timestamp()),
+        "last_mark_price": 43391.02,
+        "target_levels": "[43529.79, 43438.03, 43346.26, 43254.50]",
+        "lot_size": 0.03, "contract_size": 1.0, "quote_to_account_rate": 1.0,
+        "staged_management": True, "partial_pnl": 0.0,
+        "tp1_done": False, "tp2_done": False, "tp3_done": False,
+        "tp1_close_pct": 15.0, "tp2_close_pct": 25.0, "tp3_close_pct": 30.0,
+        "setup_provider": "Binance public spot API (Vision fallback)",
+        "setup_status": "ACTIVE", "setup_reached_target": 0,
+        "setup_targets_hit": [],
+    }
+
+    class FakeResult:
+        def __init__(self, rows=None):
+            self.rows = rows or []
+
+        def fetchall(self):
+            return self.rows
+
+        def fetchone(self):
+            return None
+
+    class FakeConnection:
+        def __init__(self):
+            self.statements = []
+
+        def execute(self, sql, params=None):
+            self.statements.append((sql, params))
+            if "SELECT d.*, h.provider AS setup_provider" in sql:
+                return FakeResult([trade])
+            return FakeResult()
+
+    connection = FakeConnection()
+    monkeypatch.setattr("app.demo_trading.database_configured", lambda: True)
+    monkeypatch.setattr(
+        "app.market_data_manager.get_tracked_quote",
+        lambda symbol: {
+            "status": "LIVE", "provider": "OANDA v20 API", "price": 43391.02,
+            "updated_at": now.isoformat(),
+        },
+    )
+    market_data = {
+        "status": "LIVE",
+        "provider": "Binance public spot API (Vision fallback)",
+        "candles": [
+            {
+                "time": int((now - timedelta(minutes=10)).timestamp()),
+                "open": 43390.0, "high": 43395.0, "low": 43240.0,
+                "close": 43391.02, "closed": True,
+            },
+            {
+                "time": int((now - timedelta(minutes=5)).timestamp()),
+                "open": 43391.02, "high": 43400.0, "low": 43380.0,
+                "close": 43391.02, "closed": True,
+            },
+        ],
+    }
+
+    changed = _manage_demo_market(
+        "BTCUSD", "5m", market_data, allow_new_entries=False, connection=connection,
+    )
+
+    assert changed is True
+    close_updates = [
+        (sql, params) for sql, params in connection.statements
+        if "close_reason='TP4'" in sql
+    ]
+    assert len(close_updates) == 1
+    assert close_updates[0][1][1] == 43254.50
+    tp4_events = [
+        (sql, params) for sql, params in connection.statements
+        if "INSERT INTO goldsight_demo_trade_events" in sql and params[1] == "TP4"
+    ]
+    assert len(tp4_events) == 1
+    assert tp4_events[0][1][2] == 43254.50
