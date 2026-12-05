@@ -34,6 +34,10 @@ function currentTrend(candles: readonly HistoricalCandle[]): "BULLISH" | "BEARIS
   };
   const fast = ema(closes, 9);
   const slow = ema(closes, 21);
+  const separation = Math.abs(fast - slow);
+  const recent = closes.slice(-21);
+  const range = Math.max(...recent) - Math.min(...recent);
+  if (range > 0 && separation / range < 0.015) return "RANGE";
   return fast > slow ? "BULLISH" : fast < slow ? "BEARISH" : "RANGE";
 }
 
@@ -171,7 +175,7 @@ export default function MarketChartPanel({
               key={item}
               type="button"
             >
-              {item.toUpperCase()}
+              {formatTimeframeLabel(item)}
             </button>
           ))}
         </div>
