@@ -8,7 +8,7 @@ This adapter is read-only. It fetches candles and live ticks; it does not place 
 - `EXN_API_KEY`: API key identifier from Exness Key Management
 - `EXN_PRIVATE_KEY`: the Exness-generated 128-character hexadecimal private key (64 bytes: 32-byte seed + matching 32-byte public key), or the PKCS#8 Ed25519 PEM when you register your own public key
 - `EXN_ACCOUNT_ID`: numeric trading account ID linked to the key
-- `EXN_DISCOVERY_BASE_URL`: copy the exact HTTPS Gateway host shown in **Key Management → DNS widget**. Do not use `https://api.exness.com` or `https://api.exness-api.com`; current Exness documentation identifies those as review/example hosts, not production Gateway fallbacks.
+- `EXN_DISCOVERY_BASE_URL`: copy the exact HTTPS host shown in the Exness **API management → DNS hostnames** section. The account screenshot shows Main `https://api.exness.com` and Alternative `https://api.exness-api.com`; use the Main value unless Exness directs you to use the Alternative.
 - Optional: `EXN_INSTRUMENT_XAUUSD=XAUUSD`
 - Optional: `EXN_INSTRUMENT_BTCUSD=BTCUSD`
 
