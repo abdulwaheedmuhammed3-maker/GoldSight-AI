@@ -1,6 +1,12 @@
 name: Deploy TradeSight 2.0 to Cloudflare Workers
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "v2/**"
+      - ".github/workflows/tradesight-v2-cloudflare.yml"
   workflow_dispatch:
 
 permissions:
