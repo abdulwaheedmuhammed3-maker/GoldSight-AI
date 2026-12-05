@@ -10,7 +10,7 @@ V2 now has two web runtimes that use the same TypeScript market-data, signal-sca
 - The worker reads the existing encrypted SiftingIO key through a private JavaScript bridge backed by the same Android Keystore key. It does not copy the plaintext key into localStorage or a second preferences record.
 - The worker sends setup and outcome notifications through Android's native NotificationManager. The notification IDs remain deterministic so repeated scanner ticks do not create duplicate alerts for the same milestone.
 
-The background WebView serves only packaged TradeSight assets from the app's local `http://localhost` origin. Remote navigation is blocked. It reuses the app's origin so the existing local settings and IndexedDB candle/quote/outcome stores remain available to both runtimes.
+The background WebView serves only packaged TradeSight assets from the app's local `https://localhost` origin. Remote navigation is blocked. It reuses the app's origin so the existing local settings and IndexedDB candle/quote/outcome stores remain available to both runtimes.
 
 ## Android service and limits
 
