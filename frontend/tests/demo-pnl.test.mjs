@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   calculateDemoPositionMark,
+  calculateDemoStoredPositionMark,
   sameDemoPriceSource,
   summarizeDemoPnl,
   resolveDemoCloseLabel,
@@ -149,4 +150,48 @@ test("realised profit is green, realised loss is red, and unknown P/L is neutral
   assert.equal(demoPnlTone(0), "profit");
   assert.equal(demoPnlTone(-1470.15), "loss");
   assert.equal(demoPnlTone(null), "neutral");
+});
+
+
+test("fresh persisted demo-engine mark prices the same-provider open position", () => {
+  const mark = calculateDemoStoredPositionMark({
+    ...btcTrade,
+    last_mark_price: 43391.02,
+    last_mark_at: "2026-12-05T20:49:00.000Z",
+  }, NOW);
+
+  assert.equal(mark.reference, true);
+  assert.equal(mark.price, 43391.02);
+  assert.ok(Math.abs(mark.pnl - ((43621.55 - 43391.02) * 0.03 * 1500)) < 0.001);
+});
+
+test("persisted demo mark is rejected when stale or missing its timestamp", () => {
+  const stale = calculateDemoStoredPositionMark({
+    ...btcTrade,
+    last_mark_price: 43391.02,
+    last_mark_at: "2026-12-05T20:47:00.000Z",
+  }, NOW);
+  const missingStamp = calculateDemoStoredPositionMark({
+    ...btcTrade,
+    last_mark_price: 43391.02,
+    last_mark_at: null,
+  }, NOW);
+
+  assert.equal(stale.pnl, null);
+  assert.equal(missingStamp.pnl, null);
+});
+
+test("contract-sized position remains priceable when its stop has moved to entry", () => {
+  const mark = calculateDemoPositionMark({
+    ...btcTrade,
+    stop_loss: 43621.55,
+  }, {
+    status: "LIVE",
+    provider: "Binance public spot API",
+    price: 43391.02,
+    updated_at: "2026-12-05T20:49:00.000Z",
+  }, NOW);
+
+  assert.equal(mark.reference, true);
+  assert.ok(Math.abs(mark.pnl - ((43621.55 - 43391.02) * 0.03 * 1500)) < 0.001);
 });

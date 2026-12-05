@@ -924,3 +924,21 @@ def test_demo_settlement_keeps_mechanical_sl_event_but_persists_net_result():
     management = code[code.index("def _manage_demo_market"):code.index("\ndef _drain_demo_setup_queue")]
     assert "_demo_result_reason(reason, total_pnl)" in management
     assert "(trade[\"id\"], reason, exit_price, final_lot, final_pnl, now)" in management
+
+
+def test_demo_engine_persists_timestamp_for_the_last_same_provider_position_mark():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    assert "ADD COLUMN IF NOT EXISTS last_mark_at TIMESTAMPTZ" in code
+    assert "SET last_mark_price=%s,last_mark_at=%s WHERE id=%s" in code
+    assert 'last_mark_at":t["last_mark_at"].isoformat() if t.get("last_mark_at") else None' in code
+
+
+def test_demo_position_timestamp_uses_original_provider_quote_time_when_available():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    assert "quote_stamp if quote_matches_setup and quote_stamp else now" in code
