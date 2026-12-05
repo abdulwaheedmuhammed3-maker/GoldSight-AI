@@ -568,12 +568,16 @@ def test_mt5_market_rejects_non_finite_tick_timestamp(monkeypatch, bad_tick_time
     from app import market
 
     class FakeMT5:
+        TIMEFRAME_M1 = 1
         TIMEFRAME_M5 = 5
         TIMEFRAME_M15 = 15
         TIMEFRAME_M30 = 30
         TIMEFRAME_H1 = 60
+        TIMEFRAME_H2 = 120
         TIMEFRAME_H4 = 240
+        TIMEFRAME_D1 = 1440
         TIMEFRAME_W1 = 10080
+        TIMEFRAME_MN1 = 43200
 
         def copy_rates_from_pos(self, symbol, timeframe, start, count):
             return [
