@@ -20,6 +20,11 @@ interface MarketChartPanelProps {
 
 type ChartInstrument = VisibleInstrumentSymbol;
 
+function formatTimeframeLabel(timeframe: string): string {
+  return timeframe.endsWith("m") ? timeframe : formatTimeframeLabel(timeframe);
+}
+
+
 function currentTrend(candles: readonly HistoricalCandle[]): "BULLISH" | "BEARISH" | "RANGE" | "—" {
   const closes = candles.filter((bar) => bar.closed !== false).slice(-120).map((bar) => bar.close);
   if (closes.length < 21) return "—";
@@ -126,7 +131,7 @@ export default function MarketChartPanel({
           <strong>{price ? formatPrice(price.price, price.digits) : "—"}</strong>
         </div>
         <div className="chart-current-trend" aria-live="polite">
-          <small>MARKET TREND · {timeframe.toUpperCase()}</small>
+          <small>MARKET TREND · {formatTimeframeLabel(timeframe)}</small>
           <b className={selectedTrend === "BULLISH" ? "trend-bullish" : selectedTrend === "BEARISH" ? "trend-bearish" : "trend-neutral"}>{selectedTrend}</b>
         </div>
         <div className="chart-price-meta">
@@ -177,7 +182,7 @@ export default function MarketChartPanel({
       {historyError ? <details><summary>Chart history details</summary><p>{historyError}</p></details> : null}
 
       <div className="chart-footer">
-        <span>TIMEFRAME <b>{timeframe.toUpperCase()}</b></span>
+        <span>TIMEFRAME <b>{formatTimeframeLabel(timeframe)}</b></span>
         <span>PRICE BASIS <b>{price?.priceBasis.toUpperCase() ?? "PROVIDER-DEFINED"}</b></span>
         <span>SOURCE <b>{price?.provider ?? "—"}</b></span>
       </div>
