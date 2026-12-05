@@ -442,7 +442,7 @@ export default function SignalCentre() {
         </div>
         {activeSetups.length === 0 ? (
           <p className="outcome-history-empty">
-            No active setups right now. TradeSight adds a setup after a validated market tick, sufficient 1W/4H/1H/15M/5M history and a confirmed structure trigger.
+            No active setups right now. TradeSight adds a setup after a validated market tick, sufficient 1W/4H context, selected-timeframe history and a confirmed structure trigger.
           </p>
         ) : (
           <>
