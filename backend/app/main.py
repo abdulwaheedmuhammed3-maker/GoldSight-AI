@@ -422,7 +422,7 @@ def _apply_required_timeframe_context(
         item = diagnostics[frame]
         if item["status"] != "LIVE":
             context_notes.append(
-                f"{frame} context is {item['status']}; zone reaction remains primary while this context is unavailable."
+                f"{frame} context is {item['trend']} ({item['status']}); the confirmed zone reaction remains primary while this context is unavailable."
             )
         elif item["trend"] != expected:
             context_notes.append(
