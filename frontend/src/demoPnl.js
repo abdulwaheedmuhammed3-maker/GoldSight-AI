@@ -63,7 +63,8 @@ export function calculateDemoPositionMark(trade, quote, nowMs = Date.now()) {
     return { price: null, pnl: null, reason: "QUOTE NOT CURRENT", reference: false };
   }
 
-  const reference = providerFamily(quote.provider) !== "exness";
+  const storedMark = quote.use_mid_price === true;
+  const reference = storedMark || providerFamily(quote.provider) !== "exness";
   const side = String(trade.side || "").toUpperCase();
   if (side !== "BUY" && side !== "SELL") {
     return { price: null, pnl: null, reason: "INVALID TRADE SIDE", reference };
@@ -74,9 +75,11 @@ export function calculateDemoPositionMark(trade, quote, nowMs = Date.now()) {
   const quotePrice = finitePositive(quote.price);
   // For broker quotes use the executable close side. For reference feeds use
   // bid/ask where supplied, otherwise the current reference price.
-  const closePrice = side === "BUY"
-    ? (quoteBid || (reference ? quotePrice : null))
-    : (quoteAsk || (reference ? quotePrice : null));
+  const closePrice = storedMark
+    ? quotePrice
+    : side === "BUY"
+      ? (quoteBid || (reference ? quotePrice : null))
+      : (quoteAsk || (reference ? quotePrice : null));
   if (!closePrice) {
     return { price: null, pnl: null, reason: "CLOSING PRICE UNAVAILABLE", reference };
   }
@@ -85,22 +88,23 @@ export function calculateDemoPositionMark(trade, quote, nowMs = Date.now()) {
   const riskDistance = entry && finitePositive(trade.stop_loss)
     ? Math.abs(entry - Number(trade.stop_loss))
     : 0;
-  if (!entry || !riskDistance) {
+  const lot = finitePositive(trade.lot_size);
+  const contractSize = finitePositive(trade.contract_size);
+  const quoteToAccountRate = finitePositive(trade.quote_to_account_rate);
+  const hasContractSizing = Boolean(lot && contractSize && quoteToAccountRate);
+  if (!entry || (!hasContractSizing && !riskDistance)) {
     return { price: closePrice, pnl: null, reason: "INVALID RISK DISTANCE", reference };
   }
 
   const direction = side === "BUY" ? 1 : -1;
   const signedMove = (closePrice - entry) * direction;
-  const lot = finitePositive(trade.lot_size);
-  const contractSize = finitePositive(trade.contract_size);
-  const quoteToAccountRate = finitePositive(trade.quote_to_account_rate);
   let pnl = null;
 
-  if (lot && contractSize && quoteToAccountRate) {
+  if (hasContractSizing) {
     pnl = signedMove * lot * contractSize * quoteToAccountRate;
   } else {
     const riskAmount = finitePositive(trade.risk_amount);
-    if (riskAmount) {
+    if (riskAmount && riskDistance > 0) {
       pnl = riskAmount * remainingPositionFraction(trade) * (signedMove / riskDistance);
     }
   }
@@ -170,4 +174,21 @@ export function resolveDemoCloseLabel(closeReason, pnl) {
 export function demoPnlTone(pnl) {
   if (pnl === null || pnl === undefined || !Number.isFinite(Number(pnl))) return "neutral";
   return Number(pnl) >= 0 ? "profit" : "loss";
+}
+
+
+/** Use the latest mark persisted by the demo execution engine if still fresh. */
+export function calculateDemoStoredPositionMark(trade, nowMs = Date.now()) {
+  const price = finitePositive(trade?.last_mark_price);
+  const updatedAt = trade?.last_mark_at;
+  if (!price || !updatedAt) {
+    return { price: null, pnl: null, reason: "NO RECENT DEMO MARK", reference: true };
+  }
+  return calculateDemoPositionMark(trade, {
+    status: "LIVE",
+    provider: trade.setup_provider,
+    price,
+    updated_at: updatedAt,
+    use_mid_price: true,
+  }, nowMs);
 }
