@@ -329,12 +329,12 @@ export class MarketDataEngine {
         const latestAgeMs = latest
           ? this.now() - (latest.time + timeframeSeconds) * 1_000
           : Number.POSITIVE_INFINITY;
-        // Weekly candles are chart context only and some providers expose a
-        // shorter retained history. One completed weekly bar is enough to
-        // keep the chart usable; the strategy still requires 40 core bars.
-        const minimumBars = timeframe === "1w" ? 1 : 40;
+        const minimumBars = 40;
+        const freshnessLimitMs = timeframe === "1w"
+          ? 10 * 24 * 60 * 60 * 1_000
+          : timeframeSeconds * 2_000;
         const insufficient = completed.length < minimumBars;
-        const stale = latestAgeMs > timeframeSeconds * 2_000;
+        const stale = latestAgeMs > freshnessLimitMs;
         if (insufficient || stale) {
           incomplete = true;
           console.warn(
