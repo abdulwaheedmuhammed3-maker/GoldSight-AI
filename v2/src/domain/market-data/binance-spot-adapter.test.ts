@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BinanceSpotAdapter,
   buildBinanceWebSocketUrls,
+  BINANCE_REST_REQUEST_TIMEOUT_MS,
+  fetchBinanceJson,
   normalizeBinanceRestTicker,
   normalizeBinanceTicker,
 } from "./binance-spot-adapter";
@@ -239,5 +241,62 @@ describe("Binance REST snapshot normalization", () => {
     expect(normalizeBinanceRestTicker("BTCUSD", { ...valid, symbol: "ETHUSDT" }, now)).toBeNull();
     expect(normalizeBinanceRestTicker("BTCUSD", { ...valid, askPrice: "74498" }, now)).toBeNull();
     expect(normalizeBinanceRestTicker("BTCUSD", { ...valid, closeTime: now - 31_000 }, now)).toBeNull();
+  });
+});
+
+
+describe("Binance REST host timeout and failover", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("abandons a stalled host and reaches the next official REST host", async () => {
+    vi.useFakeTimers();
+    const requestedHosts: string[] = [];
+    const fetchMock = vi.fn((input: URL | RequestInfo, init?: RequestInit) => {
+      const url = new URL(String(input));
+      requestedHosts.push(url.hostname);
+      if (requestedHosts.length === 1) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(new DOMException("The operation was aborted.", "AbortError"));
+          }, { once: true });
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({ serverTime: 1_800_000_000_000 }),
+      } as Response);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const request = fetchBinanceJson("/api/v3/time", new URLSearchParams());
+    await vi.advanceTimersByTimeAsync(BINANCE_REST_REQUEST_TIMEOUT_MS);
+    await expect(request).resolves.toEqual({ serverTime: 1_800_000_000_000 });
+
+    expect(requestedHosts.slice(0, 2)).toEqual([
+      "data-api.binance.vision",
+      "api.binance.com",
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops trying hosts when the owning feed is deliberately closed", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn((_input: URL | RequestInfo, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("The operation was aborted.", "AbortError"));
+        }, { once: true });
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const request = fetchBinanceJson("/api/v3/time", new URLSearchParams(), controller.signal);
+    await Promise.resolve();
+    controller.abort();
+    await expect(request).rejects.toThrow("cancelled");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
