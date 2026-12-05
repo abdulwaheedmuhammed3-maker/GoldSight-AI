@@ -40,6 +40,52 @@ export function connectBitcoinFeed(): void {
   attach(binance, "BTCUSD");
 }
 
+let recoveryListenersInstalled = false;
+let lastRecoveryAttemptAtMs = 0;
+
+/**
+ * Android Chrome can suspend WebSockets and JavaScript timers while TradeSight
+ * is backgrounded. Reopen the same Binance stream when the app returns unless
+ * the quote store already contains a fresh validated tick.
+ */
+function recoverBitcoinFeed(reason: string): void {
+  if (typeof window === "undefined") return;
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+  if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
+
+  const now = Date.now();
+  if (now - lastRecoveryAttemptAtMs < 10_000) return;
+
+  const state = quoteStore.getSnapshot("BTCUSD");
+  const feedIsFresh = state.freshness === "LIVE" &&
+    state.quote !== null &&
+    state.quoteAgeMs !== null &&
+    state.quoteAgeMs <= 5_000;
+  if (feedIsFresh) return;
+
+  lastRecoveryAttemptAtMs = now;
+  console.info("TradeSight is restoring the Binance BTC feed:", reason);
+  connectBitcoinFeed();
+}
+
+function installRuntimeRecoveryListeners(): void {
+  if (recoveryListenersInstalled || typeof window === "undefined") return;
+  recoveryListenersInstalled = true;
+
+  const recoverOnResume = () => {
+    if (typeof document === "undefined" || document.visibilityState === "visible") {
+      recoverBitcoinFeed("app foregrounded");
+    }
+  };
+
+  window.addEventListener("online", () => recoverBitcoinFeed("network restored"));
+  window.addEventListener("focus", recoverOnResume);
+  window.addEventListener("pageshow", recoverOnResume);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", recoverOnResume);
+  }
+}
+
 /** Hydrate cached quotes, remove retired SiftingIO credentials, then start Binance. */
 export function startMarketDataRuntime(): Promise<void> {
   if (startup) return startup;
@@ -58,6 +104,7 @@ export function startMarketDataRuntime(): Promise<void> {
       console.warn("Could not clear the retired SiftingIO credential.", error);
     }
     connectBitcoinFeed();
+    installRuntimeRecoveryListeners();
   })();
   return startup;
 }
