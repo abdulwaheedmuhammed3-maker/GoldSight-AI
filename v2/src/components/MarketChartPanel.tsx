@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   COMMODITY_SYMBOLS,
   SIFTING_IO_FOREX_SYMBOLS,
@@ -79,7 +79,7 @@ export default function MarketChartPanel({
   const chartCandles = useCandles(instrumentId, timeframe, providerId);
   const selectedTrend = currentTrend(chartCandles);
   const [historyLoading, setHistoryLoading] = useState(true);
-  const [historyError, setHistoryError] = useState<string | null>(null);
+  const historyRequestVersion = useRef(0);
 
   useEffect(() => {
     if (!visibleInstrumentSymbols.includes(instrumentId)) {
@@ -99,33 +99,27 @@ export default function MarketChartPanel({
   }, []);
 
   useEffect(() => {
-    let active = true;
+    const requestVersion = ++historyRequestVersion.current;
     setHistoryLoading(true);
-    setHistoryError(null);
-    marketEngine.loadHistory(instrumentId, providerId, timeframe, 240)
-      .then(() => {
-        if (active) setHistoryError(null);
-      })
-      .catch((error: unknown) => {
-        if (active) {
-          setHistoryError(error instanceof Error ? error.message : "Candle history is temporarily unavailable.");
-        }
-      })
+    void marketEngine.loadHistory(instrumentId, providerId, timeframe, 240)
+      .catch(() => undefined)
       .finally(() => {
-        if (active) setHistoryLoading(false);
+        if (historyRequestVersion.current === requestVersion) setHistoryLoading(false);
       });
-    return () => { active = false; };
+    return () => {
+      // Ignore late results from a previous instrument/timeframe or an unmounted panel.
+      historyRequestVersion.current += 1;
+    };
   }, [instrumentId, providerId, timeframe]);
 
   const retryHistory = () => {
+    const requestVersion = ++historyRequestVersion.current;
     setHistoryLoading(true);
-    setHistoryError(null);
     void marketEngine.loadHistory(instrumentId, providerId, timeframe, 240)
-      .then(() => setHistoryError(null))
-      .catch((error: unknown) => {
-        setHistoryError(error instanceof Error ? error.message : "Candle history is temporarily unavailable.");
-      })
-      .finally(() => setHistoryLoading(false));
+      .catch(() => undefined)
+      .finally(() => {
+        if (historyRequestVersion.current === requestVersion) setHistoryLoading(false);
+      });
   };
 
   const price = quote.quote;
@@ -208,7 +202,6 @@ export default function MarketChartPanel({
         timeframe={timeframe}
         providerId={providerId}
         historyLoading={historyLoading}
-        historyError={historyError}
         onRetryHistory={retryHistory}
       />
 
