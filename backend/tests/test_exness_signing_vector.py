@@ -55,7 +55,7 @@ def test_runtime_exness_auth_diagnostics_validate_path_payload_signature_and_ser
         request,
         path,
         headers,
-        {"Date": "Mon, 16 Mar 2026 12:54:30 GMT"},
+        {"Date": "Mon, 16 Mar 2026 10:14:30 GMT"},
     )
 
     assert diagnostics["signed_path_matches_transmitted_path"] is True
@@ -85,7 +85,7 @@ def test_runtime_exness_auth_diagnostics_detect_transmitted_path_mismatch(monkey
     )
 
     diagnostics = exness._request_auth_diagnostics(
-        request, signed_path, headers, {"Date": "Mon, 16 Mar 2026 12:54:30 GMT"}
+        request, signed_path, headers, {"Date": "Mon, 16 Mar 2026 10:14:30 GMT"}
     )
 
     assert diagnostics["signed_path_matches_transmitted_path"] is False
