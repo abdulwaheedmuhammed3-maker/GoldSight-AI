@@ -236,10 +236,52 @@ type SharedProviderQuote = {
   quote_age_seconds?: number | null;
 };
 const readCachedQuote = (marketSymbol: Symbol): CachedQuote | null => {
-  try {
-    const saved = JSON.parse(window.localStorage.getItem(quoteCacheKey(marketSymbol)) || 'null') as CachedQuote | null
-    return saved && Number.isFinite(saved.price) ? saved : null
-  } catch { return null }
+  const candidates: CachedQuote[] = []
+  const addCandidate = (value: any) => {
+    if (!value || typeof value.price !== 'number' || !Number.isFinite(value.price) || value.price <= 0) return
+    candidates.push({
+      price: value.price,
+      bid: typeof value.bid === 'number' && Number.isFinite(value.bid) ? value.bid : null,
+      ask: typeof value.ask === 'number' && Number.isFinite(value.ask) ? value.ask : null,
+      spread: typeof value.spread === 'number' && Number.isFinite(value.spread) ? value.spread : null,
+      digits: typeof value.digits === 'number' && Number.isFinite(value.digits) ? value.digits : undefined,
+      updated_at: typeof value.updated_at === 'string' && Number.isFinite(Date.parse(value.updated_at)) ? value.updated_at : null,
+      provider: typeof value.provider === 'string' ? value.provider : null,
+    })
+  }
+  try { addCandidate(JSON.parse(window.localStorage.getItem(quoteCacheKey(marketSymbol)) || 'null')) } catch {}
+  // Older builds also stored the last price inside timeframe forecast snapshots.
+  for (const tf of ['1w', '4h', '1h', '15m', '5m'] as TF[]) {
+    try { addCandidate(JSON.parse(window.localStorage.getItem(`${marketSymbol}:${tf}:forecastSnapshot`) || 'null')) } catch {}
+  }
+  candidates.sort((a, b) => {
+    const aTime = a.updated_at ? Date.parse(a.updated_at) : Number.NEGATIVE_INFINITY
+    const bTime = b.updated_at ? Date.parse(b.updated_at) : Number.NEGATIVE_INFINITY
+    return bTime - aTime
+  })
+  return candidates[0] || null
+}
+
+const readCachedSharedProviderQuotes = (): Partial<Record<Symbol, SharedProviderQuote>> => {
+  const symbols: Symbol[] = ['XAUUSD','BTCUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','USDNGN','EURGBP']
+  const quotes: Partial<Record<Symbol, SharedProviderQuote>> = {}
+  for (const marketSymbol of symbols) {
+    const cached = readCachedQuote(marketSymbol)
+    if (!cached) continue
+    const stamp = cached.updated_at ? Date.parse(cached.updated_at) : Number.NaN
+    quotes[marketSymbol] = {
+      status: 'OFFLINE',
+      price: cached.price,
+      bid: cached.bid ?? null,
+      ask: cached.ask ?? null,
+      spread: cached.spread ?? null,
+      digits: cached.digits,
+      updated_at: cached.updated_at || null,
+      provider: cached.provider || null,
+      quote_age_seconds: Number.isFinite(stamp) ? Math.max(0, Math.floor((Date.now() - stamp) / 1000)) : null,
+    }
+  }
+  return quotes
 }
 
 const getLastValidSpread = (marketSymbol: Symbol, ...candidates: unknown[]): number | null => {
@@ -283,11 +325,23 @@ const readCachedMarkets = (marketSymbol: Symbol): Partial<Record<TF, Market>> =>
         }
       } else if (chart?.candles?.length) {
         result[tf] = {
-          symbol: marketSymbol, status: 'OFFLINE', price: quote?.price ?? null,
-          bid: null, ask: null, spread: null, updated_at: quote?.updated_at || chart.updated_at || null,
+          symbol: marketSymbol, status: 'OFFLINE', quote_status: 'OFFLINE', price: quote?.price ?? null,
+          bid: quote?.bid ?? null, ask: quote?.ask ?? null, spread: quote?.spread ?? null,
+          updated_at: quote?.updated_at || chart.updated_at || null,
           timeframe: tf, candles: chart.candles,
-          signal: { ...emptySignal, reasons: ['Restored last saved chart; waiting for provider data.'] },
-          provider: chart.provider || undefined,
+          signal: { ...emptySignal, signal_fresh: false, reasons: ['Restored last saved chart; waiting for provider data.'] },
+          provider: quote?.provider || chart.provider || undefined,
+        }
+      } else if (quote) {
+        // A quote cache is sufficient to keep the instrument's last confirmed
+        // price visible even when there is no saved candle/forecast snapshot.
+        result[tf] = {
+          symbol: marketSymbol, status: 'OFFLINE', quote_status: 'OFFLINE',
+          price: quote.price, bid: quote.bid ?? null, ask: quote.ask ?? null,
+          spread: quote.spread ?? null, digits: quote.digits,
+          updated_at: quote.updated_at || null, provider: quote.provider || undefined,
+          timeframe: tf, candles: [],
+          signal: { ...emptySignal, signal_fresh: false, reasons: ['Waiting for a fresh market update.'] },
         }
       }
     } catch { /* One invalid timeframe cache must not block other cached data. */ }
@@ -851,7 +905,7 @@ export default function App() {
   const [liquidityReferenceSnapshots, setLiquidityReferenceSnapshots] = useState<Record<string, {price:number; price_basis:string; analysis_time:string; reference_timeframe?:string|null}>>(
     () => readAppCache<Record<string, {price:number; price_basis:string; analysis_time:string; reference_timeframe?:string|null}>>('goldsight-v1-liquidity-reference-v1', {})
   )
-  const [sharedProviderQuotes, setSharedProviderQuotes] = useState<Partial<Record<Symbol, SharedProviderQuote>>>({});
+  const [sharedProviderQuotes, setSharedProviderQuotes] = useState<Partial<Record<Symbol, SharedProviderQuote>>>(() => readCachedSharedProviderQuotes());
   const rememberSharedProviderQuote = useCallback((marketSymbol: Symbol, raw: any) => {
     const updatedAt = typeof raw?.updated_at === 'string' && Number.isFinite(Date.parse(raw.updated_at))
       ? raw.updated_at
@@ -860,27 +914,67 @@ export default function App() {
     const bid = typeof raw?.bid === 'number' && Number.isFinite(raw.bid) && raw.bid > 0 ? raw.bid : null;
     const ask = typeof raw?.ask === 'number' && Number.isFinite(raw.ask) && raw.ask > 0 ? raw.ask : null;
     const spread = typeof raw?.spread === 'number' && Number.isFinite(raw.spread) && raw.spread >= 0 ? raw.spread : null;
-    const snapshot: SharedProviderQuote = {
-      status: raw?.status === 'LIVE' ? 'LIVE' : raw?.status === 'MARKET_CLOSED' ? 'MARKET_CLOSED' : raw?.status === 'OFFLINE' ? 'OFFLINE' : 'UNKNOWN',
-      price, bid, ask, spread,
-      digits: typeof raw?.digits === 'number' && Number.isFinite(raw.digits) ? raw.digits : undefined,
-      updated_at: updatedAt,
-      provider: typeof raw?.provider === 'string' ? raw.provider : null,
-      quote_age_seconds: typeof raw?.quote_age_seconds === 'number' && Number.isFinite(raw.quote_age_seconds) ? raw.quote_age_seconds : null,
-    };
+    const incomingStatus = raw?.status === 'LIVE' ? 'LIVE' : raw?.status === 'MARKET_CLOSED' ? 'MARKET_CLOSED' : raw?.status === 'OFFLINE' ? 'OFFLINE' : 'UNKNOWN';
     setSharedProviderQuotes(previous => {
-      const previousTimestamp = previous[marketSymbol]?.updated_at ? Date.parse(previous[marketSymbol]!.updated_at!) : Number.NaN;
+      const current = previous[marketSymbol] || (() => {
+        const cached = readCachedQuote(marketSymbol);
+        return cached ? {
+          status: 'OFFLINE' as const, price: cached.price, bid: cached.bid ?? null,
+          ask: cached.ask ?? null, spread: cached.spread ?? null, digits: cached.digits,
+          updated_at: cached.updated_at || null, provider: cached.provider || null,
+          quote_age_seconds: null,
+        } : undefined;
+      })();
+      const currentTimestamp = current?.updated_at ? Date.parse(current.updated_at) : Number.NaN;
       const incomingTimestamp = updatedAt ? Date.parse(updatedAt) : Number.NaN;
-      if (Number.isFinite(previousTimestamp) && Number.isFinite(incomingTimestamp) && incomingTimestamp < previousTimestamp) return previous;
-      return { ...previous, [marketSymbol]: snapshot };
+      const currentHasPrice = typeof current?.price === 'number' && Number.isFinite(current.price) && current.price > 0;
+      const incomingIsOlder = currentHasPrice && price !== null &&
+        Number.isFinite(currentTimestamp) && Number.isFinite(incomingTimestamp) &&
+        incomingTimestamp < currentTimestamp;
+      const canReplacePrice = price !== null && !incomingIsOlder &&
+        (!currentHasPrice || !Number.isFinite(currentTimestamp) ||
+          (Number.isFinite(incomingTimestamp) && incomingTimestamp >= currentTimestamp));
+      const retainedPrice = canReplacePrice ? price : (currentHasPrice ? current!.price : price);
+      const retainedUpdatedAt = canReplacePrice ? (updatedAt || current?.updated_at || null) : (current?.updated_at || updatedAt);
+      const next: SharedProviderQuote = {
+        status: canReplacePrice && incomingStatus === 'LIVE' ? 'LIVE' : incomingStatus === 'MARKET_CLOSED' ? 'MARKET_CLOSED' : 'OFFLINE',
+        price: retainedPrice,
+        bid: canReplacePrice ? (bid ?? current?.bid ?? null) : (current?.bid ?? bid),
+        ask: canReplacePrice ? (ask ?? current?.ask ?? null) : (current?.ask ?? ask),
+        spread: canReplacePrice ? (spread ?? current?.spread ?? null) : (current?.spread ?? spread),
+        digits: canReplacePrice ? (typeof raw?.digits === 'number' && Number.isFinite(raw.digits) ? raw.digits : current?.digits) : current?.digits ?? (typeof raw?.digits === 'number' ? raw.digits : undefined),
+        updated_at: retainedUpdatedAt || null,
+        provider: canReplacePrice ? (typeof raw?.provider === 'string' ? raw.provider : current?.provider || null) : (current?.provider || (typeof raw?.provider === 'string' ? raw.provider : null)),
+        quote_age_seconds: typeof raw?.quote_age_seconds === 'number' && Number.isFinite(raw.quote_age_seconds)
+          ? raw.quote_age_seconds
+          : (Number.isFinite(Date.parse(retainedUpdatedAt || '')) ? Math.max(0, Math.floor((Date.now() - Date.parse(retainedUpdatedAt || '')) / 1000)) : current?.quote_age_seconds ?? null),
+      };
+      return { ...previous, [marketSymbol]: next };
     });
   }, []);
-  const [homeMarkets, setHomeMarkets] = useState<Record<string, any>>(() =>
-    Object.fromEntries((['XAUUSD','BTCUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','USDNGN','EURGBP'] as Symbol[]).map(marketSymbol => [
-      marketSymbol,
-      { status: 'OFFLINE', price: null, updated_at: null, provider: null, last_known: false, signal: { trend: 'UNKNOWN' } },
-    ]))
-  )
+  useEffect(() => {
+    // Keep a durable browser copy as a fallback, but never replace it with an
+    // empty provider response. The shared API remains the cross-device source.
+    for (const [marketSymbol, quote] of Object.entries(sharedProviderQuotes) as [Symbol, SharedProviderQuote][]) {
+      if (typeof quote.price !== 'number' || !Number.isFinite(quote.price) || quote.price <= 0) continue;
+      writeAppCache(quoteCacheKey(marketSymbol), {
+        price: quote.price, bid: quote.bid, ask: quote.ask, spread: quote.spread,
+        digits: quote.digits, updated_at: quote.updated_at, provider: quote.provider,
+      });
+    }
+  }, [sharedProviderQuotes]);
+  const [homeMarkets, setHomeMarkets] = useState<Record<string, any>>(() => {
+    const symbols: Symbol[] = ['XAUUSD','BTCUSD','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','USDNGN','EURGBP'];
+    return Object.fromEntries(symbols.map(marketSymbol => {
+      const cached = readCachedQuote(marketSymbol);
+      return [marketSymbol, {
+        status: 'OFFLINE', price: cached?.price ?? null, bid: cached?.bid ?? null,
+        ask: cached?.ask ?? null, spread: cached?.spread ?? null,
+        updated_at: cached?.updated_at ?? null, provider: cached?.provider ?? null,
+        last_known: Boolean(cached), signal: { trend: 'UNKNOWN' },
+      }] as const;
+    }));
+  })
   const [allTf, setAllTf] = useState<Partial<Record<TF, Market>>>(() => readCachedMarkets(symbol))
   // Keep the latest in-memory forecast per instrument so market switches paint instantly.
   const marketMemoryRef = useRef<Record<string, Partial<Record<TF, Market>>>>({})
@@ -1328,21 +1422,32 @@ export default function App() {
           }
         }))
         if (!cancelled) {
-          // Replace every card from the shared backend response; do not retain
-          // device-specific prices when a provider snapshot is unavailable.
+          // Merge provider responses into retained prices. A failed refresh must
+          // never erase a previously confirmed quote from this device.
           setHomeMarkets(previous => {
             const next = { ...(previous || {}) } as Record<Symbol, any>
             for (const [marketSymbol, quote] of results) {
               const prior = next[marketSymbol]
+              const cached = readCachedQuote(marketSymbol)
               const hasQuotePrice = typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0
+              const priorPrice = typeof prior?.price === 'number' && Number.isFinite(prior.price) && prior.price > 0 ? prior.price : cached?.price ?? null
+              const priorTimestamp = prior?.updated_at ? Date.parse(prior.updated_at) : cached?.updated_at ? Date.parse(cached.updated_at) : Number.NaN
+              const incomingTimestamp = typeof quote.updated_at === 'string' ? Date.parse(quote.updated_at) : Number.NaN
+              const incomingIsNotOlder = priorPrice == null || !Number.isFinite(priorTimestamp) ||
+                (Number.isFinite(incomingTimestamp) && incomingTimestamp >= priorTimestamp)
+              const useIncomingPrice = hasQuotePrice && incomingIsNotOlder
+              const retainedPrice = useIncomingPrice ? quote.price : priorPrice
               next[marketSymbol] = {
                 ...(prior || {}),
                 ...quote,
-                status: quote.status === 'LIVE' ? 'LIVE' : 'OFFLINE',
-                price: hasQuotePrice ? quote.price : null,
-                updated_at: typeof quote.updated_at === 'string' ? quote.updated_at : null,
-                provider: typeof quote.provider === 'string' ? quote.provider : null,
-                last_known: quote.status !== 'LIVE' && hasQuotePrice,
+                status: quote.status === 'LIVE' && useIncomingPrice ? 'LIVE' : 'OFFLINE',
+                price: retainedPrice,
+                bid: useIncomingPrice ? (quote.bid ?? prior?.bid ?? cached?.bid ?? null) : (prior?.bid ?? cached?.bid ?? null),
+                ask: useIncomingPrice ? (quote.ask ?? prior?.ask ?? cached?.ask ?? null) : (prior?.ask ?? cached?.ask ?? null),
+                spread: useIncomingPrice ? (quote.spread ?? prior?.spread ?? cached?.spread ?? null) : (prior?.spread ?? cached?.spread ?? null),
+                updated_at: useIncomingPrice ? (typeof quote.updated_at === 'string' ? quote.updated_at : prior?.updated_at || cached?.updated_at || null) : (prior?.updated_at || cached?.updated_at || null),
+                provider: useIncomingPrice ? (typeof quote.provider === 'string' ? quote.provider : prior?.provider || cached?.provider || null) : (prior?.provider || cached?.provider || null),
+                last_known: quote.status !== 'LIVE' || !useIncomingPrice ? retainedPrice != null : false,
                 signal: prior?.signal || quote.signal || { trend: 'UNKNOWN' },
               }
             }
@@ -1403,15 +1508,29 @@ export default function App() {
               const hasServerPrice = typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0
               setHomeMarkets(previous => ({
                 ...previous,
-                [marketSymbol]: {
-                  ...quote,
-                  status: live ? 'LIVE' : 'OFFLINE',
-                  price: hasServerPrice ? quote.price : null,
-                  updated_at: typeof quote.updated_at === 'string' ? quote.updated_at : null,
-                  provider: typeof quote.provider === 'string' ? quote.provider : null,
-                  last_known: !live && hasServerPrice,
-                  signal: previous[marketSymbol]?.signal || { trend: 'UNKNOWN' },
-                },
+                [marketSymbol]: (() => {
+                  const prior = previous[marketSymbol] || {}
+                  const cached = readCachedQuote(marketSymbol)
+                  const priorPrice = typeof prior.price === 'number' && Number.isFinite(prior.price) && prior.price > 0 ? prior.price : cached?.price ?? null
+                  const priorTimestamp = prior.updated_at ? Date.parse(prior.updated_at) : cached?.updated_at ? Date.parse(cached.updated_at) : Number.NaN
+                  const incomingTimestamp = typeof quote.updated_at === 'string' ? Date.parse(quote.updated_at) : Number.NaN
+                  const incomingIsNotOlder = priorPrice == null || !Number.isFinite(priorTimestamp) ||
+                    (Number.isFinite(incomingTimestamp) && incomingTimestamp >= priorTimestamp)
+                  const useIncomingPrice = hasServerPrice && incomingIsNotOlder
+                  const retainedPrice = useIncomingPrice ? quote.price : priorPrice
+                  return {
+                    ...prior, ...quote,
+                    status: live && useIncomingPrice ? 'LIVE' : 'OFFLINE',
+                    price: retainedPrice,
+                    bid: useIncomingPrice ? (quote.bid ?? prior.bid ?? cached?.bid ?? null) : (prior.bid ?? cached?.bid ?? null),
+                    ask: useIncomingPrice ? (quote.ask ?? prior.ask ?? cached?.ask ?? null) : (prior.ask ?? cached?.ask ?? null),
+                    spread: useIncomingPrice ? (quote.spread ?? prior.spread ?? cached?.spread ?? null) : (prior.spread ?? cached?.spread ?? null),
+                    updated_at: useIncomingPrice ? (typeof quote.updated_at === 'string' ? quote.updated_at : prior.updated_at || cached?.updated_at || null) : (prior.updated_at || cached?.updated_at || null),
+                    provider: useIncomingPrice ? (typeof quote.provider === 'string' ? quote.provider : prior.provider || cached?.provider || null) : (prior.provider || cached?.provider || null),
+                    last_known: !live || !useIncomingPrice ? retainedPrice != null : false,
+                    signal: prior.signal || quote.signal || { trend: 'UNKNOWN' },
+                  }
+                })(),
               }))
             }
             if (marketSymbol === symbol && activeTab !== 'home') {
@@ -1434,13 +1553,24 @@ export default function App() {
             if (cancelled) return
             rememberSharedProviderQuote(marketSymbol, { status: 'OFFLINE', price: null, updated_at: null, provider: null })
             if (activeTab === 'home') {
-              setHomeMarkets(previous => ({
-                ...previous,
-                [marketSymbol]: { status: 'OFFLINE', price: null, updated_at: null, provider: null, last_known: false, signal: previous[marketSymbol]?.signal || { trend: 'UNKNOWN' } },
-              }))
+              setHomeMarkets(previous => {
+                const prior = previous[marketSymbol] || {}
+                const cached = readCachedQuote(marketSymbol)
+                const retainedPrice = prior.price ?? cached?.price ?? null
+                return {
+                  ...previous,
+                  [marketSymbol]: {
+                    ...prior, status: 'OFFLINE', price: retainedPrice,
+                    updated_at: prior.updated_at || cached?.updated_at || null,
+                    provider: prior.provider || cached?.provider || null,
+                    last_known: retainedPrice != null,
+                    signal: prior.signal || { trend: 'UNKNOWN' },
+                  },
+                }
+              })
             } else if (marketSymbol === symbol) {
-              setData(current => current?.symbol === marketSymbol ? { ...current, status: 'OFFLINE', price: null, updated_at: null } : current)
-              setAllTf(previous => Object.fromEntries(Object.entries(previous).map(([tf, market]) => [tf, market?.symbol === marketSymbol ? { ...market, status: 'OFFLINE', price: null, updated_at: null } : market])) as Partial<Record<TF, Market>>)
+              setData(current => current?.symbol === marketSymbol ? { ...current, status: 'OFFLINE', quote_status: 'OFFLINE' } : current)
+              setAllTf(previous => Object.fromEntries(Object.entries(previous).map(([tf, market]) => [tf, market?.symbol === marketSymbol ? { ...market, status: 'OFFLINE', quote_status: 'OFFLINE' } : market])) as Partial<Record<TF, Market>>)
             }
           }
         }))
@@ -2836,7 +2966,7 @@ export default function App() {
           })}
         {!(['XAUUSD','BTCUSD','EURGBP','EURUSD','GBPUSD','USDJPY','AUDUSD','USDCAD','USDCHF','NZDUSD','USDNGN'] as Symbol[]).some(item => (marketCategory === 'ALL' || (marketCategory === 'COMMODITIES' ? item === 'XAUUSD' || item === 'BTCUSD' : item !== 'XAUUSD' && item !== 'BTCUSD')) && (!marketSearch.trim() || item.toLowerCase().includes(marketSearch.trim().toLowerCase()))) && marketSearch.trim() && <div className="history-empty">No instruments match “{marketSearch}”.</div>}
       </div>
-      <p className="reference-market-footnote">Prices are shown only when a provider quote is available. Offline instruments are never replaced with sample prices.</p>
+      <p className="reference-market-footnote">The last confirmed price remains visible until a newer provider quote replaces it.</p>
       <button type="button" className="reference-secondary-link" onClick={() => setActiveTab('forecast')}>Open full trade analysis ↗</button>
     </section>
     <section className="gci-host" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
