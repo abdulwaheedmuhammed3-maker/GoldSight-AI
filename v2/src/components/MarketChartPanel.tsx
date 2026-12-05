@@ -21,7 +21,7 @@ interface MarketChartPanelProps {
 type ChartInstrument = VisibleInstrumentSymbol;
 
 function formatTimeframeLabel(timeframe: string): string {
-  return timeframe.endsWith("m") ? timeframe : formatTimeframeLabel(timeframe);
+  return timeframe.endsWith("m") ? timeframe : timeframe.toUpperCase();
 }
 
 
