@@ -516,7 +516,7 @@ def initialize_demo_store() -> None:
           UPDATE goldsight_demo_trades
           SET close_reason='PROFIT'
           WHERE status='CLOSED' AND UPPER(COALESCE(close_reason,''))='SL'
-            AND COALESCE(pnl,0) >= 0
+            AND pnl IS NOT NULL AND pnl >= 0
         """)
         # Preserve today's/all-time reporting for trades closed before event logging shipped.
         conn.execute("""
