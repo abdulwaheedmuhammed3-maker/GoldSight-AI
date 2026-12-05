@@ -913,7 +913,7 @@ def test_demo_store_migrates_historical_non_loss_sl_rows_to_profit():
     startup = code[code.index("def initialize_demo_store"):code.index("\ndef _account")]
     assert "SET close_reason='PROFIT'" in startup
     assert "WHERE status='CLOSED' AND UPPER(COALESCE(close_reason,''))='SL'" in startup
-    assert "AND COALESCE(pnl,0) >= 0" in startup
+    assert "AND pnl IS NOT NULL AND pnl >= 0" in startup
 
 
 def test_demo_settlement_keeps_mechanical_sl_event_but_persists_net_result():
