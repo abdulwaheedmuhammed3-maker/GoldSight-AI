@@ -7,6 +7,7 @@ def test_recorder_reports_non_dict_market_responses(monkeypatch):
     from app import setup_recorder
 
     monkeypatch.setattr(setup_recorder, "SYMBOLS", ("XAUUSD", "EURUSD"))
+    monkeypatch.setattr(setup_recorder, "_instrument_session_open", lambda symbol: True)
     monkeypatch.setattr(setup_recorder, "record_setup", lambda *args, **kwargs: False)
     monkeypatch.setattr(setup_recorder, "refresh_setup_outcomes", lambda *args, **kwargs: None)
     monkeypatch.setattr(
@@ -109,6 +110,7 @@ def test_outcome_history_refresh_skips_unchanged_completed_candle(monkeypatch):
     from app import setup_recorder
 
     monkeypatch.setattr(setup_recorder, "SYMBOLS", ("EURUSD",))
+    monkeypatch.setattr(setup_recorder, "_instrument_session_open", lambda symbol: True)
     monkeypatch.setattr(setup_recorder, "_last_outcome_refresh_candle", {})
     monkeypatch.setattr(setup_recorder, "refresh_setup_outcomes", lambda *args, **kwargs: None)
     was_recorded_values = iter([False, False, True])
