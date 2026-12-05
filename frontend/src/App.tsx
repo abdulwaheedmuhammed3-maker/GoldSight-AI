@@ -496,7 +496,7 @@ function trendToneClass(value: unknown): 'bullish' | 'bearish' | 'neutral' {
 }
 
 function SignalCard({
-  signal, digits, symbol, signalTimeframe, timeframeCandidates = [], developingZoneOpportunities = [], setupCapacity,
+  signal, digits, symbol, signalTimeframe, timeframeCandidates = [], developingZoneOpportunities, setupCapacity,
 }: {
   signal: Signal;
   digits: number;
@@ -513,11 +513,13 @@ function SignalCard({
   const timeframeLabel = signalTimeframe
     ? formatTimeframeLabel(signalTimeframe) + ' SETUP' + (signal.trigger_timeframe && signal.trigger_timeframe !== signalTimeframe ? ' · TRIGGER ' + formatTimeframeLabel(signal.trigger_timeframe) : '')
     : 'ALL EXECUTION TIMEFRAMES'
-  const developing = developingZoneOpportunities.length ? developingZoneOpportunities.slice(0, 3) : timeframeCandidates.filter(item =>
-    !item.is_confirmed && item.candidate_side && (
-      item.setup_state === 'WATCHING' || item.setup_state === 'DEVELOPING' || item.setup_state === 'FORMING'
-    ),
-  ).slice(0, 3)
+  const developing = developingZoneOpportunities !== undefined
+    ? developingZoneOpportunities.slice(0, 3)
+    : timeframeCandidates.filter(item =>
+      !item.is_confirmed && item.candidate_side && (
+        item.setup_state === 'WATCHING' || item.setup_state === 'DEVELOPING' || item.setup_state === 'FORMING'
+      ),
+    ).slice(0, 3)
   const zoneLabel = (context?: ZoneMarketContext | null) =>
     context?.side?.toUpperCase() === 'DEMAND' || context?.side?.toUpperCase() === 'DEMAND_SUPPORT'
       ? 'DEMAND / SUPPORT'
