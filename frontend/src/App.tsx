@@ -1118,7 +1118,6 @@ export default function App() {
               provider: typeof quote.provider === 'string' ? quote.provider : null,
             }
             try { window.localStorage.setItem(quoteCacheKey(symbol), JSON.stringify(incoming)) } catch {}
-            setLastLiveQuotes(previous => ({ ...previous, [symbol]: incoming }))
             setData(current => current?.symbol === symbol
               ? { ...current, price: incoming.price, bid: incoming.bid ?? current.bid, ask: incoming.ask ?? current.ask,
                   spread: incoming.spread ?? current.spread, updated_at: incoming.updated_at,
@@ -1352,8 +1351,8 @@ export default function App() {
           }
         }))
         if (!cancelled) {
-          // Update the cards only after each refresh batch resolves, but never clear a
-          // previously displayed quote just because the latest request failed.
+          // Replace every card from the shared backend response; do not retain
+          // device-specific prices when a provider snapshot is unavailable.
           setHomeMarkets(previous => {
             const next = { ...(previous || {}) } as Record<Symbol, any>
             for (const [marketSymbol, quote] of results) {
@@ -2152,11 +2151,11 @@ export default function App() {
   // A saved broker quote or last completed saved candle may be displayed as
   // a clearly-labelled research reference, never as a live executable price.
   const localLiquidityReference = useMemo(() => {
-    const quote = readCachedQuote(symbol)
-    if (quote && Number.isFinite(quote.price) && quote.price > 0) {
+    const quote = sharedProviderQuote
+    if (quote && typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0) {
       return {
         price: quote.price,
-        price_basis: 'SAVED_QUOTE_SNAPSHOT',
+        price_basis: 'SHARED_BACKEND_QUOTE_SNAPSHOT',
         reference_timeframe: null,
         analysis_time: quote.updated_at || '',
       }
@@ -2180,8 +2179,8 @@ export default function App() {
       reference_timeframe: latest.timeframe,
       analysis_time: new Date(latest.closeTime * 1000).toISOString(),
     } : null
-  }, [allTf, symbol])
-  const displayedLiquidityReference = liveLiquidityReference || cachedLiquidityReference || localLiquidityReference
+  }, [allTf, symbol, sharedProviderQuote])
+  const displayedLiquidityReference = liveLiquidityReference || localLiquidityReference || cachedLiquidityReference
   const displayedLiquidityResearch = currentLiquidityDelivery?.data_coverage
     ? currentLiquidityDelivery
     : (currentLiquidityDelivery?.timeframe_alignment
@@ -2189,25 +2188,6 @@ export default function App() {
       : displayedLiquidityDelivery || currentLiquidityDelivery || localLiquidityDiagnostics)
   const displayedLiquidityContext = displayedLiquidityResearch
   const liquidityDeliveryIsRetained = !liveLiquidityDelivery && Boolean(cachedLiquidityDelivery?.data)
-  const [lastLiveQuotes, setLastLiveQuotes] = useState<Record<string, any>>(() => {
-    try {
-      const saved = localStorage.getItem('goldsight:last-verified-quotes')
-      return saved ? JSON.parse(saved) : {}
-    } catch {
-      return {}
-    }
-  })
-  useEffect(() => {
-    try {
-      localStorage.setItem('goldsight:last-verified-quotes', JSON.stringify(lastLiveQuotes))
-    } catch {
-      // Storage can be unavailable; in-memory quote retention still works.
-    }
-  }, [lastLiveQuotes])
-  useEffect(() => {
-    if (!isLive || current?.price == null) return
-    setLastLiveQuotes(previous => ({ ...previous, [symbol]: { price: current.price, bid: current.bid, ask: current.ask, spread: getLastValidSpread(symbol, current.spread, previous[symbol]?.spread), digits: current.digits, updated_at: current.updated_at } }))
-  }, [isLive, current?.price, current?.bid, current?.ask, current?.spread, current?.digits, current?.updated_at, symbol])
   // All client sites read the same provider timestamp from the shared backend snapshot.
   // Device-local localStorage/IndexedDB timestamps are deliberately excluded.
   const displayedQuote = sharedProviderQuote
