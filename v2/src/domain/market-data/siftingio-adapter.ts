@@ -268,42 +268,6 @@ function normalizeCandle(
   };
 }
 
-function aggregateFourHourCandles(
-  hourly: readonly HistoricalCandle[],
-  nowMs: number,
-): readonly HistoricalCandle[] {
-  const grouped = new Map<number, HistoricalCandle[]>();
-  for (const candle of hourly) {
-    const bucket = Math.floor(candle.time / 14_400) * 14_400;
-    const group = grouped.get(bucket) ?? [];
-    group.push(candle);
-    grouped.set(bucket, group);
-  }
-
-  const result: HistoricalCandle[] = [];
-  for (const [bucket, partsUnsorted] of [...grouped.entries()].sort((a, b) => a[0] - b[0])) {
-    const parts = [...partsUnsorted].sort((a, b) => a.time - b.time);
-    const expectedCount = Math.min(4, Math.floor((nowMs / 1_000 - bucket) / 3_600) + 1);
-    const expectedTimes = Array.from({ length: Math.max(0, expectedCount) }, (_, index) => bucket + index * 3_600);
-    if (
-      expectedTimes.length === 0 ||
-      parts.length !== expectedTimes.length ||
-      parts.some((part, index) => part.time !== expectedTimes[index])
-    ) continue;
-
-    result.push({
-      time: bucket,
-      open: parts[0].open,
-      high: Math.max(...parts.map((part) => part.high)),
-      low: Math.min(...parts.map((part) => part.low)),
-      close: parts[parts.length - 1].close,
-      volume: parts.reduce((sum, part) => sum + (part.volume ?? 0), 0),
-      closed: expectedCount === 4 && parts.every((part) => part.closed !== false),
-    });
-  }
-  return result;
-}
-
 export function aggregateWeeklyCandles(
   daily: readonly HistoricalCandle[],
   nowMs: number,
