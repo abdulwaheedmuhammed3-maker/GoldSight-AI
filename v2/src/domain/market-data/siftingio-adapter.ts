@@ -1,6 +1,7 @@
 import { COMMODITY_SYMBOLS, SIFTING_IO_FOREX_SYMBOLS } from "./instrument-catalog";
 import type { CanonicalQuote } from "./types";
 import type { FeedCallbacks, FeedConnection, HistoricalCandle, MarketFeedAdapter } from "./feed-adapter";
+import { isMarketSessionOpen } from "./market-session";
 
 interface SiftingFrame {
   f?: string;
@@ -362,6 +363,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
   private stopped = true;
   private authenticated = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private restPollTimer: ReturnType<typeof setInterval> | null = null;
   private restRequest: AbortController | null = null;
@@ -453,6 +455,8 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
 
     const controller = new AbortController();
     this.restRequest = controller;
+    // A hung REST request must not lock the shared fallback forever.
+    const requestTimeout = setTimeout(() => controller.abort(), 12_000);
     try {
       const fxSymbols = restSymbols.filter((symbol) => PRODUCT_BY_SYMBOL[symbol] === "fx");
       const commoditySymbols = restSymbols.filter((symbol) => PRODUCT_BY_SYMBOL[symbol] === "com");
@@ -554,6 +558,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
         }
       }
     } finally {
+      clearTimeout(requestTimeout);
       if (this.restRequest === controller) this.restRequest = null;
     }
   }
@@ -565,8 +570,16 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     url.searchParams.set("key", this.apiKey);
     const socket = new WebSocket(url.toString());
     this.socket = socket;
+    this.connectTimer = setTimeout(() => {
+      if (this.socket === socket && socket.readyState === WebSocket.CONNECTING) {
+        this.notifyStreamSymbols("ERROR", "SiftingIO connection timed out; retrying the selected instruments.");
+        try { socket.close(); } catch { /* onclose schedules the retry */ }
+      }
+    }, 10_000);
 
     socket.onopen = () => {
+      if (this.connectTimer !== null) clearTimeout(this.connectTimer);
+      this.connectTimer = null;
       this.authenticated = false;
       this.subscribed.clear();
       this.pendingInitialSnapshots.clear();
@@ -665,6 +678,8 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
 
     socket.onerror = () => this.notifyStreamSymbols("ERROR", "SiftingIO WebSocket error.");
     socket.onclose = (event: CloseEvent) => {
+      if (this.connectTimer !== null) clearTimeout(this.connectTimer);
+      this.connectTimer = null;
       const wasAuthenticated = this.authenticated;
       const closeCode = Number.isFinite(event.code) ? event.code : 0;
       const closeReason = String(event.reason || "").trim().slice(0, 120);
@@ -756,6 +771,8 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           this.restPollTimer = null;
           this.restRequest?.abort();
           this.restRequest = null;
+          if (this.connectTimer !== null) clearTimeout(this.connectTimer);
+          this.connectTimer = null;
           this.clearPing();
           this.socket?.close();
           this.socket = null;
