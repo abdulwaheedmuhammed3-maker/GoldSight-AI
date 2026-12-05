@@ -97,6 +97,10 @@ def _cached_market_scan_batch(symbol: str) -> dict:
 # eleven instruments do not refetch the same 15m/1h/4h history on every poll.
 CONTEXT_TIMEFRAMES = ("1M", "1w", "1d", "4h")
 EXECUTION_TIMEFRAMES = ("1M", "1w", "1d", "4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m")
+TRADE_TIMEFRAMES = ("4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m")
+
+def timeframe_display_label(timeframe: str) -> str:
+    return timeframe if timeframe.endswith("m") else timeframe.upper()
 _CONTEXT_FRAME_CACHE_TTL_SECONDS = {
     "1M": 3600.0, "1w": 3600.0, "1d": 300.0, "4h": 600.0,
 }
@@ -476,7 +480,12 @@ def _select_highest_correlated_trade_timeframe(results: dict[str, dict]) -> str 
     source_side = str(source_signal.get("status") or source_signal.get("side")).upper()
     confluence = source_signal.get("timeframe_confluence")
     aligned = set(confluence.get("aligned_timeframes", [])) if isinstance(confluence, dict) else set()
-    selected_timeframe = next((frame for frame in execution_order if frame in aligned), None)
+    # Keep native monthly/weekly/daily signals named after their own chart frame.
+    # Lower-timeframe triggers must not be relabelled by context-only M/W/D.
+    selected_timeframe = (
+        source_timeframe if source_timeframe in {"1M", "1w", "1d"}
+        else next((frame for frame in TRADE_TIMEFRAMES if frame in aligned), None)
+    )
     if selected_timeframe is None:
         return None
 
@@ -484,10 +493,10 @@ def _select_highest_correlated_trade_timeframe(results: dict[str, dict]) -> str 
     selected_signal["trigger_timeframe"] = source_timeframe
     selected_signal["timeframe"] = selected_timeframe
     selected_signal["trade_timeframe"] = selected_timeframe
-    selected_signal["trade_name"] = selected_timeframe.upper() + " " + source_side
+    selected_signal["trade_name"] = timeframe_display_label(selected_timeframe) + " " + source_side
     selected_signal["reasons"] = list(selected_signal.get("reasons") or []) + [
         "Trade timeframe is the highest live execution timeframe aligned with the validated setup.",
-        "Confirmed entry trigger originated on " + source_timeframe.upper() + ".",
+        "Confirmed entry trigger originated on " + timeframe_display_label(source_timeframe) + ".",
     ]
 
     selected_market = results.get(selected_timeframe)
