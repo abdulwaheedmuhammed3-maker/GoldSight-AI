@@ -12,6 +12,7 @@ import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
 import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
+import { calculateDemoPositionMark, summarizeDemoPnl } from './demoPnl.js'
 
 const Education = lazy(() => import('./Education'))
 const StockPortfolio = lazy(() => import('./StockPortfolio'))
@@ -2312,22 +2313,19 @@ export default function App() {
     } finally { setDemoBusy(false); }
   };
   const demoMarkPrices = useMemo(() => {
-    const prices: Record<string, { price: number; bid: number | null; ask: number | null; updated: number; fresh: boolean; brokerQuote: boolean }> = {}
-    const now = Date.now()
+    const prices: Record<string, { price: number; bid: number | null; ask: number | null; updated_at: string; provider: string | null; status: string }> = {}
     const rememberMark = (marketSymbol: string, raw: { status?: string; price?: number | null; bid?: number | null; ask?: number | null; updated_at?: string | null; provider?: string | null }) => {
       if (raw.status !== 'LIVE' || typeof raw.price !== 'number' || !Number.isFinite(raw.price) || raw.price <= 0) return
-      const updated = raw.updated_at ? Date.parse(raw.updated_at) : Number.NaN
+      if (!raw.updated_at || !Number.isFinite(Date.parse(raw.updated_at))) return
       const prior = prices[marketSymbol]
-      if (!prior || (Number.isFinite(updated) && updated > prior.updated)) {
+      if (!prior || Date.parse(raw.updated_at) > Date.parse(prior.updated_at)) {
         prices[marketSymbol] = {
-          price: raw.price, bid: raw.bid ?? null, ask: raw.ask ?? null, updated,
-          fresh: Number.isFinite(updated) && updated > 0 && now - updated >= -30000 && now - updated <= 60000,
-          brokerQuote: String(raw.provider || '').toLowerCase().includes('exness'),
+          price: raw.price, bid: raw.bid ?? null, ask: raw.ask ?? null,
+          updated_at: raw.updated_at, provider: raw.provider ?? null, status: raw.status,
         }
       }
     }
-    // Tick quotes are the primary source for the open-position mark; chart batches
-    // remain a fallback when the independent quote endpoint has no fresh tick.
+    // Prefer the latest valid tick; chart snapshots are a fallback only.
     for (const [marketSymbol, quote] of Object.entries(sharedProviderQuotes) as [Symbol, SharedProviderQuote][]) {
       rememberMark(marketSymbol, quote)
     }
@@ -2337,27 +2335,25 @@ export default function App() {
     return prices
   }, [allTf, sharedProviderQuotes])
   const demoOpenTrades = (demoAccount?.trades || []).filter((trade: any) => trade.status === 'OPEN')
-  const getDemoMark = (trade: any) => {
-    const quote = demoMarkPrices[trade.symbol]
-    if (!quote) return { price: null, reason: 'NO CURRENT QUOTE FOR THIS SYMBOL', pnl: null }
-    if (!quote.fresh) return { price: null, reason: 'QUOTE NOT CURRENT', pnl: null }
-    if (!quote.brokerQuote) return { price: quote.price, reason: 'REFERENCE PRICE ONLY · NOT A VERIFIED EXNESS CFD QUOTE', pnl: null }
-    const closePrice = trade.side === 'BUY' ? quote.bid : quote.ask
-    if (typeof closePrice !== 'number' || !Number.isFinite(closePrice) || closePrice <= 0) {
-      return { price: null, reason: 'BID/ASK UNAVAILABLE', pnl: null }
-    }
-    const riskDistance = Math.abs(Number(trade.entry) - Number(trade.stop_loss))
-    if (!Number.isFinite(riskDistance) || riskDistance <= 0) return { price: closePrice, reason: 'INVALID RISK DISTANCE', pnl: null }
-    const signedMove = trade.side === 'BUY' ? closePrice - Number(trade.entry) : Number(trade.entry) - closePrice
-    return { price: closePrice, reason: 'UPDATED', pnl: (signedMove / riskDistance) * Number(trade.risk_amount || 0) }
-  }
-  const demoMarks = demoOpenTrades.map((trade: any) => getDemoMark(trade))
-  const demoPnlAvailable = demoMarks.every((mark: any) => typeof mark.pnl === 'number' && Number.isFinite(mark.pnl))
-  const demoUnrealizedPnl = demoMarks.reduce((total: number, mark: any) => total + (mark.pnl ?? 0), 0)
-  const demoEquity = Number(demoAccount?.balance ?? 300000) + demoUnrealizedPnl
-  const demoTotalPnl = demoPnlAvailable
-    ? demoEquity - Number(demoAccount?.starting_balance ?? 300000)
-    : null
+  const demoMarks = demoOpenTrades.map((trade: any) =>
+    calculateDemoPositionMark(trade, demoMarkPrices[trade.symbol] || null)
+  )
+  const demoPnlSummary = summarizeDemoPnl(
+    Number(demoAccount?.balance ?? 300000),
+    Number(demoAccount?.starting_balance ?? 300000),
+    demoMarks,
+    demoOpenTrades.length,
+  )
+  const demoPnlCoverage = demoOpenTrades.length === 0
+    ? 'No open positions'
+    : demoPnlSummary.complete
+      ? `${demoPnlSummary.pricedCount}/${demoPnlSummary.totalOpen} open positions priced · estimated`
+      : demoPnlSummary.available
+        ? `${demoPnlSummary.pricedCount}/${demoPnlSummary.totalOpen} priced · partial estimate`
+        : `0/${demoPnlSummary.totalOpen} open positions priced`
+  const demoPnlApproximate = demoPnlSummary.partial || demoMarks.some((mark: any) => mark.reference)
+  const demoPnlText = (value: number | null) =>
+    value == null ? '—' : `${demoPnlApproximate ? '≈' : ''}₦${fmt(value, 2)}`
   const current = data?.symbol === symbol && data?.timeframe === timeframe
     ? data
     : allTf[timeframe]?.symbol === symbol
@@ -3469,10 +3465,10 @@ export default function App() {
       
       <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Starting balance ₦300,000 · All-time realized P/L: ₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</small></div>
       <div className="metrics demo-metrics">
-        <article className="metric"><span>FLOATING P/L</span><strong className={demoUnrealizedPnl >= 0 ? 'green' : 'red'}>{demoPnlAvailable ? `₦${fmt(demoUnrealizedPnl, 2)}` : '—'}</strong><small>{demoPnlAvailable ? 'Open positions · current prices' : 'Waiting for prices'}</small></article>
-        <article className="metric"><span>ACCOUNT EQUITY</span><strong>{demoPnlAvailable ? `₦${fmt(demoEquity, 2)}` : '—'}</strong><small>Balance + floating P/L</small></article>
+        <article className="metric"><span>FLOATING P/L</span><strong className={(demoPnlSummary.floatingPnl ?? 0) >= 0 ? 'green' : 'red'}>{demoPnlText(demoPnlSummary.floatingPnl)}</strong><small>{demoPnlCoverage}</small></article>
+        <article className="metric"><span>ACCOUNT EQUITY</span><strong>{demoPnlText(demoPnlSummary.equity)}</strong><small>{demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : 'Balance + open-position P/L'}</small></article>
         <article className="metric"><span>TODAY'S REALIZED P/L</span><strong className={(demoAccount?.today_realized_pnl ?? 0) >= 0 ? 'green' : 'red'}>₦{fmt(demoAccount?.today_realized_pnl ?? 0, 2)}</strong><small>TP and SL exits booked today</small></article>
-        <article className="metric"><span>TOTAL P/L</span><strong className={demoTotalPnl == null ? '' : demoTotalPnl >= 0 ? 'green' : 'red'}>{demoTotalPnl == null ? '—' : `₦${fmt(demoTotalPnl, 2)}`}</strong><small>{demoPnlAvailable ? 'Current equity − starting balance' : 'Waiting for current position prices'}</small></article>
+        <article className="metric"><span>TOTAL P/L</span><strong className={demoPnlSummary.totalPnl == null ? '' : demoPnlSummary.totalPnl >= 0 ? 'green' : 'red'}>{demoPnlText(demoPnlSummary.totalPnl)}</strong><small>{demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : 'Equity − starting balance'}</small></article>
       </div>
       <div className="metrics demo-metrics">
         <article className="metric"><span>OPEN POSITIONS</span><strong>{demoAccount?.open_count ?? 0} / 3</strong></article>
