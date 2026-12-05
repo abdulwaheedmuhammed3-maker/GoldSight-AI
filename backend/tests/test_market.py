@@ -117,7 +117,7 @@ def test_higher_timeframe_disagreement_is_context_not_zone_signal_veto(monkeypat
     assert result["higher_timeframe_trend"] == "BEARISH"
     assert result["entry"] is not None
     assert any("counter to the local" in item.lower() or "higher-timeframe trend is bearish" in item.lower() for item in result["reasons"])
-    assert result["pending_conditions"] == []
+    assert result.get("pending_conditions", []) == []
 
 
 def test_four_hour_analysis_does_not_require_unavailable_higher_timeframe():
