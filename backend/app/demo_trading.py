@@ -1608,6 +1608,32 @@ def get_demo_account() -> dict[str, Any]:
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
     with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+        # One-time recovery for positions affected by the retired break-even
+        # rule. Restore only OPEN trades from their exact saved setup; never
+        # rewrite completed trade history or infer an outcome from current price.
+        conn.execute("""
+          UPDATE goldsight_demo_trades AS d
+          SET stop_loss = h.stop_loss
+          FROM goldsight_setup_history AS h
+          WHERE d.status = 'OPEN'
+            AND d.stop_loss = d.entry
+            AND d.symbol = h.symbol
+            AND d.timeframe = h.timeframe
+            AND d.side = h.side
+            AND (
+              d.setup_id = h.id
+              OR (
+                d.setup_id IS NULL AND d.signal_candle_time > 0
+                AND EXTRACT(EPOCH FROM h.signal_time)::BIGINT = d.signal_candle_time
+              )
+            )
+            AND h.stop_loss > 0
+            AND h.stop_loss <> d.entry
+            AND (
+              (d.side = 'BUY' AND h.stop_loss < d.entry)
+              OR (d.side = 'SELL' AND h.stop_loss > d.entry)
+            )
+        """)
         account = _account(conn)
         # Keep the history payload bounded, but calculate account-wide metrics
         # independently so the 100-row display limit cannot distort totals.
@@ -1663,7 +1689,7 @@ def get_demo_account() -> dict[str, Any]:
           "max_open_trades":MAX_OPEN_TRADES,"risk_per_trade_pct":float(account.get("risk_per_trade_pct") or DEFAULT_RISK_PCT),
           "max_margin_utilization_pct":MAX_MARGIN_UTILIZATION*100,
           "auto_trade":bool(account.get("auto_trade", False)),
-          "management":"New demo trades require four validated targets and scale out 0% at TP1, 0% at TP2, 50% at TP3 and the final 50% at TP4. Each trade stores its own scale-out percentages, so existing positions keep the plan they were opened with. Stop moves to breakeven after TP1. SL closes remaining volume. When a completed candle touches both SL and a target, SL is prioritized because candle data cannot prove intrabar order.",
+          "management":"New demo trades require four validated targets and scale out 0% at TP1, 0% at TP2, 50% at TP3 and the final 50% at TP4. Each trade stores its own scale-out percentages, so existing positions keep the plan they were opened with. The original stop-loss remains unchanged after TP1 and TP2; there is no break-even stage. SL closes remaining volume. When a completed candle touches both SL and a target, SL is prioritized because candle data cannot prove intrabar order.",
           "sizing_note":"Demo starts at ₦300,000. When Auto Trade is ON, eligible persisted BUY/SELL setups may open automatically subject to the account position cap. When OFF, new setups require explicit manual approval. Simulated P/L is not a broker statement. Live completed candles manage TP/SL outcomes.",
           "risk_engine":"SIGNAL_DRIVEN_PAPER_EXECUTION",
           "fx_rate_configured":_quote_to_ngn_demo_rate("XAUUSD")[0] is not None,
