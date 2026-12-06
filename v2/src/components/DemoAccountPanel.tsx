@@ -97,6 +97,12 @@ export default function DemoAccountPanel() {
     demoTradingEngine.getSnapshot,
   );
   const account = snapshot.account;
+  const hydrationState = useSyncExternalStore(
+    demoTradingEngine.subscribeHydration,
+    demoTradingEngine.getHydrationState,
+    demoTradingEngine.getHydrationState,
+  );
+  const hydrationError = demoTradingEngine.getHydrationError();
   const [startingBalance, setStartingBalance] = useState("300000");
   const [fundAmount, setFundAmount] = useState("");
   const [busy, setBusy] = useState(false);
@@ -150,7 +156,32 @@ export default function DemoAccountPanel() {
         <span className="demo-account-chip">SIMULATED</span>
       </div>
 
-      {!account ? (
+      {hydrationState !== "READY" ? (
+        <div className="demo-create-account demo-account-restore-state" role="status" aria-live="polite">
+          {hydrationState === "ERROR" ? (
+            <>
+              <strong>Could not restore your existing demo account</strong>
+              <p>{hydrationError || "Your saved demo data could not be loaded."} No new account has been created and existing records have not been overwritten.</p>
+              <button
+                className="primary-btn"
+                type="button"
+                disabled={busy}
+                onClick={() => void runAction(
+                  () => demoTradingEngine.hydrate(),
+                  "Your saved demo account has been restored.",
+                )}
+              >
+                {busy ? "Checking saved data…" : "Retry loading existing account"}
+              </button>
+            </>
+          ) : (
+            <>
+              <strong>Restoring your demo account…</strong>
+              <p>TradeSight is loading your saved balance and positions. Account creation is locked until this check is complete.</p>
+            </>
+          )}
+        </div>
+      ) : !account ? (
         <div className="demo-create-account">
           <div>
             <strong>Create your demo balance</strong>
