@@ -86,7 +86,7 @@ describe("demo portfolio selectors", () => {
     expect(summary.averageR).toBeCloseTo(1 / 3);
     expect(summary.bestR).toBe(2);
     expect(summary.worstR).toBe(-1);
-    expect(summarizeDemoTrades([open]).count).toBe(1);
+    expect(summarizeDemoTrades([open]).count).toBe(0);
   });
 
   it("returns an empty summary when no demo trades have closed", () => {
