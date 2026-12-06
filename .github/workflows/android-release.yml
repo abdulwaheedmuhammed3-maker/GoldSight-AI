@@ -78,10 +78,14 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_VERSION_CODE: ${{ github.run_number }}
           ANDROID_VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('1.0.{0}', github.run_number) }}
         run: |
           set -euo pipefail
+          # Workflow run numbers are scoped to this workflow and can be lower than
+          # version codes used by older installed builds. Reserve a high range so
+          # every future release can upgrade legacy installs such as 1.0.428.
+          export ANDROID_VERSION_CODE="$((100000 + GITHUB_RUN_NUMBER))"
+          echo "Android version code: $ANDROID_VERSION_CODE"
           for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [ -z "${!name:-}" ]; then
               echo "Missing required GitHub Actions secret: $name"
@@ -139,7 +143,8 @@ jobs:
           echo "Application ID: $APP_ID"
           echo "Version code: $VERSION_CODE"
           test "$APP_ID" = "com.tradesight.app"
-          test "$VERSION_CODE" -gt 0
+          EXPECTED_VERSION_CODE="$((100000 + GITHUB_RUN_NUMBER))"
+          test "$VERSION_CODE" -eq "$EXPECTED_VERSION_CODE"
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
