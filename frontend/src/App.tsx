@@ -2614,22 +2614,6 @@ export default function App() {
       : []
   ).filter((item: any) => ['BUY', 'SELL'].includes(String(item.signal_status || '').toUpperCase())).slice(-6).reverse()
   const displayedSpread = sharedProviderQuote?.spread ?? null
-  const mt5Account = mt5BridgeStatus?.snapshot && typeof mt5BridgeStatus.snapshot === 'object' ? mt5BridgeStatus.snapshot : null
-  const mt5OpenPnl = Array.isArray(mt5Account?.position_items) &&
-    (mt5Account.position_items.length > 0 || mt5Account?.open_positions === 0)
-    ? mt5Account.position_items.reduce((total: number, position: any) => {
-        const profit = typeof position?.profit === 'number' && Number.isFinite(position.profit) ? position.profit : 0
-        const swap = typeof position?.swap === 'number' && Number.isFinite(position.swap) ? position.swap : 0
-        return total + profit + swap
-      }, 0)
-    : null
-  const mt5DevicePaired = Boolean(mt5BridgeStatus?.device_id && (mt5BridgeStatus?.status === 'paired' || mt5BridgeStatus?.cached === true))
-  const mt5Heartbeat = mt5BridgeStatus?.last_seen_at || mt5Account?.received_at || null
-  const mt5HeartbeatAge = mt5Heartbeat ? quoteAgeNow - new Date(mt5Heartbeat).getTime() : Number.POSITIVE_INFINITY
-  const mt5AccountFresh = Boolean(mt5Account?.connected === true && mt5HeartbeatAge >= 0 && mt5HeartbeatAge <= 90000)
-  const accountMoneyFmt = (value: unknown) => typeof value === 'number' && Number.isFinite(value)
-    ? `${mt5Account?.account_currency || ''} ${value.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`.trim()
-    : '—'
   const digits = priceDigitsFor(symbol)
   const trendRows = useMemo(() => (['1M', '1w', '1d', '4h'] as TF[]).map(tf => {
     const market = allTf[tf];
