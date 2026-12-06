@@ -1192,7 +1192,7 @@ export default function App() {
   };
   const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
-  const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
+  const [, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
   // Keep the MT5 bearer token only in app memory so Home can refresh status across tabs.
   const [mt5BridgeToken, setMt5BridgeToken] = useState('')
   const [demoBusy, setDemoBusy] = useState(false)
@@ -2614,22 +2614,6 @@ export default function App() {
       : []
   ).filter((item: any) => ['BUY', 'SELL'].includes(String(item.signal_status || '').toUpperCase())).slice(-6).reverse()
   const displayedSpread = sharedProviderQuote?.spread ?? null
-  const mt5Account = mt5BridgeStatus?.snapshot && typeof mt5BridgeStatus.snapshot === 'object' ? mt5BridgeStatus.snapshot : null
-  const mt5OpenPnl = Array.isArray(mt5Account?.position_items) &&
-    (mt5Account.position_items.length > 0 || mt5Account?.open_positions === 0)
-    ? mt5Account.position_items.reduce((total: number, position: any) => {
-        const profit = typeof position?.profit === 'number' && Number.isFinite(position.profit) ? position.profit : 0
-        const swap = typeof position?.swap === 'number' && Number.isFinite(position.swap) ? position.swap : 0
-        return total + profit + swap
-      }, 0)
-    : null
-  const mt5DevicePaired = Boolean(mt5BridgeStatus?.device_id && (mt5BridgeStatus?.status === 'paired' || mt5BridgeStatus?.cached === true))
-  const mt5Heartbeat = mt5BridgeStatus?.last_seen_at || mt5Account?.received_at || null
-  const mt5HeartbeatAge = mt5Heartbeat ? quoteAgeNow - new Date(mt5Heartbeat).getTime() : Number.POSITIVE_INFINITY
-  const mt5AccountFresh = Boolean(mt5Account?.connected === true && mt5HeartbeatAge >= 0 && mt5HeartbeatAge <= 90000)
-  const accountMoneyFmt = (value: unknown) => typeof value === 'number' && Number.isFinite(value)
-    ? `${mt5Account?.account_currency || ''} ${value.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`.trim()
-    : '—'
   const digits = priceDigitsFor(symbol)
   const trendRows = useMemo(() => (['1M', '1w', '1d', '4h'] as TF[]).map(tf => {
     const market = allTf[tf];
@@ -3124,19 +3108,18 @@ export default function App() {
           </div>
         </div>
       </section>
-      <section className="dashboard-account-card" aria-label="MT5 account summary">
+      <section className="dashboard-account-card" aria-label="Trading account summary">
         <div className="dashboard-account-top">
-          <div><span>MT5 ACCOUNT</span><small>{mt5Account ? `${mt5Account.broker || 'MetaTrader 5'} · ${mt5Account.account_currency || 'account'}${mt5Account.account_login ? ` · ••••${String(mt5Account.account_login).slice(-4)}` : ''}` : mt5DevicePaired ? `${mt5BridgeStatus?.device_name || 'MT5 device'} · Paired` : 'Read-only account connection'}</small></div>
-
+          <div><span>TRADING ACCOUNT</span><small>TradeSight account · NGN</small></div>
         </div>
-        <strong className="dashboard-balance">{mt5Account?.balance != null ? accountMoneyFmt(mt5Account.balance) : '—'}</strong>
+        <strong className="dashboard-balance">₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong>
         <div className="dashboard-account-bottom">
-          <span>Equity <b>{accountMoneyFmt(mt5Account?.equity)}</b></span>
-          <span>Free margin <b>{accountMoneyFmt(mt5Account?.free_margin)}</b></span>
-          <span>Open positions <b>{mt5Account?.open_positions ?? '—'}</b></span>
-          <span>Open P/L <b className={mt5OpenPnl == null ? '' : mt5OpenPnl >= 0 ? 'positive' : 'negative'}>{mt5OpenPnl == null ? '—' : accountMoneyFmt(mt5OpenPnl)}</b></span>
+          <span>Equity <b>{demoPnlText(demoPnlSummary.equity)}</b></span>
+          <span>Starting balance <b>₦{fmt(demoAccount?.starting_balance ?? 300000, 2)}</b></span>
+          <span>Open positions <b>{demoAccount?.open_count ?? demoOpenTrades.length}</b></span>
+          <span>Floating P/L <b className={(demoPnlSummary.floatingPnl ?? 0) >= 0 ? 'positive' : 'negative'}>{demoPnlText(demoPnlSummary.floatingPnl)}</b></span>
         </div>
-        {!mt5AccountFresh && <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>{mt5DevicePaired ? mt5Account ? 'Review MT5 connection' : 'View MT5 connection' : 'Connect MT5'}</button>}
+        <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>View trading account</button>
       </section>
       </div>
       <section className="dashboard-quick-actions" aria-label="Quick access">
