@@ -113,6 +113,54 @@ def test_global_demo_reset_deletes_trades_and_signal_history_before_balance_rese
     assert "auto_trade=FALSE" in reset
 
 
+
+def test_v1_clean_history_migration_is_one_time_and_preserves_preferences() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).parents[1]
+    source = (root / "app" / "demo_trading.py").read_text(encoding="utf-8")
+    migration = source[
+        source.index("def initialize_clean_v1_demo_history()"):
+        source.index("def reset_demo_account()")
+    ]
+
+    assert 'CREATE TABLE IF NOT EXISTS goldsight_app_migrations' in migration
+    assert 'pg_advisory_xact_lock(20261206, 1)' in migration
+    assert 'WHERE migration_id=%s' in migration
+    assert 'if not applied:' in migration
+    assert 'DELETE FROM goldsight_demo_pending_orders' in migration
+    assert 'DELETE FROM goldsight_demo_trades' in migration
+    assert 'DELETE FROM goldsight_setup_history' in migration
+    assert "DELETE FROM goldsight_notifications" in migration
+    assert "payload ? 'order_type'" in migration
+    assert "TRADE_OUTCOME" in migration
+    assert 'ON DELETE CASCADE' in source
+    assert 'SET balance=%s, starting_balance=%s, updated_at=%s WHERE id=1' in migration
+    assert 'auto_trade=' not in migration
+    assert 'risk_per_trade_pct=' not in migration
+
+    startup = (root / "app" / "main.py").read_text(encoding="utf-8")
+    assert 'run_stage("v1_clean_demo_history", initialize_v1_clean_demo_history, threaded=True)' in startup
+
+
+def test_v1_client_clean_start_removes_only_history_and_demo_snapshot_caches() -> None:
+    from pathlib import Path
+
+    frontend = Path(__file__).parents[2] / "frontend"
+    helper = (frontend / "src" / "demoApi.ts").read_text(encoding="utf-8")
+    entrypoint = (frontend / "src" / "main.tsx").read_text(encoding="utf-8")
+
+    assert "goldsight-setup-history-cache" in helper
+    assert "goldsight-demo-account-snapshot-v1" in helper
+    assert "tradesight-v1-clean-demo-history-2026-12-06" in helper
+    assert "localStorage.clear(" not in helper
+    assert "deleteDatabase(" not in helper
+    assert "initializeV1CleanHistoryClientCaches()" in entrypoint
+    assert entrypoint.index("initializeV1CleanHistoryClientCaches()") < entrypoint.index("startMarketDataRuntime()")
+    assert entrypoint.index("initializeV1CleanHistoryClientCaches()") < entrypoint.index("createRoot(")
+
+
+
 def test_demo_forex_sizing_scales_lot_to_fit_one_percent_risk(monkeypatch) -> None:
     from app.demo_trading import demo_sizing_preview
 

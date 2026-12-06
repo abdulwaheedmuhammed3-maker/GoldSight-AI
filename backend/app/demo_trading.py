@@ -13,6 +13,7 @@ from psycopg.rows import dict_row
 from app.setup_history import database_configured, _database_url, same_provider_source
 
 STARTING_BALANCE = 300_000.0
+V1_CLEAN_HISTORY_MIGRATION_ID = "tradesight-v1-clean-demo-history-2026-12-06"
 RISK_FRACTION = 0.01
 DEFAULT_RISK_PCT = RISK_FRACTION * 100
 MIN_RISK_PCT = 0.25
@@ -1671,6 +1672,77 @@ def get_demo_account() -> dict[str, Any]:
           "pending_order_count":len(pending_orders),
           "trades":[{**t,"opened_at":t["opened_at"].isoformat(),"closed_at":t["closed_at"].isoformat() if t["closed_at"] else None,"last_mark_at":t["last_mark_at"].isoformat() if t.get("last_mark_at") else None} for t in trades]
         }
+
+
+def initialize_clean_v1_demo_history() -> dict[str, Any]:
+    """Apply the one-time, scoped V1 clean-start migration.
+
+    Only V1 setup history and demo trading records are removed. The shared
+    demo account's risk and automation preferences are deliberately preserved.
+    """
+    if not database_configured():
+        raise RuntimeError("V1 clean-history initialization requires DATABASE_URL.")
+
+    initialize_demo_store()
+    from app.setup_history import initialize_history_store
+    initialize_history_store()
+
+    now = datetime.now(timezone.utc)
+    initialized = False
+    with psycopg.connect(_database_url(), connect_timeout=8) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS goldsight_app_migrations (
+                migration_id TEXT PRIMARY KEY,
+                applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        # Multiple API workers may start together. The advisory transaction
+        # lock guarantees that this release migration can apply only once.
+        conn.execute("SELECT pg_advisory_xact_lock(20261206, 1)")
+        applied = conn.execute(
+            "SELECT migration_id FROM goldsight_app_migrations WHERE migration_id=%s",
+            (V1_CLEAN_HISTORY_MIGRATION_ID,),
+        ).fetchone()
+
+        if not applied:
+            # Match the normal demo-processing lock order to avoid deadlocks.
+            conn.execute("SELECT id FROM goldsight_demo_account WHERE id=1 FOR UPDATE")
+            conn.execute("LOCK TABLE goldsight_setup_history IN ACCESS EXCLUSIVE MODE")
+
+            # These are the only data stores reset by this migration.
+            # Trade-event rows are removed by the trade_id ON DELETE CASCADE FK.
+            # Remove only legacy setup and trade-outcome inbox entries.
+            # News and other non-trading notifications remain available.
+            conn.execute("""
+                DELETE FROM goldsight_notifications
+                WHERE payload ? 'order_type'
+                   OR COALESCE(payload->>'type', '') = 'TRADE_OUTCOME'
+            """)
+            conn.execute("DELETE FROM goldsight_demo_pending_orders")
+            conn.execute("DELETE FROM goldsight_demo_trades")
+            conn.execute("DELETE FROM goldsight_setup_history")
+
+            # Preserve auto_trade and risk_per_trade_pct: they are user settings.
+            conn.execute(
+                "UPDATE goldsight_demo_account "
+                "SET balance=%s, starting_balance=%s, updated_at=%s WHERE id=1",
+                (STARTING_BALANCE, STARTING_BALANCE, now),
+            )
+            conn.execute(
+                "INSERT INTO goldsight_app_migrations (migration_id, applied_at) VALUES (%s, %s)",
+                (V1_CLEAN_HISTORY_MIGRATION_ID, now),
+            )
+            initialized = True
+
+        conn.commit()
+
+    return {
+        "status": "ok",
+        "migration_id": V1_CLEAN_HISTORY_MIGRATION_ID,
+        "initialized": initialized,
+        "starting_balance": STARTING_BALANCE,
+    }
+
 
 def reset_demo_account() -> dict[str, Any]:
     if not database_configured():
