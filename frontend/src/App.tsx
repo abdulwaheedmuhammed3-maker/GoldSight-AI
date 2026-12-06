@@ -12,7 +12,7 @@ import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
 import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
-import { calculateDemoPositionMark, calculateDemoStoredPositionMark, summarizeDemoPnl, resolveDemoCloseLabel, demoPnlTone } from './demoPnl.js'
+import { calculateDemoPositionMark, calculateDemoStoredPositionMark, summarizeDemoPnl, demoPnlTone } from './demoPnl.js'
 
 const Education = lazy(() => import('./Education'))
 const StockPortfolio = lazy(() => import('./StockPortfolio'))
