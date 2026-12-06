@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SetupOutcome } from "./outcome-monitor";
 import {
   getSetupHistoryOutcomeLabel,
+  getSetupReachedTargets,
   isSetupActive,
   matchesSetupHistoryFilter,
 } from "./setup-history";
@@ -71,10 +72,9 @@ describe("setup history filters", () => {
   });
 
   it("recovers TP progress from a saved TP status when the target list is empty", () => {
-    expect(getSetupHistoryOutcomeLabel(setup({
-      status: "TP2_HIT",
-      reachedTargets: [],
-    }))).toBe("TP2 HIT");
+    const stored = setup({ status: "TP2_HIT", reachedTargets: [] });
+    expect(getSetupHistoryOutcomeLabel(stored)).toBe("TP2 HIT");
+    expect(getSetupReachedTargets(stored)).toEqual(["TP1", "TP2"]);
   });
 
   it("shows combined TP and SL results in the history label", () => {
