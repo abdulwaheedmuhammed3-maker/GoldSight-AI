@@ -109,7 +109,9 @@ def list_notifications(limit: int = 50) -> list[dict[str, Any]]:
     with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
         rows = conn.execute("""
             SELECT id, event_key, title, body, payload, created_at
-            FROM goldsight_notifications ORDER BY created_at DESC LIMIT %s
+            FROM goldsight_notifications
+            WHERE COALESCE(payload->>'event_type','') <> 'ACTIVE'
+            ORDER BY created_at DESC LIMIT %s
         """, (max(1, min(limit, 100)),)).fetchall()
     for row in rows:
         row["created_at"] = row["created_at"].isoformat()
@@ -377,7 +379,7 @@ def retry_pending_setup_notifications(limit: int = 30) -> int:
 
 
 def _trade_outcome_notification_content(event: dict[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
-    """Build a stable event key and display payload shared by the outbox and send path."""
+    """Build a stable TP/SL event key and display payload for the outbox and send path."""
     symbol = str(event.get("symbol") or "").upper()
     timeframe = str(event.get("timeframe") or "")
     side = str(event.get("side") or "").upper()
@@ -387,34 +389,17 @@ def _trade_outcome_notification_content(event: dict[str, Any]) -> tuple[str, str
     identity = str(setup_id if setup_id is not None else signal_key)
     if not symbol or not timeframe or side not in {"BUY", "SELL"}:
         raise ValueError("A valid symbol, timeframe and trade side are required.")
-    if event_type not in {"ACTIVE", "TP1", "TP2", "TP3", "TP4", "SL"} or not identity:
-        raise ValueError("A valid setup identity and ACTIVE/TP/SL event type are required.")
+    if event_type not in {"TP1", "TP2", "TP3", "TP4", "SL"} or not identity:
+        raise ValueError("A valid setup identity and TP/SL event type are required.")
     event_key = f"trade-outcome:{identity}:{event_type}"
-    price = (
-        event.get("entry") if event_type == "ACTIVE"
-        else event.get("target_price") if event_type.startswith("TP")
-        else event.get("stop_loss")
-    )
+    price = event.get("target_price") if event_type.startswith("TP") else event.get("stop_loss")
     instrument_label = "XAU" if symbol.startswith("XAU") else "BTC" if symbol.startswith("BTC") else symbol
-    if event_type == "ACTIVE":
-        title = f"{instrument_label} · SETUP ACTIVE · {side} · {timeframe}"
-        targets = event.get("take_profits") or []
-        target_text = " · ".join(
-            f"TP{i + 1} {_format_notification_price(symbol, value)}"
-            for i, value in enumerate(targets)
-        )
-        body = (
-            f"{symbol} {side} setup is now ACTIVE — entry reached at {_format_notification_price(symbol, price)}. "
-            f"SL {_format_notification_price(symbol, event.get('stop_loss'))}"
-            + (f" · {target_text}" if target_text else "")
-        )
-    else:
-        title = f"{instrument_label} · {event_type} HIT · {side} · {timeframe}"
-        body = (
-            f"{symbol} {side} setup reached {event_type} at {_format_notification_price(symbol, price)}. "
-            f"Entry {_format_notification_price(symbol, event.get('entry'))} · "
-            f"SL {_format_notification_price(symbol, event.get('stop_loss'))}"
-        )
+    title = f"{instrument_label} · {event_type} HIT · {side} · {timeframe}"
+    body = (
+        f"{symbol} {side} setup reached {event_type} at {_format_notification_price(symbol, price)}. "
+        f"Entry {_format_notification_price(symbol, event.get('entry'))} · "
+        f"SL {_format_notification_price(symbol, event.get('stop_loss'))}"
+    )
     payload = {
         **event,
         "event_key": event_key,
@@ -424,6 +409,7 @@ def _trade_outcome_notification_content(event: dict[str, Any]) -> tuple[str, str
         "target_price": price if event_type.startswith("TP") else None,
     }
     return event_key, title, body, payload
+
 
 
 def queue_trade_outcome_notification(conn, event: dict[str, Any]) -> None:
@@ -559,8 +545,9 @@ def retry_pending_trade_outcome_notifications(limit: int = 50) -> int:
     with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
         rows = conn.execute(
             """SELECT payload FROM goldsight_notifications
-               WHERE event_key LIKE 'trade-outcome:%%' AND push_sent_at IS NULL
-                 AND created_at >= %s
+               WHERE event_key LIKE 'trade-outcome:%%'
+                 AND COALESCE(payload->>'event_type','') <> 'ACTIVE'
+                 AND push_sent_at IS NULL AND created_at >= %s
                ORDER BY created_at DESC LIMIT %s""",
             (datetime.now(timezone.utc) - timedelta(days=7), max(1, min(limit, 100))),
         ).fetchall()
