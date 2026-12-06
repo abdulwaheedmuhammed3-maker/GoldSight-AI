@@ -59,7 +59,7 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
   const [riskDirty, setRiskDirty] = useState(false)
   const [riskSaving, setRiskSaving] = useState(false)
   const active = workspaces.find(item => item.id === activeId) || workspaces[0]
-  const formatRisk = (value: number) => value.toFixed(2).replace(/0+$/,'').replace(/\\.$/,'')
+  const formatRisk = (value: number) => Number(value.toFixed(2)).toString()
 
   useEffect(() => {
     if (!riskDirty) setRiskDraft(demoRiskPct)
