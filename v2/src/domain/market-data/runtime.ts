@@ -76,12 +76,35 @@ export const signalScanner = new SignalScanner(marketEngine, quoteStore, outcome
 signalScanner.start();
 
 export const demoTradingEngine = new DemoTradingEngine();
-signalScanner.subscribeNewSignals((signal) => {
-  void demoTradingEngine.onValidatedSignal(signal, quoteStore.getSnapshot(signal.instrumentId))
-    .catch((error: unknown) => console.error("TradeSight demo entry was rejected", error));
-});
+
+// Demo execution follows OutcomeMonitor's persisted entry state. A setup is
+// eligible only after its executable bid/ask entry has triggered; each fresh
+// live tick can then complete the simulated fill while price remains inside
+// the approved entry zone. This also handles foreground/background WebViews
+// and an Auto Trade toggle enabled while a recently triggered setup is active.
 marketEngine.addQuoteObserver((quote) => {
-  void demoTradingEngine.onQuote(quote, quoteStore.getSnapshot(quote.instrumentId))
+  const state = quoteStore.getSnapshot(quote.instrumentId);
+  const now = Date.now();
+  const setups = outcomeMonitor.getSnapshot().setups;
+
+  for (const setup of setups) {
+    if (
+      setup.status !== "ACTIVE" ||
+      setup.triggeredAtMs == null ||
+      setup.signal.instrumentId !== quote.instrumentId ||
+      setup.signal.source !== quote.provider ||
+      setup.signal.priceBasis !== quote.priceBasis
+    ) continue;
+
+    const maximumAgeMs = quote.instrumentId === "BTCUSD" ? 5_000 : 30_000;
+    const triggerAgeMs = now - setup.triggeredAtMs;
+    if (triggerAgeMs < -5_000 || triggerAgeMs > maximumAgeMs) continue;
+
+    void demoTradingEngine.onValidatedSignal(setup.signal, state)
+      .catch((error: unknown) => console.error("TradeSight automatic demo entry failed", error));
+  }
+
+  void demoTradingEngine.onQuote(quote, state)
     .catch((error: unknown) => console.error("TradeSight demo position update failed", error));
 });
 

@@ -1,4 +1,4 @@
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { demoTradingEngine } from "../domain/market-data/runtime";
 import {
   DEMO_MAX_OPEN_POSITIONS,
@@ -104,6 +104,12 @@ export default function DemoAccountPanel() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedPositionId, setSelectedPositionId] = useState<string | null>(null);
+  const [riskDraft, setRiskDraft] = useState(account?.riskPercent ?? 1);
+  const [riskDirty, setRiskDirty] = useState(false);
+
+  useEffect(() => {
+    if (!riskDirty && account) setRiskDraft(account.riskPercent);
+  }, [account?.riskPercent, riskDirty]);
 
   const openPositions = useMemo(
     () => snapshot.positions.filter((position) => position.status === "OPEN"),
@@ -195,23 +201,39 @@ export default function DemoAccountPanel() {
 
           <div className="demo-controls">
             <div className="demo-control-row demo-risk-control">
-              <div><strong>Risk per trade <b>{account.riskPercent.toFixed(2)}%</b></strong><small>Hard maximum: 5% of the balance when the trade opens.</small></div>
+              <div>
+                <strong>Risk per trade <b>{riskDraft.toFixed(2)}%</b></strong>
+                <small>Currently saved: {account.riskPercent.toFixed(2)}% · Hard maximum: 5%.</small>
+              </div>
               <input
                 aria-label="Demo risk per trade"
                 type="range"
                 min="0.25"
                 max={DEMO_MAX_RISK_PERCENT}
                 step="0.25"
-                value={account.riskPercent}
+                value={riskDraft}
                 disabled={busy}
                 onChange={(event) => {
-                  const value = Number(event.target.value);
-                  void runAction(
-                    () => demoTradingEngine.setRiskPercent(value),
-                    "Demo risk updated to " + value.toFixed(2) + "% per trade.",
-                  );
+                  setRiskDraft(Number(event.target.value));
+                  setRiskDirty(true);
+                  setError(null);
+                  setMessage(null);
                 }}
               />
+              <button
+                type="button"
+                className="demo-risk-apply"
+                disabled={busy || !riskDirty}
+                onClick={() => void runAction(
+                  async () => {
+                    await demoTradingEngine.setRiskPercent(riskDraft);
+                    setRiskDirty(false);
+                  },
+                  "Demo risk saved at " + riskDraft.toFixed(2) + "% per new trade.",
+                )}
+              >
+                {busy ? "Saving…" : riskDirty ? "Apply " + riskDraft.toFixed(2) + "%" : "Risk saved"}
+              </button>
             </div>
             <div className="demo-control-row">
               <div><strong>Add funds</strong><small>Add any positive amount to your simulated cash balance.</small></div>
