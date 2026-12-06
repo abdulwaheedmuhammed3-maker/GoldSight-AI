@@ -2698,3 +2698,29 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
   .demo-trade-card-footer>span { font-size:11px; }
   .demo-trade-card-footer>strong { font-size:13px; }
 }
+
+
+/* Override the legacy six-column .history-row grid for the new full-width trade ticket. */
+.history-row.demo-trade-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-flow: row;
+  align-items: stretch;
+  width: 100%;
+  min-width: 0;
+}
+.history-row.demo-trade-card > * {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.demo-trade-card-metrics,
+.demo-trade-card-targets {
+  width: 100%;
+  min-width: 0;
+}
+.demo-trade-card-metrics {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.demo-trade-card-targets {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
