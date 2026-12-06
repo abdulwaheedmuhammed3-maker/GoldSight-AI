@@ -1,6 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import type { OutcomeEvent, OutcomeNotification } from "./outcome-monitor";
+import { getInstrumentPriceDigits } from "../market-data/instrument-price-format";
 
 const CHANNEL_ID = "tradesight-alerts-v2";
 const PREFERENCE_STORAGE_KEY = "tradesight-v2-notification-preferences";
@@ -72,7 +73,7 @@ function eventTitle(event: OutcomeEvent): string {
 }
 
 function eventBody(event: OutcomeEvent): string {
-  const digits = event.digits;
+  const digits = getInstrumentPriceDigits(event.instrumentId);
   const fmt = (value: number) => new Intl.NumberFormat("en-US", {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
