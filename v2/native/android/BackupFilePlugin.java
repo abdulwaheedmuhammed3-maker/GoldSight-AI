@@ -3,7 +3,9 @@ package com.tradesight.mobile;
 import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.Uri;
+import android.provider.OpenableColumns;
 
 import androidx.activity.result.ActivityResult;
 
@@ -22,7 +24,8 @@ import java.util.Arrays;
 
 /**
  * Saves encrypted TradeSight backups through Android's Storage Access Framework.
- * It reads the selected document back and verifies the exact bytes before success.
+ * It reads the selected document back and checks the provider-reported size
+ * before reporting a successful save.
  */
 @CapacitorPlugin(name = "BackupFile")
 public final class BackupFilePlugin extends Plugin {
@@ -88,8 +91,38 @@ public final class BackupFilePlugin extends Plugin {
 
             if (verifiedBytes.length == 0 || !Arrays.equals(expectedBytes, verifiedBytes)) {
                 throw new IllegalStateException(
-                    "The saved file did not match the encrypted backup. Expected " +
-                    expectedBytes.length + " bytes but verified " + verifiedBytes.length + " bytes."
+                    "The saved file content did not match. Expected " +
+                    expectedBytes.length + " bytes but read back " + verifiedBytes.length + " bytes."
+                );
+            }
+
+            // Some Android document providers can return a readable stream while
+            // still reporting a zero-byte document in Downloads. Check the actual
+            // metadata too, so the app never labels that placeholder as a complete
+            // backup. A missing SIZE column is reported separately and does not
+            // invalidate a byte-for-byte content read-back.
+            long providerSizeBytes = -1L;
+            try (Cursor cursor = resolver.query(
+                destination,
+                new String[] { OpenableColumns.SIZE },
+                null,
+                null,
+                null
+            )) {
+                if (cursor != null && cursor.moveToFirst()) {
+                    int sizeColumn = cursor.getColumnIndex(OpenableColumns.SIZE);
+                    if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) {
+                        providerSizeBytes = cursor.getLong(sizeColumn);
+                    }
+                }
+            }
+
+            if (providerSizeBytes >= 0 && providerSizeBytes != expectedBytes.length) {
+                throw new IllegalStateException(
+                    "Android storage reports " + providerSizeBytes +
+                    " bytes, but TradeSight wrote and read back " + expectedBytes.length +
+                    " bytes. The selected storage provider did not save the file size correctly. " +
+                    "Choose Downloads or another local device folder."
                 );
             }
 
@@ -98,6 +131,8 @@ public final class BackupFilePlugin extends Plugin {
             saved.put("cancelled", false);
             saved.put("fileName", call.getString("fileName", "tradesight-backup.json"));
             saved.put("bytesWritten", verifiedBytes.length);
+            saved.put("providerSizeBytes", providerSizeBytes);
+            saved.put("providerSizeAvailable", providerSizeBytes >= 0);
             saved.put("verified", true);
             call.resolve(saved);
         } catch (Exception error) {

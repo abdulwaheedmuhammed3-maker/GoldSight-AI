@@ -6,6 +6,8 @@ export interface BackupFileSaveResult {
   cancelled: boolean;
   fileName?: string;
   bytesWritten?: number;
+  providerSizeBytes?: number;
+  providerSizeAvailable?: boolean;
   verified?: boolean;
 }
 
@@ -23,7 +25,8 @@ export function canSaveBackupToDevice(): boolean {
 /**
  * Write an encrypted backup using Android's Storage Access Framework.
  * The native plugin reads the selected file back and verifies its bytes before
- * this function returns successfully.
+ * this function returns successfully. Android document-provider size metadata
+ * is returned separately so the UI can detect a zero-byte Downloads entry.
  */
 export async function saveBackupToDevice(
   fileName: string,

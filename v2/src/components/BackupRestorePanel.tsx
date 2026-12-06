@@ -9,7 +9,10 @@ import {
 import { canSaveBackupToDevice, saveBackupToDevice } from "../native/backup-file";
 
 function backupFilename(): string {
-  return "tradesight-backup-" + new Date().toISOString().slice(0, 10) + ".json";
+  // Include time as well as date so repeated exports never silently reuse the
+  // same Android document and cannot accidentally target an older empty file.
+  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+  return "tradesight-backup-" + timestamp + ".json";
 }
 
 export default function BackupRestorePanel() {
@@ -55,14 +58,17 @@ export default function BackupRestorePanel() {
           setMessage("Backup save cancelled. No file was saved.");
           return;
         }
+        const providerSizeDetail = result.providerSizeAvailable
+          ? " Android storage also reports " + (result.providerSizeBytes ?? 0).toLocaleString() + " bytes."
+          : " Android did not expose file-size metadata, but the saved content was read back and verified.";
         const positionDetail = current.demoPositions === 0
           ? " IMPORTANT: the current saved demo database contains zero positions, so this backup cannot contain your previous demo trades."
           : " It includes " + current.demoPositions + " demo positions (" +
             current.openDemoPositions + " open, " + current.closedDemoPositions + " closed).";
         setMessage(
-          "Backup file verified by reading it back: " + (result.fileName ?? fileName) +
-          " · " + expectedBytes.toLocaleString() + " bytes." + positionDetail +
-          " Keep the password safe.",
+          "Backup saved and verified: " + (result.fileName ?? fileName) +
+          " · " + (result.bytesWritten ?? expectedBytes).toLocaleString() + " bytes read back." +
+          providerSizeDetail + positionDetail + " Keep the password safe.",
         );
         return;
       }
