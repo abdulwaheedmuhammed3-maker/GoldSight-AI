@@ -9,8 +9,8 @@ import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
 import { marketEngine } from "../domain/market-data/runtime";
 import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
 import { useCanonicalQuote, useCandles } from "../hooks/use-market-data";
-import type { HistoricalCandle } from "../domain/market-data/feed-adapter";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
+import { calculateTimeframeTrend } from "../domain/signals/timeframe-trend";
 import PriceChart from "./PriceChart";
 
 interface MarketChartPanelProps {
@@ -29,21 +29,7 @@ function formatTimeframeLabel(timeframe: string): string {
 }
 
 
-function currentTrend(candles: readonly HistoricalCandle[]): "BULLISH" | "BEARISH" | "RANGE" | "—" {
-  const closes = candles.filter((bar) => bar.closed !== false).slice(-120).map((bar) => bar.close);
-  if (closes.length < 21) return "—";
-  const ema = (values: number[], period: number) => {
-    const alpha = 2 / (period + 1);
-    return values.slice(1).reduce((value, item) => alpha * item + (1 - alpha) * value, values[0]);
-  };
-  const fast = ema(closes, 9);
-  const slow = ema(closes, 21);
-  const separation = Math.abs(fast - slow);
-  const recent = closes.slice(-21);
-  const range = Math.max(...recent) - Math.min(...recent);
-  if (range > 0 && separation / range < 0.015) return "RANGE";
-  return fast > slow ? "BULLISH" : fast < slow ? "BEARISH" : "RANGE";
-}
+
 
 function formatPrice(price: number, digits: number): string {
   return new Intl.NumberFormat("en-US", {
@@ -77,7 +63,7 @@ export default function MarketChartPanel({
   const providerId = instrumentId === "BTCUSD" ? "Binance Spot" : "SiftingIO Market Data";
   const quote = useCanonicalQuote(instrumentId);
   const chartCandles = useCandles(instrumentId, timeframe, providerId);
-  const selectedTrend = currentTrend(chartCandles);
+  const selectedTrend = calculateTimeframeTrend(chartCandles, timeframe, clock);
   const [historyLoading, setHistoryLoading] = useState(true);
   const historyRequestVersion = useRef(0);
 
