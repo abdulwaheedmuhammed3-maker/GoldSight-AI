@@ -706,10 +706,13 @@ class StockSectionErrorBoundary extends Component<StockSectionErrorBoundaryProps
     return this.props.children
   }
 }
-function CollapsibleSection({ title, children, visible = true }: { title: string; children: React.ReactNode; visible?: boolean }) {
-  const storageKey = 'goldsight-news-section-open:' + title
+function CollapsibleSection({ title, children, visible = true, defaultOpen = false, storageKeyOverride }: { title: string; children: React.ReactNode; visible?: boolean; defaultOpen?: boolean; storageKeyOverride?: string }) {
+  const storageKey = storageKeyOverride || 'goldsight-news-section-open:' + title
   const [open, setOpen] = useState(() => {
-    try { return window.localStorage.getItem(storageKey) === 'true' } catch { return false }
+    try {
+      const saved = window.localStorage.getItem(storageKey)
+      return saved === null ? defaultOpen : saved === 'true'
+    } catch { return defaultOpen }
   })
   useEffect(() => {
     try { window.localStorage.setItem(storageKey, String(open)) } catch { /* storage may be unavailable */ }
@@ -3459,7 +3462,7 @@ export default function App() {
     <section className="reference-demo-heading" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <p className="eyebrow">ACCOUNT OVERVIEW</p><h1>Trading account</h1><p>Review your balance, open positions and completed trades.</p>
     </section>
-    <CollapsibleSection title="Trading account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+    <CollapsibleSection title="Trading account" visible={activeTab === 'trade'} defaultOpen={true} storageKeyOverride="tradesight-trading-account-open-v1"><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div></div>
       
       <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>All-time realized P/L: <b className={demoPnlTone(Number(demoAccount?.realized_pnl ?? 0))}>₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</b></small></div>
