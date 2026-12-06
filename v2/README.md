@@ -117,6 +117,12 @@ A pending setup is marked **VOID** when its first target or stop/invalidation is
 
 Displayed market, setup, chart, portfolio and notification prices use the same precision as V1: BTCUSD/XAUUSD/USDNGN use 2 decimal places, USDJPY uses 3, and other instruments use 5. Provider precision remains available internally for quote validation; it is not used to pad user-facing BTC prices with trailing zeros.
 
+## Verified encrypted backups
+
+On Android, backup export is not marked successful just because the Storage Access Framework returns a document URI. The native BackupFile plugin writes the encrypted JSON, reads the selected document back and compares every byte against the generated payload. The UI reports the backup as saved only when the file is non-empty and the read-back byte count and contents match. Empty, truncated, cancelled or unverified saves are errors.
+
+Settings → Backup & Restore includes **Check saved data**, which reports how many demo positions, setup outcomes, quotes and other local records are currently available to export. If the demo-position count is zero, a backup made from that installation cannot recover previous demo positions; it only backs up records still present in that app's local database. Empty backup files are rejected before restore.
+
 ## Demo-account update safety and recovery
 
 The V2 demo account and its positions are stored locally in the Android/WebView IndexedDB database `tradesight-v2-demo-account`, under the `com.tradesight.mobile` app identity. The app waits for this storage to finish loading before it offers the option to create a new demo account. If saved account data cannot be read or validated, the screen displays a recovery error and does not create or overwrite an account.
