@@ -1106,7 +1106,7 @@ export default function App() {
   const [history, setHistory] = useState<SetupHistoryEntry[]>(() => { try { const cached = JSON.parse(window.localStorage.getItem('goldsight-setup-history-cache') || '[]'); return Array.isArray(cached) ? cached.map(mapSetupHistoryItem) : [] } catch { return [] } })
   const [serverHistoryCount, setServerHistoryCount] = useState<number | null>(null)
   const [historySyncBusy, setHistorySyncBusy] = useState(false)
-  const [selectedHistoryKey, setSelectedHistoryKey] = useState<string | null>(null)
+  const [, setSelectedHistoryKey] = useState<string | null>(null)
   const [selectedSetup, setSelectedSetup] = useState<any>(null)
   const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
   const [showAllHistory, setShowAllHistory] = useState(false)
@@ -1177,7 +1177,7 @@ export default function App() {
     setDemoAccount(account);
     writeAppCache('goldsight-demo-account-snapshot-v1', account);
   };
-  const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
+  const [, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
   const [, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
   // Keep the MT5 bearer token only in app memory so Home can refresh status across tabs.
