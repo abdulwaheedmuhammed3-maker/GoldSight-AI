@@ -5,7 +5,7 @@ import {
   DEMO_MAX_RISK_PERCENT,
 } from "../domain/trades/demo-trading";
 import type { DemoPosition } from "../domain/trades/demo-trading";
-import { calculateDemoTradePnl } from "../domain/trades/demo-portfolio";
+import { calculateDemoTradePnl, calculateTodayDemoPnl } from "../domain/trades/demo-portfolio";
 import TradeSetupChart from "./TradeSetupChart";
 
 function formatNgn(value: number): string {
