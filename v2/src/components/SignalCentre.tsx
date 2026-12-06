@@ -138,7 +138,6 @@ export default function SignalCentre() {
   const [demoAccountSnapshot, setDemoAccountSnapshot] = useState(() => demoTradingEngine.getSnapshot());
   const [tradeActionMessage, setTradeActionMessage] = useState<string | null>(null);
   const [notificationPermission, setNotificationPermission] = useState<"unknown" | "granted" | "denied" | "unsupported">("unknown");
-  const [notificationBusy, setNotificationBusy] = useState(false);
   const [nativeMonitor, setNativeMonitor] = useState<MarketMonitorStatus>({
     running: false,
     startedAtMs: null,
@@ -339,19 +338,6 @@ export default function SignalCentre() {
       if (item.result.signal) outcomeMonitor.register(item.result.signal);
     }
   }, [timeframeResults]);
-
-  const enableOutcomeNotifications = async () => {
-    setNotificationBusy(true);
-    try {
-      const permission = await requestOutcomeNotificationPermission();
-      setNotificationPermission(permission);
-    } catch (error) {
-      console.error("TradeSight could not enable outcome notifications", error);
-      setNotificationPermission("denied");
-    } finally {
-      setNotificationBusy(false);
-    }
-  };
 
   const toggleBackgroundMonitoring = async () => {
     setMonitorBusy(true);
@@ -642,16 +628,6 @@ export default function SignalCentre() {
           </div>
         )}
       </section>
-
-      <div className="outcome-alert-controls">
-        <div>
-          <strong>New setup, TP1, TP2, TP3, TP4 and Stop Loss alerts</strong>
-          <span>{notificationPermission === "granted" ? "ON" : "OFF"}</span>
-        </div>
-        <button type="button" onClick={enableOutcomeNotifications} disabled={notificationBusy || notificationPermission === "granted"}>
-          {notificationBusy ? "Enabling…" : notificationPermission === "granted" ? "Enabled" : "Enable signal alerts"}
-        </button>
-      </div>
 
       <div className="background-monitor-controls">
         <div className="background-monitor-heading">
