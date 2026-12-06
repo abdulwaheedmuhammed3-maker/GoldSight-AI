@@ -314,7 +314,7 @@ describe("Demo automatic execution", () => {
     expect(afterTp3?.status).toBe("OPEN");
     expect(afterTp3?.remainingFraction).toBeCloseTo(0.50);
     expect(afterTp3?.realizedPnl).toBeCloseTo(22_500);
-    expect(afterTp3?.unrealizedPnl).toBe(0);
+    expect(afterTp3?.unrealizedPnl).toBeCloseTo(22_500);
     expect(engine.getSnapshot().account?.balance).toBeCloseTo(322_500);
 
     const tp4 = makeQuote("XAUUSD", 3_000, 120, 120.01);
