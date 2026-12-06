@@ -5,6 +5,7 @@ import {
   DEMO_MAX_RISK_PERCENT,
 } from "../domain/trades/demo-trading";
 import type { DemoPosition } from "../domain/trades/demo-trading";
+import { calculateDemoTradePnl } from "../domain/trades/demo-portfolio";
 import TradeSetupChart from "./TradeSetupChart";
 
 function formatNgn(value: number): string {
@@ -119,12 +120,9 @@ export default function DemoAccountPanel() {
     () => openPositions.find((position) => position.id === selectedPositionId) ?? null,
     [openPositions, selectedPositionId],
   );
-  const closedPositions = useMemo(
-    () => snapshot.positions.filter((position) => position.status === "CLOSED").slice(0, 6),
-    [snapshot.positions],
-  );
   const unrealizedPnl = openPositions.reduce((sum, position) => sum + position.unrealizedPnl, 0);
   const equity = (account?.balance ?? 0) + unrealizedPnl;
+  const netTradePnl = calculateDemoTradePnl(snapshot.positions);
   const totalRisk = openPositions.reduce((sum, position) => sum + position.riskAmount * position.remainingFraction, 0);
   const availableSlots = DEMO_MAX_OPEN_POSITIONS - openPositions.length;
 
@@ -196,7 +194,7 @@ export default function DemoAccountPanel() {
               <span>Cash {formatNgn(account.balance)} · Floating {unrealizedPnl >= 0 ? "+" : ""}{formatNgn(unrealizedPnl)}</span>
             </article>
             <article><small>STARTING BALANCE</small><strong>{formatNgn(account.startingBalance)}</strong></article>
-            <article><small>NET P&amp;L</small><strong className={(equity - account.startingBalance) > 0 ? "is-positive" : (equity - account.startingBalance) < 0 ? "is-negative" : ""}>{(equity - account.startingBalance) > 0 ? "+" : ""}{formatNgn(equity - account.startingBalance)}</strong></article>
+            <article><small>NET TRADE P&amp;L</small><strong className={netTradePnl > 0 ? "is-positive" : netTradePnl < 0 ? "is-negative" : ""}>{netTradePnl > 0 ? "+" : ""}{formatNgn(netTradePnl)}</strong></article>
           </div>
 
           <div className="demo-controls">
@@ -298,12 +296,6 @@ export default function DemoAccountPanel() {
             )}
           </div>
 
-          <div className="demo-ledger-section">
-            <div className="journal-history-heading"><div><span className="card-kicker">RECENT RESULTS</span><h3>Closed trades</h3></div><span>{snapshot.positions.filter((position) => position.status === "CLOSED").length} closed</span></div>
-            {closedPositions.length ? (
-              <div className="demo-position-list">{closedPositions.map((position) => <DemoPositionCard key={position.id} position={position} />)}</div>
-            ) : <p className="journal-empty">Closed demo positions appear here after TP/SL or when you manually exit.</p>}
-          </div>
         </>
       )}
 

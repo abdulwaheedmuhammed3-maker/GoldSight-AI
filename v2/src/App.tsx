@@ -98,7 +98,7 @@ const pageDescriptions: Record<string, string> = {
   overview: "Market prices, active setups and one focused trading workspace.",
   markets: "Track your selected instruments, plus Gold and Bitcoin, without losing the last accepted quote.",
   signals: "Multi-timeframe analysis, validated setups, setup history and TP/SL outcome monitoring.",
-  portfolio: "Manage paper trading and review performance and saved trade records.",
+  portfolio: "Manage the demo account and review automatically recorded demo-trade performance and history.",
   settings: "Manage demo execution, market-data feeds and local backups.",
 };
 
