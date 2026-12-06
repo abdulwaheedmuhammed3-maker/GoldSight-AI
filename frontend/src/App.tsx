@@ -3102,10 +3102,9 @@ export default function App() {
         </div>
         <strong className="dashboard-balance">₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong>
         <div className="dashboard-account-bottom">
-          <span>Equity <b>{demoPnlText(demoPnlSummary.equity)}</b></span>
-          <span>Starting balance <b>₦{fmt(demoAccount?.starting_balance ?? 300000, 2)}</b></span>
+          <span>Equity <b className={demoPnlTone(demoPnlSummary.totalPnl) === 'profit' ? 'positive' : demoPnlTone(demoPnlSummary.totalPnl) === 'loss' ? 'negative' : ''}>{demoPnlText(demoPnlSummary.equity)}</b></span>
+          <span>Floating P/L <b className={demoPnlTone(demoPnlSummary.floatingPnl) === 'profit' ? 'positive' : demoPnlTone(demoPnlSummary.floatingPnl) === 'loss' ? 'negative' : ''}>{demoPnlText(demoPnlSummary.floatingPnl)}</b></span>
           <span>Open positions <b>{demoAccount?.open_count ?? demoOpenTrades.length}</b></span>
-          <span>Floating P/L <b className={(demoPnlSummary.floatingPnl ?? 0) >= 0 ? 'positive' : 'negative'}>{demoPnlText(demoPnlSummary.floatingPnl)}</b></span>
         </div>
         <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>View trading account</button>
       </section>
@@ -3529,12 +3528,12 @@ export default function App() {
     <CollapsibleSection title="Trading account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div></div>
       
-      <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Starting balance ₦300,000 · All-time realized P/L: ₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</small></div>
+      <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>All-time realized P/L: <b className={demoPnlTone(Number(demoAccount?.realized_pnl ?? 0))}>₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</b></small></div>
       <div className="metrics demo-metrics">
         <article className="metric"><span>FLOATING P/L</span><strong className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</strong><small>{demoPnlCoverage}</small></article>
-        <article className="metric"><span>ACCOUNT EQUITY</span><strong>{demoPnlText(demoPnlSummary.equity)}</strong><small>{demoLastMarkCount > 0 ? 'Includes last-known P/L · not live' : demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : demoPnlMarkNote}</small></article>
-        <article className="metric"><span>TODAY'S REALIZED P/L</span><strong className={(demoAccount?.today_realized_pnl ?? 0) >= 0 ? 'green' : 'red'}>₦{fmt(demoAccount?.today_realized_pnl ?? 0, 2)}</strong><small>TP and SL exits booked today</small></article>
-        <article className="metric"><span>TOTAL P/L</span><strong className={demoPnlTone(demoPnlSummary.totalPnl)}>{demoPnlText(demoPnlSummary.totalPnl)}</strong><small>{demoLastMarkCount > 0 ? 'Includes last-known P/L · not live' : demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : 'Equity − starting balance'}</small></article>
+        <article className="metric"><span>ACCOUNT EQUITY</span><strong className={demoPnlTone(demoPnlSummary.totalPnl)}>{demoPnlText(demoPnlSummary.equity)}</strong><small>{demoLastMarkCount > 0 ? 'Includes last-known P/L · not live' : demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : demoPnlMarkNote}</small></article>
+        <article className="metric"><span>TODAY'S REALIZED P/L</span><strong className={demoPnlTone(Number(demoAccount?.today_realized_pnl ?? 0))}>₦{fmt(demoAccount?.today_realized_pnl ?? 0, 2)}</strong><small>TP and SL exits booked today</small></article>
+        <article className="metric"><span>TOTAL P/L</span><strong className={demoPnlTone(demoPnlSummary.totalPnl)}>{demoPnlText(demoPnlSummary.totalPnl)}</strong><small>{demoLastMarkCount > 0 ? 'Includes last-known P/L · not live' : demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : 'Net account P/L'}</small></article>
       </div>
       <div className="metrics demo-metrics">
         <article className="metric"><span>OPEN POSITIONS</span><strong>{demoAccount?.open_count ?? 0} / 3</strong></article>
@@ -3579,29 +3578,35 @@ export default function App() {
           ? typeof livePositionMark?.pnl === 'number' && Number.isFinite(totalPnl)
           : (trade.pnl != null || trade.partial_pnl != null) && Number.isFinite(totalPnl)
         const resultTone = demoPnlTone(hasRealisedPnl ? totalPnl : null)
+        const highestReachedTarget = reachedTargets.size ? Math.max(...reachedTargets) : 0
+        const targetBeforeStop = stopLossHit && highestReachedTarget > 0
         const statusLabel = isOpen
           ? 'OPEN'
-          : stopLossHit
-            ? 'STOP LOSS'
-            : closeReason.startsWith('TP')
-              ? closeReason.replace('_', ' ') + ' HIT'
-              : closeReason === 'MANUAL'
-                ? 'MANUAL EXIT'
-                : closeReason.replace(/_/g, ' ')
-        const statusTone = isOpen ? 'open' : stopLossHit ? 'stop-loss' : resultTone
+          : targetBeforeStop
+            ? `TP${highestReachedTarget} + SL`
+            : stopLossHit
+              ? 'STOP LOSS'
+              : closeReason.startsWith('TP')
+                ? closeReason.replace('_', ' ') + ' HIT'
+                : closeReason === 'MANUAL'
+                  ? 'MANUAL EXIT'
+                  : closeReason.replace(/_/g, ' ')
+        const statusTone = isOpen ? 'open' : targetBeforeStop ? resultTone : stopLossHit ? 'stop-loss' : resultTone
         const footerLabel = isOpen
           ? reachedTargets.size
             ? 'Partial targets secured · Floating P/L'
             : 'Floating P/L'
-          : stopLossHit
-            ? 'Remaining position stopped'
-            : closeReason.startsWith('TP')
-              ? 'All targets completed'
-              : closeReason === 'MANUAL'
-                ? 'Position exited manually'
-                : resultTone === 'profit'
-                  ? 'Trade closed in profit'
-                  : 'Trade closed'
+          : targetBeforeStop
+            ? `TP${highestReachedTarget} secured · Remaining position stopped`
+            : stopLossHit
+              ? 'Remaining position stopped'
+              : closeReason.startsWith('TP')
+                ? 'All targets completed'
+                : closeReason === 'MANUAL'
+                  ? 'Position exited manually'
+                  : resultTone === 'profit'
+                    ? 'Trade closed in profit'
+                    : 'Trade closed'
         const riskBudget = Number(trade.risk_amount)
         const riskBudgetText = Number.isFinite(riskBudget) && riskBudget >= 0
           ? '₦' + fmt(riskBudget, 2)

@@ -2724,3 +2724,31 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
 .demo-trade-card-targets {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+
+/* V1 Trading Account: profit/loss colours must win over theme metric text rules. */
+:root[data-theme] .demo-panel .demo-metrics .metric strong.profit {
+  color:#36d6a3 !important;
+  -webkit-text-fill-color:#36d6a3 !important;
+  opacity:1 !important;
+}
+:root[data-theme] .demo-panel .demo-metrics .metric strong.loss {
+  color:#ff7188 !important;
+  -webkit-text-fill-color:#ff7188 !important;
+  opacity:1 !important;
+}
+:root[data-theme] .demo-panel .demo-balance small b.profit {
+  color:#a6f0cd !important;
+  -webkit-text-fill-color:#a6f0cd !important;
+}
+:root[data-theme] .demo-panel .demo-balance small b.loss {
+  color:#ff9baa !important;
+  -webkit-text-fill-color:#ff9baa !important;
+}
+:root[data-theme] .shell.is-home-screen .dashboard-account-bottom b.positive {
+  color:#a6ffd2 !important;
+  -webkit-text-fill-color:#a6ffd2 !important;
+}
+:root[data-theme] .shell.is-home-screen .dashboard-account-bottom b.negative {
+  color:#ff9baa !important;
+  -webkit-text-fill-color:#ff9baa !important;
+}
