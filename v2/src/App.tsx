@@ -3,6 +3,7 @@ import MarketWatchCard from "./components/MarketWatchCard";
 import MarketChartPanel from "./components/MarketChartPanel";
 import FeedSettingsPanel from "./components/FeedSettingsPanel";
 import BackupRestorePanel from "./components/BackupRestorePanel";
+import NotificationSettingsPanel from "./components/NotificationSettingsPanel";
 import DemoExecutionSettings from "./components/DemoExecutionSettings";
 import SignalCentre from "./components/SignalCentre";
 import HomeSignalPreview from "./components/HomeSignalPreview";
@@ -99,7 +100,7 @@ const pageDescriptions: Record<string, string> = {
   markets: "Track your selected instruments, plus Gold and Bitcoin, without losing the last accepted quote.",
   signals: "Multi-timeframe analysis, validated setups, setup history and TP/SL outcome monitoring.",
   portfolio: "Manage the demo account and review automatically recorded demo-trade performance and history.",
-  settings: "Manage demo execution, market-data feeds and local backups.",
+  settings: "Manage demo execution, notification preferences, market-data feeds and local backups.",
 };
 
 function MarketGrid({ items = instruments }: { items?: (typeof instruments)[number][] }) {
@@ -310,6 +311,7 @@ export default function App() {
           {activePage === "settings" ? (
             <>
               <DemoExecutionSettings />
+              <NotificationSettingsPanel />
               <FeedSettingsPanel />
               <BackupRestorePanel />
             </>
