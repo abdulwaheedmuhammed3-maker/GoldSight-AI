@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DemoPosition } from "./demo-trading";
 import {
   getDemoTradeResultR,
+  calculateDemoTradePnl,
   selectClosedDemoPositions,
   summarizeDemoTrades,
 } from "./demo-portfolio";
@@ -87,6 +88,17 @@ describe("demo portfolio selectors", () => {
     expect(summary.bestR).toBe(2);
     expect(summary.worstR).toBe(-1);
     expect(summarizeDemoTrades([open]).count).toBe(0);
+  });
+
+  it("calculates account trade P&L from demo positions without including cash deposits", () => {
+    const partiallyRealizedOpen = makePosition("partial-open", {
+      status: "OPEN",
+      realizedPnl: 50,
+      unrealizedPnl: 25,
+      closedAtMs: null,
+    });
+    const closed = makePosition("closed", { realizedPnl: -10 });
+    expect(calculateDemoTradePnl([partiallyRealizedOpen, closed])).toBe(65);
   });
 
   it("returns an empty summary when no demo trades have closed", () => {
