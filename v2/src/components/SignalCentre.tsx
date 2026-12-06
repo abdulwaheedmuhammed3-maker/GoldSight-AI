@@ -563,7 +563,7 @@ export default function SignalCentre() {
           {timeframeResults.map(({ timeframe, result: scanResult }) => {
             const registeredSetup = scanResult.signal
               ? outcomeSnapshot.setups.find((setup) =>
-                  setup.status === "ACTIVE" && setup.signal.id === scanResult.signal?.id,
+                  isSetupActive(setup) && setup.signal.id === scanResult.signal?.id,
                 )
               : undefined;
             const signal = registeredSetup?.signal ?? scanResult.signal;
