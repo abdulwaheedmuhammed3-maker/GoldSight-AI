@@ -351,7 +351,7 @@ def test_demo_staged_tp_management_requires_four_target_setup():
     assert 'realized_events.append(("TP3"' in code
     assert 'float(trade["entry"]) if tp1_done' not in code
     assert "V1 has no break-even stop-management stage" in code
-    assert "SET lot_size=%s,\n                  tp1_done=%s" in code
+    assert "SET lot_size=%s,tp1_done=%s,tp2_done=%s,tp3_done=%s" in code
     assert "When a completed candle touches both SL and a target" in code
 
 
@@ -389,8 +389,8 @@ def test_demo_stop_after_partial_tp_closes_only_remaining_volume():
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
     management = code[code.index("def _manage_demo_market("):code.index("\ndef _drain_demo_setup_queue")]
-    assert "final_lot = current_lot" in management
-    assert "_slice_pnl(final_lot, exit_price, won)" in management
+    assert "final_lot = max(0.0, remaining_lot)" in management
+    assert "_slice_pnl(final_lot, exit_price, False)" in management
     assert "(trade[\"id\"], reason, exit_price, final_lot, final_pnl, now)" in management
 
 
@@ -985,7 +985,7 @@ def test_demo_settlement_keeps_mechanical_sl_event_but_persists_net_result():
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
     management = code[code.index("def _manage_demo_market"):code.index("\ndef _drain_demo_setup_queue")]
-    assert "_demo_result_reason(reason, total_pnl)" in management
+    assert "_demo_result_reason(\"SL\", total_pnl)" in management
     assert "(trade[\"id\"], reason, exit_price, final_lot, final_pnl, now)" in management
 
 
