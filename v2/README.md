@@ -88,7 +88,7 @@ The isolated V2 foundation contains the responsive React app, canonical quote st
 
 ## Trade journal and portfolio
 
-The Journal lets you manually record completed BUY/SELL trades with entry, exit, stop-loss, timeframe, open/close times and notes. It validates stop placement and calculates the result as an R-multiple, then stores the record in a separate local IndexedDB store. Portfolio statistics are derived only from those journal records; they are not broker balance, equity or cash P&L. Journal data stays in the current browser or Android app installation and is not synced across devices.
+Portfolio keeps previously saved local journal records available for review and derives its R-multiple statistics from those records. The V2 screen no longer includes a manual completed-trade entry form. These statistics are not broker balance, equity or cash P&L. Existing journal data stays in the current browser or Android app installation and is not synced across devices.
 
 
 ## User data backup and restore
