@@ -5,7 +5,8 @@ import {
   type TradeJournalRecord,
 } from "../domain/trades/trade-journal";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
-timeframesfunction displayDate(value: number): string {
+
+function displayDate(value: number): string {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(value);
 }
 
@@ -51,13 +52,11 @@ export default function JournalWorkspace() {
   );
 
   const removeRecord = async (id: string) => {
-    setMessage(null);
     try {
       await tradeJournalRepository.delete(id);
       setRecords((current) => current.filter((record) => record.id !== id));
-      setMessage("Trade removed from this device.");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Trade could not be deleted.");
+      setLoadError(error instanceof Error ? error.message : "Trade could not be deleted.");
     }
   };
 
@@ -88,7 +87,7 @@ export default function JournalWorkspace() {
         {loading ? <p className="journal-empty">Loading your local trades…</p> : null}
         {loadError ? <p className="journal-error">{loadError}</p> : null}
         {!loading && !loadError && visibleRecords.length === 0 ? (
-          <div className="journal-empty-state"><span>▤</span><strong>No trades recorded yet</strong><p>Previously saved records stay in this browser or app installation.</p></div>
+          <div className="journal-empty-state"><span>▤</span><strong>No saved trades</strong><p>Previously saved records stay in this browser or app installation.</p></div>
         ) : null}
         <div className="journal-record-list">
           {visibleRecords.map((record) => (
@@ -106,7 +105,7 @@ export default function JournalWorkspace() {
             </article>
           ))}
         </div>
-        <p className="journal-storage-note">These entries are stored locally. They do not sync to another device and are not connected to a broker account.</p>
+        <p className="journal-storage-note">These saved entries are stored locally. They do not sync to another device and are not connected to a broker account.</p>
       </section>
     </div>
   );
