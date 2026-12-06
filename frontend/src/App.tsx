@@ -3145,12 +3145,12 @@ export default function App() {
       </section>
       <section className="panel history-panel home-signal-history">
         <div className="panel-head"><div><p className="eyebrow">RECENT SETUPS · PRICE-TRACKED</p><h2>Setup history</h2></div><span className="history-count">{history.length} saved</span></div>
-        {history.length ? <div className="home-history-list">{[...history].sort((a,b)=>new Date(b.time).getTime()-new Date(a.time).getTime()).slice(0,5).map(item => <button type="button" className="home-history-row" key={item.key} onClick={() => { const isOpen = selectedHistoryKey === item.key; setSelectedHistoryKey(isOpen ? null : item.key); if (!isOpen) setSelectedSetup(item) }}>
+        {history.length ? <div className="home-history-list">{[...history].sort((a,b)=>new Date(b.time).getTime()-new Date(a.time).getTime()).slice(0,5).map(item => <button type="button" className="home-history-row" key={item.key} onClick={() => { setHistoryFilter('ALL'); setShowAllHistory(true); setActiveTab('trade') }}>
           <span className={item.side === 'BUY' ? 'buy' : 'sell'}>{item.side}</span>
           <b className="home-history-symbol">{item.symbol}</b>
           <span className="home-history-entry">{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</span>
           <span className={`history-outcome outcome-${(item.status || 'DETECTED').toLowerCase()}`}>{historyProgressLabel(item)}</span>
-          <span className="home-history-meta">{formatTimeframeLabel(item.tf)} · {dateFmt(item.time)} <span>View chart ↗</span></span>
+          <span className="home-history-meta">{formatTimeframeLabel(item.tf)} · {dateFmt(item.time)} <span>View history ↗</span></span>
         </button>)}</div> : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
         {history.length > 5 && <button className="refresh history-toggle" onClick={() => setActiveTab('trade')}>View all</button>}
       </section>
@@ -3445,7 +3445,7 @@ export default function App() {
       </section>
     })}
     <CollapsibleSection title="Setup history" visible={activeTab === 'trade'}><section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <div className="panel-head"><div><p className="eyebrow">PRICE-TRACKED OUTCOMES</p><h2>Signal history</h2></div><span className="history-count">{history.length} saved</span></div>
+      <div className="panel-head"><div><p className="eyebrow">PAST SETUPS · PRICE-TRACKED</p><h2>Setup History</h2></div><span className="history-count">{history.length} saved</span></div>
       <div className="news-filters history-status-filters">{[{id:'ALL',label:'All'},{id:'ACTIVE',label:'Active'},{id:'VOID',label:'Void'},{id:'SL_HIT',label:'SL hit'},{id:'TP_HIT',label:'TP hit'}].map(filter => <button key={filter.id} className={historyFilter===filter.id?'selected':''} onClick={() => {setHistoryFilter(filter.id as typeof historyFilter);setShowAllHistory(false)}}>{filter.label}</button>)}</div>
       {history.length ? (() => {
         const matchesFilter = (item: typeof history[number]) => historyFilter === 'ALL' || (historyFilter === 'ACTIVE' ? ['DETECTED','ACTIVE'].includes(item.status || 'DETECTED') : historyFilter === 'TP_HIT' ? ((item.targetsHit?.length || 0) > 0 || (item.status || '').startsWith('TP')) : item.status === historyFilter);
@@ -3465,29 +3465,96 @@ export default function App() {
             const heading = dateKey === todayKey ? 'Today' : dateKey === yesterdayKey ? 'Yesterday' : dateKey === 'Unknown date' ? dateKey : new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', dateStyle: 'full' }).format(new Date(dateKey + 'T12:00:00+01:00'));
             return <section className="history-day" key={dateKey}>
               <h3>{heading}<span>{items.length} {items.length === 1 ? 'signal' : 'signals'}</span></h3>
-              {items.map(item => <div className="history-entry-wrap" key={item.key}>
-                <button type="button" className="history-row history-row-button" aria-expanded={selectedHistoryKey === item.key} onClick={() => { const isOpen = selectedHistoryKey === item.key; setSelectedHistoryKey(isOpen ? null : item.key); if (!isOpen) setSelectedSetup(item) }}>
-                  <span className={item.side.toLowerCase()}>{item.side}</span>{item.entry_style === 'SNIPER' && <span className="signal-badge buy">SNIPER</span>}<b>{item.symbol}</b><span>{formatTimeframeLabel(item.tf)}</span>
-                  <span>{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</span><span className={`history-outcome outcome-${(item.status || 'DETECTED').toLowerCase()}`}>{historyProgressLabel(item)}</span>
-                </button>
-                {selectedHistoryKey === item.key && <div className="history-detail">
-                  <div className="history-levels">
-                    <article><span>ENTRY</span><strong>{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</strong></article>
-                    <article><span>STOP LOSS</span><strong>{item.stop_loss == null ? '—' : fmt(item.stop_loss, priceDigitsFor(item.symbol))}</strong></article>
-                    {item.take_profits.map((target, index) => <article key={index}><span>TP{index + 1} {(item.targetsHit || []).includes(index) ? '· HIT' : '· PENDING'}</span><strong className={(item.targetsHit || []).includes(index) ? 'green' : ''}>{fmt(target, priceDigitsFor(item.symbol))}</strong></article>)}
-                  </div>
-                  {(item.side === 'BUY' || item.side === 'SELL') && Number.isInteger(item.id) && ['DETECTED','ACTIVE'].includes(item.status || 'DETECTED') && (
-                    <div className="history-meta">
-                      {demoAccount?.auto_trade
-                        ? <span>Auto Trade is ON · eligible setups are handled automatically.</span>
-                        : <button type="button" className="refresh" disabled={demoBusy} onClick={() => void takeDemoSetup(item.id!)}>{demoBusy ? 'Processing…' : 'Take This Trade'}</button>}
+              {items.map(item => {
+                const linkedTrade = (demoAccount?.trades || []).find((trade: any) => {
+                  if (item.id != null && Number(trade.setup_id) === Number(item.id)) return true;
+                  if (trade.setup_id != null || !item.candleTime) return false;
+                  const candleSeconds = Math.floor(Date.parse(String(item.candleTime)) / 1000);
+                  return Number.isFinite(candleSeconds) &&
+                    String(trade.symbol || '').toUpperCase() === item.symbol &&
+                    String(trade.timeframe || '').toLowerCase() === String(item.tf || '').toLowerCase() &&
+                    String(trade.side || '').toUpperCase() === item.side &&
+                    Number(trade.signal_candle_time) === candleSeconds;
+                });
+                // An open simulated position belongs only in Open Positions, never in Setup History.
+                if (linkedTrade?.status === 'OPEN') return null;
+                const linkedEvents = Array.isArray(linkedTrade?.tp_events) ? linkedTrade.tp_events : [];
+                const linkedEventTypes = linkedEvents.map((event: any) => String(event.event_type || '').toUpperCase());
+                const status = String(item.status || 'DETECTED').toUpperCase();
+                const statusTarget = status.match(/^TP([1-4])_HIT$/);
+                const linkedTargetNumbers = linkedEventTypes.flatMap((type: string) => {
+                  const match = type.match(/^TP([1-4])$/);
+                  return match ? [Number(match[1])] : [];
+                });
+                const targetNumbers = new Set<number>([
+                  ...(item.targetsHit || []).filter(Number.isInteger).map(index => Number(index) + 1),
+                  ...(Number(item.reachedTarget || 0) > 0 ? [Number(item.reachedTarget)] : []),
+                  ...(statusTarget ? [Number(statusTarget[1])] : []),
+                  ...linkedTargetNumbers,
+                ].filter(value => value >= 1 && value <= 4));
+                const highestTarget = targetNumbers.size ? Math.max(...targetNumbers) : 0;
+                const stopLossHit = status === 'SL_HIT' || linkedEventTypes.includes('SL') ||
+                  String(linkedTrade?.close_reason || '').toUpperCase() === 'SL';
+                const combinedOutcome = stopLossHit && highestTarget > 0;
+                const outcomeLabel = combinedOutcome ? `TP${highestTarget} + SL` :
+                  stopLossHit ? 'STOP LOSS' :
+                  highestTarget > 0 ? `TP${highestTarget} HIT` : historyProgressLabel(item);
+                const tradePnlValue = linkedTrade?.status === 'CLOSED'
+                  ? Number(linkedTrade.pnl ?? linkedTrade.partial_pnl)
+                  : Number.NaN;
+                const hasTradePnl = Number.isFinite(tradePnlValue);
+                const tradePnlTone = demoPnlTone(hasTradePnl ? tradePnlValue : null);
+                const tradePnlText = hasTradePnl
+                  ? (tradePnlValue > 0 ? '+' : tradePnlValue < 0 ? '−' : '') + '₦' + fmt(Math.abs(tradePnlValue), 2)
+                  : '—';
+                const riskBudgetValue = Number(linkedTrade?.risk_amount);
+                const riskBudgetText = Number.isFinite(riskBudgetValue) && riskBudgetValue >= 0
+                  ? '₦' + fmt(riskBudgetValue, 2)
+                  : '—';
+                const outcomeTone = combinedOutcome ? tradePnlTone :
+                  stopLossHit ? 'stop-loss' :
+                  highestTarget > 0 ? 'profit' :
+                  status === 'VOID' ? 'neutral' : 'open';
+                const targets = [1, 2, 3, 4];
+                const canTakeTrade = !linkedTrade && (item.side === 'BUY' || item.side === 'SELL') &&
+                  Number.isInteger(item.id) && ['DETECTED','ACTIVE'].includes(status);
+                return <article className="history-row demo-trade-card history-trade-card" key={item.key}>
+                  <div className="demo-trade-card-header">
+                    <div className="demo-trade-card-identity">
+                      <strong>{item.symbol}</strong>
+                      <span className={'demo-trade-card-side ' + String(item.side).toLowerCase()}>{item.side} · {formatTimeframeLabel(item.tf)}{item.entry_style === 'SNIPER' ? ' · SNIPER' : ''}</span>
                     </div>
-                  )}
-                  <div className="history-meta"><span>Trend: <b className={trendToneClass(item.trend)}>{trendDirectionLabel(item.trend)}</b></span><span>R:R: {item.rr?.length ? item.rr.map(value => value + ':1').join(' / ') : '—'}</span><span>Provider: {item.provider || '—'}</span></div>
-                  {item.targetsHit?.length ? <p className="history-invalidation"><b>Targets reached:</b> {item.targetsHit.map(index => `TP${index + 1}`).join(' · ')}</p> : null}
-                  {item.outcomeAt && <p className="history-invalidation"><b>Outcome:</b> {targetProgressLabel(item)} at {item.outcomePrice == null ? '—' : fmt(item.outcomePrice, priceDigitsFor(item.symbol))} · {dateFmt(item.outcomeAt)}</p>}
-                </div>}
-              </div>)}
+                    <span className={'demo-trade-card-status ' + outcomeTone}>{outcomeLabel}</span>
+                  </div>
+                  <div className="demo-trade-card-metrics">
+                    <div><span>ENTRY</span><strong>{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</strong></div>
+                    <div><span>STOP LOSS</span><strong>{item.stop_loss == null ? '—' : fmt(item.stop_loss, priceDigitsFor(item.symbol))}</strong></div>
+                    <div><span>RISK BUDGET</span><strong>{riskBudgetText}</strong></div>
+                  </div>
+                  <div className="demo-trade-card-targets history-trade-targets" aria-label="Historical take-profit progress">
+                    {targets.map(target => {
+                      const hit = targetNumbers.has(target);
+                      const level = item.take_profits[target - 1];
+                      return <span key={target} className={hit ? 'hit' : 'pending'}>
+                        <b>TP{target}{hit ? ' ✓' : ''}</b>
+                        <small>{level == null ? '—' : fmt(level, priceDigitsFor(item.symbol))}</small>
+                      </span>;
+                    })}
+                  </div>
+                  <div className="demo-trade-card-footer">
+                    <span>{combinedOutcome ? `TP${highestTarget} secured · Remaining position stopped` : outcomeLabel}</span>
+                    <strong className={tradePnlTone}>{tradePnlText}</strong>
+                  </div>
+                  <div className="history-trade-meta">
+                    <span>NET P/L</span><time>{dateFmt(item.outcomeAt || item.time)}</time>
+                  </div>
+                  {canTakeTrade && <div className="demo-trade-card-actions">
+                    {demoAccount?.auto_trade
+                      ? <span className="muted">Auto Trade is ON</span>
+                      : <button type="button" className="refresh demo-summary-exit" disabled={demoBusy} onClick={() => void takeDemoSetup(item.id!)}>{demoBusy ? 'Processing…' : 'Take This Trade'}</button>}
+                  </div>}
+                </article>;
+              })}
             </section>;
           })}
         </div></>;
@@ -3551,8 +3618,8 @@ export default function App() {
         {demoRecorderStatus?.last_error && <p className="muted">Recorder warning: {demoRecorderStatus.last_error}</p>}
       </details>
 
-      <div className="panel-head demo-trades-head"><h2>Positions & history</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
-      {demoAccount?.trades?.length ? <div className="demo-trade-card-list">{demoAccount.trades.map((trade: any) => {
+      <div className="panel-head demo-trades-head"><h2>Open Positions ({demoOpenTrades.length} / 3)</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
+      {demoOpenTrades.length ? <div className="demo-trade-card-list">{demoOpenTrades.slice(0, 3).map((trade: any) => {
         const isOpen = trade.status === 'OPEN'
         let targetLevels: number[] = []
         try {
@@ -3639,8 +3706,8 @@ export default function App() {
             <button type="button" className="refresh demo-summary-exit" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit trade'}</button>
           </div> : null}
         </article>
-      })}</div> : <div className="history-empty">No positions yet. TradeSight will wait for a fresh, fully aligned setup.</div>}
-      <p className="chart-foot">{demoStatus}. Position history shown here is simulated. Place and manage broker orders in MT5. If the backend sleeps, automatic monitoring pauses too.</p>
+      })}</div> : <div className="history-empty">No open positions. Your active demo trades will appear here.</div>}
+      <p className="chart-foot">Showing open simulated positions only. Past setups and their outcomes are kept in Setup History.</p>
     </section></CollapsibleSection>
 
 
