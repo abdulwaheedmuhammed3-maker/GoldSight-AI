@@ -21,7 +21,6 @@ import {
 } from "../domain/signals/setup-history";
 import {
   formatInstrumentPrice,
-  getInstrumentPriceDigits,
 } from "../domain/market-data/instrument-price-format";
 import type { SignalScannerSnapshot } from "../domain/signals/signal-scanner";
 import TradeSetupChart from "./TradeSetupChart";
