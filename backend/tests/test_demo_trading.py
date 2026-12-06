@@ -261,18 +261,31 @@ def test_demo_entry_queue_enforces_expiry_risk_margin_and_position_limits() -> N
 
 
 
-def test_setup_history_persists_setup_identity_into_notification_payload() -> None:
+def test_setup_history_saves_silently_and_trigger_events_are_separate():
     from pathlib import Path
 
     root = Path(__file__).parents[1] / "app"
     history = (root / "setup_history.py").read_text(encoding="utf-8")
     notifications = (root / "push_notifications.py").read_text(encoding="utf-8")
-    assert "inserted_setup_id = int(inserted_row[0])" in history
-    assert 'notification_signal["setup_id"] = inserted_setup_id' in history
-    assert 'notification_signal["signal_key"] = key' in history
-    assert '"setup_id": signal.get("setup_id")' in notifications
-    assert '"signal_key": signal.get("signal_key")' in notifications
 
+    # Saving a setup to history creates no detection-time notification.
+    record_function = history[
+        history.index("def _record_setup_persisted"):
+        history.index("\ndef record_setup", history.index("def _record_setup_persisted"))
+    ]
+    assert "RETURNING id" in record_function
+    assert "inserted = inserted_row is not None" in record_function
+    assert "queue_setup_notification" not in record_function
+    assert "send_setup_notification" not in record_function
+
+    # Only an actual entry trigger or a TP/SL milestone is accepted by the
+    # outcome notification builder.
+    outcome_builder = notifications[
+        notifications.index("def _trade_outcome_notification_content"):
+        notifications.index("\ndef queue_trade_outcome_notification")
+    ]
+    assert 'event_type not in {"TRIGGERED", "TP1", "TP2", "TP3", "TP4", "SL"}' in outcome_builder
+    assert 'title = f"{symbol} · {side} SETUP TRIGGERED · {timeframe}"' in outcome_builder
 
 def test_demo_staged_tp_management_requires_four_target_setup():
     from pathlib import Path
