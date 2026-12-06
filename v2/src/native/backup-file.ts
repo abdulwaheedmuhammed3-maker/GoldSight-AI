@@ -1,10 +1,12 @@
 import { Capacitor, registerPlugin } from "@capacitor/core";
+import { verifyNativeBackupWrite } from "../domain/backup/backup-file-verification";
 
 export interface BackupFileSaveResult {
   saved: boolean;
   cancelled: boolean;
   fileName?: string;
   bytesWritten?: number;
+  verified?: boolean;
 }
 
 interface BackupFilePlugin {
@@ -20,7 +22,8 @@ export function canSaveBackupToDevice(): boolean {
 
 /**
  * Write an encrypted backup using Android's Storage Access Framework.
- * The user chooses the destination, such as Downloads or a cloud drive.
+ * The native plugin reads the selected file back and verifies its bytes before
+ * this function returns successfully.
  */
 export async function saveBackupToDevice(
   fileName: string,
@@ -29,5 +32,8 @@ export async function saveBackupToDevice(
   if (!canSaveBackupToDevice()) {
     throw new Error("Native backup saving is available in the Android APK only.");
   }
-  return NativeBackupFile.save({ fileName, contents });
+  const result = await NativeBackupFile.save({ fileName, contents });
+  const expectedBytes = new TextEncoder().encode(contents).length;
+  verifyNativeBackupWrite(result, expectedBytes);
+  return result;
 }
