@@ -76,10 +76,31 @@ export const signalScanner = new SignalScanner(marketEngine, quoteStore, outcome
 signalScanner.start();
 
 export const demoTradingEngine = new DemoTradingEngine();
-signalScanner.subscribeNewSignals((signal) => {
-  void demoTradingEngine.onValidatedSignal(signal, quoteStore.getSnapshot(signal.instrumentId))
-    .catch((error: unknown) => console.error("TradeSight demo entry was rejected", error));
+
+// The outcome monitor is the source of truth for when a saved setup's
+// executable bid/ask entry has actually triggered. Attempt the simulated
+// entry on that event, not only when the signal is first detected.
+const handledAutoTradeTriggerEvents = new Set<string>();
+outcomeMonitor.subscribe((snapshot) => {
+  const now = Date.now();
+  for (const event of snapshot.events) {
+    if (event.milestone !== "TRIGGERED" || handledAutoTradeTriggerEvents.has(event.id)) continue;
+    handledAutoTradeTriggerEvents.add(event.id);
+
+    const maximumAgeMs = event.instrumentId === "BTCUSD" ? 5_000 : 30_000;
+    const eventAgeMs = now - event.receivedTimeMs;
+    if (eventAgeMs < -5_000 || eventAgeMs > maximumAgeMs) continue;
+
+    const setup = snapshot.setups.find((item) => item.signal.id === event.setupId);
+    if (!setup || setup.status !== "ACTIVE" || setup.triggeredAtMs == null) continue;
+
+    void demoTradingEngine.onValidatedSignal(
+      setup.signal,
+      quoteStore.getSnapshot(event.instrumentId),
+    ).catch((error: unknown) => console.error("TradeSight automatic demo entry failed", error));
+  }
 });
+
 marketEngine.addQuoteObserver((quote) => {
   void demoTradingEngine.onQuote(quote, quoteStore.getSnapshot(quote.instrumentId))
     .catch((error: unknown) => console.error("TradeSight demo position update failed", error));
