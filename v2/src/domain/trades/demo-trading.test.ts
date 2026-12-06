@@ -201,6 +201,52 @@ describe("Demo automatic execution", () => {
     expect(snapshot.positions[0]?.status).toBe("OPEN");
   });
 
+  it("opens when a later executable quote reaches the validated entry zone", async () => {
+    const repository = new MemoryDemoRepository();
+    const engine = new DemoTradingEngine(repository, () => 2_000);
+    await engine.createAccount(300_000);
+    await engine.setAutoTrading(true);
+    await engine.setRiskPercent(2.5);
+
+    const signal = makeSignal("XAUUSD", "xau-zone-retest");
+    // The signal was generated on the prior tick; the entry trigger arrives later.
+    const quote = makeQuote("XAUUSD", 2_000, 100.39, 100.40);
+    await engine.onValidatedSignal(signal, makeState(quote));
+
+    const position = engine.getSnapshot().positions[0];
+    expect(engine.getSnapshot().positions).toHaveLength(1);
+    expect(position?.entryPrice).toBe(100.40);
+    expect(position?.riskPercent).toBe(2.5);
+    expect(position?.riskAmount).toBe(7_500);
+  });
+
+  it("does not auto-enter when the executable price is outside the setup zone", async () => {
+    const repository = new MemoryDemoRepository();
+    const engine = new DemoTradingEngine(repository, () => 2_000);
+    await engine.createAccount(300_000);
+    await engine.setAutoTrading(true);
+
+    const signal = makeSignal("XAUUSD", "xau-outside-zone");
+    const quote = makeQuote("XAUUSD", 2_000, 101.40, 101.50);
+    await engine.onValidatedSignal(signal, makeState(quote));
+
+    expect(engine.getSnapshot().positions).toHaveLength(0);
+  });
+
+  it("persists the selected risk percentage across account hydration", async () => {
+    const repository = new MemoryDemoRepository();
+    const engine = new DemoTradingEngine(repository, () => 1_000);
+    await engine.createAccount(300_000);
+    await engine.setAutoTrading(true);
+    await engine.setRiskPercent(3.5);
+
+    const restored = new DemoTradingEngine(repository, () => 2_000);
+    await restored.hydrate();
+
+    expect(restored.getSnapshot().account?.riskPercent).toBe(3.5);
+    expect(restored.getSnapshot().account?.autoTrading).toBe(true);
+  });
+
   it("rejects REST snapshots, stale quotes and a second position on the same symbol", async () => {
     const repository = new MemoryDemoRepository();
     const engine = new DemoTradingEngine(repository, () => 1_000);
