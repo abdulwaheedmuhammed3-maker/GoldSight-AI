@@ -1099,7 +1099,7 @@ def test_demo_account_restores_original_stop_for_open_legacy_break_even_trade_on
 
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
-    account_reader = code[code.index("def get_demo_account("):code.index("\\ndef initialize_clean_v1_demo_history")]
+    account_reader = code[code.index("def get_demo_account("):code.index("\ndef initialize_clean_v1_demo_history")]
     assert "UPDATE goldsight_demo_trades AS d" in account_reader
     assert "SET stop_loss = h.stop_loss" in account_reader
     assert "d.status = 'OPEN'" in account_reader
