@@ -92,6 +92,7 @@ export default function PriceChart({
       wickUpColor: "#35a987",
       wickDownColor: "#e98783",
       priceLineVisible: false,
+      lastValueVisible: false,
     });
 
     chartRef.current = chart;
@@ -150,7 +151,8 @@ export default function PriceChart({
         color: level.color,
         lineWidth: 1,
         lineStyle: 2,
-        axisLabelVisible: true,
+        // Keep every execution level drawn, but avoid stacking tags on the right axis.
+        axisLabelVisible: false,
         title: level.label,
       }));
     }
