@@ -47,7 +47,7 @@ function readWorkspaces(): Workspace[] {
 
 type WorkspaceManagerProps = {
   demoRiskPct: number
-  onSaveDemoRisk: (riskPct: number) => Promise<void>
+  onSaveDemoRisk: (riskPct: number) => Promise<number>
 }
 
 export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: WorkspaceManagerProps) {
@@ -104,9 +104,10 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
     setRiskSaving(true)
     setNotice('')
     try {
-      await onSaveDemoRisk(riskDraft)
+      const savedRiskPct = await onSaveDemoRisk(riskDraft)
+      setRiskDraft(savedRiskPct)
       setRiskDirty(false)
-      setNotice(`Demo account risk updated to ${riskDraft.toFixed(2).replace(/0+$/,'').replace(/\.$/,'')}% per trade.`)
+      setNotice('Demo account risk saved at ' + savedRiskPct.toFixed(2).replace(/0+$/,'').replace(/\.$/,'') + '% per trade.')
     } catch (error) {
       setNotice(error instanceof Error ? error.message : 'Could not update demo account risk.')
     } finally {
