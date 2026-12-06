@@ -1711,6 +1711,13 @@ def initialize_clean_v1_demo_history() -> dict[str, Any]:
 
             # These are the only data stores reset by this migration.
             # Trade-event rows are removed by the trade_id ON DELETE CASCADE FK.
+            # Remove only legacy setup and trade-outcome inbox entries.
+            # News and other non-trading notifications remain available.
+            conn.execute("""
+                DELETE FROM goldsight_notifications
+                WHERE payload ? 'order_type'
+                   OR COALESCE(payload->>'type', '') = 'TRADE_OUTCOME'
+            """)
             conn.execute("DELETE FROM goldsight_demo_pending_orders")
             conn.execute("DELETE FROM goldsight_demo_trades")
             conn.execute("DELETE FROM goldsight_setup_history")
