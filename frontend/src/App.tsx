@@ -895,7 +895,6 @@ export default function App() {
       return next
     })
     setSelectedSetup(null)
-    setSelectedHistoryKey(null)
     setActiveTab(tab)
   }
   const markNotificationUnread = (type: unknown) => {
@@ -1106,7 +1105,6 @@ export default function App() {
   const [history, setHistory] = useState<SetupHistoryEntry[]>(() => { try { const cached = JSON.parse(window.localStorage.getItem('goldsight-setup-history-cache') || '[]'); return Array.isArray(cached) ? cached.map(mapSetupHistoryItem) : [] } catch { return [] } })
   const [serverHistoryCount, setServerHistoryCount] = useState<number | null>(null)
   const [historySyncBusy, setHistorySyncBusy] = useState(false)
-  const [, setSelectedHistoryKey] = useState<string | null>(null)
   const [selectedSetup, setSelectedSetup] = useState<any>(null)
   const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
   const [showAllHistory, setShowAllHistory] = useState(false)
@@ -2987,6 +2985,7 @@ export default function App() {
   const todaysTopSetups = useMemo(() => [...history]
     .filter(item => lagosDayKey(item.time) === todayLagosKey
       && (item.side === 'BUY' || item.side === 'SELL')
+      && ['DETECTED','ACTIVE'].includes(String(item.status || 'DETECTED').toUpperCase())
       && item.entry != null && item.stop_loss != null)
     .sort((a, b) => {
       const confidenceA = Number.isFinite(a.confidence) ? (a.confidence as number) : -1
@@ -3046,7 +3045,18 @@ export default function App() {
     const requestedTime = params.get('signal_time')
     if (!requestedSymbol || !requestedTf || !requestedTime || !history.length) return
     const match = history.find(item => item.symbol === requestedSymbol && item.tf === requestedTf && item.candleTime === requestedTime)
-    if (match) { setActiveTab('forecast'); setSelectedSetup(match); setSelectedHistoryKey(match.key); window.history.replaceState({}, '', window.location.pathname) }
+    if (match) {
+      const currentSetup = ['DETECTED','ACTIVE'].includes(String(match.status || 'DETECTED').toUpperCase())
+      if (currentSetup) {
+        setActiveTab('forecast')
+        setSelectedSetup(match)
+      } else {
+        setActiveTab('trade')
+        setHistoryFilter('ALL')
+        setShowAllHistory(true)
+      }
+      window.history.replaceState({}, '', window.location.pathname)
+    }
   }, [history])
 
   const switchMarket = (s: Symbol) => {
@@ -3129,7 +3139,7 @@ export default function App() {
           <span className="dashboard-today-count">{todaysTopSetups.length} / 3</span>
         </div>
         {todaysTopSetups.length ? <div className="dashboard-top-setups-list">
-          {todaysTopSetups.map(item => <button type="button" className="dashboard-top-setup-card" key={item.key} onClick={() => { setSelectedHistoryKey(item.key); setSelectedSetup(item) }}>
+          {todaysTopSetups.map(item => <button type="button" className="dashboard-top-setup-card" key={item.key} onClick={() => { setSelectedSetup(item) }}>
             <div className="dashboard-top-setup-top">
               <div className="dashboard-top-setup-market"><span className={`dashboard-side-badge ${item.side.toLowerCase()}`}>{item.side}</span><div><b>{item.symbol}</b><small>{formatTimeframeLabel(item.tf)} · {dateFmt(item.time)}</small></div></div>
             </div>
