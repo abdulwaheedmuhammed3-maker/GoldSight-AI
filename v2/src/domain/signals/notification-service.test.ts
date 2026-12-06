@@ -29,19 +29,19 @@ vi.stubGlobal("localStorage", {
 
 const notification = new DeviceOutcomeNotification();
 
-function event(milestone: OutcomeEvent["milestone"]): OutcomeEvent {
+function event(milestone: OutcomeEvent["milestone"], instrumentId = "XAUUSD"): OutcomeEvent {
   return {
-    id: "XAUUSD:BUY:5m:provider:123:" + milestone,
-    setupId: "XAUUSD:BUY:5m:provider:123",
-    instrumentId: "XAUUSD",
+    id: instrumentId + ":BUY:5m:provider:123:" + milestone,
+    setupId: instrumentId + ":BUY:5m:provider:123",
+    instrumentId,
     side: "BUY",
     milestone,
-    targetPrice: milestone === "TRIGGERED" ? 2360 : milestone === "SL" ? 2300 : milestone === "TP1" ? 2350 : milestone === "TP2" ? 2400 : milestone === "TP3" ? 2450 : 2500,
-    observedPrice: 2360,
+    targetPrice: instrumentId === "BTCUSD" ? 67432.12 : milestone === "TRIGGERED" ? 2360 : milestone === "SL" ? 2300 : milestone === "TP1" ? 2350 : milestone === "TP2" ? 2400 : milestone === "TP3" ? 2450 : 2500,
+    observedPrice: instrumentId === "BTCUSD" ? 67432.12 : 2360,
     provider: "SiftingIO Market Data",
     priceBasis: "last",
     observedPriceBasis: "bid",
-    digits: 2,
+    digits: instrumentId === "BTCUSD" ? 8 : 2,
     sourceTimeMs: 1_800_000_000_000,
     receivedTimeMs: 1_800_000_000_000,
   };
@@ -82,6 +82,13 @@ describe("DeviceOutcomeNotification", () => {
       );
     },
   );
+
+  it("formats BTCUSD notification prices to V1's two decimal places", async () => {
+    await notification.notify(event("TP1", "BTCUSD"));
+    const body = vi.mocked(LocalNotifications.schedule).mock.calls[0][0].notifications[0].body;
+    expect(body).toContain("67,432.12");
+    expect(body).not.toContain("67,432.12000000");
+  });
 
   it("defaults every trading notification approval to OFF", () => {
     preferenceStorage.clear();
