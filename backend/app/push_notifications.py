@@ -399,7 +399,7 @@ def _trade_outcome_notification_content(event: dict[str, Any]) -> tuple[str, str
         "type": "TRADE_OUTCOME",
         "title": title,
         "body": body,
-        "target_price": price if event_type.startswith("TP") else None,
+        "target_price": price if event_type == "TRIGGERED" or event_type.startswith("TP") else None,
     }
     return event_key, title, body, payload
 
