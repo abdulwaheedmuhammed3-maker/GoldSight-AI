@@ -466,22 +466,9 @@ function trendDirectionLabel(value: unknown): 'BULLISH' | 'BEARISH' | 'RANGE' {
   return trend === 'BULLISH' || trend === 'BEARISH' ? trend : 'RANGE'
 }
 
-function currentChartTrend(candles: readonly Candle[] | undefined): 'BULLISH' | 'BEARISH' | 'RANGE' | '—' {
-  const closes = (candles || [])
-    .filter(candle => candle.closed !== false && Number.isFinite(candle.close) && candle.close > 0)
-    .slice(-120)
-    .map(candle => candle.close);
-  if (closes.length < 21) return '—';
-  const ema = (values: number[], period: number) => {
-    const alpha = 2 / (period + 1);
-    return values.slice(1).reduce((value, item) => alpha * item + (1 - alpha) * value, values[0]);
-  };
-  const fast = ema(closes, 9);
-  const slow = ema(closes, 21);
-  const separation = Math.abs(fast - slow);
-  const range = Math.max(...closes.slice(-21)) - Math.min(...closes.slice(-21));
-  if (range > 0 && separation / range < 0.015) return 'RANGE';
-  return fast > slow ? 'BULLISH' : fast < slow ? 'BEARISH' : 'RANGE';
+function marketTrendLabel(market: any): 'BULLISH' | 'BEARISH' | 'RANGE' | '—' {
+  const raw = String(market?.context_trend ?? market?.signal?.trend ?? 'UNKNOWN').trim().toUpperCase();
+  return raw === 'BULLISH' || raw === 'BEARISH' || raw === 'RANGE' ? raw : '—';
 }
 
 function trendToneClass(value: unknown): 'bullish' | 'bearish' | 'neutral' {
@@ -2616,14 +2603,15 @@ export default function App() {
   const displayedSpread = sharedProviderQuote?.spread ?? null
   const digits = priceDigitsFor(symbol)
   const trendRows = useMemo(() => (['1M', '1w', '1d', '4h'] as TF[]).map(tf => {
-    const market = allTf[tf];
-    // Use the backend's independently validated higher-timeframe context.
-    // signal.trend may be UNKNOWN while setup validation waits for another frame.
-    const rawValue = market?.context_trend ?? market?.signal?.trend;
-    const raw = String(rawValue || 'UNKNOWN').trim().toUpperCase();
-    return { tf, trend: ['BULLISH', 'BEARISH', 'RANGE'].includes(raw) ? raw : '—' };
-  }), [allTf])
-  const selectedChartTrend = currentChartTrend(current?.candles)
+    const market = allTf[tf]?.symbol === symbol ? allTf[tf] : null;
+    // Use the same authoritative timeframe trend in every dashboard location.
+    return { tf, trend: marketTrendLabel(market) };
+  }), [allTf, symbol])
+  const selectedContextTrend = trendRows.find(row => row.tf === timeframe)
+  const selectedTrendMarket = allTf[timeframe]?.symbol === symbol
+    ? allTf[timeframe]
+    : current?.symbol === symbol && current?.timeframe === timeframe ? current : null
+  const selectedChartTrend = selectedContextTrend?.trend ?? marketTrendLabel(selectedTrendMarket)
 
 
   const latestSetupForUi = useMemo<{ signal: Signal; timeframe: TF | null }>(() => {
