@@ -23,6 +23,17 @@ export function getDemoTradeResultR(position: DemoPosition): number {
   return position.realizedPnl / position.riskAmount;
 }
 
+/** Sum realized results plus floating P&L on open demo positions; deposits are never included. */
+export function calculateDemoTradePnl(positions: readonly DemoPosition[]): number {
+  return positions.reduce((sum, position) => {
+    const realized = Number.isFinite(position.realizedPnl) ? position.realizedPnl : 0;
+    const floating = position.status === "OPEN" && Number.isFinite(position.unrealizedPnl)
+      ? position.unrealizedPnl
+      : 0;
+    return sum + realized + floating;
+  }, 0);
+}
+
 /** Return only completed demo positions, newest close first. */
 export function selectClosedDemoPositions(
   positions: readonly DemoPosition[],
