@@ -51,7 +51,6 @@ def test_offline_market_is_not_recorded(monkeypatch):
 
 def test_two_active_setups_allowed_per_symbol_but_a_third_is_blocked(monkeypatch):
     import app.setup_history as history
-    import app.push_notifications as notifications
 
     monkeypatch.setenv("DATABASE_URL", "postgresql://test")
     statements = []
@@ -95,8 +94,6 @@ def test_two_active_setups_allowed_per_symbol_but_a_third_is_blocked(monkeypatch
             return FakeConnection()
 
     monkeypatch.setattr(history, "_get_pool", lambda: FakePool())
-    monkeypatch.setattr(notifications, "classify_order_type", lambda *args: "MARKET")
-    monkeypatch.setattr(notifications, "send_setup_notification", lambda *args, **kwargs: None)
 
     five_minute = _valid_market()
     fifteen_minute = _valid_market()
@@ -126,19 +123,15 @@ def test_two_active_setups_allowed_per_symbol_but_a_third_is_blocked(monkeypatch
     assert ":5m:" in signal_keys[0]
     assert ":15m:" in signal_keys[1]
 
-    # Each confirmed setup and its retryable notification outbox row are
-    # written on the same connection before that transaction commits.
+    # Saving a pending setup is silent. A separate entry-trigger event
+    # is created only after live price reaches the saved entry.
     outbox_inserts = [item for item in statements if "INSERT INTO goldsight_notifications" in item[0]]
-    assert len(outbox_inserts) == 3
-    assert [params[0] for _, params in outbox_inserts] == [
-        f"XAUUSD:5m:BUY:MARKET:{five_minute['signal']['signal_time']}",
-        f"XAUUSD:15m:BUY:MARKET:{fifteen_minute['signal']['signal_time']}",
-        f"EURUSD:5m:BUY:MARKET:{first_eurusd['signal']['signal_time']}",
-    ]
-    for index, statement in enumerate(statements):
-        if "INSERT INTO goldsight_setup_history" in statement[0]:
-            assert "INSERT INTO goldsight_notifications" in statements[index + 1][0]
-            assert statements[index + 2][0] == "COMMIT"
+    assert outbox_inserts == []
+    assert all(
+        statements[index + 1][0] == "COMMIT"
+        for index, statement in enumerate(statements)
+        if "INSERT INTO goldsight_setup_history" in statement[0]
+    )
 
 
 
