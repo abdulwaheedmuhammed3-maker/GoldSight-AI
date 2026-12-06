@@ -47,7 +47,8 @@ export function getSetupReachedTargets(
   for (let target = 1; target <= highest; target += 1) {
     reached.add(("TP" + target) as "TP1" | "TP2" | "TP3" | "TP4");
   }
-  return ["TP1", "TP2", "TP3", "TP4"].filter((target) => reached.has(target));
+  const orderedTargets = ["TP1", "TP2", "TP3", "TP4"] as const;
+  return orderedTargets.filter((target) => reached.has(target));
 }
 
 export function getSetupHistoryOutcomeLabel(setup: SetupOutcome): string {
