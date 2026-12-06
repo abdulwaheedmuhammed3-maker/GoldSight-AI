@@ -104,7 +104,12 @@ jobs:
           WRAPPER_PROPS="gradle/wrapper/gradle-wrapper.properties"
           test -f "$WRAPPER_PROPS"
           sed -i 's#^distributionUrl=.*#distributionUrl=https\\://mirrors.aliyun.com/gradle/distributions/v8.14.3/gradle-8.14.3-all.zip#' "$WRAPPER_PROPS"
-          grep '^distributionUrl=' "$WRAPPER_PROPS"
+          if grep -q '^networkTimeout=' "$WRAPPER_PROPS"; then
+            sed -i 's/^networkTimeout=.*/networkTimeout=120000/' "$WRAPPER_PROPS"
+          else
+            printf '\nnetworkTimeout=120000\n' >> "$WRAPPER_PROPS"
+          fi
+          grep -E '^distributionUrl=|^networkTimeout=' "$WRAPPER_PROPS"
 
       - name: Prefer resilient Maven Central mirrors for Android dependencies
         working-directory: frontend/android
