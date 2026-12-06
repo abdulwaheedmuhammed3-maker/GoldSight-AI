@@ -114,14 +114,12 @@ describe("SignalScanner", () => {
         ? resultFor("5m", signal)
         : resultFor(input.targetTimeframe ?? "5m", null),
     );
-    const notifySetup = vi.fn();
     const scanner = new SignalScanner(
       market as never,
       quotes as never,
       outcomes as never,
       () => now,
       analyze,
-      notifySetup,
     );
 
     const first = await scanner.scanQuote(quote);
@@ -132,8 +130,7 @@ describe("SignalScanner", () => {
     expect(first?.timeframeResults.filter((item) => item.status === "SIGNAL")).toHaveLength(1);
     expect(second?.generatedCount).toBe(1);
     expect(outcomes.registerPersisted).toHaveBeenCalledTimes(2);
-    expect(notifySetup).toHaveBeenCalledTimes(1);
-    expect(notifySetup).toHaveBeenCalledWith([signal]);
+    expect(outcomes.registerPersisted).toHaveBeenCalledWith(signal, quote);
     expect(scanner.getSnapshot().totalScans).toBe(2);
     expect(scanner.getSnapshot().totalSignals).toBe(1);
     expect(analyze).toHaveBeenCalledTimes(22);
@@ -167,7 +164,6 @@ describe("SignalScanner", () => {
       },
     };
     const outcomes = { registerPersisted: vi.fn(() => true) };
-    const notifySetup = vi.fn();
     const scanner = new SignalScanner(
       { getCandles: vi.fn(() => []) } as never,
       { getSnapshot: vi.fn(() => ({
@@ -190,7 +186,6 @@ describe("SignalScanner", () => {
           ? candidateResult
           : resultFor(input.targetTimeframe ?? "5m", null),
       ),
-      notifySetup,
     );
 
     const record = await scanner.scanQuote(quote);
@@ -202,7 +197,6 @@ describe("SignalScanner", () => {
     expect(fiveMinute?.candidate?.state).toBe("WATCHING");
     expect(fiveMinute?.candidate?.zone.kind).toBe("SUPPLY_RESISTANCE");
     expect(outcomes.registerPersisted).not.toHaveBeenCalled();
-    expect(notifySetup).not.toHaveBeenCalled();
   });
 
   it("saves scanner-detected setups silently and passes the accepted quote to entry monitoring", async () => {
