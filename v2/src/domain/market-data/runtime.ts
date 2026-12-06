@@ -4,6 +4,7 @@ import { MarketDataEngine } from "./market-data-engine";
 import { QuoteStore } from "./quote-store";
 import { isSnapshotQuote } from "./types";
 import { OutcomeMonitor } from "../signals/outcome-monitor";
+import { isSetupActive } from "../signals/setup-history";
 import { DeviceOutcomeNotification } from "../signals/notification-service";
 import { SignalScanner } from "../signals/signal-scanner";
 import { SiftingIoAdapter } from "./siftingio-adapter";
@@ -89,7 +90,7 @@ marketEngine.addQuoteObserver((quote) => {
 
   for (const setup of setups) {
     if (
-      setup.status !== "ACTIVE" ||
+      !isSetupActive(setup) ||
       setup.triggeredAtMs == null ||
       setup.signal.instrumentId !== quote.instrumentId ||
       setup.signal.source !== quote.provider ||
