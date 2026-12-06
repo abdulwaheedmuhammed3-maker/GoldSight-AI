@@ -27,7 +27,7 @@ function eventBody(event: OutcomeEvent): string {
     maximumFractionDigits: digits,
   }).format(value);
   return event.side + " · " + event.milestone +
-    " · observed " + fmt(event.observedPrice) +
+    " · price " + fmt(event.observedPrice) +
     " · target " + fmt(event.targetPrice);
 }
 
@@ -79,7 +79,7 @@ export async function notifySignalSetups(signals: readonly TradingSignal[]): Pro
   if (grouped.length === 0) return;
 
   const timeframes = grouped.map((signal) => formatSignalTimeframe(signal.timeframe));
-  const title = first.instrumentId + " · " + first.side + " setup validated" +
+  const title = first.instrumentId + " · " + first.side + " setup saved" +
     (timeframes.length > 1 ? " (" + timeframes.join(" / ") + ")" : "");
   const body = timeframes.length + " timeframe setup" + (timeframes.length === 1 ? "" : "s") +
     " · Expand for Entry, SL and TP1–TP4";
