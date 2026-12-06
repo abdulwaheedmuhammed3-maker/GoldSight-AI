@@ -5,6 +5,7 @@ import {
   DEMO_MAX_RISK_PERCENT,
 } from "../domain/trades/demo-trading";
 import type { DemoPosition } from "../domain/trades/demo-trading";
+import { calculateDemoTradePnl } from "../domain/trades/demo-portfolio";
 import TradeSetupChart from "./TradeSetupChart";
 
 function formatNgn(value: number): string {
@@ -121,6 +122,7 @@ export default function DemoAccountPanel() {
   );
   const unrealizedPnl = openPositions.reduce((sum, position) => sum + position.unrealizedPnl, 0);
   const equity = (account?.balance ?? 0) + unrealizedPnl;
+  const netTradePnl = calculateDemoTradePnl(snapshot.positions);
   const totalRisk = openPositions.reduce((sum, position) => sum + position.riskAmount * position.remainingFraction, 0);
   const availableSlots = DEMO_MAX_OPEN_POSITIONS - openPositions.length;
 
@@ -192,7 +194,7 @@ export default function DemoAccountPanel() {
               <span>Cash {formatNgn(account.balance)} · Floating {unrealizedPnl >= 0 ? "+" : ""}{formatNgn(unrealizedPnl)}</span>
             </article>
             <article><small>STARTING BALANCE</small><strong>{formatNgn(account.startingBalance)}</strong></article>
-            <article><small>NET P&amp;L</small><strong className={(equity - account.startingBalance) > 0 ? "is-positive" : (equity - account.startingBalance) < 0 ? "is-negative" : ""}>{(equity - account.startingBalance) > 0 ? "+" : ""}{formatNgn(equity - account.startingBalance)}</strong></article>
+            <article><small>NET TRADE P&amp;L</small><strong className={netTradePnl > 0 ? "is-positive" : netTradePnl < 0 ? "is-negative" : ""}>{netTradePnl > 0 ? "+" : ""}{formatNgn(netTradePnl)}</strong></article>
           </div>
 
           <div className="demo-controls">
