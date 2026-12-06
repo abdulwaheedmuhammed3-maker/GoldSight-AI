@@ -9,7 +9,6 @@ import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
 import { marketEngine } from "../domain/market-data/runtime";
 import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
 import { useCanonicalQuote, useCandles } from "../hooks/use-market-data";
-import type { HistoricalCandle } from "../domain/market-data/feed-adapter";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
 import { calculateTimeframeTrend } from "../domain/signals/timeframe-trend";
 import PriceChart from "./PriceChart";
