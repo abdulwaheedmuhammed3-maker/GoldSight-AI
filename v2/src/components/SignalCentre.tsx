@@ -13,6 +13,7 @@ import {
 import type { OutcomeMonitorSnapshot } from "../domain/signals/outcome-monitor";
 import {
   getSetupHistoryOutcomeLabel,
+  getSetupReachedTargets,
   isSetupActive,
   matchesSetupHistoryFilter,
   SETUP_HISTORY_FILTERS,
@@ -639,7 +640,8 @@ export default function SignalCentre() {
               const signal = setup.signal;
               const selected = selectedActiveSetupId === signal.id;
               const outcomeLabel = getSetupHistoryOutcomeLabel(setup);
-              const highestTarget = setup.reachedTargets.reduce((highest, target) =>
+              const reachedTargets = getSetupReachedTargets(setup);
+              const highestTarget = reachedTargets.reduce((highest, target) =>
                 Math.max(highest, Number(target.slice(2))), 0);
               const statusTone = setup.status === "VOID"
                 ? "void"
@@ -670,7 +672,7 @@ export default function SignalCentre() {
                     <SignalResultCard signal={signal} />
                     <div className="setup-history-target-progress" aria-label="Take-profit progress">
                       {(["TP1", "TP2", "TP3", "TP4"] as const).map((target) => {
-                        const reached = setup.reachedTargets.includes(target);
+                        const reached = reachedTargets.includes(target);
                         return (
                           <span key={target} className={reached ? "hit" : "pending"}>
                             <b>{target}{reached ? " ✓" : ""}</b>
