@@ -349,7 +349,9 @@ def test_demo_staged_tp_management_requires_four_target_setup():
     assert 'targets[3]' in code
     assert 'realized_events.append(("TP4"' in code
     assert 'realized_events.append(("TP3"' in code
-    assert 'float(trade["entry"]) if tp1_done' in code
+    assert 'float(trade["entry"]) if tp1_done' not in code
+    assert "No break-even stage exists" in code
+    assert "SET lot_size=%s,\n                  tp1_done=%s" in code
     assert "When a completed candle touches both SL and a target" in code
 
 
