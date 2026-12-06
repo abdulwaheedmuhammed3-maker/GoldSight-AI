@@ -131,7 +131,9 @@ export class SignalScanner {
       // Provider snapshots keep the watchlist populated, but are not
       // suitable for tick-driven signal generation or trade outcome monitoring.
       if (isSnapshotQuote(quote)) return;
-      this.scanQuote(quote);
+      void this.scanQuote(quote).catch((error: unknown) => {
+        console.error("TradeSight V2 signal scan failed", error);
+      });
     });
   }
 
@@ -231,7 +233,7 @@ export class SignalScanner {
     for (const listener of this.listeners) listener(snapshot);
   }
 
-  scanQuote(quote: CanonicalQuote): SignalScanRecord {
+  async scanQuote(quote: CanonicalQuote): Promise<SignalScanRecord> {
     if (!this.enabledInstrumentIds.has(quote.instrumentId)) {
       return Object.freeze({
         instrumentId: quote.instrumentId,
@@ -303,7 +305,7 @@ export class SignalScanner {
     for (const { result } of results) {
       if (!result.signal) continue;
       signalIds.push(result.signal.id);
-      if (this.outcomes.register(result.signal)) {
+      if (await this.outcomes.registerPersisted(result.signal)) {
         generatedNow += 1;
         newlyRegisteredSignals.push(result.signal);
         // Demo trading and other subscribers still receive each timeframe setup.
