@@ -112,6 +112,62 @@ describe("OutcomeMonitor", () => {
     expect(monitor.register(signal)).toBe(false);
   });
 
+  it("keeps a BUY LIMIT silent until entry is reached, then notifies exactly once", async () => {
+    const notify = vi.fn();
+    const monitor = new OutcomeMonitor({
+      now: () => now,
+      maxQuoteAgeMs: () => 5_000,
+      notification: { notify },
+    });
+    const signal = makeSignal();
+    const initialQuote = makeQuote(100.4, now - 500); // ask 100.45: BUY LIMIT at 100.
+    expect(await monitor.registerPersisted(signal, initialQuote)).toBe(true);
+    expect(notify).not.toHaveBeenCalled();
+
+    expect(monitor.ingestQuote(makeQuote(100.2, now))).toEqual([]);
+    expect(monitor.getSnapshot().events).toHaveLength(0);
+
+    const triggerQuote = makeQuote(99.9, now + 100); // ask 99.95 reaches entry.
+    const triggered = monitor.ingestQuote(triggerQuote);
+    expect(triggered.map((event) => event.milestone)).toEqual(["TRIGGERED"]);
+    expect(triggered[0].targetPrice).toBe(100);
+    expect(triggered[0].observedPrice).toBe(99.95);
+    expect(monitor.getSnapshot().setups[0].triggeredAtMs).toBe(now + 100);
+    expect(notify).toHaveBeenCalledTimes(1);
+
+    expect(monitor.ingestQuote(makeQuote(99.8, now + 200))).toEqual([]);
+    expect(notify).toHaveBeenCalledTimes(1);
+    const firstTarget = monitor.ingestQuote(makeQuote(102.2, now + 300));
+    expect(firstTarget.map((event) => event.milestone)).toEqual(["TP1"]);
+    expect(notify).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a SELL LIMIT silent until bid reaches entry", async () => {
+    const notify = vi.fn();
+    const monitor = new OutcomeMonitor({
+      now: () => now,
+      maxQuoteAgeMs: () => 5_000,
+      notification: { notify },
+    });
+    const signal = makeSignal({
+      id: "XAUUSD:SELL:pending:1",
+      side: "SELL",
+      entry: 100,
+      stopLoss: 102,
+      takeProfits: { tp1: 98, tp2: 96, tp3: 94, tp4: 92 },
+      invalidationPrice: 102,
+    });
+    const initialQuote = makeQuote(99.8, now - 500); // bid 99.75: SELL LIMIT at 100.
+    expect(await monitor.registerPersisted(signal, initialQuote)).toBe(true);
+    expect(monitor.ingestQuote(makeQuote(99.9, now))).toEqual([]);
+    expect(notify).not.toHaveBeenCalled();
+
+    const triggered = monitor.ingestQuote(makeQuote(100.1, now + 100)); // bid 100.05 reaches entry.
+    expect(triggered.map((event) => event.milestone)).toEqual(["TRIGGERED"]);
+    expect(triggered[0].observedPriceBasis).toBe("bid");
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
+
   it("emits TP1 and TP2 exactly once when a quote jumps across both", () => {
     const notify = vi.fn();
     const monitor = new OutcomeMonitor({
