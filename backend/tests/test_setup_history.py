@@ -575,5 +575,8 @@ def test_activation_candle_cannot_immediately_stop_a_sell_setup(monkeypatch):
     updates = [sql for sql, _ in statements if "UPDATE goldsight_setup_history" in sql]
     assert any("SET status='ACTIVE'" in sql for sql in updates)
     assert not any("SET status=%s" in sql and "outcome_price" in sql for sql in updates)
-    assert queued_outcomes == []
-    assert sent_outcomes == []
+    assert len(queued_outcomes) == 1
+    assert queued_outcomes[0]["event_type"] == "TRIGGERED"
+    assert queued_outcomes[0]["target_price"] == row["entry"]
+    assert len(sent_outcomes) == 1
+    assert sent_outcomes[0]["event_type"] == "TRIGGERED"
