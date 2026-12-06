@@ -225,16 +225,15 @@ export class OutcomeMonitor {
       closedAt: null,
     });
     this.setups.set(signal.id, setup);
-    this.publish();
     if (this.persistence) {
       try {
         await this.persistence.saveSetup(setup);
       } catch (error) {
         this.setups.delete(signal.id);
-        this.publish();
         throw error;
       }
     }
+    this.publish();
     return true;
   }
 
