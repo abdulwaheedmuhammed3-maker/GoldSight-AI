@@ -1,24 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { outcomeMonitor } from "../domain/market-data/runtime";
 import type { OutcomeMonitorSnapshot } from "../domain/signals/outcome-monitor";
+import { formatInstrumentPrice } from "../domain/market-data/instrument-price-format";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
 
-const TWO_DIGIT_INSTRUMENTS = new Set([
-  "BTCUSD", "XAUUSD", "XPTUSD", "XPDUSD", "XALUSD", "XCUUSD",
-  "XNIUSD", "XPBUSD", "XZNUSD", "WTIUSD", "UKOUSD",
-]);
-const THREE_DIGIT_INSTRUMENTS = new Set(["XAGUSD", "NATGAS"]);
-
 function formatPrice(value: number, instrumentId: string): string {
-  const digits = TWO_DIGIT_INSTRUMENTS.has(instrumentId)
-    ? 2
-    : THREE_DIGIT_INSTRUMENTS.has(instrumentId)
-      ? 3
-      : 5;
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(value);
+  return formatInstrumentPrice(value, instrumentId);
 }
 
 export default function HomeSignalPreview({ onOpenSignals }: { onOpenSignals: () => void }) {
