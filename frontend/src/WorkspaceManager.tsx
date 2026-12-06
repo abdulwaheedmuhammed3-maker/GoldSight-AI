@@ -59,6 +59,7 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
   const [riskDirty, setRiskDirty] = useState(false)
   const [riskSaving, setRiskSaving] = useState(false)
   const active = workspaces.find(item => item.id === activeId) || workspaces[0]
+  const formatRisk = (value: number) => Number(value.toFixed(2)).toString()
 
   useEffect(() => {
     if (!riskDirty) setRiskDraft(demoRiskPct)
@@ -146,11 +147,18 @@ export default function WorkspaceManager({ demoRiskPct, onSaveDemoRisk }: Worksp
     </section>
 
     <section className="workspace-section" aria-label="Demo account risk settings">
-      <div className="workspace-risk-head"><div><b>Demo risk per trade</b><small>Account-wide setting · applied to automatic and manual demo entries</small></div><strong>{riskDraft.toFixed(2).replace(/0+$/,'').replace(/\.$/,'')}%</strong></div>
+      <div className="workspace-risk-head">
+        <div>
+          <b>Demo risk per trade</b>
+          <small>Account-wide setting · applied to automatic and manual demo entries</small>
+          <small className="workspace-saved-risk">Currently saved on the trading account: <strong>{formatRisk(demoRiskPct)}%</strong></small>
+        </div>
+        <strong>{formatRisk(riskDraft)}%</strong>
+      </div>
       <input className="workspace-risk-slider" id="workspace-risk" aria-label="Demo risk per trade" type="range" min="0.25" max="5" step="0.25" value={riskDraft} onChange={event => { setRiskDraft(Number(event.target.value)); setRiskDirty(true) }} />
       <div className="workspace-range-labels"><span>0.25% · Conservative</span><span>5% · Maximum</span></div>
-      <p className="workspace-helper">Forex lot sizes are calculated to stay within this risk budget. XAUUSD remains 0.01 lot and BTCUSD 0.03 lot; either fixed volume is rejected if it exceeds the selected risk.</p>
-      <button type="button" className="workspace-create-button" disabled={riskSaving || !riskDirty} onClick={() => void saveDemoRisk()}>{riskSaving ? 'Applying…' : 'Apply demo risk setting'}</button>
+      <p className="workspace-helper">Choose a risk, then tap Apply to save it to the shared trading account. The Trade dashboard and new automatic/manual entries use the saved value. Forex lot sizes are calculated within this budget; fixed XAUUSD 0.01 and BTCUSD 0.03 volumes are rejected when they exceed it.</p>
+      <button type="button" className="workspace-create-button" disabled={riskSaving || !riskDirty} onClick={() => void saveDemoRisk()}>{riskSaving ? 'Applying…' : riskDirty ? 'Apply ' + formatRisk(riskDraft) + '% risk setting' : 'Risk saved · ' + formatRisk(demoRiskPct) + '%'}</button>
     </section>
 
     <section className="workspace-section" aria-label="Markets">
