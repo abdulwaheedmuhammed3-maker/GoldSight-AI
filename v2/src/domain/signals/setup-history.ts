@@ -38,8 +38,20 @@ export function matchesSetupHistoryFilter(
   }
 }
 
+export function getSetupReachedTargets(
+  setup: SetupOutcome,
+): readonly ("TP1" | "TP2" | "TP3" | "TP4")[] {
+  const reached = new Set(setup.reachedTargets);
+  const statusMatch = setup.status.match(/^TP([1-4])_HIT$/);
+  const highest = statusMatch ? Number(statusMatch[1]) : 0;
+  for (let target = 1; target <= highest; target += 1) {
+    reached.add(("TP" + target) as "TP1" | "TP2" | "TP3" | "TP4");
+  }
+  return ["TP1", "TP2", "TP3", "TP4"].filter((target) => reached.has(target));
+}
+
 export function getSetupHistoryOutcomeLabel(setup: SetupOutcome): string {
-  const highestTarget = setup.reachedTargets.reduce((highest, target) => {
+  const highestTarget = getSetupReachedTargets(setup).reduce((highest, target) => {
     const number = Number(target.slice(2));
     return Number.isFinite(number) ? Math.max(highest, number) : highest;
   }, 0);
