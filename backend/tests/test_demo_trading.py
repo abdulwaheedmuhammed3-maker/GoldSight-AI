@@ -1106,4 +1106,5 @@ def test_demo_account_restores_original_stop_for_open_legacy_break_even_trade_on
     assert "d.stop_loss = d.entry" in account_reader
     assert "d.setup_id = h.id" in account_reader
     assert "d.side = h.side" in account_reader
-    assert "d.stop_loss = h.stop_loss" in account_reader
+    assert "h.stop_loss <> d.entry" in account_reader
+    assert "d.side = 'BUY' AND h.stop_loss < d.entry" in account_reader
