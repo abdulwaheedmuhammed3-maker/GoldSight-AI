@@ -38,10 +38,12 @@ export function selectClosedDemoPositions(
 
 /** Summarize realized demo results only. Floating P&L on open positions is excluded. */
 export function summarizeDemoTrades(positions: readonly DemoPosition[]): DemoPortfolioSummary {
-  const results = positions.map((position) => ({
-    pnl: Number.isFinite(position.realizedPnl) ? position.realizedPnl : 0,
-    resultR: getDemoTradeResultR(position),
-  }));
+  const results = positions
+    .filter((position) => position.status === "CLOSED")
+    .map((position) => ({
+      pnl: Number.isFinite(position.realizedPnl) ? position.realizedPnl : 0,
+      resultR: getDemoTradeResultR(position),
+    }));
   const wins = results.filter((result) => result.pnl > 0);
   const losses = results.filter((result) => result.pnl < 0);
   const breakeven = results.length - wins.length - losses.length;
