@@ -1,7 +1,6 @@
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import type { OutcomeEvent, OutcomeNotification } from "./outcome-monitor";
-import { formatSignalTimeframe, type TradingSignal } from "./signal-engine";
 
 const CHANNEL_ID = "tradesight-trade-events";
 
@@ -15,6 +14,9 @@ function notificationId(eventId: string): number {
 }
 
 function eventTitle(event: OutcomeEvent): string {
+  if (event.milestone === "TRIGGERED") {
+    return event.instrumentId + " · " + event.side + " SETUP TRIGGERED";
+  }
   return event.milestone === "SL"
     ? event.instrumentId + " · Stop Loss hit"
     : event.instrumentId + " · " + event.milestone + " reached";
@@ -26,102 +28,13 @@ function eventBody(event: OutcomeEvent): string {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   }).format(value);
+  if (event.milestone === "TRIGGERED") {
+    return event.side + " setup entry reached at " + fmt(event.targetPrice) +
+      " · executable price " + fmt(event.observedPrice);
+  }
   return event.side + " · " + event.milestone +
     " · price " + fmt(event.observedPrice) +
     " · target " + fmt(event.targetPrice);
-}
-
-function signalDigits(instrumentId: string): number {
-  if (instrumentId === "BTCUSD" || instrumentId === "XAUUSD") return 2;
-  if (instrumentId === "XAGUSD" || instrumentId === "NATGAS") return 3;
-  if (["XPTUSD", "XPDUSD", "XALUSD", "XCUUSD", "XNIUSD", "XPBUSD", "XZNUSD", "WTIUSD", "UKOUSD"].includes(instrumentId)) return 2;
-  return 5;
-}
-
-function formatSignalPrice(instrumentId: string, value: number): string {
-  const digits = signalDigits(instrumentId);
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(value);
-}
-
-const TIMEFRAME_ORDER: Record<TradingSignal["timeframe"], number> = {
-  "1M": 0, "1w": 1, "1d": 2, "4h": 3,
-  "2h": 4, "1h": 5, "45m": 6, "30m": 7,
-  "15m": 8, "5m": 9, "1m": 10,
-};
-
-function signalSetupLine(signal: TradingSignal): string {
-  const fmt = (value: number) => formatSignalPrice(signal.instrumentId, value);
-  return [
-    formatSignalTimeframe(signal.timeframe) + " · " + signal.structure,
-    "Entry " + fmt(signal.entry) + " · SL " + fmt(signal.stopLoss),
-    "TP1 " + fmt(signal.takeProfits.tp1) +
-      " · TP2 " + fmt(signal.takeProfits.tp2) +
-      " · TP3 " + fmt(signal.takeProfits.tp3) +
-      " · TP4 " + fmt(signal.takeProfits.tp4),
-    "R:R 1:1 / 1:2 / 1:3 / 1:4 · Confidence " + signal.confidence + "%",
-    "Invalidation " + fmt(signal.invalidationPrice),
-  ].join("\n");
-}
-
-/** Send one expanded alert for the newly registered timeframe setups in a scan. */
-export async function notifySignalSetups(signals: readonly TradingSignal[]): Promise<void> {
-  if (signals.length === 0) return;
-  const first = signals[0];
-  const grouped = signals
-    .filter((signal) =>
-      signal.instrumentId === first.instrumentId && signal.side === first.side,
-    )
-    .slice()
-    .sort((a, b) => TIMEFRAME_ORDER[a.timeframe] - TIMEFRAME_ORDER[b.timeframe]);
-  if (grouped.length === 0) return;
-
-  const timeframes = grouped.map((signal) => formatSignalTimeframe(signal.timeframe));
-  const title = first.instrumentId + " · " + first.side + " setup saved" +
-    (timeframes.length > 1 ? " (" + timeframes.join(" / ") + ")" : "");
-  const body = timeframes.length + " timeframe setup" + (timeframes.length === 1 ? "" : "s") +
-    " · Expand for Entry, SL and TP1–TP4";
-  const largeBody = grouped.map(signalSetupLine).join("\n\n");
-  const groupId = "setup:" + first.instrumentId + ":" + first.side;
-
-  if (Capacitor.isNativePlatform()) {
-    const permission = await LocalNotifications.checkPermissions();
-    if (permission.display !== "granted") return;
-    await LocalNotifications.createChannel({
-      id: CHANNEL_ID,
-      name: "TradeSight signal alerts",
-      description: "Grouped validated setups plus TP1, TP2, TP3, TP4 and Stop Loss events.",
-      importance: 4,
-      vibration: true,
-    });
-    await LocalNotifications.schedule({
-      notifications: [{
-        id: notificationId(groupId + ":" + grouped.map((signal) => signal.id).join("|")),
-        title,
-        body,
-        largeBody,
-        summaryText: timeframes.length + " validated timeframe setups",
-        schedule: { at: new Date(Date.now() + 100) },
-        channelId: CHANNEL_ID,
-        autoCancel: true,
-        foreground: true,
-        isExactNotification: false,
-        extra: {
-          signalIds: grouped.map((signal) => signal.id),
-          instrumentId: first.instrumentId,
-          side: first.side,
-          timeframes,
-        },
-      }],
-    });
-    return;
-  }
-
-  if (typeof Notification !== "undefined" && Notification.permission === "granted") {
-    new Notification(title, { body: largeBody, tag: groupId });
-  }
 }
 
 export class DeviceOutcomeNotification implements OutcomeNotification {
@@ -135,7 +48,7 @@ export class DeviceOutcomeNotification implements OutcomeNotification {
       await LocalNotifications.createChannel({
         id: CHANNEL_ID,
         name: "TradeSight trade alerts",
-        description: "New validated setups plus TP1, TP2, TP3 and Stop Loss events.",
+        description: "Entry-triggered setups plus TP1, TP2, TP3, TP4 and Stop Loss events.",
         importance: 4,
         vibration: true,
       });
@@ -187,7 +100,7 @@ export async function requestOutcomeNotificationPermission(): Promise<"granted" 
     await LocalNotifications.createChannel({
       id: CHANNEL_ID,
       name: "TradeSight trade alerts",
-      description: "New validated setups plus TP1, TP2, TP3 and Stop Loss events.",
+      description: "Entry-triggered setups plus TP1, TP2, TP3, TP4 and Stop Loss events.",
       importance: 4,
       vibration: true,
     });
