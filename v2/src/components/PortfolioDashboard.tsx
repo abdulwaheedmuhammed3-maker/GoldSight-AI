@@ -7,6 +7,7 @@ import {
 } from "../domain/trades/demo-portfolio";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
 import DemoAccountPanel from "./DemoAccountPanel";
+import { formatInstrumentPrice } from "../domain/market-data/instrument-price-format";
 
 function formatNgn(value: number): string {
   return new Intl.NumberFormat("en-NG", {
@@ -17,11 +18,7 @@ function formatNgn(value: number): string {
 }
 
 function formatPrice(value: number, instrumentId: string): string {
-  const digits = instrumentId === "XAUUSD" || instrumentId === "BTCUSD" ? 2 : 5;
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: digits,
-  }).format(value);
+  return formatInstrumentPrice(value, instrumentId);
 }
 
 function formatDate(value: number | null): string {
