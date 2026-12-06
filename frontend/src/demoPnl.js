@@ -25,7 +25,7 @@ function remainingPositionFraction(trade) {
   const defaults = [50, 25, 12.5];
   const percentages = [1, 2, 3].map((index, offset) => {
     const value = Number(trade[`tp${index}_close_pct`]);
-    return Number.isFinite(value) && value > 0 && value <= 100 ? value : defaults[offset];
+    return Number.isFinite(value) && value >= 0 && value <= 100 ? value : defaults[offset];
   });
   const completed = [
     Boolean(trade.tp1_done),
@@ -59,7 +59,8 @@ export function calculateDemoPositionMark(trade, quote, nowMs = Date.now()) {
     return { price: null, pnl: null, reason: "QUOTE TIME UNAVAILABLE", reference: false };
   }
   const ageMs = nowMs - updatedAt;
-  const fresh = ageMs >= -30_000 && ageMs <= 60_000;
+  const maximumAgeMs = String(trade.symbol || '').toUpperCase() === "BTCUSD" ? 5_000 : 30_000;
+  const fresh = ageMs >= -30_000 && ageMs <= maximumAgeMs;
   if (ageMs < -30_000 || (!fresh && quote.allow_stale !== true)) {
     return { price: null, pnl: null, reason: "QUOTE NOT CURRENT", reference: false, fresh: false };
   }
