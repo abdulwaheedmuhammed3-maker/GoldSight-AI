@@ -2752,3 +2752,90 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
   color:#ff9baa !important;
   -webkit-text-fill-color:#ff9baa !important;
 }
+
+/* V1 history cards mirror position tickets but remain read-only and chart-free. */
+.history-row.history-trade-card {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  grid-auto-flow:row;
+  align-items:stretch;
+  width:100%;
+  min-width:0;
+  margin:10px 0 0;
+  padding:15px;
+  border:1px solid var(--trade-border,#2b394b);
+  border-radius:17px;
+  background:var(--trade-surface-raised,#10231c);
+}
+.history-row.history-trade-card > * {
+  grid-column:1 / -1;
+  min-width:0;
+}
+.history-trade-targets>span {
+  display:flex;
+  flex-direction:column;
+  justify-content:center;
+  gap:4px;
+  min-width:0;
+}
+.history-trade-targets>span b {
+  font-size:9px;
+  line-height:1.1;
+  white-space:nowrap;
+}
+.history-trade-targets>span small {
+  color:var(--trade-muted,#a2b2c5);
+  font-size:8px;
+  line-height:1.1;
+  font-weight:650;
+  font-variant-numeric:tabular-nums;
+}
+.history-trade-targets>span.hit small {
+  color:var(--trade-buy,#36d6a3);
+}
+.history-trade-meta {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  color:var(--trade-muted,#a2b2c5);
+  font-size:9px;
+  line-height:1.4;
+}
+.history-trade-card .demo-trade-card-status.neutral {
+  background:var(--surface-soft,#202a3b);
+  color:var(--muted,#a2b2c5);
+}
+@media(max-width:480px) {
+  .history-row.history-trade-card {
+    margin-top:9px;
+    padding:13px;
+  }
+  .history-trade-targets>span b {
+    font-size:8px;
+  }
+  .history-trade-targets>span small {
+    font-size:7px;
+  }
+}
+.history-trade-pnl {
+  display:grid;
+  justify-items:end;
+  gap:3px;
+  text-align:right;
+}
+.history-trade-pnl small {
+  color:var(--trade-muted,#a2b2c5);
+  font-size:8px;
+  font-weight:800;
+  letter-spacing:.6px;
+}
+.history-trade-pnl strong {
+  font-size:13px;
+  line-height:1.2;
+  font-weight:900;
+  font-variant-numeric:tabular-nums;
+}
+.history-trade-pnl strong.profit { color:var(--trade-buy,#36d6a3); }
+.history-trade-pnl strong.loss { color:var(--trade-sell,#ff7188); }
+.history-trade-pnl strong.neutral { color:var(--trade-text,#edf2fc); }
