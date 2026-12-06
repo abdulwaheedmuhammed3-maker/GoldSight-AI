@@ -1192,7 +1192,7 @@ export default function App() {
   };
   const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
-  const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
+  const [, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
   // Keep the MT5 bearer token only in app memory so Home can refresh status across tabs.
   const [mt5BridgeToken, setMt5BridgeToken] = useState('')
   const [demoBusy, setDemoBusy] = useState(false)
