@@ -3124,9 +3124,9 @@ export default function App() {
           </div>
         </div>
       </section>
-      <section className="dashboard-account-card" aria-label="Demo account summary">
+      <section className="dashboard-account-card" aria-label="Trading account summary">
         <div className="dashboard-account-top">
-          <div><span>DEMO ACCOUNT</span><small>TradeSight paper trading · NGN · Virtual funds</small></div>
+          <div><span>TRADING ACCOUNT</span><small>TradeSight account · NGN</small></div>
         </div>
         <strong className="dashboard-balance">₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong>
         <div className="dashboard-account-bottom">
@@ -3135,7 +3135,7 @@ export default function App() {
           <span>Open positions <b>{demoAccount?.open_count ?? demoOpenTrades.length}</b></span>
           <span>Floating P/L <b className={(demoPnlSummary.floatingPnl ?? 0) >= 0 ? 'positive' : 'negative'}>{demoPnlText(demoPnlSummary.floatingPnl)}</b></span>
         </div>
-        <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>View demo account</button>
+        <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>View trading account</button>
       </section>
       </div>
       <section className="dashboard-quick-actions" aria-label="Quick access">
