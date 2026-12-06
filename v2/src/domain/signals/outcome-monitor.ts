@@ -179,6 +179,7 @@ export class OutcomeMonitor {
         await this.persistence.appendEvent(event);
       } catch (error) {
         console.error("TradeSight could not persist an outcome milestone", error);
+        return;
       }
     }
 
@@ -208,6 +209,31 @@ export class OutcomeMonitor {
       void this.persistence.saveSetup(setup).catch((error: unknown) => {
         console.error("TradeSight could not persist a new signal outcome", error);
       });
+    }
+    return true;
+  }
+
+  /** Register and persist before the caller emits a new-setup notification. */
+  async registerPersisted(signal: TradingSignal): Promise<boolean> {
+    if (!validSignal(signal) || this.setups.has(signal.id)) return false;
+    const setup: SetupOutcome = Object.freeze({
+      signal,
+      status: "ACTIVE",
+      reachedTargets: [],
+      lastEvaluatedSourceTimeMs: signal.quoteTimeMs,
+      createdAt: this.now(),
+      closedAt: null,
+    });
+    this.setups.set(signal.id, setup);
+    this.publish();
+    if (this.persistence) {
+      try {
+        await this.persistence.saveSetup(setup);
+      } catch (error) {
+        this.setups.delete(signal.id);
+        this.publish();
+        throw error;
+      }
     }
     return true;
   }
