@@ -131,6 +131,9 @@ def test_v1_clean_history_migration_is_one_time_and_preserves_preferences() -> N
     assert 'DELETE FROM goldsight_demo_pending_orders' in migration
     assert 'DELETE FROM goldsight_demo_trades' in migration
     assert 'DELETE FROM goldsight_setup_history' in migration
+    assert "DELETE FROM goldsight_notifications" in migration
+    assert "payload ? 'order_type'" in migration
+    assert "TRADE_OUTCOME" in migration
     assert 'ON DELETE CASCADE' in source
     assert 'SET balance=%s, starting_balance=%s, updated_at=%s WHERE id=1' in migration
     assert 'auto_trade=' not in migration
