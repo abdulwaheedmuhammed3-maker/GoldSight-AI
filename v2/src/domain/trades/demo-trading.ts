@@ -185,7 +185,10 @@ function isFreshExecutableQuote(
   signal: TradingSignal,
   state: InstrumentQuoteState,
   quote: CanonicalQuote,
+  nowMs: number,
 ): boolean {
+  const maximumAgeMs = signal.instrumentId === "BTCUSD" ? 5_000 : 30_000;
+  const quoteAgeMs = nowMs - quote.sourceTimeMs;
   return state.freshness === "LIVE" &&
     state.connected &&
     quote.transport === "WEBSOCKET" &&
@@ -193,8 +196,10 @@ function isFreshExecutableQuote(
     quote.instrumentId === signal.instrumentId &&
     quote.provider === signal.source &&
     quote.priceBasis === signal.priceBasis &&
-    quote.sourceTimeMs === signal.quoteTimeMs &&
-    quote.sourceTimeMs <= signal.generatedAt + 5_000;
+    quote.sourceTimeMs >= signal.quoteTimeMs &&
+    quote.sourceTimeMs <= nowMs + 5_000 &&
+    quoteAgeMs >= -5_000 &&
+    quoteAgeMs <= maximumAgeMs;
 }
 
 function isFreshManualEntryQuote(
@@ -341,7 +346,8 @@ export class DemoTradingEngine {
     await this.enqueue(async () => {
       const account = this.snapshot.account;
       const quote = state.quote;
-      if (!account || !account.autoTrading || !quote || !isFreshExecutableQuote(signal, state, quote)) return;
+      const now = this.now();
+      if (!account || !account.autoTrading || !quote || !isFreshExecutableQuote(signal, state, quote, now)) return;
       if (!isValidSignalGeometry(signal)) return;
       if (this.snapshot.positions.some((position) => position.id === signal.id)) return;
 
@@ -351,9 +357,21 @@ export class DemoTradingEngine {
       if (openPositions.some((position) => position.signal.instrumentId === signal.instrumentId)) return;
 
       const executableEntry = signal.side === "BUY" ? quote.ask : quote.bid;
-      if (executableEntry === null || !Number.isFinite(executableEntry) || executableEntry <= 0) return;
-      const zoneTolerance = Math.max(Math.abs(signal.entry) * 0.000001, 0.0000001);
-      if (Math.abs(executableEntry - signal.entry) > zoneTolerance) return;
+      if (
+        executableEntry === null ||
+        !Number.isFinite(executableEntry) ||
+        executableEntry <= 0 ||
+        executableEntry < signal.entryZone.low ||
+        executableEntry > signal.entryZone.high
+      ) return;
+
+      // Auto Trade enters only after OutcomeMonitor confirms this setup's
+      // executable entry trigger, and still requires valid stop/TP geometry
+      // at the actual bid/ask fill price.
+      const validAtEntry = signal.side === "BUY"
+        ? signal.stopLoss < executableEntry && executableEntry < signal.takeProfits.tp1
+        : signal.stopLoss > executableEntry && executableEntry > signal.takeProfits.tp1;
+      if (!validAtEntry) return;
 
       let riskAmount: number;
       try {
