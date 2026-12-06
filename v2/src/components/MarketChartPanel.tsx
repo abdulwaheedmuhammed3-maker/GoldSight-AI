@@ -11,6 +11,7 @@ import type { SupportedTimeframe } from "../domain/market-data/market-data-engin
 import { useCanonicalQuote, useCandles } from "../hooks/use-market-data";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
 import { calculateTimeframeTrend } from "../domain/signals/timeframe-trend";
+import { formatInstrumentPrice } from "../domain/market-data/instrument-price-format";
 import PriceChart from "./PriceChart";
 
 interface MarketChartPanelProps {
@@ -31,11 +32,8 @@ function formatTimeframeLabel(timeframe: string): string {
 
 
 
-function formatPrice(price: number, digits: number): string {
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(price);
+function formatPrice(price: number, instrumentId: string): string {
+  return formatInstrumentPrice(price, instrumentId);
 }
 
 export default function MarketChartPanel({
@@ -133,7 +131,7 @@ export default function MarketChartPanel({
       <div className="chart-price-strip">
         <div>
           <span className="chart-price-label">{priceLabel}{price ? " · " + price.priceBasis.toUpperCase() : ""}</span>
-          <strong>{price ? formatPrice(price.price, price.digits) : "—"}</strong>
+          <strong>{price ? formatPrice(price.price, instrumentId) : "—"}</strong>
         </div>
         <div className="chart-current-trend" aria-live="polite">
           <small>MARKET TREND · {formatTimeframeLabel(timeframe)}</small>

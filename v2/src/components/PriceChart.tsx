@@ -8,6 +8,7 @@ import {
 import { useCanonicalQuote, useCandles } from "../hooks/use-market-data";
 import type { SupportedTimeframe } from "../domain/market-data/market-data-engine";
 import { getQuoteDisplayFreshness } from "../domain/market-data/quote-store";
+import { getInstrumentPriceDigits } from "../domain/market-data/instrument-price-format";
 
 export interface PriceChartLevel {
   readonly label: string;
@@ -36,6 +37,9 @@ interface PriceLineHandle {}
 
 interface CandleSeriesHandle {
   setData(data: CandlePoint[]): void;
+  applyOptions(options: {
+    priceFormat: { type: "price"; precision: number; minMove: number };
+  }): void;
   createPriceLine(options: {
     price: number;
     color: string;
@@ -85,7 +89,9 @@ export default function PriceChart({
       autoSize: true,
     });
 
+    const priceDigits = getInstrumentPriceDigits(instrumentId);
     const series = chart.addSeries(CandlestickSeries, {
+      priceFormat: { type: "price", precision: priceDigits, minMove: 1 / (10 ** priceDigits) },
       upColor: "#35a987",
       downColor: "#e98783",
       borderVisible: false,
@@ -121,6 +127,17 @@ export default function PriceChart({
       quotePriceLineRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const precision = getInstrumentPriceDigits(instrumentId);
+    seriesRef.current?.applyOptions({
+      priceFormat: {
+        type: "price",
+        precision,
+        minMove: 1 / (10 ** precision),
+      },
+    });
+  }, [instrumentId]);
 
   useEffect(() => {
     const series = seriesRef.current;

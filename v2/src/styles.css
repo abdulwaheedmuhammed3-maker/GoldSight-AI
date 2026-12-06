@@ -1979,3 +1979,154 @@ body,
   .notification-settings-actions { flex-direction: column; }
   .notification-settings-actions > button { width: 100%; }
 }
+
+
+/* Full V1-style, filterable setup history. */
+.setup-history-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 12px;
+}
+.setup-history-filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--muted);
+  background: var(--bg);
+  font-size: 8px;
+  font-weight: 800;
+}
+.setup-history-filters button.selected {
+  color: #fff;
+  border-color: #655ee0;
+  background: #655ee0;
+}
+.setup-history-filters button span {
+  display: inline-grid;
+  min-width: 17px;
+  min-height: 17px;
+  place-items: center;
+  border-radius: 99px;
+  color: inherit;
+  background: rgba(120,120,150,.16);
+  font-size: 7px;
+}
+.setup-history-list { display: grid; gap: 11px; margin-top: 12px; }
+.setup-history-card {
+  min-width: 0;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--bg);
+}
+.setup-history-card-button {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 9px;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+}
+.setup-history-card-button .signal-result-card {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.setup-history-card-heading,
+.setup-history-identity,
+.setup-history-card-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.setup-history-card-heading { justify-content: space-between; }
+.setup-history-identity strong { color: var(--ink); font-size: 11px; font-weight: 900; }
+.setup-history-identity small { color: var(--muted); font-size: 8px; font-weight: 800; }
+.setup-history-status {
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: 99px;
+  font-size: 7px;
+  font-weight: 900;
+  letter-spacing: .04em;
+}
+.setup-history-status.active {
+  color: #8b82f4;
+  border-color: rgba(139,130,244,.25);
+  background: rgba(139,130,244,.12);
+}
+.setup-history-status.target {
+  color: #269b78;
+  border-color: rgba(47,170,133,.25);
+  background: rgba(47,170,133,.12);
+}
+.setup-history-status.stop {
+  color: #d86d78;
+  border-color: rgba(216,109,120,.25);
+  background: rgba(216,109,120,.12);
+}
+.setup-history-status.void {
+  color: #a6a9b8;
+  border-color: rgba(166,169,184,.25);
+  background: rgba(166,169,184,.12);
+}
+.setup-history-target-progress {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 6px;
+}
+.setup-history-target-progress span {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  padding: 7px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+}
+.setup-history-target-progress span.hit {
+  border-color: rgba(47,170,133,.3);
+  background: rgba(47,170,133,.09);
+}
+.setup-history-target-progress b { color: var(--muted); font-size: 8px; }
+.setup-history-target-progress span.hit b { color: #269b78; }
+.setup-history-target-progress small {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 7px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+}
+.setup-history-card-footer {
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.setup-history-card-footer > span:first-child {
+  color: var(--muted);
+  font-size: 8px;
+}
+.setup-history-chart-hint {
+  color: #8b82f4;
+  font-size: 7px;
+  font-weight: 900;
+}
+.setup-history-void-reason { color: var(--muted); font-size: 8px; line-height: 1.4; }
+.theme-dark .setup-history-card { border-color: var(--line); background: var(--bg); }
+.theme-dark .setup-history-card-button .signal-result-card { background: transparent; }
+@media (max-width: 390px) {
+  .setup-history-filters { gap: 5px; }
+  .setup-history-filters button { padding: 7px 8px; }
+  .setup-history-card { padding: 9px; }
+  .setup-history-target-progress { gap: 4px; }
+}

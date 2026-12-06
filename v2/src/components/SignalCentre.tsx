@@ -11,6 +11,17 @@ import {
   requestOutcomeNotificationPermission,
 } from "../domain/signals/notification-service";
 import type { OutcomeMonitorSnapshot } from "../domain/signals/outcome-monitor";
+import {
+  getSetupHistoryOutcomeLabel,
+  getSetupReachedTargets,
+  isSetupActive,
+  matchesSetupHistoryFilter,
+  SETUP_HISTORY_FILTERS,
+  type SetupHistoryFilter,
+} from "../domain/signals/setup-history";
+import {
+  formatInstrumentPrice,
+} from "../domain/market-data/instrument-price-format";
 import type { SignalScannerSnapshot } from "../domain/signals/signal-scanner";
 import TradeSetupChart from "./TradeSetupChart";
 import { useCanonicalQuote, useCandles } from "../hooks/use-market-data";
@@ -36,11 +47,8 @@ function formatTimeframeLabel(timeframe: string): string {
 }
 
 
-function formatPrice(value: number, digits: number): string {
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(value);
+function formatPrice(value: number, instrumentId: string): string {
+  return formatInstrumentPrice(value, instrumentId);
 }
 
 function formatAge(ageMs: number | null): string {
@@ -65,16 +73,7 @@ function TrendPill({ label, value }: { label: string; value: string }) {
 }
 
 function SignalResultCard({ signal }: { signal: TradingSignal }) {
-  const digits = signal.instrumentId === "BTCUSD" || signal.instrumentId === "XAUUSD" ||
-    signal.instrumentId === "XPTUSD" || signal.instrumentId === "XPDUSD" ||
-    signal.instrumentId === "XALUSD" || signal.instrumentId === "XCUUSD" ||
-    signal.instrumentId === "XNIUSD" || signal.instrumentId === "XPBUSD" ||
-    signal.instrumentId === "XZNUSD" ||
-    signal.instrumentId === "WTIUSD" || signal.instrumentId === "UKOUSD"
-    ? 2
-    : signal.instrumentId === "XAGUSD" || signal.instrumentId === "NATGAS"
-      ? 3
-      : 5;
+
   return (
     <div className="signal-result-card">
       <div className="signal-result-top">
@@ -85,19 +84,19 @@ function SignalResultCard({ signal }: { signal: TradingSignal }) {
         <span className={"signal-side signal-side-" + signal.side.toLowerCase()}>{signal.side}</span>
       </div>
       <div className="signal-entry-row">
-        <div><small>ENTRY</small><b>{formatPrice(signal.entry, digits)}</b></div>
-        <div><small>STOP LOSS</small><b className="signal-price-down">{formatPrice(signal.stopLoss, digits)}</b></div>
+        <div><small>ENTRY</small><b>{formatPrice(signal.entry, signal.instrumentId)}</b></div>
+        <div><small>STOP LOSS</small><b className="signal-price-down">{formatPrice(signal.stopLoss, signal.instrumentId)}</b></div>
         <div><small>RULE ALIGNMENT</small><b>{signal.confidence}/100</b></div>
       </div>
       <div className="signal-target-grid">
-        <div><small>TP1 · 1R</small><b>{formatPrice(signal.takeProfits.tp1, digits)}</b></div>
-        <div><small>TP2 · 2R</small><b>{formatPrice(signal.takeProfits.tp2, digits)}</b></div>
-        <div><small>TP3 · 3R</small><b>{formatPrice(signal.takeProfits.tp3, digits)}</b></div>
-        <div><small>TP4 · 4R</small><b>{formatPrice(signal.takeProfits.tp4, digits)}</b></div>
+        <div><small>TP1 · 1R</small><b>{formatPrice(signal.takeProfits.tp1, signal.instrumentId)}</b></div>
+        <div><small>TP2 · 2R</small><b>{formatPrice(signal.takeProfits.tp2, signal.instrumentId)}</b></div>
+        <div><small>TP3 · 3R</small><b>{formatPrice(signal.takeProfits.tp3, signal.instrumentId)}</b></div>
+        <div><small>TP4 · 4R</small><b>{formatPrice(signal.takeProfits.tp4, signal.instrumentId)}</b></div>
       </div>
       <div className="signal-zone-summary">
         <small>{signal.zone.kind === "DEMAND_SUPPORT" ? "DEMAND / SUPPORT ZONE" : "SUPPLY / RESISTANCE ZONE"}</small>
-        <strong>{formatPrice(signal.zone.lower, digits)} – {formatPrice(signal.zone.upper, digits)}</strong>
+        <strong>{formatPrice(signal.zone.lower, signal.instrumentId)} – {formatPrice(signal.zone.upper, signal.instrumentId)}</strong>
         <span>Zone strength {signal.zone.strengthScore}/100 · {signal.zone.touchCount} reactions</span>
       </div>
       <details className="signal-setup-details">
@@ -134,6 +133,7 @@ export default function SignalCentre() {
   const [, setHistoryMessage] = useState<string | null>(null);
   const [outcomeSnapshot, setOutcomeSnapshot] = useState<OutcomeMonitorSnapshot>(() => outcomeMonitor.getSnapshot());
   const [selectedActiveSetupId, setSelectedActiveSetupId] = useState<string | null>(null);
+  const [historyFilter, setHistoryFilter] = useState<SetupHistoryFilter>("ALL");
   const [scannerSnapshot, setScannerSnapshot] = useState<SignalScannerSnapshot>(() => signalScanner.getSnapshot());
   const [demoAccountSnapshot, setDemoAccountSnapshot] = useState(() => demoTradingEngine.getSnapshot());
   const [tradeActionMessage, setTradeActionMessage] = useState<string | null>(null);
@@ -164,12 +164,34 @@ export default function SignalCentre() {
   const visibleScannerRecords = scannerSnapshot.records.filter((record) =>
     visibleSymbolSet.has(record.instrumentId),
   );
+  const openDemoSignalIds = new Set(
+    demoAccountSnapshot.positions
+      .filter((position) => position.status === "OPEN")
+      .map((position) => position.signal.id),
+  );
+  const allSetupHistory = outcomeSnapshot.setups
+    .filter((setup) =>
+      visibleSymbolSet.has(setup.signal.instrumentId) &&
+      !openDemoSignalIds.has(setup.signal.id),
+    )
+    .sort((left, right) => right.createdAt - left.createdAt);
+  const filteredSetupHistory = allSetupHistory.filter((setup) =>
+    matchesSetupHistoryFilter(setup, historyFilter),
+  );
+  const setupHistoryCounts = {
+    ALL: allSetupHistory.length,
+    ACTIVE: allSetupHistory.filter((setup) => matchesSetupHistoryFilter(setup, "ACTIVE")).length,
+    VOID: allSetupHistory.filter((setup) => setup.status === "VOID").length,
+    SL_HIT: allSetupHistory.filter((setup) => setup.status === "SL_HIT").length,
+    TP_HIT: allSetupHistory.filter((setup) => matchesSetupHistoryFilter(setup, "TP_HIT")).length,
+  };
   const activeSetups = outcomeSnapshot.setups
-    .filter((setup) => setup.status === "ACTIVE" && visibleSymbolSet.has(setup.signal.instrumentId))
+    .filter((setup) =>
+      isSetupActive(setup) &&
+      visibleSymbolSet.has(setup.signal.instrumentId) &&
+      !openDemoSignalIds.has(setup.signal.id),
+    )
     .slice(0, 2);
-  const completedSetups = outcomeSnapshot.setups
-    .filter((setup) => setup.status !== "ACTIVE" && visibleSymbolSet.has(setup.signal.instrumentId))
-    .slice(0, 20);
   const activeSetupCounts = activeSetups.reduce<Record<string, number>>((counts, setup) => {
     counts[setup.signal.instrumentId] = (counts[setup.signal.instrumentId] ?? 0) + 1;
     return counts;
@@ -397,7 +419,7 @@ export default function SignalCentre() {
       <div className="signal-market-reference">
         <div>
           <small>CANONICAL MARKET PRICE</small>
-          <strong>{selectedQuote ? formatPrice(selectedQuote.price, selectedQuote.digits) : "—"}</strong>
+          <strong>{selectedQuote ? formatPrice(selectedQuote.price, instrumentId) : "—"}</strong>
           <span>{selectedQuote ? selectedQuote.providerSymbol + " · " + selectedQuote.provider + " · " + formatAge(quoteState.quoteAgeMs) : "—"}</span>
         </div>
         <div className="signal-quote-time">
@@ -515,7 +537,7 @@ export default function SignalCentre() {
                     <span>{candidate.state}</span>
                   </div>
                   <b className="signal-best-candidate-zone">
-                    {zoneLabel} · {formatPrice(candidate.zone.lower, selectedQuote?.digits ?? 2)} – {formatPrice(candidate.zone.upper, selectedQuote?.digits ?? 2)}
+                    {zoneLabel} · {formatPrice(candidate.zone.lower, instrumentId)} – {formatPrice(candidate.zone.upper, instrumentId)}
                   </b>
                   <div className="signal-best-candidate-grade">
                     <span>Zone strength {candidate.zone.strengthScore}/100</span>
@@ -540,7 +562,7 @@ export default function SignalCentre() {
           {timeframeResults.map(({ timeframe, result: scanResult }) => {
             const registeredSetup = scanResult.signal
               ? outcomeSnapshot.setups.find((setup) =>
-                  setup.status === "ACTIVE" && setup.signal.id === scanResult.signal?.id,
+                  isSetupActive(setup) && setup.signal.id === scanResult.signal?.id,
                 )
               : undefined;
             const signal = registeredSetup?.signal ?? scanResult.signal;
@@ -552,8 +574,8 @@ export default function SignalCentre() {
               : null;
             const zoneSummary = candidate
               ? zoneLabel + " · " +
-                formatPrice(candidate.zone.lower, selectedQuote?.digits ?? 2) + " – " +
-                formatPrice(candidate.zone.upper, selectedQuote?.digits ?? 2) + " · " +
+                formatPrice(candidate.zone.lower, instrumentId) + " – " +
+                formatPrice(candidate.zone.upper, instrumentId) + " · " +
                 candidate.zone.strengthScore + "/100 · " + candidate.zone.touchCount + " reactions"
               : signal && zone
                 ? zoneLabel + " · VALIDATED"
@@ -581,38 +603,90 @@ export default function SignalCentre() {
 
       <section className="outcome-history signal-setup-history" aria-label="Setup history">
         <div className="outcome-history-heading">
-          <strong>Setup history</strong>
-          <span>{completedSetups.length} completed</span>
+          <div>
+            <span className="card-kicker">PAST SETUPS · PRICE-TRACKED</span>
+            <strong>Setup history</strong>
+          </div>
+          <span>{allSetupHistory.length} saved</span>
         </div>
-        {completedSetups.length === 0 ? (
-          <p className="outcome-history-empty">Completed setup outcomes will appear here as TP3, TP4 or Stop Loss is confirmed.</p>
+
+        <div className="setup-history-filters" role="group" aria-label="Filter setup history">
+          {SETUP_HISTORY_FILTERS.map((filter) => (
+            <button
+              key={filter.id}
+              type="button"
+              className={historyFilter === filter.id ? "selected" : ""}
+              aria-pressed={historyFilter === filter.id}
+              onClick={() => {
+                setHistoryFilter(filter.id);
+                setSelectedActiveSetupId(null);
+              }}
+            >
+              {filter.label} <span>{setupHistoryCounts[filter.id]}</span>
+            </button>
+          ))}
+        </div>
+
+        {filteredSetupHistory.length === 0 ? (
+          <p className="outcome-history-empty">
+            {historyFilter === "ALL"
+              ? "No saved setups yet. Confirmed setups will appear here automatically."
+              : "No " + (historyFilter === "SL_HIT" ? "stop-loss" : historyFilter === "TP_HIT" ? "take-profit" : historyFilter.toLowerCase()) + " setups recorded yet."}
+          </p>
         ) : (
-          <div className="signal-active-setup-list">
-            {completedSetups.map((setup) => {
+          <div className="setup-history-list">
+            {filteredSetupHistory.map((setup) => {
               const signal = setup.signal;
               const selected = selectedActiveSetupId === signal.id;
-              const outcomeLabel = setup.status === "SL_HIT"
-                ? "STOP LOSS"
-                : setup.status === "TP4_HIT"
-                  ? "TP4 HIT"
-                  : "TP3 HIT";
+              const outcomeLabel = getSetupHistoryOutcomeLabel(setup);
+              const reachedTargets = getSetupReachedTargets(setup);
+              const highestTarget = reachedTargets.reduce((highest, target) =>
+                Math.max(highest, Number(target.slice(2))), 0);
+              const statusTone = setup.status === "VOID"
+                ? "void"
+                : setup.status === "SL_HIT"
+                  ? "stop"
+                  : highestTarget > 0
+                    ? "target"
+                    : "active";
+              const historyTime = setup.closedAt ??
+                (setup.reachedTargets.length > 0 ? setup.lastEvaluatedSourceTimeMs : setup.createdAt);
               return (
-                <article className="signal-active-setup" key={signal.id}>
+                <article className="setup-history-card" key={signal.id}>
                   <button
                     type="button"
-                    className="signal-active-setup-button"
+                    className="setup-history-card-button"
                     aria-expanded={selected}
-                    aria-label={"View " + signal.instrumentId + " " + signal.side + " completed setup chart"}
+                    aria-label={"View " + signal.instrumentId + " " + signal.side + " setup history chart"}
                     onClick={() => setSelectedActiveSetupId((current) => current === signal.id ? null : signal.id)}
                   >
+                    <div className="setup-history-card-heading">
+                      <div className="setup-history-identity">
+                        <strong>{signal.instrumentId}</strong>
+                        <span className={"signal-side signal-side-" + signal.side.toLowerCase()}>{signal.side}</span>
+                        <small>{formatTimeframeLabel(signal.timeframe)}</small>
+                      </div>
+                      <span className={"setup-history-status " + statusTone}>{outcomeLabel}</span>
+                    </div>
                     <SignalResultCard signal={signal} />
-                    <span className="signal-active-setup-meta">
-                      <span>{outcomeLabel} · {new Date(setup.closedAt ?? setup.lastEvaluatedSourceTimeMs).toLocaleString()}</span>
-                      <span>{setup.reachedTargets.length ? "Reached " + setup.reachedTargets.join(" · ") : "No targets reached"}</span>
-                    </span>
-                    <span className="signal-active-setup-chart-hint">
-                      {selected ? "HIDE MARKET CHART" : "TAP TO VIEW MARKET CHART"} <b>↗</b>
-                    </span>
+                    <div className="setup-history-target-progress" aria-label="Take-profit progress">
+                      {(["TP1", "TP2", "TP3", "TP4"] as const).map((target) => {
+                        const reached = reachedTargets.includes(target);
+                        return (
+                          <span key={target} className={reached ? "hit" : "pending"}>
+                            <b>{target}{reached ? " ✓" : ""}</b>
+                            <small>{formatPrice(signal.takeProfits[target.toLowerCase() as "tp1" | "tp2" | "tp3" | "tp4"], signal.instrumentId)}</small>
+                          </span>
+                        );
+                      })}
+                    </div>
+                    <div className="setup-history-card-footer">
+                      <span>{new Date(historyTime).toLocaleString()}</span>
+                      <span className="setup-history-chart-hint">
+                        {selected ? "HIDE MARKET CHART" : "VIEW SETUP CHART"} <b>↗</b>
+                      </span>
+                    </div>
+                    {setup.voidReason ? <small className="setup-history-void-reason">{setup.voidReason}</small> : null}
                   </button>
                   {selected ? (
                     <TradeSetupChart
@@ -669,7 +743,7 @@ export default function SignalCentre() {
                 <strong>{event.instrumentId} · {event.milestone === "SL" ? "Stop Loss hit" : event.milestone + " reached"}</strong>
                 <small>{event.side} · {new Date(event.sourceTimeMs).toLocaleString()} · {event.provider}</small>
               </div>
-              <b>{formatPrice(event.observedPrice, selectedQuote?.digits ?? 2)}</b>
+              <b>{formatPrice(event.observedPrice, event.instrumentId)}</b>
             </div>
           ))
         )}
@@ -721,8 +795,8 @@ export default function SignalCentre() {
                         const zoneLabel = candidate.zone.kind === "DEMAND_SUPPORT" ? "DEMAND/SUPPORT" : "SUPPLY/RESISTANCE";
                         return formatTimeframeLabel(item.timeframe) + " " + candidate.state + " " +
                           candidate.side + " · " + zoneLabel + " " +
-                          formatPrice(candidate.zone.lower, selectedQuote?.digits ?? 2) + "–" +
-                          formatPrice(candidate.zone.upper, selectedQuote?.digits ?? 2);
+                          formatPrice(candidate.zone.lower, instrumentId) + "–" +
+                          formatPrice(candidate.zone.upper, instrumentId);
                       }).join(" | ") || "No active zone candidate on the last scan")}
                 </div>
                 <span className="signal-scan-count">

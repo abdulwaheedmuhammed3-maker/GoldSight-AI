@@ -109,6 +109,14 @@ Risk per entry is configurable from 0.25% up to a hard 5% of the account cash ba
 This is simulation only. No broker orders are sent. The simulator uses R-multiple cash accounting in NGN rather than broker contract sizes; spread, commission, swap, slippage and currency-conversion differences are not modeled. Automatic demo management requires the app to be running and receiving fresh live WebSocket ticks. Signal notifications are silent while scanned or saved as pending; the app notifies once when the executable entry price triggers, then at TP1–TP4 and Stop Loss. Demo account balances and positions are included in newly created encrypted backups. Export a new backup after demo trading activity and store it separately from the phone before reinstalling or clearing app data.
 
 
+## Setup history and displayed prices
+
+The Signals screen provides a full, locally persisted **Setup history** view with **All**, **Active**, **Void**, **SL hit** and **TP hit** filters. It shows every stored setup rather than only a short recent list, including TP1–TP4 progress, SL outcomes, pending-entry setups invalidated before entry, timestamps, void reasons and an expandable chart. Setups attached to an open demo position stay in the Demo Account's Open Positions section and are not duplicated in Setup history.
+
+A pending setup is marked **VOID** when its first target or stop/invalidation is reached before its executable entry triggers. TP1, TP2 and TP3 remain active progress states for four-target setups; TP4 or SL closes the setup. The outcome is persisted locally so it remains visible after the app restarts.
+
+Displayed market, setup, chart, portfolio and notification prices use the same precision as V1: BTCUSD/XAUUSD/USDNGN use 2 decimal places, USDJPY uses 3, and other instruments use 5. Provider precision remains available internally for quote validation; it is not used to pad user-facing BTC prices with trailing zeros.
+
 ## Notification preferences
 
 V2 keeps device notification permission separate from the user's alert-category approval, matching the V1 approval model. The trading-alert category defaults OFF. Approving it enables entry-triggered setup notifications and TP1, TP2, TP3, TP4 and Stop Loss outcome notifications; turning it off silences device alerts without removing setup or outcome events from Signal History. Preferences are saved locally for this app installation.

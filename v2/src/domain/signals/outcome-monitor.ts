@@ -5,7 +5,7 @@ import type { TradingSignal } from "./signal-engine";
 
 export type OutcomeMilestone = "TRIGGERED" | "TP1" | "TP2" | "TP3" | "TP4" | "SL";
 export type EntryOrderType = "BUY_LIMIT" | "BUY_STOP" | "SELL_LIMIT" | "SELL_STOP" | "MARKET";
-export type SetupOutcomeStatus = "ACTIVE" | "TP3_HIT" | "TP4_HIT" | "SL_HIT";
+export type SetupOutcomeStatus = "ACTIVE" | "TP1_HIT" | "TP2_HIT" | "TP3_HIT" | "TP4_HIT" | "SL_HIT" | "VOID";
 
 export interface SetupOutcome {
   readonly signal: TradingSignal;
@@ -14,6 +14,8 @@ export interface SetupOutcome {
   readonly lastEvaluatedSourceTimeMs: number;
   readonly createdAt: number;
   readonly closedAt: number | null;
+  /** Why an entry that never triggered was invalidated before it could be taken. */
+  readonly voidReason?: string | null;
   readonly entryOrderType?: EntryOrderType | null;
   /** Null while price is still waiting at the saved entry. */
   readonly triggeredAtMs?: number | null;
@@ -106,6 +108,40 @@ function entryIsTriggered(orderType: EntryOrderType, entry: number, executable: 
     case "SELL_STOP": return executable <= entry;
     case "MARKET": return true;
   }
+}
+
+/** A pending setup is void when its invalidation or first target is reached before entry. */
+function pendingEntryVoidReason(
+  signal: TradingSignal,
+  orderType: EntryOrderType,
+  executable: number,
+): string | null {
+  switch (orderType) {
+    case "BUY_LIMIT":
+      return executable >= signal.takeProfits.tp1
+        ? "TP1 was reached before the BUY entry activated."
+        : null;
+    case "BUY_STOP":
+      return executable <= signal.stopLoss
+        ? "Stop Loss was reached before the BUY entry activated."
+        : null;
+    case "SELL_LIMIT":
+      return executable <= signal.takeProfits.tp1
+        ? "TP1 was reached before the SELL entry activated."
+        : null;
+    case "SELL_STOP":
+      return executable >= signal.stopLoss
+        ? "Stop Loss was reached before the SELL entry activated."
+        : null;
+    case "MARKET":
+      return null;
+  }
+}
+
+function isTerminalSetup(setup: SetupOutcome): boolean {
+  if (setup.status === "VOID" || setup.status === "SL_HIT" || setup.status === "TP4_HIT") return true;
+  // Older three-target setups ended at TP3; current four-target setups continue to TP4.
+  return setup.status === "TP3_HIT" && !Number.isFinite(setup.signal.takeProfits.tp4);
 }
 
 function makeTriggerEvent(
@@ -203,13 +239,22 @@ export class OutcomeMonitor {
       const terminalEvent = [stopEvent, finalTargetEvent]
         .filter((event): event is OutcomeEvent => event !== undefined)
         .sort((a, b) => a.sourceTimeMs - b.sourceTimeMs)[0];
-      const status: SetupOutcomeStatus = terminalEvent?.milestone === "SL"
-        ? "SL_HIT"
-        : terminalEvent?.milestone === "TP3"
-          ? "TP3_HIT"
-          : terminalEvent?.milestone === "TP4"
-            ? "TP4_HIT"
-            : setup.status;
+      const highestTarget = reached.size
+        ? Math.max(...[...reached].map((target) => Number(target.slice(2))))
+        : 0;
+      const status: SetupOutcomeStatus = setup.status === "VOID"
+        ? "VOID"
+        : terminalEvent?.milestone === "SL"
+          ? "SL_HIT"
+          : terminalEvent?.milestone === "TP3"
+            ? "TP3_HIT"
+            : terminalEvent?.milestone === "TP4"
+              ? "TP4_HIT"
+              : setup.status === "SL_HIT" || setup.status === "TP4_HIT"
+                ? setup.status
+                : highestTarget > 0
+                  ? ("TP" + highestTarget + "_HIT") as SetupOutcomeStatus
+                  : setup.status;
       const lastEventTime = related.reduce(
         (latest, event) => Math.max(latest, event.sourceTimeMs),
         setup.lastEvaluatedSourceTimeMs,
@@ -220,6 +265,7 @@ export class OutcomeMonitor {
         reachedTargets: [...reached],
         lastEvaluatedSourceTimeMs: lastEventTime,
         closedAt: terminalEvent?.sourceTimeMs ?? setup.closedAt,
+        voidReason: setup.voidReason ?? null,
         // Older persisted setups were already considered active; don't
         // generate a retroactive trigger alert immediately after upgrade.
         triggeredAtMs: Object.prototype.hasOwnProperty.call(setup, "triggeredAtMs")
@@ -260,6 +306,7 @@ export class OutcomeMonitor {
       lastEvaluatedSourceTimeMs: signal.quoteTimeMs,
       createdAt: now,
       closedAt: null,
+      voidReason: null,
       triggeredAtMs: now,
     });
     this.setups.set(signal.id, setup);
@@ -284,15 +331,20 @@ export class OutcomeMonitor {
 
     const orderType = classifyEntryOrder(signal, initialQuote);
     const immediate = orderType === "MARKET";
+    const initialExecutable = executableEntryPrice(signal, initialQuote);
+    const initialVoidReason = orderType && !immediate && initialExecutable !== null
+      ? pendingEntryVoidReason(signal, orderType, initialExecutable)
+      : null;
     const setup: SetupOutcome = Object.freeze({
       signal,
-      status: "ACTIVE",
+      status: initialVoidReason ? "VOID" : "ACTIVE",
       reachedTargets: [],
       lastEvaluatedSourceTimeMs: initialQuote.sourceTimeMs,
       createdAt: this.now(),
-      closedAt: null,
+      closedAt: initialVoidReason ? initialQuote.sourceTimeMs : null,
+      voidReason: initialVoidReason,
       entryOrderType: orderType,
-      triggeredAtMs: immediate ? initialQuote.sourceTimeMs : null,
+      triggeredAtMs: immediate || initialVoidReason ? initialQuote.sourceTimeMs : null,
     });
     this.setups.set(signal.id, setup);
     if (this.persistence) {
@@ -327,8 +379,9 @@ export class OutcomeMonitor {
     ) return [];
 
     const emitted: OutcomeEvent[] = [];
+    let changed = false;
     for (const [setupId, current] of this.setups) {
-      if (current.status !== "ACTIVE") continue;
+      if (isTerminalSetup(current)) continue;
       const signal = current.signal;
       if (
         signal.instrumentId !== quote.instrumentId ||
@@ -351,11 +404,30 @@ export class OutcomeMonitor {
           lastEvaluatedSourceTimeMs: quote.sourceTimeMs,
         });
         if (!orderType || !entryIsTriggered(orderType, signal.entry, executable)) {
-          this.setups.set(setupId, pendingUpdate);
-          if (this.persistence) {
-            void this.persistence.saveSetup(pendingUpdate).catch((error: unknown) => {
-              console.error("TradeSight could not persist pending entry progress", error);
+          const voidReason = orderType
+            ? pendingEntryVoidReason(signal, orderType, executable)
+            : null;
+          if (voidReason) {
+            const voided: SetupOutcome = Object.freeze({
+              ...pendingUpdate,
+              status: "VOID",
+              closedAt: quote.sourceTimeMs,
+              voidReason,
             });
+            this.setups.set(setupId, voided);
+            changed = true;
+            if (this.persistence) {
+              void this.persistence.saveSetup(voided).catch((error: unknown) => {
+                console.error("TradeSight could not persist a void setup", error);
+              });
+            }
+          } else {
+            this.setups.set(setupId, pendingUpdate);
+            if (this.persistence) {
+              void this.persistence.saveSetup(pendingUpdate).catch((error: unknown) => {
+                console.error("TradeSight could not persist pending entry progress", error);
+              });
+            }
           }
           continue;
         }
@@ -411,9 +483,13 @@ export class OutcomeMonitor {
           if (!targetHit) break;
           nextReached.push(milestone);
           milestones.push(milestone);
-          if (milestone === "TP3" && legacyThreeTarget) {
+          if (milestone === "TP1") {
+            status = "TP1_HIT";
+          } else if (milestone === "TP2") {
+            status = "TP2_HIT";
+          } else if (milestone === "TP3") {
             status = "TP3_HIT";
-            closedAt = quote.sourceTimeMs;
+            if (legacyThreeTarget) closedAt = quote.sourceTimeMs;
           } else if (milestone === "TP4") {
             status = "TP4_HIT";
             closedAt = quote.sourceTimeMs;
@@ -461,7 +537,7 @@ export class OutcomeMonitor {
       }
     }
 
-    if (emitted.length > 0) this.publish();
+    if (emitted.length > 0 || changed) this.publish();
     return emitted;
   }
 }

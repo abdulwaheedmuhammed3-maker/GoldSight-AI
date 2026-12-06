@@ -3,6 +3,7 @@ import type { HistoricalCandle } from "../market-data/feed-adapter";
 import { analyzeStructure } from "./structure-analysis";
 import { analyzeZoneContext, type PriceActionZone, type ZoneAnalysis } from "./zone-analysis";
 import { isMarketSessionOpen } from "../market-data/market-session";
+import { formatInstrumentPrice } from "../market-data/instrument-price-format";
 import {
   candleCloseTimeMs,
   MARKET_TIMEFRAME_SECONDS,
@@ -426,7 +427,7 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
 
   const contextReasons: string[] = [
     "Primary location: " + (candidateSide === "BUY" ? "DEMAND / SUPPORT" : "SUPPLY / RESISTANCE") +
-      " zone " + selectedZone.zone!.lower + "–" + selectedZone.zone!.upper +
+      " zone " + formatInstrumentPrice(selectedZone.zone!.lower, input.instrumentId) + "–" + formatInstrumentPrice(selectedZone.zone!.upper, input.instrumentId) +
       " (strength " + selectedZone.zone!.strengthScore + "/100; " +
       (selectedZone.distanceAtr ?? 0).toFixed(2) + " ATR away).",
     "Completed-candle zone reaction: " +

@@ -1,4 +1,5 @@
 import { useInstrumentMarketState } from "../hooks/use-market-data";
+import { formatInstrumentPrice } from "../domain/market-data/instrument-price-format";
 
 interface MarketWatchCardProps {
   symbol: string;
@@ -6,12 +7,8 @@ interface MarketWatchCardProps {
   category: string;
 }
 
-function formatPrice(price: number, digits: number): string {
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-    useGrouping: true,
-  }).format(price);
+function formatPrice(price: number, instrumentId: string): string {
+  return formatInstrumentPrice(price, instrumentId);
 }
 
 export default function MarketWatchCard({
@@ -32,7 +29,7 @@ export default function MarketWatchCard({
       </div>
 
       <div className="market-card-price">
-        {quote ? formatPrice(quote.price, quote.digits) : "Waiting for price"}
+        {quote ? formatPrice(quote.price, symbol) : "Waiting for price"}
       </div>
 
     </article>
