@@ -3124,19 +3124,18 @@ export default function App() {
           </div>
         </div>
       </section>
-      <section className="dashboard-account-card" aria-label="MT5 account summary">
+      <section className="dashboard-account-card" aria-label="Demo account summary">
         <div className="dashboard-account-top">
-          <div><span>MT5 ACCOUNT</span><small>{mt5Account ? `${mt5Account.broker || 'MetaTrader 5'} · ${mt5Account.account_currency || 'account'}${mt5Account.account_login ? ` · ••••${String(mt5Account.account_login).slice(-4)}` : ''}` : mt5DevicePaired ? `${mt5BridgeStatus?.device_name || 'MT5 device'} · Paired` : 'Read-only account connection'}</small></div>
-
+          <div><span>DEMO ACCOUNT</span><small>TradeSight paper trading · NGN · Virtual funds</small></div>
         </div>
-        <strong className="dashboard-balance">{mt5Account?.balance != null ? accountMoneyFmt(mt5Account.balance) : '—'}</strong>
+        <strong className="dashboard-balance">₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong>
         <div className="dashboard-account-bottom">
-          <span>Equity <b>{accountMoneyFmt(mt5Account?.equity)}</b></span>
-          <span>Free margin <b>{accountMoneyFmt(mt5Account?.free_margin)}</b></span>
-          <span>Open positions <b>{mt5Account?.open_positions ?? '—'}</b></span>
-          <span>Open P/L <b className={mt5OpenPnl == null ? '' : mt5OpenPnl >= 0 ? 'positive' : 'negative'}>{mt5OpenPnl == null ? '—' : accountMoneyFmt(mt5OpenPnl)}</b></span>
+          <span>Equity <b>{demoPnlText(demoPnlSummary.equity)}</b></span>
+          <span>Starting balance <b>₦{fmt(demoAccount?.starting_balance ?? 300000, 2)}</b></span>
+          <span>Open positions <b>{demoAccount?.open_count ?? demoOpenTrades.length}</b></span>
+          <span>Floating P/L <b className={(demoPnlSummary.floatingPnl ?? 0) >= 0 ? 'positive' : 'negative'}>{demoPnlText(demoPnlSummary.floatingPnl)}</b></span>
         </div>
-        {!mt5AccountFresh && <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>{mt5DevicePaired ? mt5Account ? 'Review MT5 connection' : 'View MT5 connection' : 'Connect MT5'}</button>}
+        <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>View demo account</button>
       </section>
       </div>
       <section className="dashboard-quick-actions" aria-label="Quick access">
