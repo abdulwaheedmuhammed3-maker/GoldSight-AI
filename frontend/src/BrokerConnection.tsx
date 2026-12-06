@@ -154,8 +154,8 @@ export default function BrokerConnection({ authToken = '', onAuthenticated, onDi
         <div><span>MT5 TERMINAL</span><strong>{snapshot?.terminal || '—'} {snapshot?.terminal_build ? '· ' + snapshot.terminal_build : ''}</strong></div>
         <div><span>TERMINAL CONNECTION</span><strong className={snapshot?.connected ? 'bridge-good' : 'bridge-bad'}>{snapshot ? (snapshot.connected ? 'Connected' : 'Disconnected') : 'No heartbeat yet'}</strong></div>
         <div><span>OPEN POSITIONS</span><strong>{snapshot?.open_positions ?? '—'}</strong></div>
-        <div><span>FLOATING P/L</span><strong className={(snapshot?.position_items || []).reduce((sum, item) => sum + (item.profit || 0) + (item.swap || 0), 0) >= 0 ? 'bridge-good' : 'bridge-bad'}>{money((snapshot?.position_items || []).reduce((sum, item) => sum + (item.profit || 0) + (item.swap || 0), 0), snapshot?.account_currency)}</strong></div>
-        {snapshot?.balance != null && <div><span>BALANCE</span><strong>{money(snapshot.balance, snapshot.account_currency)}</strong></div>}
+        <div><span>ACTIVE P/L</span><strong className={(snapshot?.position_items || []).reduce((sum, item) => sum + (item.profit || 0) + (item.swap || 0), 0) >= 0 ? 'bridge-good' : 'bridge-bad'}>{money((snapshot?.position_items || []).reduce((sum, item) => sum + (item.profit || 0) + (item.swap || 0), 0), snapshot?.account_currency)}</strong></div>
+        {snapshot?.balance != null && <div><span>AVAILABLE BALANCE</span><strong>{money(snapshot.balance, snapshot.account_currency)}</strong></div>}
         {snapshot?.equity != null && <div><span>EQUITY</span><strong>{snapshot.account_currency || ''} {snapshot.equity.toLocaleString()}</strong></div>}
       </div>
       <details className="bridge-detail-section bridge-collapsible">
