@@ -162,7 +162,7 @@ export default function SignalCentre() {
   );
   const activeSetups = outcomeSnapshot.setups
     .filter((setup) => setup.status === "ACTIVE" && visibleSymbolSet.has(setup.signal.instrumentId))
-    .slice(0, 8);
+    .slice(0, 2);
   const completedSetups = outcomeSnapshot.setups
     .filter((setup) => setup.status !== "ACTIVE" && visibleSymbolSet.has(setup.signal.instrumentId))
     .slice(0, 20);
@@ -296,6 +296,20 @@ export default function SignalCentre() {
     }),
   })), [instrumentId, quoteSubscription.version, quoteState.freshness, quoteState.quote?.provider, quoteState.quote?.transport, candles1M, candles1w, candles1d, candles4h, candles2h, candles1h, candles45m, candles30m, candles15m, candles5m, candles1m, providerId, clock]);
 
+  const topScannerCandidates = marketOpen
+    ? timeframeResults
+        .filter(({ result: scanResult }) => Boolean(scanResult.candidate) && !scanResult.signal)
+        .sort((a, b) => {
+          const left = a.result.candidate!;
+          const right = b.result.candidate!;
+          return right.zone.strengthScore - left.zone.strengthScore ||
+            right.zone.touchCount - left.zone.touchCount ||
+            left.distanceAtr - right.distanceAtr ||
+            TIMEFRAMES.indexOf(a.timeframe) - TIMEFRAMES.indexOf(b.timeframe);
+        })
+        .slice(0, 3)
+    : [];
+
   const result = timeframeResults.find((item) => item.timeframe === "5m")?.result ?? timeframeResults[0].result;
   const selectedQuote = quoteState.quote;
 
@@ -376,7 +390,7 @@ export default function SignalCentre() {
         <div>
           <span className="card-kicker">TRADE OPPORTUNITIES · MULTI-TIMEFRAME</span>
           <h2>Signal centre</h2>
-          <p>Setup scanner covers 1M, 1W, 1D, 4H, 2H, 1H, 45M, 30M, 15M, 5M and 1m.</p>
+          <p>Validated setups first, followed by the three strongest zone opportunities across all 11 timeframes.</p>
         </div>
       </div>
 
@@ -407,63 +421,6 @@ export default function SignalCentre() {
         <TrendPill label="1W" value={result.diagnostics.trend1w} />
         <TrendPill label="1D" value={result.diagnostics.trend1d} />
         <TrendPill label="4H" value={result.diagnostics.trend4h} />
-      </div>
-
-      <div className="signal-timeframe-grid">
-        {timeframeResults.map(({ timeframe, result: candidate }) => {
-          const registeredSetup = candidate.signal
-            ? outcomeSnapshot.setups.find((setup) =>
-                setup.status === "ACTIVE" && setup.signal.id === candidate.signal?.id,
-              )
-            : undefined;
-          // Once validated, display the immutable registered entry/SL/TP levels,
-          // not the recalculated candidate values from each incoming price tick.
-          const displayedSignal = registeredSetup?.signal ?? candidate.signal;
-          const developingCandidate = candidate.candidate;
-          const candidateTone = developingCandidate?.side === "BUY" ? "buy" : "sell";
-          const zoneDiagnostics = candidate.diagnostics.zoneAnalysis;
-
-          return (
-            <section className="signal-timeframe-card" key={timeframe}>
-              <div className="signal-timeframe-heading">
-                <strong>{formatTimeframeLabel(timeframe)} candidate</strong>
-                <span className={"signal-scan-status " + (
-                  !marketOpen ? "no-signal" :
-                  registeredSetup || displayedSignal ? "has-signal" :
-                  developingCandidate ? "has-candidate " + candidateTone : "no-signal"
-                )}>
-                  {!marketOpen ? "MARKET CLOSED" : registeredSetup ? "ACTIVE · LEVELS LOCKED" :
-                    displayedSignal ? "SETUP VALIDATED" :
-                    developingCandidate ? developingCandidate.state + " · " + developingCandidate.side :
-                    "NO ACTIVE ZONE"}
-                </span>
-              </div>
-              {!marketOpen ? null : displayedSignal ? (
-                <SignalResultCard signal={displayedSignal} />
-              ) : developingCandidate ? (
-                <div className={"signal-candidate-card signal-candidate-" + developingCandidate.side.toLowerCase()}>
-                  <div className="signal-candidate-zone-heading">
-                    <strong>{developingCandidate.zone.kind === "DEMAND_SUPPORT" ? "DEMAND / SUPPORT" : "SUPPLY / RESISTANCE"}</strong>
-                    <span>{developingCandidate.distanceAtr.toFixed(2)} ATR away</span>
-                  </div>
-                  <b className="signal-candidate-zone-range">
-                    {formatPrice(developingCandidate.zone.lower, selectedQuote?.digits ?? 2)} – {formatPrice(developingCandidate.zone.upper, selectedQuote?.digits ?? 2)}
-                  </b>
-                  <div className="signal-candidate-zone-meta">
-                    Zone strength {developingCandidate.zone.strengthScore}/100 · {developingCandidate.zone.touchCount} reactions
-                  </div>
-                  <div className="signal-candidate-pending">
-                    {developingCandidate.pendingConditions.map((condition) => <p key={condition}>{condition}</p>)}
-                  </div>
-                </div>
-              ) : (
-                <div className="signal-timeframe-rejection">
-                  <p>{zoneDiagnostics?.pendingConditions[0] ?? "No active confirmed supply/demand zone is close enough for a candidate."}</p>
-                </div>
-              )}
-            </section>
-          );
-        })}
       </div>
 
       <section className="outcome-history signal-active-setups" aria-label="Active validated setups">
@@ -537,6 +494,99 @@ export default function SignalCentre() {
       </section>
 
       {tradeActionMessage ? <p className="signal-action-message" role="status">{tradeActionMessage}</p> : null}
+
+      <section className="signal-best-candidates" aria-label="Top zone opportunities">
+        <div className="signal-best-candidates-heading">
+          <div>
+            <span>ZONE-FIRST SCANNER</span>
+            <strong>Top zone opportunities</strong>
+          </div>
+          <span>{topScannerCandidates.length}/3 strongest</span>
+        </div>
+        {!marketOpen ? (
+          <p className="signal-best-candidates-empty">Candidates appear during the instrument's trading session.</p>
+        ) : topScannerCandidates.length === 0 ? (
+          <p className="signal-best-candidates-empty">No developing zone opportunities right now.</p>
+        ) : (
+          <div className="signal-best-candidate-list">
+            {topScannerCandidates.map(({ timeframe, result: scanResult }, index) => {
+              const candidate = scanResult.candidate!;
+              const zoneLabel = candidate.zone.kind === "DEMAND_SUPPORT"
+                ? "DEMAND / SUPPORT"
+                : "SUPPLY / RESISTANCE";
+              return (
+                <article
+                  className={"signal-best-candidate-card " + candidate.side.toLowerCase()}
+                  key={timeframe}
+                >
+                  <div className="signal-best-candidate-head">
+                    <strong><span>#{index + 1}</span> {formatTimeframeLabel(timeframe)} · {candidate.side}</strong>
+                    <span>{candidate.state}</span>
+                  </div>
+                  <b className="signal-best-candidate-zone">
+                    {zoneLabel} · {formatPrice(candidate.zone.lower, selectedQuote?.digits ?? 2)} – {formatPrice(candidate.zone.upper, selectedQuote?.digits ?? 2)}
+                  </b>
+                  <div className="signal-best-candidate-grade">
+                    <span>Zone strength {candidate.zone.strengthScore}/100</span>
+                    <span>{candidate.zone.touchCount} reactions</span>
+                    <span>{candidate.distanceAtr.toFixed(2)} ATR away</span>
+                  </div>
+                  <div className="signal-best-candidate-pending">
+                    {candidate.pendingConditions.slice(0, 2).map((condition) => (
+                      <p key={condition}>{condition}</p>
+                    ))}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <details className="signal-full-timeframe-scan">
+        <summary>View all 11 timeframe zone scans</summary>
+        <div className="signal-full-timeframe-list">
+          {timeframeResults.map(({ timeframe, result: scanResult }) => {
+            const registeredSetup = scanResult.signal
+              ? outcomeSnapshot.setups.find((setup) =>
+                  setup.status === "ACTIVE" && setup.signal.id === scanResult.signal?.id,
+                )
+              : undefined;
+            const signal = registeredSetup?.signal ?? scanResult.signal;
+            const candidate = scanResult.candidate;
+            const direction = candidate?.side ?? signal?.side ?? null;
+            const zone = candidate?.zone ?? signal?.zone;
+            const zoneLabel = zone
+              ? zone.kind === "DEMAND_SUPPORT" ? "DEMAND / SUPPORT" : "SUPPLY / RESISTANCE"
+              : null;
+            const zoneSummary = candidate
+              ? zoneLabel + " · " +
+                formatPrice(candidate.zone.lower, selectedQuote?.digits ?? 2) + " – " +
+                formatPrice(candidate.zone.upper, selectedQuote?.digits ?? 2) + " · " +
+                candidate.zone.strengthScore + "/100 · " + candidate.zone.touchCount + " reactions"
+              : signal && zone
+                ? zoneLabel + " · VALIDATED"
+                : scanResult.diagnostics.zoneAnalysis?.pendingConditions?.[0] ??
+                  "No developing zone opportunity.";
+            return (
+              <div className="signal-full-timeframe-row" key={timeframe}>
+                <div>
+                  <strong>{formatTimeframeLabel(timeframe)}</strong>
+                  <span className={"signal-full-timeframe-status " + (
+                    direction === "BUY" ? "buy" : direction === "SELL" ? "sell" : "neutral"
+                  )}>
+                    {!marketOpen ? "MARKET CLOSED" : candidate
+                      ? candidate.state + " · " + candidate.side
+                      : signal ? "VALIDATED" : "NO CANDIDATE"}
+                  </span>
+                </div>
+                <small>{zoneSummary}</small>
+              </div>
+            );
+          })}
+        </div>
+      </details>
+
 
       <section className="outcome-history signal-setup-history" aria-label="Setup history">
         <div className="outcome-history-heading">

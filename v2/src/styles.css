@@ -1748,3 +1748,157 @@ body,
   .journal-history-heading h2 { font-size: 14px; }
   .journal-history-filter { min-width: 118px; flex-basis: 128px; }
 }
+
+
+/* V1-style compact Signals layout: active setups first, then the top three zones. */
+.signal-best-candidates {
+  margin-top: 13px;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+}
+.signal-best-candidates-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.signal-best-candidates-heading > div {
+  display: grid;
+  gap: 4px;
+}
+.signal-best-candidates-heading > div > span {
+  color: var(--muted);
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: .75px;
+}
+.signal-best-candidates-heading strong {
+  color: var(--ink);
+  font: 800 14px Manrope,sans-serif;
+}
+.signal-best-candidates-heading > span {
+  color: var(--muted);
+  font-size: 8px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.signal-best-candidate-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 11px;
+}
+.signal-best-candidate-card {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-left-width: 3px;
+  border-radius: 10px;
+  background: var(--bg);
+}
+.signal-best-candidate-card.buy { border-left-color: #36c999; }
+.signal-best-candidate-card.sell { border-left-color: #ed697f; }
+.signal-best-candidate-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.signal-best-candidate-head strong {
+  color: var(--ink);
+  font: 800 10px Manrope,sans-serif;
+}
+.signal-best-candidate-head strong > span {
+  color: var(--muted);
+  margin-right: 3px;
+}
+.signal-best-candidate-head > span {
+  color: var(--muted);
+  font-size: 8px;
+  font-weight: 800;
+}
+.signal-best-candidate-zone {
+  color: var(--ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.signal-best-candidate-grade {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  color: var(--muted);
+  font-size: 8px;
+  font-weight: 700;
+}
+.signal-best-candidate-pending {
+  display: grid;
+  gap: 4px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+.signal-best-candidate-pending p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.45;
+}
+.signal-best-candidates-empty {
+  margin: 9px 0 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+.signal-full-timeframe-scan {
+  margin-top: 12px;
+  padding: 10px 2px 0;
+  border-top: 1px solid var(--line);
+}
+.signal-full-timeframe-scan > summary {
+  color: var(--ink);
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.signal-full-timeframe-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 9px;
+}
+.signal-full-timeframe-row {
+  display: grid;
+  gap: 4px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+}
+.signal-full-timeframe-row > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.signal-full-timeframe-row > div > strong {
+  color: var(--ink);
+  font-size: 9px;
+}
+.signal-full-timeframe-status {
+  font-size: 8px;
+  font-weight: 800;
+}
+.signal-full-timeframe-status.buy { color: #36c999; }
+.signal-full-timeframe-status.sell { color: #ed697f; }
+.signal-full-timeframe-status.neutral { color: var(--muted); }
+.signal-full-timeframe-row > small {
+  color: var(--muted);
+  font-size: 8px;
+  line-height: 1.45;
+}
+@media (max-width: 600px) {
+  .signal-best-candidates { padding: 11px; }
+  .signal-best-candidate-card { padding: 9px; }
+}
