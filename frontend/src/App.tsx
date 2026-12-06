@@ -1184,6 +1184,12 @@ export default function App() {
   const [, setNgxStatus] = useState(() => ngxData ? 'Showing saved market data while fresh data loads…' : 'Loading NGX market data…')
   const [, setUpdatedAt] = useState<string | null>(null)
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
+  const demoAccountRefreshVersionRef = useRef(0);
+  const acceptDemoAccountSnapshot = (account: any) => {
+    demoAccountRefreshVersionRef.current += 1;
+    setDemoAccount(account);
+    writeAppCache('goldsight-demo-account-snapshot-v1', account);
+  };
   const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
   const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
@@ -2211,6 +2217,7 @@ export default function App() {
     const loadDemo = async () => {
       if (cancelled || requestInFlight || document.visibilityState === 'hidden') return
       requestInFlight = true
+      const refreshVersionAtStart = demoAccountRefreshVersionRef.current
       try {
         const [response, recorderResponse] = await Promise.all([
           demoApiFetch(`${API}/api/v1/demo/account`, { cache: 'no-store' }),
@@ -2219,9 +2226,11 @@ export default function App() {
         const json = await response.json()
         if (!response.ok) throw new Error(json.detail || 'Trading account unavailable.')
         if (!cancelled) {
-          setDemoAccount(json)
-          writeAppCache('goldsight-demo-account-snapshot-v1', json)
-          setDemoStatus('Trading account · server-side position management')
+          if (refreshVersionAtStart === demoAccountRefreshVersionRef.current) {
+            setDemoAccount(json)
+            writeAppCache('goldsight-demo-account-snapshot-v1', json)
+            setDemoStatus('Trading account · server-side position management')
+          }
           if (recorderResponse?.ok) {
             const recorder = await recorderResponse.json()
             setDemoRecorderStatus(recorder)
@@ -2254,13 +2263,17 @@ export default function App() {
     }
   }, [])
 
-  const saveDemoRisk = async (riskPct: number) => {
-    const response = await demoApiFetch(`${API}/api/v1/demo/risk?risk_pct=${encodeURIComponent(riskPct)}`, { method: 'POST' })
+  const saveDemoRisk = async (riskPct: number): Promise<number> => {
+    const response = await demoApiFetch(API + '/api/v1/demo/risk?risk_pct=' + encodeURIComponent(riskPct), { method: 'POST' })
     const json = await response.json()
     if (!response.ok) throw new Error(json.detail || 'Could not update demo risk setting.')
-    setDemoAccount(json)
-    writeAppCache('goldsight-demo-account-snapshot-v1', json)
-    setDemoStatus(`Demo risk per trade set to ${Number(json.risk_per_trade_pct).toFixed(2)}%.`)
+    const savedRiskPct = Number(json.risk_per_trade_pct)
+    if (!Number.isFinite(savedRiskPct) || Math.abs(savedRiskPct - riskPct) > 0.001) {
+      throw new Error('The server did not confirm the requested demo risk. The previous setting was kept.')
+    }
+    acceptDemoAccountSnapshot(json)
+    setDemoStatus('Demo risk per trade saved at ' + savedRiskPct.toFixed(2) + '%.')
+    return savedRiskPct
   }
 
   const resetDemo = async () => {
@@ -2275,8 +2288,7 @@ export default function App() {
       })
       const json = await response.json()
       if (!response.ok) throw new Error(json.detail || 'Could not reset trading account.')
-      setDemoAccount(json)
-      writeAppCache('goldsight-demo-account-snapshot-v1', json)
+      acceptDemoAccountSnapshot(json)
       setDemoStatus('Trading history cleared. Balance restored to ₦300,000.')
     } catch (error) {
       setDemoStatus(error instanceof Error ? error.message : 'Account reset failed.')
@@ -2290,8 +2302,7 @@ export default function App() {
       const response = await demoApiFetch(`${API}/api/v1/demo/trades/${setupId}/take`, { method: 'POST' });
       const json = await response.json();
       if (!response.ok) throw new Error(json.detail || 'Could not open this demo trade.');
-      setDemoAccount(json);
-      writeAppCache('goldsight-demo-account-snapshot-v1', json);
+      acceptDemoAccountSnapshot(json);
       setDemoStatus('Setup opened in the demo account. No broker order was sent.');
     } catch (error) {
       setDemoStatus(error instanceof Error ? error.message : 'Could not open this demo trade.');
@@ -2305,8 +2316,7 @@ export default function App() {
       const response = await demoApiFetch(`${API}/api/v1/demo/trades/${tradeId}/exit`, { method: 'POST' });
       const json = await response.json();
       if (!response.ok) throw new Error(json.detail || 'Could not exit this demo trade.');
-      setDemoAccount(json);
-      writeAppCache('goldsight-demo-account-snapshot-v1', json);
+      acceptDemoAccountSnapshot(json);
       setDemoStatus('Demo trade exited. No broker order was sent.');
     } catch (error) {
       setDemoStatus(error instanceof Error ? error.message : 'Could not exit this demo trade.');
@@ -3500,7 +3510,7 @@ export default function App() {
       </details>
 
       <div className="panel-head demo-trades-head"><h2>Positions & history</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
-      {demoAccount?.trades?.length ? <div className="history-list">{demoAccount.trades.map((trade: any) => {
+      {demoAccount?.trades?.length ? <div className="demo-trade-card-list">{demoAccount.trades.map((trade: any) => {
         const isOpen = trade.status === 'OPEN'
         let targetLevels: number[] = []
         try {
@@ -3511,42 +3521,71 @@ export default function App() {
         const reachedTargets = new Set<number>([
           ...(trade.tp1_done ? [1] : []), ...(trade.tp2_done ? [2] : []), ...(trade.tp3_done ? [3] : []),
           ...(trade.tp_events || []).flatMap((event: any) => {
-            const match = String(event.event_type || '').match(/^TP([1-4])$/)
+            const match = String(event.event_type || '').toUpperCase().match(/^TP([1-4])$/)
             return match ? [Number(match[1])] : []
           }),
         ])
-        const highestReached = reachedTargets.size ? Math.max(...reachedTargets) : 0
-        const nextTargetIndex = Math.min(highestReached, Math.max(0, targetLevels.length - 1))
-        const nextTarget = targetLevels[nextTargetIndex]
-        const partialPnl = Number(trade.partial_pnl || 0)
-        const signedAmount = (value: number) => (value > 0 ? '+' : value < 0 ? '−' : '') + '₦' + fmt(Math.abs(value), 2)
+        const eventTypes = (trade.tp_events || []).map((event: any) => String(event.event_type || '').toUpperCase())
         const closeReason = String(trade.close_reason || 'CLOSED').toUpperCase()
-        const exitPrice = trade.exit_price == null ? null : fmt(trade.exit_price, priceDigitsFor(trade.symbol))
-        const totalPnl = Number(trade.pnl ?? 0)
-        const hasRealisedPnl = trade.pnl != null && Number.isFinite(totalPnl)
+        const stopLossHit = eventTypes.includes('SL') || closeReason === 'SL'
+        const totalPnl = Number(trade.pnl ?? trade.partial_pnl ?? 0)
+        const hasRealisedPnl = (trade.pnl != null || trade.partial_pnl != null) && Number.isFinite(totalPnl)
         const resultTone = demoPnlTone(hasRealisedPnl ? totalPnl : null)
-        const closeLabel = resolveDemoCloseLabel(closeReason, hasRealisedPnl ? totalPnl : null)
-        return <div className="history-row demo-row demo-row-compact" key={trade.id}>
-          <div className="demo-summary-heading">
-            <span className={trade.side.toLowerCase()}>{trade.side}</span>
-            <b>{trade.symbol}</b>
-            <span className="demo-summary-timeframe">{formatTimeframeLabel(trade.timeframe)}</span>
-            {isOpen && <span className="demo-summary-open">OPEN</span>}
+        const statusLabel = isOpen
+          ? 'OPEN'
+          : stopLossHit
+            ? 'STOP LOSS'
+            : closeReason.startsWith('TP')
+              ? closeReason.replace('_', ' ') + ' HIT'
+              : closeReason === 'MANUAL'
+                ? 'MANUAL EXIT'
+                : closeReason.replace(/_/g, ' ')
+        const statusTone = isOpen ? 'open' : stopLossHit ? 'stop-loss' : resultTone
+        const footerLabel = isOpen
+          ? reachedTargets.size
+            ? 'Partial targets secured · remaining position open'
+            : 'Position is active'
+          : stopLossHit
+            ? 'Remaining position stopped'
+            : closeReason.startsWith('TP')
+              ? 'All targets completed'
+              : closeReason === 'MANUAL'
+                ? 'Position exited manually'
+                : resultTone === 'profit'
+                  ? 'Trade closed in profit'
+                  : 'Trade closed'
+        const riskBudget = Number(trade.risk_amount)
+        const riskBudgetText = Number.isFinite(riskBudget) && riskBudget >= 0
+          ? '₦' + fmt(riskBudget, 2)
+          : '—'
+        const signedAmount = (value: number) => (value > 0 ? '+' : value < 0 ? '−' : '') + '₦' + fmt(Math.abs(value), 2)
+        return <article className="history-row demo-trade-card" key={trade.id}>
+          <div className="demo-trade-card-header">
+            <div className="demo-trade-card-identity">
+              <strong>{trade.symbol}</strong>
+              <span className={'demo-trade-card-side ' + String(trade.side).toLowerCase()}>{trade.side} · {formatTimeframeLabel(trade.timeframe)}</span>
+            </div>
+            <span className={'demo-trade-card-status ' + statusTone}>{statusLabel}</span>
           </div>
-          <div className="demo-summary-entry">
-            <span>ENTRY</span> {fmt(trade.entry, priceDigitsFor(trade.symbol))}
+          <div className="demo-trade-card-metrics">
+            <div><span>ENTRY</span><strong>{fmt(trade.entry, priceDigitsFor(trade.symbol))}</strong></div>
+            <div><span>STOP LOSS</span><strong>{fmt(trade.stop_loss, priceDigitsFor(trade.symbol))}</strong></div>
+            <div><span>RISK BUDGET</span><strong>{riskBudgetText}</strong></div>
           </div>
-          {isOpen ? <div className="demo-summary-outcome">
-            {highestReached > 0 && <b className="buy">TP{highestReached} HIT · {signedAmount(partialPnl)}</b>}
-            <span>SL {fmt(trade.stop_loss, priceDigitsFor(trade.symbol))}{nextTarget != null ? ' · TP' + (nextTargetIndex + 1) + ' ' + fmt(nextTarget, priceDigitsFor(trade.symbol)) : ''}</span>
-          </div> : <div className={`demo-summary-outcome ${resultTone === 'profit' ? 'buy' : resultTone === 'loss' ? 'sell' : ''}`}>
-            <b>{closeLabel}{exitPrice ? ' · ' + exitPrice : ''} · {signedAmount(totalPnl)}</b>
-          </div>}
-          <div className="demo-summary-footer">
-            <time>{dateFmt(trade.opened_at)}</time>
-            {isOpen && <button type="button" className="refresh demo-summary-exit" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit trade'}</button>}
+          <div className="demo-trade-card-targets" aria-label="Take-profit progress">
+            {[1, 2, 3, 4].map((target) => {
+              const hit = reachedTargets.has(target)
+              return <span key={target} className={hit ? 'hit' : 'pending'}>TP{target}{hit ? ' ✓' : ''}</span>
+            })}
           </div>
-        </div>
+          <div className="demo-trade-card-footer">
+            <span>{footerLabel}</span>
+            <strong className={resultTone}>{hasRealisedPnl ? signedAmount(totalPnl) : '—'}</strong>
+          </div>
+          {isOpen ? <div className="demo-trade-card-actions">
+            <button type="button" className="refresh demo-summary-exit" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit trade'}</button>
+          </div> : null}
+        </article>
       })}</div> : <div className="history-empty">No positions yet. TradeSight will wait for a fresh, fully aligned setup.</div>}
       <p className="chart-foot">{demoStatus}. Position history shown here is simulated. Place and manage broker orders in MT5. If the backend sleeps, automatic monitoring pauses too.</p>
     </section></CollapsibleSection>
@@ -3563,16 +3602,18 @@ export default function App() {
       <div className="profile-account-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile & preferences</h2><p className="muted">Manage your details, workspace and alerts in one place.</p></div></div>
       <div className="settings-group profile-settings-group">
         <div className="profile-compact-heading"><div><span>Demo trade execution</span><p className="muted">{demoAccount?.auto_trade ? 'Auto Trade is ON. Eligible validated setups can open automatically.' : 'Auto Trade is OFF. You must approve each setup with Take This Trade.'}</p></div>
-          <button type="button" className={demoAccount?.auto_trade ? 'refresh selected' : 'refresh'} disabled={demoBusy || !demoAccount} onClick={async () => {
+          <button type="button" className={demoAccount?.auto_trade ? 'refresh selected' : 'refresh'} aria-pressed={Boolean(demoAccount?.auto_trade)} disabled={demoBusy || !demoAccount} onClick={async () => {
             setDemoBusy(true)
             try {
               const enabled = !Boolean(demoAccount?.auto_trade)
               const response = await demoApiFetch(API + '/api/v1/demo/automation?enabled=' + String(enabled), { method: 'POST' })
               const json = await response.json()
               if (!response.ok) throw new Error(json.detail || 'Could not update Auto Trade setting.')
-              setDemoAccount(json)
-              writeAppCache('goldsight-demo-account-snapshot-v1', json)
-              setDemoStatus(enabled ? 'Auto Trade enabled.' : 'Auto Trade disabled. Manual approval required.')
+              if (json.auto_trade !== enabled) {
+                throw new Error('The server did not confirm the Auto Trade change. Your previous setting remains active.')
+              }
+              acceptDemoAccountSnapshot(json)
+              setDemoStatus(enabled ? 'Auto Trade is ON and saved to your demo account.' : 'Auto Trade is OFF and saved. Manual approval is required.')
             } catch (error) {
               setDemoStatus(error instanceof Error ? error.message : 'Could not update Auto Trade setting.')
             } finally { setDemoBusy(false) }
