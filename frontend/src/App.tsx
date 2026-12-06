@@ -706,7 +706,7 @@ class StockSectionErrorBoundary extends Component<StockSectionErrorBoundaryProps
     return this.props.children
   }
 }
-function CollapsibleSection({ title, children, visible = true, defaultOpen = false, storageKeyOverride }: { title: string; children: React.ReactNode; visible?: boolean; defaultOpen?: boolean; storageKeyOverride?: string }) {
+function CollapsibleSection({ title, children, visible = true, defaultOpen = false, storageKeyOverride, summary, keepMounted = false }: { title: string; children: React.ReactNode; visible?: boolean; defaultOpen?: boolean; storageKeyOverride?: string; summary?: React.ReactNode; keepMounted?: boolean }) {
   const storageKey = storageKeyOverride || 'goldsight-news-section-open:' + title
   const [open, setOpen] = useState(() => {
     try {
@@ -718,10 +718,11 @@ function CollapsibleSection({ title, children, visible = true, defaultOpen = fal
     try { window.localStorage.setItem(storageKey, String(open)) } catch { /* storage may be unavailable */ }
   }, [storageKey, open])
   return <section className={`compact-expand-card ${open ? 'is-open' : ''}`} style={{ display: visible ? 'block' : 'none' }}>
-    <button type="button" className="compact-expand-tab" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <span className="compact-expand-title">{title}</span><span className="compact-expand-action">{open ? 'Collapse' : 'Expand'}</span>
+    <button type="button" className={summary ? 'compact-expand-tab has-summary' : 'compact-expand-tab'} aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      {summary ? <span className="compact-expand-summary-wrap">{summary}</span> : <span className="compact-expand-title">{title}</span>}
+      <span className="compact-expand-action">{open ? 'Collapse' : 'Expand'}</span>
     </button>
-    {open && <div className="compact-expand-content">{children}</div>}
+    {(open || (keepMounted && visible)) && <div className="compact-expand-content" style={{ display: open ? 'block' : 'none' }}>{children}</div>}
   </section>
 }
 
@@ -1163,6 +1164,15 @@ export default function App() {
     } catch { return [] }
   })
   const [stockCountry, setStockCountry] = useState(() => readAppCache<string>('goldsight-stock-country-v1', 'NG'))
+  const [nigeriaFxSummary, setNigeriaFxSummary] = useState<{ rate: number | null; date: string | null; cacheFallback: boolean }>(() => {
+    const cached = readAppCache<any>('tradesight-nigeria-economy-snapshot-v2', null)
+    const fx = cached?.official_fx || cached?.reference_fx
+    return {
+      rate: typeof fx?.ngn_per_usd === 'number' && Number.isFinite(fx.ngn_per_usd) ? fx.ngn_per_usd : null,
+      date: typeof fx?.date === 'string' ? fx.date : null,
+      cacheFallback: Boolean(cached),
+    }
+  })
   const [ngxData, setNgxData] = useState<any>(() => {
     const cached = readAppCache<Record<string, any>>('goldsight-stock-intelligence-v1', {})
     const saved = cached[stockCountry]
@@ -1180,7 +1190,7 @@ export default function App() {
   };
   const [, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
-  const [, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
+  const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
   // Keep the MT5 bearer token only in app memory so Home can refresh status across tabs.
   const [mt5BridgeToken, setMt5BridgeToken] = useState('')
   const [demoBusy, setDemoBusy] = useState(false)
@@ -1253,6 +1263,14 @@ export default function App() {
     setMt5BridgeToken('')
     setMt5BridgeStatus(null)
     try { window.localStorage.removeItem('goldsight-mt5-bridge-snapshot-v1') } catch {}
+  }, [])
+
+  const handleNigeriaFxSummaryChange = useCallback((summary: { rate: number | null; date: string | null; cacheFallback: boolean }) => {
+    setNigeriaFxSummary(current =>
+      current.rate === summary.rate && current.date === summary.date && current.cacheFallback === summary.cacheFallback
+        ? current
+        : summary,
+    )
   }, [])
 
   // One app-level poll keeps the Home account card current even while the Trade tab is hidden.
@@ -2437,6 +2455,24 @@ export default function App() {
       : 'Balance + floating P/L'
   const demoPnlText = (value: number | null) =>
     value == null ? '—' : `${demoPnlApproximate ? '≈' : ''}₦${fmt(value, 2)}`
+  const mt5AccountSnapshot = mt5BridgeStatus?.snapshot || null
+  const mt5ActivePnlValue = mt5AccountSnapshot && Array.isArray(mt5AccountSnapshot.position_items)
+    ? mt5AccountSnapshot.position_items.reduce((sum: number, position: any) =>
+        sum +
+        (Number.isFinite(Number(position?.profit)) ? Number(position.profit) : 0) +
+        (Number.isFinite(Number(position?.swap)) ? Number(position.swap) : 0), 0)
+    : null
+  const mt5SummaryMoney = (value: number | null | undefined) => {
+    if (value == null || !Number.isFinite(value)) return '—'
+    const currency = typeof mt5AccountSnapshot?.account_currency === 'string' ? mt5AccountSnapshot.account_currency : ''
+    return (currency ? currency + ' ' : '') + value.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  }
+  const nigeriaFxRateSummary = typeof nigeriaFxSummary.rate === 'number'
+    ? '₦' + nigeriaFxSummary.rate.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+    : '—'
+  const nigeriaFxMetaSummary = nigeriaFxSummary.date
+    ? (nigeriaFxSummary.cacheFallback ? 'Last saved CBN NFEM fixing' : 'CBN NFEM publication') + ' · ' + nigeriaFxSummary.date + ' · Volume-weighted average'
+    : 'Latest CBN NFEM fixing unavailable'
   const current = data?.symbol === symbol && data?.timeframe === timeframe
     ? data
     : allTf[timeframe]?.symbol === symbol
@@ -3289,7 +3325,31 @@ export default function App() {
       <p className="reference-market-footnote">The last confirmed price remains visible until a newer provider quote replaces it.</p>
       <button type="button" className="reference-secondary-link" onClick={() => setActiveTab('forecast')}>Open full trade analysis ↗</button>
     </section>
-    <CollapsibleSection title="Nigeria economy" visible={activeTab === 'market'}><div className="stocks-portfolio-first" style={{display: activeTab === 'market' ? 'block' : 'none'}}>{activeTab === 'market' && <Suspense fallback={<p className="muted">Loading market intelligence…</p>}><StockPortfolio /></Suspense>}</div></CollapsibleSection>
+    <CollapsibleSection
+      title="Nigeria economy"
+      visible={activeTab === 'market'}
+      keepMounted
+      summary={
+        <span className="compact-summary-nigeria">
+          <span className="compact-summary-nigeria-copy">
+            <span className="compact-summary-nigeria-label">OFFICIAL CBN / NFEM · USD/NGN</span>
+            <strong className="compact-summary-nigeria-rate">{nigeriaFxRateSummary}</strong>
+            <small>{nigeriaFxMetaSummary}</small>
+          </span>
+          <span className="compact-summary-nigeria-brand">
+            <span aria-hidden="true">🇳🇬</span>
+            <strong>NIGERIAN NAIRA</strong>
+            <small>NGN</small>
+          </span>
+        </span>
+      }
+    >
+      <div className="stocks-portfolio-first" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
+        {activeTab === 'market' && <Suspense fallback={<p className="muted">Loading market intelligence…</p>}>
+          <StockPortfolio onSummaryChange={handleNigeriaFxSummaryChange} showFxCard={false} />
+        </Suspense>}
+      </div>
+    </CollapsibleSection>
     <StockSectionErrorBoundary country={stockCountry}><CollapsibleSection title="Stock market intelligence" visible={activeTab === 'market'}><section className="panel history-panel ngx-panel" style={{display: activeTab === 'market' ? 'block' : 'none'}}>
       <div className="panel-head"><div><p className="eyebrow">GLOBAL EQUITIES · SIGNALS ONLY</p><h2>{ngxData?.flag || "🌐"} Stock Intelligence</h2></div></div>
       <div className="news-filters stock-market-filters">{[{id:"NG",label:"🇳🇬 Nigeria"},{id:"US",label:"🇺🇸 USA"},{id:"GB",label:"🇬🇧 UK"},{id:"CA",label:"🇨🇦 Canada"},{id:"ZA",label:"🇿🇦 South Africa"},{id:"IN",label:"🇮🇳 India"},{id:"DE",label:"🇩🇪 Germany"},{id:"AU",label:"🇦🇺 Australia"}].map(x=><button key={x.id} className={stockCountry===x.id?"selected":""} type="button" onClick={()=>{ if (stockCountry !== x.id) { setNgxData(null); setNgxStatus(`Loading ${x.id} market data…`); setStockCountry(x.id) } }}>{x.label}</button>)}</div>
@@ -3462,10 +3522,25 @@ export default function App() {
     <section className="reference-demo-heading" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <p className="eyebrow">ACCOUNT OVERVIEW</p><h1>Trading account</h1><p>Review your balance, open positions and completed trades.</p>
     </section>
-    <CollapsibleSection title="Trading account" visible={activeTab === 'trade'} defaultOpen={true} storageKeyOverride="tradesight-trading-account-open-v1"><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+    <CollapsibleSection
+      title="Trading account"
+      visible={activeTab === 'trade'}
+      defaultOpen={true}
+      storageKeyOverride="tradesight-trading-account-open-v1"
+      summary={
+        <span className="compact-summary-account">
+          <span className="compact-summary-account-label">AVAILABLE BALANCE</span>
+          <strong className="compact-summary-account-value">₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong>
+          <span className="compact-summary-account-active">
+            <span>ACTIVE P/L</span>
+            <strong className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</strong>
+          </span>
+        </span>
+      }
+    ><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div></div>
       
-      <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>All-time realized P/L: <b className={demoPnlTone(Number(demoAccount?.realized_pnl ?? 0))}>₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</b></small></div>
+      <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Active P/L: <b className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</b></small></div>
       <div className="metrics demo-metrics">
         <article className="metric"><span>FLOATING P/L</span><strong className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</strong><small>{demoPnlCoverage}</small></article>
         <article className="metric"><span>ACCOUNT EQUITY</span><strong className={demoPnlTone(demoPnlSummary.totalPnl)}>{demoPnlText(demoPnlSummary.equity)}</strong><small>{demoLastMarkCount > 0 ? 'Includes last-known P/L · not live' : demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : demoPnlMarkNote}</small></article>
@@ -3742,7 +3817,20 @@ export default function App() {
       <p className="chart-foot">{historyStatus}</p>
     </section></CollapsibleSection>
 
-    <CollapsibleSection title="MT5 connection" visible={activeTab === 'trade'}><section className="connect-dashboard" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+    <CollapsibleSection
+      title="MT5 connection"
+      visible={activeTab === 'trade'}
+      summary={
+        <span className="compact-summary-account mt5-summary-account">
+          <span className="compact-summary-account-label">AVAILABLE BALANCE</span>
+          <strong className="compact-summary-account-value">{mt5SummaryMoney(mt5AccountSnapshot?.balance)}</strong>
+          <span className="compact-summary-account-active">
+            <span>ACTIVE P/L</span>
+            <strong className={mt5ActivePnlValue == null ? '' : mt5ActivePnlValue >= 0 ? 'bridge-good' : 'bridge-bad'}>{mt5SummaryMoney(mt5ActivePnlValue)}</strong>
+          </span>
+        </span>
+      }
+    ><section className="connect-dashboard" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="tab-hero connect-hero"><p className="eyebrow">MT5 TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
       <BrokerConnection authToken={mt5BridgeToken} onAuthenticated={handleMt5Authenticated} onDisconnect={handleMt5Disconnect} />
     </section></CollapsibleSection>

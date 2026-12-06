@@ -157,7 +157,12 @@ function MacroLine({
   </article>
 }
 
-export default function StockPortfolio() {
+type StockPortfolioProps = {
+  onSummaryChange?: (summary: { rate: number | null; date: string | null; cacheFallback: boolean }) => void
+  showFxCard?: boolean
+}
+
+export default function StockPortfolio({ onSummaryChange, showFxCard = true }: StockPortfolioProps) {
   const [nigeriaData,setNigeriaData] = useState<any>(() => {
     const cached = readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null)
     return cached ? { ...cached, status:'STALE', cache_fallback:true } : null
@@ -254,19 +259,27 @@ export default function StockPortfolio() {
   const fx=nigeriaData?.official_fx || nigeriaData?.reference_fx
   const indicators=nigeriaData?.indicators || {}
 
+  useEffect(() => {
+    onSummaryChange?.({
+      rate: typeof fx?.ngn_per_usd === 'number' && Number.isFinite(fx.ngn_per_usd) ? fx.ngn_per_usd : null,
+      date: typeof fx?.date === 'string' ? fx.date : null,
+      cacheFallback: Boolean(nigeriaData?.cache_fallback),
+    })
+  }, [onSummaryChange, fx?.ngn_per_usd, fx?.date, nigeriaData?.cache_fallback])
+
   return <section className="panel stock-portfolio-panel nigeria-economy-dashboard">
     <div className="panel-head">
       <div><p className="eyebrow">NIGERIA · NAIRA & ECONOMY</p><h2>Nigerian Naira & Economy</h2><p className="muted">Official naira-market data, inflation and economic growth from the CBN and NBS.</p></div>
       <button type="button" className="refresh" onClick={() => setMacroRefreshKey(value => value+1)} disabled={macroRefreshing}>{macroRefreshing ? 'Refreshing…' : '↻ Refresh data'}</button>
     </div>
-    <div className="ng-fx-card">
+    {showFxCard && <div className="ng-fx-card">
       <div>
         <small>OFFICIAL CBN / NFEM · USD/NGN</small>
         <strong>{typeof fx?.ngn_per_usd === 'number' ? '₦'+Number(fx.ngn_per_usd).toLocaleString('en-NG',{minimumFractionDigits:2,maximumFractionDigits:4}) : '—'}</strong>
         <span>{fx?.date ? `${nigeriaData?.cache_fallback ? 'Last saved CBN NFEM fixing' : 'CBN NFEM publication'} · ${fx.date} · Volume-weighted average` : 'Latest CBN NFEM rate unavailable — waiting for a valid CBN publication'}</span>
       </div>
       <b>🇳🇬 NIGERIAN NAIRA<br/><small>NGN</small></b>
-    </div>
+    </div>}
     <div className="ng-macro-grid">
       <MacroLine title="Official CBN NFEM USD/NGN history" unit="NGN per US$" points={indicators.exchange_rate?.series || []} latestValue={fx?.ngn_per_usd ?? null} latestDate={fx?.date || null} latestSource="CBN NFEM" maxPoints={24}/>
       <MacroLine title="Real GDP growth" unit="% year-on-year" points={indicators.gdp_growth?.series || []} latestValue={nigeriaData?.latest?.real_gdp_growth?.value ?? indicators.gdp_growth?.series?.[indicators.gdp_growth.series.length - 1]?.value ?? null} latestDate={nigeriaData?.latest?.real_gdp_growth?.label || indicators.gdp_growth?.series?.[indicators.gdp_growth.series.length - 1]?.label || null} latestSource={nigeriaData?.latest?.real_gdp_growth?.source || "NBS quarterly release"} maxPoints={8}/>
