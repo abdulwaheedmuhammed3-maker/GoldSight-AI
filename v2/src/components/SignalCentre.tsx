@@ -457,7 +457,7 @@ export default function SignalCentre() {
                   >
                     <SignalResultCard signal={signal} />
                     <span className="signal-active-setup-meta">
-                      <span>Validated {new Date(setup.createdAt).toLocaleTimeString()}</span>
+                      <span>{setup.triggeredAtMs == null ? "PENDING ENTRY" : "TRIGGERED · " + new Date(setup.triggeredAtMs).toLocaleTimeString()}</span>
                       <span>{setup.reachedTargets.length ? "Reached " + setup.reachedTargets.join(" · ") : "No targets reached yet"}</span>
                     </span>
                     <span className="signal-active-setup-chart-hint">
