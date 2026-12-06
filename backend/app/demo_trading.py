@@ -1726,6 +1726,8 @@ def _recover_legacy_break_even_demo_trades(conn) -> int:
          AND ABS(e.price-d.entry) <= GREATEST(ABS(d.entry)*1e-8,1e-8)
       WHERE d.status='CLOSED'
         AND d.closed_at IS NOT NULL
+        AND d.exit_price IS NOT NULL
+        AND ABS(d.exit_price-d.entry) <= GREATEST(ABS(d.entry)*1e-8,1e-8)
         AND d.stop_loss IS NOT NULL
         AND ABS(d.stop_loss-d.entry) <= GREATEST(ABS(d.entry)*1e-8,1e-8)
         AND h.status IN ('TP1_HIT','TP2_HIT','TP3_HIT')
