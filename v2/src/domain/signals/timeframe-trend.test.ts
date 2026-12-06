@@ -37,10 +37,18 @@ describe("chart timeframe trend uses signal-engine structure", () => {
     expect(calculateTimeframeTrend(candles, "1w", nowAfterLastClose(candles))).toBe("BEARISH");
   });
 
-  it("does not use an in-progress candle to classify the trend", () => {
+  it("ignores an in-progress candle and keeps the last completed candle trend", () => {
     const candles = weeklyCandles(1);
-    candles[candles.length - 1] = { ...candles[candles.length - 1], closed: false };
-    expect(calculateTimeframeTrend(candles, "1w", nowAfterLastClose(candles))).toBe("—");
+    const last = candles[candles.length - 1];
+    candles[candles.length - 1] = {
+      ...last,
+      open: last.close,
+      high: last.close + 1,
+      low: last.close - 501,
+      close: last.close - 500,
+      closed: false,
+    };
+    expect(calculateTimeframeTrend(candles, "1w", nowAfterLastClose(candles))).toBe("BULLISH");
   });
 
   it("returns unknown when completed history is below the signal engine minimum", () => {
