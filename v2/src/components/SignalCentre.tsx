@@ -100,14 +100,19 @@ function SignalResultCard({ signal }: { signal: TradingSignal }) {
         <strong>{formatPrice(signal.zone.lower, digits)} – {formatPrice(signal.zone.upper, digits)}</strong>
         <span>Zone strength {signal.zone.strengthScore}/100 · {signal.zone.touchCount} reactions</span>
       </div>
-      <div className="signal-meta-row">
-        <span>{formatTimeframeLabel(signal.timeframe)} execution</span>
-        <span>{signal.structure}</span>
-        <span>{signal.source}</span>
-      </div>
-      <div className="signal-reasoning">
-        {signal.reasoning.map((reason) => <p key={reason}>{reason}</p>)}
-      </div>
+      <details className="signal-setup-details">
+        <summary>Setup details</summary>
+        <div className="signal-setup-details-content">
+          <div className="signal-meta-row">
+            <span>{formatTimeframeLabel(signal.timeframe)} execution</span>
+            <span>{signal.structure}</span>
+            <span>{signal.source}</span>
+          </div>
+          <div className="signal-reasoning">
+            {signal.reasoning.map((reason) => <p key={reason}>{reason}</p>)}
+          </div>
+        </div>
+      </details>
     </div>
   );
 }
