@@ -61,7 +61,7 @@ function resultFor(timeframe: SignalTimeframe, signal: TradingSignal | null): Si
 }
 
 describe("SignalScanner", () => {
-  it("scans all eleven timeframes and registers a repeated setup only once", () => {
+  it("scans all eleven timeframes and registers a repeated setup only once", async () => {
     const quote = createQuote();
     const signal = {
       id: "XAUUSD:BUY:5m:feed-a:1",
@@ -103,7 +103,7 @@ describe("SignalScanner", () => {
     const quotes = { getSnapshot: vi.fn(() => quoteState) };
     const registered = new Set<string>();
     const outcomes = {
-      register: vi.fn((candidate: TradingSignal) => {
+      registerPersisted: vi.fn((candidate: TradingSignal) => {
         if (registered.has(candidate.id)) return false;
         registered.add(candidate.id);
         return true;
@@ -124,14 +124,14 @@ describe("SignalScanner", () => {
       notifySetup,
     );
 
-    const first = scanner.scanQuote(quote);
-    const second = scanner.scanQuote(quote);
+    const first = await scanner.scanQuote(quote);
+    const second = await scanner.scanQuote(quote);
 
     expect(first?.status).toBe("SIGNAL");
     expect(first?.timeframeResults.map((item) => item.timeframe)).toEqual(["1M", "1w", "1d", "4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m"]);
     expect(first?.timeframeResults.filter((item) => item.status === "SIGNAL")).toHaveLength(1);
     expect(second?.generatedCount).toBe(1);
-    expect(outcomes.register).toHaveBeenCalledTimes(2);
+    expect(outcomes.registerPersisted).toHaveBeenCalledTimes(2);
     expect(notifySetup).toHaveBeenCalledTimes(1);
     expect(notifySetup).toHaveBeenCalledWith([signal]);
     expect(scanner.getSnapshot().totalScans).toBe(2);
@@ -141,7 +141,7 @@ describe("SignalScanner", () => {
 
 
 
-  it("retains developing zone candidates without registering or notifying them as trades", () => {
+  it("retains developing zone candidates without registering or notifying them as trades", async () => {
     const quote = createQuote();
     const base = resultFor("5m", null);
     const candidateResult: SignalEngineResult = {
@@ -166,7 +166,7 @@ describe("SignalScanner", () => {
         pendingConditions: ["Wait for a completed rejection candle at supply/resistance."],
       },
     };
-    const outcomes = { register: vi.fn(() => true) };
+    const outcomes = { registerPersisted: vi.fn(() => true) };
     const notifySetup = vi.fn();
     const scanner = new SignalScanner(
       { getCandles: vi.fn(() => []) } as never,
@@ -193,7 +193,7 @@ describe("SignalScanner", () => {
       notifySetup,
     );
 
-    const record = scanner.scanQuote(quote);
+    const record = await scanner.scanQuote(quote);
     const fiveMinute = record.timeframeResults.find((item) => item.timeframe === "5m");
 
     expect(record.status).toBe("NO_SETUP");
@@ -201,11 +201,11 @@ describe("SignalScanner", () => {
     expect(fiveMinute?.candidate?.side).toBe("SELL");
     expect(fiveMinute?.candidate?.state).toBe("WATCHING");
     expect(fiveMinute?.candidate?.zone.kind).toBe("SUPPLY_RESISTANCE");
-    expect(outcomes.register).not.toHaveBeenCalled();
+    expect(outcomes.registerPersisted).not.toHaveBeenCalled();
     expect(notifySetup).not.toHaveBeenCalled();
   });
 
-  it("sends one grouped notification for same-direction setups across timeframes", () => {
+  it("sends one grouped notification for same-direction setups across timeframes", async () => {
     const quote = createQuote();
     const makeSignal = (timeframe: "4h" | "1h" | "15m"): TradingSignal => ({
       id: "XAUUSD:SELL:" + timeframe + ":feed-a:1",
@@ -229,8 +229,14 @@ describe("SignalScanner", () => {
     } as unknown as TradingSignal);
     const signals = [makeSignal("4h"), makeSignal("1h"), makeSignal("15m")];
     const byTimeframe = new Map(signals.map((signal) => [signal.timeframe, signal]));
-    const outcomes = { register: vi.fn(() => true) };
-    const notifySetup = vi.fn();
+    const eventOrder: string[] = [];
+    const outcomes = {
+      registerPersisted: vi.fn(async () => {
+        eventOrder.push("history-saved");
+        return true;
+      }),
+    };
+    const notifySetup = vi.fn(() => { eventOrder.push("setup-notified"); });
     const published: TradingSignal[] = [];
     const scanner = new SignalScanner(
       { getCandles: vi.fn(() => []) } as never,
@@ -244,19 +250,20 @@ describe("SignalScanner", () => {
     );
     scanner.subscribeNewSignals((signal) => published.push(signal));
 
-    const record = scanner.scanQuote(quote);
+    const record = await scanner.scanQuote(quote);
 
     expect(record.generatedCount).toBe(3);
     expect(notifySetup).toHaveBeenCalledOnce();
     expect(notifySetup).toHaveBeenCalledWith(signals);
     expect(published).toEqual(signals);
+    expect(eventOrder).toEqual(["history-saved", "history-saved", "history-saved", "setup-notified"]);
   });
 
-  it("does not analyze or count XAUUSD ticks while its market session is closed", () => {
+  it("does not analyze or count XAUUSD ticks while its market session is closed", async () => {
     const saturday = Date.parse("2026-11-28T12:00:00Z");
     const quote = { ...createQuote(), receivedTimeMs: saturday, sourceTimeMs: saturday };
     const analyze = vi.fn();
-    const outcomes = { register: vi.fn() };
+    const outcomes = { registerPersisted: vi.fn() };
     const scanner = new SignalScanner(
       { getCandles: vi.fn(() => []) } as never,
       { getSnapshot: vi.fn(() => ({ freshness: "LIVE" })) } as never,
@@ -265,12 +272,12 @@ describe("SignalScanner", () => {
       analyze as never,
     );
 
-    const record = scanner.scanQuote(quote);
+    const record = await scanner.scanQuote(quote);
     expect(record.status).toBe("MARKET_CLOSED");
     expect(record.scanCount).toBe(0);
     expect(record.sessionDetail).toContain("weekend closure");
     expect(analyze).not.toHaveBeenCalled();
-    expect(outcomes.register).not.toHaveBeenCalled();
+    expect(outcomes.registerPersisted).not.toHaveBeenCalled();
     expect(scanner.getSnapshot().totalScans).toBe(0);
     expect(scanner.getSnapshot().records).toHaveLength(1);
   });
@@ -280,7 +287,7 @@ describe("SignalScanner", () => {
     const scanner = new SignalScanner(
       { addQuoteObserver: vi.fn(() => vi.fn()) } as never,
       { getSnapshot: vi.fn() } as never,
-      { register: vi.fn() } as never,
+      { registerPersisted: vi.fn() } as never,
       () => saturday,
     );
 
@@ -302,7 +309,7 @@ describe("SignalScanner", () => {
     scanner.stop();
   });
 
-  it("does not scan or publish an unselected commodity", () => {
+  it("does not scan or publish an unselected commodity", async () => {
     const unselectedQuote = {
       ...createQuote(),
       instrumentId: "XAGUSD",
@@ -312,12 +319,12 @@ describe("SignalScanner", () => {
     const scanner = new SignalScanner(
       { getCandles: vi.fn(() => []) } as never,
       { getSnapshot: vi.fn(() => ({ freshness: "LIVE" })) } as never,
-      { register: vi.fn() } as never,
+      { registerPersisted: vi.fn() } as never,
       () => now,
       analyze as never,
     );
 
-    const result = scanner.scanQuote(unselectedQuote);
+    const result = await scanner.scanQuote(unselectedQuote);
 
     expect(result.sessionDetail).toContain("Not selected in Settings");
     expect(analyze).not.toHaveBeenCalled();
@@ -325,7 +332,7 @@ describe("SignalScanner", () => {
     expect(scanner.getSnapshot().totalScans).toBe(0);
   });
 
-  it("continues scanning BTCUSD during the FX and gold weekend closure", () => {
+  it("continues scanning BTCUSD during the FX and gold weekend closure", async () => {
     const saturday = Date.parse("2026-11-28T12:00:00Z");
     const quote = {
       ...createQuote(),
@@ -353,12 +360,12 @@ describe("SignalScanner", () => {
         quoteAgeMs: 0,
         quote,
       })) } as never,
-      { register: vi.fn() } as never,
+      { registerPersisted: vi.fn() } as never,
       () => saturday,
       analyze,
     );
 
-    expect(scanner.scanQuote(quote)?.status).toBe("NO_SETUP");
+    expect((await scanner.scanQuote(quote)).status).toBe("NO_SETUP");
     expect(analyze).toHaveBeenCalledTimes(11);
     expect(scanner.getSnapshot().totalScans).toBe(1);
   });
@@ -370,7 +377,7 @@ describe("SignalScanner", () => {
       observer.current = listener;
       return vi.fn();
     });
-    const outcomes = { register: vi.fn() };
+    const outcomes = { registerPersisted: vi.fn() };
     const scanner = new SignalScanner(
       { addQuoteObserver, getCandles: vi.fn(() => []) } as never,
       { getSnapshot: vi.fn() } as never,
@@ -383,7 +390,7 @@ describe("SignalScanner", () => {
     observer.current?.({ ...createQuote(), transport });
 
     expect(analyze).not.toHaveBeenCalled();
-    expect(outcomes.register).not.toHaveBeenCalled();
+    expect(outcomes.registerPersisted).not.toHaveBeenCalled();
     expect(scanner.getSnapshot().totalScans).toBe(0);
     scanner.stop();
   });
@@ -394,7 +401,7 @@ describe("SignalScanner", () => {
     const scanner = new SignalScanner(
       { addQuoteObserver } as never,
       { getSnapshot: vi.fn() } as never,
-      { register: vi.fn() } as never,
+      { registerPersisted: vi.fn() } as never,
     );
     scanner.start();
     scanner.start();
