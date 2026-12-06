@@ -1092,3 +1092,18 @@ def test_recorder_keeps_tick_only_demo_batch_item_when_market_candle_endpoint_fa
     assert 'tick_only_market_data = {' in unavailable_branch
     assert 'demo_batch_items.append((symbol, timeframe, tick_only_market_data, False))' in unavailable_branch
     assert 'demo_diagnostic_pairs.append((tick_only_market_data, diagnostic, symbol, timeframe))' in unavailable_branch
+
+
+def test_demo_account_restores_original_stop_for_open_legacy_break_even_trade_only():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    account_reader = code[code.index("def get_demo_account("):code.index("\\ndef initialize_clean_v1_demo_history")]
+    assert "UPDATE goldsight_demo_trades AS d" in account_reader
+    assert "SET stop_loss = h.stop_loss" in account_reader
+    assert "d.status = 'OPEN'" in account_reader
+    assert "d.stop_loss = d.entry" in account_reader
+    assert "d.setup_id = h.id" in account_reader
+    assert "d.side = h.side" in account_reader
+    assert "d.stop_loss = h.stop_loss" in account_reader
