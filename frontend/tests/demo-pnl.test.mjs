@@ -9,7 +9,7 @@ import {
   demoPnlTone,
 } from "../src/demoPnl.js";
 
-const NOW = Date.parse("2026-12-05T20:49:30.000Z");
+const NOW = Date.parse("2026-12-05T20:49:03.000Z");
 
 const btcTrade = {
   symbol: "BTCUSD",
@@ -87,6 +87,37 @@ test("risk-based fallback scales floating P/L to remaining volume after TP1", ()
 
   assert.equal(mark.reference, true);
   assert.ok(Math.abs(mark.pnl - 250) < 0.000001);
+});
+
+test("zero-volume TP1 and TP2 keep full risk exposure; TP3 leaves exactly half", () => {
+  const trade = {
+    symbol: "EURUSD",
+    side: "SELL",
+    entry: 1.1000,
+    stop_loss: 1.1100,
+    risk_amount: 1000,
+    tp1_done: true,
+    tp2_done: true,
+    tp3_done: false,
+    tp1_close_pct: 0,
+    tp2_close_pct: 0,
+    tp3_close_pct: 50,
+    setup_provider: "OANDA v20 API",
+  };
+  const quote = {
+    status: "LIVE",
+    provider: "OANDA v20 API",
+    price: 1.0950,
+    bid: 1.0949,
+    ask: 1.0951,
+    updated_at: "2026-12-05T20:49:00.000Z",
+  };
+
+  const beforeTp3 = calculateDemoPositionMark(trade, quote, NOW);
+  const afterTp3 = calculateDemoPositionMark({ ...trade, tp3_done: true }, quote, NOW);
+
+  assert.ok(Math.abs(beforeTp3.pnl - 490) < 0.000001);
+  assert.ok(Math.abs(afterTp3.pnl - 245) < 0.000001);
 });
 
 test("partial account summary shows priced P/L without treating unpriced trades as zero", () => {

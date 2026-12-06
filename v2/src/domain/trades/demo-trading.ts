@@ -6,7 +6,7 @@ export const DEMO_MAX_RISK_PERCENT = 5;
 export const DEMO_MAX_OPEN_POSITIONS = 3;
 export const DEMO_DEFAULT_RISK_PERCENT = 1;
 /** Fractions of the original demo position closed at each target for new trades. */
-export const DEMO_DEFAULT_SCALE_OUT_PLAN = [0.15, 0.25, 0.30, 0.30] as const;
+export const DEMO_DEFAULT_SCALE_OUT_PLAN = [0, 0, 0.50, 0.50] as const;
 const LEGACY_FOUR_TARGET_SCALE_OUT_PLAN = [0.50, 0.25, 0.125, 0.125] as const;
 const DEMO_ACCOUNT_ID = "primary";
 const DEMO_DATABASE = "tradesight-v2-demo-account";

@@ -425,33 +425,6 @@ def test_database_pool_capacity_is_configurable_but_bounded(monkeypatch):
 
 
 
-def test_setup_activation_event_only_emits_on_detected_to_active_transition():
-    from app.setup_history import _setup_activation_notification_event
-
-    entered_at = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
-    row = {
-        "id": 42,
-        "side": "BUY",
-        "signal_time": datetime(2026, 12, 4, 11, 0, tzinfo=timezone.utc),
-        "entry": 4000.0,
-        "stop_loss": 3990.0,
-        "take_profits": [4010.0, 4020.0],
-        "status": "DETECTED",
-    }
-
-    event = _setup_activation_notification_event(row, "XAUUSD", "15m", entered_at)
-    assert event is not None
-    assert event["event_type"] == "ACTIVE"
-    assert event["setup_id"] == 42
-    assert event["entry"] == 4000.0
-    assert event["outcome_at"] == entered_at.isoformat()
-
-    assert _setup_activation_notification_event(row, "XAUUSD", "15m", None) is None
-    already_active = {**row, "status": "ACTIVE"}
-    assert _setup_activation_notification_event(already_active, "XAUUSD", "15m", entered_at) is None
-
-
-
 def test_quote_crossing_detection_is_directional():
     from app.setup_history import _quote_crosses_level
 
@@ -520,8 +493,16 @@ def test_activation_candle_cannot_immediately_stop_a_sell_setup(monkeypatch):
     import app.push_notifications as notifications
 
     monkeypatch.setattr(history, "database_configured", lambda: True)
-    monkeypatch.setattr(notifications, "queue_trade_outcome_notification", lambda *args, **kwargs: None)
-    monkeypatch.setattr(notifications, "send_trade_outcome_notification", lambda *args, **kwargs: None)
+    queued_outcomes = []
+    sent_outcomes = []
+    monkeypatch.setattr(
+        notifications, "queue_trade_outcome_notification",
+        lambda _conn, event: queued_outcomes.append(event),
+    )
+    monkeypatch.setattr(
+        notifications, "send_trade_outcome_notification",
+        lambda event: sent_outcomes.append(event),
+    )
 
     now_ts = int(datetime.now(timezone.utc).timestamp())
     four_hours = 4 * 60 * 60
@@ -601,3 +582,5 @@ def test_activation_candle_cannot_immediately_stop_a_sell_setup(monkeypatch):
     updates = [sql for sql, _ in statements if "UPDATE goldsight_setup_history" in sql]
     assert any("SET status='ACTIVE'" in sql for sql in updates)
     assert not any("SET status=%s" in sql and "outcome_price" in sql for sql in updates)
+    assert queued_outcomes == []
+    assert sent_outcomes == []

@@ -425,29 +425,6 @@ def _new_outcome_events(previous_hits: set[int], touched_indices: list[int], sto
     return events
 
 
-def _setup_activation_notification_event(
-    row: dict[str, Any], symbol: str, timeframe: str, entered_at: datetime | None,
-) -> dict[str, Any] | None:
-    """Build the once-only activation event when a DETECTED setup first touches entry."""
-    if row.get("status") != "DETECTED" or entered_at is None:
-        return None
-    signal_time = row["signal_time"]
-    signal_time_text = signal_time.isoformat() if hasattr(signal_time, "isoformat") else str(signal_time)
-    return {
-        "setup_id": row["id"],
-        "signal_key": f"{symbol}:{timeframe}:{row['side']}:{signal_time_text}",
-        "symbol": symbol,
-        "timeframe": timeframe,
-        "side": row["side"],
-        "signal_time": signal_time_text,
-        "entry": float(row["entry"]),
-        "stop_loss": float(row["stop_loss"]),
-        "take_profits": [float(value) for value in (row.get("take_profits") or [])],
-        "event_type": "ACTIVE",
-        "outcome_at": entered_at.isoformat(),
-    }
-
-
 def _quote_crosses_level(previous_price: float | None, current_price: float, level: float, side: str, kind: str) -> bool:
     """Detect a directional level crossing from consecutive validated quotes."""
     if previous_price is None or previous_price == current_price:
@@ -520,12 +497,10 @@ def refresh_setup_outcomes_from_quote(
             if outcome_at <= row["signal_time"]:
                 continue
 
-            activation_event = None
             if entered_at is None:
                 if not _quote_crosses_level(previous_price, current_price, entry, side, "ENTRY"):
                     continue
                 entered_at = outcome_at
-                activation_event = _setup_activation_notification_event(row, symbol, timeframe, entered_at)
                 conn.execute(
                     """UPDATE goldsight_setup_history
                        SET status='ACTIVE', entered_at=%s
@@ -533,10 +508,9 @@ def refresh_setup_outcomes_from_quote(
                     (entered_at, row["id"]),
                 )
                 updated += 1
-                if activation_event:
-                    outcome_events.append(activation_event)
-                # Do not infer a target/stop from the same sparse quote that
-                # first confirms entry; the next quote establishes progression.
+                # Entry activation is an internal history state only. The setup
+                # notification was sent when the setup was saved to Setup History.
+                # Do not infer TP/SL from the same sparse quote.
                 continue
 
             touched = [
@@ -605,7 +579,6 @@ def refresh_setup_outcomes_from_quote(
             updated += 1
 
         if outcome_events:
-            outcome_events.sort(key=lambda event: 0 if event.get("event_type") == "ACTIVE" else 1)
             from app.push_notifications import queue_trade_outcome_notification
             for event in outcome_events:
                 queue_trade_outcome_notification(conn, event)
@@ -741,10 +714,6 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                         )
                         break
                     final_status, final_price, final_stamp = candle_status, candle_price, stamp
-            activation_event = _setup_activation_notification_event(row, symbol, timeframe, entered_at)
-            if activation_event is not None:
-                outcome_events.append(activation_event)
-
             targets_json = json.dumps(sorted(hit_indices))
             if final_status:
                 conn.execute(

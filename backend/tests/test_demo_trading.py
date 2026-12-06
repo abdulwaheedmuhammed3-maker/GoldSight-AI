@@ -292,25 +292,24 @@ def test_demo_staged_tp_management_requires_four_target_setup():
     assert "When a completed candle touches both SL and a target" in code
 
 
-def test_demo_scaleout_plan_uses_requested_percentages_and_preserves_open_legacy_trades():
+def test_demo_scaleout_plan_uses_tp3_tp4_half_and_preserves_open_legacy_trades():
     from app.demo_trading import _remaining_trade_fraction, _tp_scaleout_percentages
 
     new_trade = {
-        "tp1_close_pct": 15.0, "tp2_close_pct": 25.0, "tp3_close_pct": 30.0,
+        "tp1_close_pct": 0.0, "tp2_close_pct": 0.0, "tp3_close_pct": 50.0,
         "tp1_done": False, "tp2_done": False, "tp3_done": False,
     }
-    assert _tp_scaleout_percentages(new_trade) == (15.0, 25.0, 30.0)
-    assert sum(_tp_scaleout_percentages(new_trade)) == 70.0
+    assert _tp_scaleout_percentages(new_trade) == (0.0, 0.0, 50.0)
     assert _remaining_trade_fraction(new_trade) == 1.0
 
     new_trade["tp1_done"] = True
-    assert _remaining_trade_fraction(new_trade) == 0.85
+    assert _remaining_trade_fraction(new_trade) == 1.0
     new_trade["tp2_done"] = True
-    assert _remaining_trade_fraction(new_trade) == 0.60
+    assert _remaining_trade_fraction(new_trade) == 1.0
     new_trade["tp3_done"] = True
-    assert _remaining_trade_fraction(new_trade) == 0.30
+    assert _remaining_trade_fraction(new_trade) == 0.5
 
-    # Existing positions that predate the new columns keep their old saved/default plan.
+    # Existing positions without an explicitly saved plan keep their old allocation.
     legacy_trade = {"tp1_done": True, "tp2_done": False, "tp3_done": False}
     assert _tp_scaleout_percentages(legacy_trade) == (50.0, 25.0, 12.5)
     assert _remaining_trade_fraction(legacy_trade) == 0.50
@@ -318,6 +317,7 @@ def test_demo_scaleout_plan_uses_requested_percentages_and_preserves_open_legacy
     assert _remaining_trade_fraction(legacy_trade) == 0.25
     legacy_trade["tp3_done"] = True
     assert _remaining_trade_fraction(legacy_trade) == 0.125
+
 
 
 def test_demo_stop_after_partial_tp_closes_only_remaining_volume():

@@ -227,7 +227,7 @@ def _tp_scaleout_percentages(trade: dict[str, Any]) -> tuple[float, float, float
     """Read each trade's persisted TP scale-out plan.
 
     Legacy positions default to the former 50/25/12.5% plan. New entries
-    persist 15/25/30%, so changing the default never alters an open trade.
+    persist 0/0/50%, leaving the remaining 50% for TP4.
     """
     defaults = (50.0, 25.0, 12.5)
     raw = (
@@ -240,7 +240,7 @@ def _tp_scaleout_percentages(trade: dict[str, Any]) -> tuple[float, float, float
     except (TypeError, ValueError):
         return defaults
     if (
-        not all(math.isfinite(value) and 0 < value <= 100 for value in values)
+        not all(math.isfinite(value) and 0 <= value <= 100 for value in values)
         or sum(values) >= 100
     ):
         return defaults
@@ -837,7 +837,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                   exit_price=%s,pnl=%s,partial_pnl=%s,close_reason='TP3',lot_size=0,
                   tp1_done=TRUE,tp2_done=TRUE WHERE id=%s""",
                   (now, targets[2], total_pnl, total_pnl, trade["id"]))
-            elif newly_realized:
+            elif realized_events:
                 partial_pnl += newly_realized
                 conn.execute("""UPDATE goldsight_demo_trades SET lot_size=%s,stop_loss=%s,
                   tp1_done=%s,tp2_done=%s,tp3_done=%s,partial_pnl=%s,pnl=%s,close_reason=%s,last_mark_price=%s,last_mark_at=%s WHERE id=%s""",
@@ -852,9 +852,10 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                        VALUES (%s,%s,%s,%s,%s,%s)""",
                     (trade["id"], event_type, event_price, volume_closed, event_pnl, now),
                 )
+            if realized_events:
+                trade_state_changed = True
             if newly_realized:
                 conn.execute("UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1", (newly_realized, now))
-                trade_state_changed = True
 
         # Recorder-driven automatic demo execution takes its saved-setup queue
         # path below. Avoid the legacy quote/risk/capacity path entirely when
@@ -1068,7 +1069,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                           (saved_setup["id"], key, symbol, timeframe, side, float(entry), float(stop), float(targets[0]),
                            float(sizing["estimated_loss"]), now, signal_candle_time,
                            float(sizing["recommended_lot"]), float(sizing["estimated_margin"]), fx_rate, contract_size,
-                           json.dumps([float(value) for value in targets[:4]]), float(saved_setup.get("confidence") or 0), True, float(entry), 15.0, 25.0, 30.0))
+                           json.dumps([float(value) for value in targets[:4]]), float(saved_setup.get("confidence") or 0), True, float(entry), 0.0, 0.0, 50.0))
                 except (TypeError, ValueError, KeyError) as sizing_exc:
                     diagnostics.update(status="REJECTED", reason=f"Demo position sizing error: {sizing_exc}")
                     logger.warning("Demo sizing rejected %s %s: %s", symbol, timeframe, sizing_exc)
@@ -1211,7 +1212,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
                 entry, stop, float(targets[0]), risk_amount, now,
                 int(signal_time.timestamp()), lot_size, float(sizing["estimated_margin_ngn"]),
                 quote_rate, contract_size, json.dumps([float(value) for value in targets[:4]]),
-                float(queued.get("confidence") or 0), True, entry, 15.0, 25.0, 30.0,
+                float(queued.get("confidence") or 0), True, entry, 0.0, 0.0, 50.0,
             ),
         ).fetchone()
         conn.execute(
@@ -1499,7 +1500,7 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
                 float(sizing["estimated_loss_ngn"]), now, candle_time, lot_size,
                 float(sizing["estimated_margin_ngn"]), float(sizing["quote_to_ngn_rate"]),
                 contract_size, json.dumps([float(value) for value in targets[:4]]),
-                float(setup.get("confidence") or 0), True, entry, 15.0, 25.0, 30.0,
+                float(setup.get("confidence") or 0), True, entry, 0.0, 0.0, 50.0,
             ),
         )
         conn.commit()
@@ -1660,7 +1661,7 @@ def get_demo_account() -> dict[str, Any]:
           "max_open_trades":MAX_OPEN_TRADES,"risk_per_trade_pct":float(account.get("risk_per_trade_pct") or DEFAULT_RISK_PCT),
           "max_margin_utilization_pct":MAX_MARGIN_UTILIZATION*100,
           "auto_trade":bool(account.get("auto_trade", False)),
-          "management":"New demo trades require four validated targets and scale out 15% at TP1, 25% at TP2, 30% at TP3 and the final 30% at TP4. Each trade stores its own scale-out percentages, so existing positions keep the plan they were opened with. Stop moves to breakeven after TP1. SL closes remaining volume. When a completed candle touches both SL and a target, SL is prioritized because candle data cannot prove intrabar order.",
+          "management":"New demo trades require four validated targets and scale out 0% at TP1, 0% at TP2, 50% at TP3 and the final 50% at TP4. Each trade stores its own scale-out percentages, so existing positions keep the plan they were opened with. Stop moves to breakeven after TP1. SL closes remaining volume. When a completed candle touches both SL and a target, SL is prioritized because candle data cannot prove intrabar order.",
           "sizing_note":"Demo starts at ₦300,000. When Auto Trade is ON, eligible persisted BUY/SELL setups may open automatically subject to the account position cap. When OFF, new setups require explicit manual approval. Simulated P/L is not a broker statement. Live completed candles manage TP/SL outcomes.",
           "risk_engine":"SIGNAL_DRIVEN_PAPER_EXECUTION",
           "fx_rate_configured":_quote_to_ngn_demo_rate("XAUUSD")[0] is not None,

@@ -67,9 +67,10 @@ describe("notifySignalSetups", () => {
 
     expect(LocalNotifications.schedule).toHaveBeenCalledOnce();
     const notification = vi.mocked(LocalNotifications.schedule).mock.calls[0][0].notifications[0];
-    expect(notification.title).toContain("BTCUSD · SELL setup validated");
+    expect(notification.title).toContain("BTCUSD · SELL setup saved");
     expect(notification.title).toContain("4H / 1H / 15m");
     expect(notification.body).toContain("3 timeframe setups");
+    expect(notification.title).toContain("setup saved");
     expect(notification.largeBody).toContain("Entry 58,035.62");
     expect(notification.largeBody).toContain("SL 58,388.87");
     expect(notification.largeBody).toContain("TP1 57,682.37");
@@ -96,6 +97,8 @@ describe("DeviceOutcomeNotification", () => {
 
       expect(LocalNotifications.checkPermissions).toHaveBeenCalledOnce();
       expect(LocalNotifications.schedule).toHaveBeenCalledOnce();
+      expect(vi.mocked(LocalNotifications.schedule).mock.calls[0][0].notifications[0].body).not.toContain("observed");
+      expect(vi.mocked(LocalNotifications.schedule).mock.calls[0][0].notifications[0].body).toContain("price");
       expect(LocalNotifications.schedule).toHaveBeenCalledWith(
         expect.objectContaining({
           notifications: [
