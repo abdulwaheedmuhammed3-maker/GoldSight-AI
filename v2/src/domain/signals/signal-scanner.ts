@@ -9,7 +9,6 @@ import {
   readVisibleInstrumentSymbols,
 } from "../market-data/feed-preferences";
 import type { OutcomeMonitor } from "./outcome-monitor";
-import { notifySignalSetups } from "./notification-service";
 import {
   analyzeTradingSignal,
   SIGNAL_TIMEFRAMES,
@@ -53,7 +52,6 @@ export interface SignalScannerSnapshot {
 type ScannerListener = (snapshot: SignalScannerSnapshot) => void;
 type NewSignalListener = (signal: TradingSignal) => void;
 type SignalAnalyzer = (input: SignalEngineInput) => SignalEngineResult;
-type SetupNotifier = (signals: readonly TradingSignal[]) => void | Promise<void>;
 
 const SCANNER_CACHE_KEY = "tradesight-v2-signal-scanner-records-v1";
 
@@ -105,19 +103,7 @@ export class SignalScanner {
     private readonly outcomes: OutcomeMonitor,
     private readonly now: () => number = Date.now,
     private readonly analyze: SignalAnalyzer = analyzeTradingSignal,
-    private readonly notifySetup: SetupNotifier = notifySignalSetups,
   ) {}
-
-  private alertNewSetups(signals: readonly TradingSignal[]): void {
-    if (signals.length === 0) return;
-    try {
-      void Promise.resolve(this.notifySetup(signals)).catch((error: unknown) => {
-        console.error("TradeSight could not notify newly validated setups", error);
-      });
-    } catch (error) {
-      console.error("TradeSight could not notify newly validated setups", error);
-    }
-  }
 
   start(): void {
     if (this.removeQuoteObserver) return;
@@ -299,30 +285,16 @@ export class SignalScanner {
     }));
 
     const signalIds: string[] = [];
-    const newlyRegisteredSignals: TradingSignal[] = [];
     let generatedNow = 0;
 
     for (const { result } of results) {
       if (!result.signal) continue;
       signalIds.push(result.signal.id);
-      if (await this.outcomes.registerPersisted(result.signal)) {
+      if (await this.outcomes.registerPersisted(result.signal, quote)) {
         generatedNow += 1;
-        newlyRegisteredSignals.push(result.signal);
-        // Demo trading and other subscribers still receive each timeframe setup.
+        // Persisted setups stay silent until OutcomeMonitor confirms entry was reached.
         this.publishNewSignal(result.signal);
       }
-    }
-
-    // Multiple timeframe candidates can validate on the same market tick.
-    // Send one device alert per direction instead of vibrating once per timeframe.
-    const bySide = new Map<TradingSignal["side"], TradingSignal[]>();
-    for (const signal of newlyRegisteredSignals) {
-      const group = bySide.get(signal.side) ?? [];
-      group.push(signal);
-      bySide.set(signal.side, group);
-    }
-    for (const group of bySide.values()) {
-      this.alertNewSetups(group);
     }
 
     const timeframeResults: SignalTimeframeScan[] = results.map(({ timeframe, result }) => ({

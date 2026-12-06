@@ -114,14 +114,12 @@ describe("SignalScanner", () => {
         ? resultFor("5m", signal)
         : resultFor(input.targetTimeframe ?? "5m", null),
     );
-    const notifySetup = vi.fn();
     const scanner = new SignalScanner(
       market as never,
       quotes as never,
       outcomes as never,
       () => now,
       analyze,
-      notifySetup,
     );
 
     const first = await scanner.scanQuote(quote);
@@ -132,8 +130,7 @@ describe("SignalScanner", () => {
     expect(first?.timeframeResults.filter((item) => item.status === "SIGNAL")).toHaveLength(1);
     expect(second?.generatedCount).toBe(1);
     expect(outcomes.registerPersisted).toHaveBeenCalledTimes(2);
-    expect(notifySetup).toHaveBeenCalledTimes(1);
-    expect(notifySetup).toHaveBeenCalledWith([signal]);
+    expect(outcomes.registerPersisted).toHaveBeenCalledWith(signal, quote);
     expect(scanner.getSnapshot().totalScans).toBe(2);
     expect(scanner.getSnapshot().totalSignals).toBe(1);
     expect(analyze).toHaveBeenCalledTimes(22);
@@ -167,7 +164,6 @@ describe("SignalScanner", () => {
       },
     };
     const outcomes = { registerPersisted: vi.fn(() => true) };
-    const notifySetup = vi.fn();
     const scanner = new SignalScanner(
       { getCandles: vi.fn(() => []) } as never,
       { getSnapshot: vi.fn(() => ({
@@ -190,7 +186,6 @@ describe("SignalScanner", () => {
           ? candidateResult
           : resultFor(input.targetTimeframe ?? "5m", null),
       ),
-      notifySetup,
     );
 
     const record = await scanner.scanQuote(quote);
@@ -202,10 +197,9 @@ describe("SignalScanner", () => {
     expect(fiveMinute?.candidate?.state).toBe("WATCHING");
     expect(fiveMinute?.candidate?.zone.kind).toBe("SUPPLY_RESISTANCE");
     expect(outcomes.registerPersisted).not.toHaveBeenCalled();
-    expect(notifySetup).not.toHaveBeenCalled();
   });
 
-  it("sends one grouped notification for same-direction setups across timeframes", async () => {
+  it("saves scanner-detected setups silently and passes the accepted quote to entry monitoring", async () => {
     const quote = createQuote();
     const makeSignal = (timeframe: "4h" | "1h" | "15m"): TradingSignal => ({
       id: "XAUUSD:SELL:" + timeframe + ":feed-a:1",
@@ -219,8 +213,8 @@ describe("SignalScanner", () => {
       entry: 100,
       entryZone: { low: 99, high: 100 },
       stopLoss: 102,
-      takeProfits: { tp1: 98, tp2: 96, tp3: 94 },
-      riskReward: { tp1: 1, tp2: 2, tp3: 3 },
+      takeProfits: { tp1: 98, tp2: 96, tp3: 94, tp4: 92 },
+      riskReward: { tp1: 1, tp2: 2, tp3: 3, tp4: 4 },
       invalidationPrice: 102,
       confidence: 70,
       structure: "BOS",
@@ -229,14 +223,14 @@ describe("SignalScanner", () => {
     } as unknown as TradingSignal);
     const signals = [makeSignal("4h"), makeSignal("1h"), makeSignal("15m")];
     const byTimeframe = new Map(signals.map((signal) => [signal.timeframe, signal]));
-    const eventOrder: string[] = [];
+    const savedOrder: string[] = [];
     const outcomes = {
-      registerPersisted: vi.fn(async () => {
-        eventOrder.push("history-saved");
+      registerPersisted: vi.fn(async (_signal: TradingSignal, initialQuote: CanonicalQuote) => {
+        savedOrder.push("history-saved");
+        expect(initialQuote).toBe(quote);
         return true;
       }),
     };
-    const notifySetup = vi.fn(() => { eventOrder.push("setup-notified"); });
     const published: TradingSignal[] = [];
     const scanner = new SignalScanner(
       { getCandles: vi.fn(() => []) } as never,
@@ -246,17 +240,15 @@ describe("SignalScanner", () => {
       vi.fn((input: SignalEngineInput) =>
         resultFor(input.targetTimeframe ?? "4h", byTimeframe.get(input.targetTimeframe ?? "4h") ?? null),
       ),
-      notifySetup,
     );
     scanner.subscribeNewSignals((signal) => published.push(signal));
 
     const record = await scanner.scanQuote(quote);
 
     expect(record.generatedCount).toBe(3);
-    expect(notifySetup).toHaveBeenCalledOnce();
-    expect(notifySetup).toHaveBeenCalledWith(signals);
+    expect(outcomes.registerPersisted).toHaveBeenCalledTimes(3);
     expect(published).toEqual(signals);
-    expect(eventOrder).toEqual(["history-saved", "history-saved", "history-saved", "setup-notified"]);
+    expect(savedOrder).toEqual(["history-saved", "history-saved", "history-saved"]);
   });
 
   it("does not analyze or count XAUUSD ticks while its market session is closed", async () => {

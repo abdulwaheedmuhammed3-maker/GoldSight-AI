@@ -51,7 +51,6 @@ def test_offline_market_is_not_recorded(monkeypatch):
 
 def test_two_active_setups_allowed_per_symbol_but_a_third_is_blocked(monkeypatch):
     import app.setup_history as history
-    import app.push_notifications as notifications
 
     monkeypatch.setenv("DATABASE_URL", "postgresql://test")
     statements = []
@@ -95,8 +94,6 @@ def test_two_active_setups_allowed_per_symbol_but_a_third_is_blocked(monkeypatch
             return FakeConnection()
 
     monkeypatch.setattr(history, "_get_pool", lambda: FakePool())
-    monkeypatch.setattr(notifications, "classify_order_type", lambda *args: "MARKET")
-    monkeypatch.setattr(notifications, "send_setup_notification", lambda *args, **kwargs: None)
 
     five_minute = _valid_market()
     fifteen_minute = _valid_market()
@@ -126,19 +123,15 @@ def test_two_active_setups_allowed_per_symbol_but_a_third_is_blocked(monkeypatch
     assert ":5m:" in signal_keys[0]
     assert ":15m:" in signal_keys[1]
 
-    # Each confirmed setup and its retryable notification outbox row are
-    # written on the same connection before that transaction commits.
+    # Saving a pending setup is silent. A separate entry-trigger event
+    # is created only after live price reaches the saved entry.
     outbox_inserts = [item for item in statements if "INSERT INTO goldsight_notifications" in item[0]]
-    assert len(outbox_inserts) == 3
-    assert [params[0] for _, params in outbox_inserts] == [
-        f"XAUUSD:5m:BUY:MARKET:{five_minute['signal']['signal_time']}",
-        f"XAUUSD:15m:BUY:MARKET:{fifteen_minute['signal']['signal_time']}",
-        f"EURUSD:5m:BUY:MARKET:{first_eurusd['signal']['signal_time']}",
-    ]
-    for index, statement in enumerate(statements):
-        if "INSERT INTO goldsight_setup_history" in statement[0]:
-            assert "INSERT INTO goldsight_notifications" in statements[index + 1][0]
-            assert statements[index + 2][0] == "COMMIT"
+    assert outbox_inserts == []
+    assert all(
+        statements[index + 1][0] == "COMMIT"
+        for index, statement in enumerate(statements)
+        if "INSERT INTO goldsight_setup_history" in statement[0]
+    )
 
 
 
@@ -451,6 +444,102 @@ def test_live_quote_outcome_monitor_ignores_unverified_quotes(monkeypatch):
 
 
 
+
+
+def test_live_quote_entry_touch_emits_trigger_once_and_not_on_detection(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import app.setup_history as history
+    import app.push_notifications as notifications
+
+    monkeypatch.setattr(history, "database_configured", lambda: True)
+    now = datetime.now(timezone.utc)
+    row = {
+        "id": 404,
+        "timeframe": "5m",
+        "side": "BUY",
+        "signal_time": now - timedelta(minutes=2),
+        "entry": 4000.0,
+        "stop_loss": 3980.0,
+        "take_profits": [4010.0, 4020.0, 4030.0, 4040.0],
+        "status": "DETECTED",
+        "entered_at": None,
+        "targets_hit": [],
+        "reached_target": None,
+        "provider": "Test provider",
+    }
+    statements = []
+    queued = []
+    sent = []
+
+    class FakeCursor:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, sql, params=None):
+            self.connection.statements.append((sql, params))
+
+        def fetchall(self):
+            return [row]
+
+    class FakeConnection:
+        def __init__(self):
+            self.statements = statements
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def cursor(self, row_factory=None):
+            return FakeCursor(self)
+
+        def execute(self, sql, params=None):
+            self.statements.append((sql, params))
+            if "SET status='ACTIVE', entered_at=%s" in sql:
+                row["status"] = "ACTIVE"
+                row["entered_at"] = params[0]
+
+        def commit(self):
+            self.statements.append(("COMMIT", None))
+
+    class FakePool:
+        def connection(self):
+            return FakeConnection()
+
+    monkeypatch.setattr(history, "_get_pool", lambda: FakePool())
+    monkeypatch.setattr(
+        notifications, "queue_trade_outcome_notification",
+        lambda _conn, event: queued.append(event),
+    )
+    monkeypatch.setattr(
+        notifications, "send_trade_outcome_notification",
+        lambda event: sent.append(event),
+    )
+
+    quote = {
+        "status": "LIVE",
+        "provider": "Test provider",
+        "price": 3999.0,
+        "updated_at": now.isoformat(),
+    }
+    # BUY LIMIT: price crosses down through the saved entry.
+    assert history.refresh_setup_outcomes_from_quote("XAUUSD", quote, 4001.0) == 1
+    assert [event["event_type"] for event in queued] == ["TRIGGERED"]
+    assert [event["event_type"] for event in sent] == ["TRIGGERED"]
+    assert queued[0]["target_price"] == 4000.0
+
+    # The persisted ACTIVE state prevents a second trigger notification.
+    assert history.refresh_setup_outcomes_from_quote("XAUUSD", quote, 4001.0) == 0
+    assert len(queued) == 1
+    assert len(sent) == 1
+
 def test_setup_history_accepts_all_chart_and_scanner_timeframes():
     expected = {"1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M"}
     assert SUPPORTED_SETUP_TIMEFRAMES == expected
@@ -487,7 +576,7 @@ def test_history_startup_reopens_ambiguous_same_entry_candle_outcomes():
     assert "'SL_HIT','TP1_HIT','TP2_HIT','TP3_HIT','TP4_HIT'" in startup
 
 
-def test_activation_candle_cannot_immediately_stop_a_sell_setup(monkeypatch):
+def test_candle_entry_touch_notifies_trigger_without_same_candle_tp_or_sl(monkeypatch):
     from datetime import datetime, timezone
     import app.setup_history as history
     import app.push_notifications as notifications
@@ -582,5 +671,8 @@ def test_activation_candle_cannot_immediately_stop_a_sell_setup(monkeypatch):
     updates = [sql for sql, _ in statements if "UPDATE goldsight_setup_history" in sql]
     assert any("SET status='ACTIVE'" in sql for sql in updates)
     assert not any("SET status=%s" in sql and "outcome_price" in sql for sql in updates)
-    assert queued_outcomes == []
-    assert sent_outcomes == []
+    assert len(queued_outcomes) == 1
+    assert queued_outcomes[0]["event_type"] == "TRIGGERED"
+    assert queued_outcomes[0]["target_price"] == row["entry"]
+    assert len(sent_outcomes) == 1
+    assert sent_outcomes[0]["event_type"] == "TRIGGERED"

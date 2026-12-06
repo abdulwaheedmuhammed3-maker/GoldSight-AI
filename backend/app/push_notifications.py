@@ -111,6 +111,7 @@ def list_notifications(limit: int = 50) -> list[dict[str, Any]]:
             SELECT id, event_key, title, body, payload, created_at
             FROM goldsight_notifications
             WHERE COALESCE(payload->>'event_type','') <> 'ACTIVE'
+              AND NOT (payload ? 'order_type')
             ORDER BY created_at DESC LIMIT %s
         """, (max(1, min(limit, 100)),)).fetchall()
     for row in rows:
@@ -355,31 +356,13 @@ def send_setup_notification(symbol: str, timeframe: str, signal: dict[str, Any],
 
 
 def retry_pending_setup_notifications(limit: int = 30) -> int:
-    """Retry recent setup alerts that were saved but never accepted by a push provider."""
-    if not database_configured():
-        return 0
-    with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
-        rows = conn.execute("""
-            SELECT payload FROM goldsight_notifications
-            WHERE event_key NOT LIKE 'news:%%'
-              AND event_key NOT LIKE 'trade-outcome:%%'
-              AND push_sent_at IS NULL
-              AND created_at >= %s
-            ORDER BY created_at DESC LIMIT %s
-        """, (datetime.now(timezone.utc) - timedelta(hours=24), max(1, min(limit, 100)))).fetchall()
-    delivered = 0
-    for row in rows:
-        payload = row.get("payload") or {}
-        symbol, timeframe = payload.get("symbol"), payload.get("timeframe")
-        if symbol and timeframe and payload.get("side") in {"BUY", "SELL"}:
-            delivered += send_setup_notification(symbol, timeframe, payload, payload.get("order_type"))
-    return delivered
-
+    """Detection-time setup alerts are intentionally disabled; triggers use outcome events."""
+    return 0
 
 
 
 def _trade_outcome_notification_content(event: dict[str, Any]) -> tuple[str, str, str, dict[str, Any]]:
-    """Build a stable TP/SL event key and display payload for the outbox and send path."""
+    """Build one stable entry-trigger or TP/SL notification payload."""
     symbol = str(event.get("symbol") or "").upper()
     timeframe = str(event.get("timeframe") or "")
     side = str(event.get("side") or "").upper()
@@ -389,24 +372,34 @@ def _trade_outcome_notification_content(event: dict[str, Any]) -> tuple[str, str
     identity = str(setup_id if setup_id is not None else signal_key)
     if not symbol or not timeframe or side not in {"BUY", "SELL"}:
         raise ValueError("A valid symbol, timeframe and trade side are required.")
-    if event_type not in {"TP1", "TP2", "TP3", "TP4", "SL"} or not identity:
-        raise ValueError("A valid setup identity and TP/SL event type are required.")
+    if event_type not in {"TRIGGERED", "TP1", "TP2", "TP3", "TP4", "SL"} or not identity:
+        raise ValueError("A valid TRIGGERED or TP/SL event type is required.")
+
     event_key = f"trade-outcome:{identity}:{event_type}"
-    price = event.get("target_price") if event_type.startswith("TP") else event.get("stop_loss")
-    instrument_label = "XAU" if symbol.startswith("XAU") else "BTC" if symbol.startswith("BTC") else symbol
-    title = f"{instrument_label} · {event_type} HIT · {side} · {timeframe}"
-    body = (
-        f"{symbol} {side} setup reached {event_type} at {_format_notification_price(symbol, price)}. "
-        f"Entry {_format_notification_price(symbol, event.get('entry'))} · "
-        f"SL {_format_notification_price(symbol, event.get('stop_loss'))}"
-    )
+    if event_type == "TRIGGERED":
+        price = event.get("trigger_price", event.get("entry"))
+        title = f"{symbol} · {side} SETUP TRIGGERED · {timeframe}"
+        body = (
+            f"{symbol} {side} setup entry triggered at {_format_notification_price(symbol, price)}. "
+            f"SL {_format_notification_price(symbol, event.get('stop_loss'))}"
+        )
+    else:
+        price = event.get("target_price") if event_type.startswith("TP") else event.get("stop_loss")
+        instrument_label = "XAU" if symbol.startswith("XAU") else "BTC" if symbol.startswith("BTC") else symbol
+        title = f"{instrument_label} · {event_type} HIT · {side} · {timeframe}"
+        body = (
+            f"{symbol} {side} setup reached {event_type} at {_format_notification_price(symbol, price)}. "
+            f"Entry {_format_notification_price(symbol, event.get('entry'))} · "
+            f"SL {_format_notification_price(symbol, event.get('stop_loss'))}"
+        )
+
     payload = {
         **event,
         "event_key": event_key,
         "type": "TRADE_OUTCOME",
         "title": title,
         "body": body,
-        "target_price": price if event_type.startswith("TP") else None,
+        "target_price": price if event_type == "TRIGGERED" or event_type.startswith("TP") else None,
     }
     return event_key, title, body, payload
 

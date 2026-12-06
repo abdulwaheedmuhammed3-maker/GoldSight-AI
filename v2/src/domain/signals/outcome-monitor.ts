@@ -3,7 +3,8 @@ import { isSnapshotQuote } from "../market-data/types";
 import { isMarketSessionOpen } from "../market-data/market-session";
 import type { TradingSignal } from "./signal-engine";
 
-export type OutcomeMilestone = "TP1" | "TP2" | "TP3" | "TP4" | "SL";
+export type OutcomeMilestone = "TRIGGERED" | "TP1" | "TP2" | "TP3" | "TP4" | "SL";
+export type EntryOrderType = "BUY_LIMIT" | "BUY_STOP" | "SELL_LIMIT" | "SELL_STOP" | "MARKET";
 export type SetupOutcomeStatus = "ACTIVE" | "TP3_HIT" | "TP4_HIT" | "SL_HIT";
 
 export interface SetupOutcome {
@@ -13,6 +14,9 @@ export interface SetupOutcome {
   readonly lastEvaluatedSourceTimeMs: number;
   readonly createdAt: number;
   readonly closedAt: number | null;
+  readonly entryOrderType?: EntryOrderType | null;
+  /** Null while price is still waiting at the saved entry. */
+  readonly triggeredAtMs?: number | null;
 }
 
 export interface OutcomeEvent {
@@ -76,7 +80,56 @@ function validSignal(signal: TradingSignal): boolean {
 
 function targetFor(signal: TradingSignal, milestone: OutcomeMilestone): number {
   if (milestone === "SL") return signal.stopLoss;
+  if (milestone === "TRIGGERED") return signal.entry;
   return signal.takeProfits[milestone.toLowerCase() as "tp1" | "tp2" | "tp3" | "tp4"];
+}
+
+function executableEntryPrice(signal: TradingSignal, quote: CanonicalQuote): number | null {
+  const value = signal.side === "BUY" ? quote.ask : quote.bid;
+  return Number.isFinite(value) && value !== null && value > 0 ? value : null;
+}
+
+function classifyEntryOrder(signal: TradingSignal, quote: CanonicalQuote): EntryOrderType | null {
+  const executable = executableEntryPrice(signal, quote);
+  if (executable === null) return null;
+  const tolerance = Math.max(Math.abs(signal.entry) * 1e-8, 1e-8);
+  if (Math.abs(executable - signal.entry) <= tolerance) return "MARKET";
+  if (signal.side === "BUY") return signal.entry < executable ? "BUY_LIMIT" : "BUY_STOP";
+  return signal.entry > executable ? "SELL_LIMIT" : "SELL_STOP";
+}
+
+function entryIsTriggered(orderType: EntryOrderType, entry: number, executable: number): boolean {
+  switch (orderType) {
+    case "BUY_LIMIT": return executable <= entry;
+    case "BUY_STOP": return executable >= entry;
+    case "SELL_LIMIT": return executable >= entry;
+    case "SELL_STOP": return executable <= entry;
+    case "MARKET": return true;
+  }
+}
+
+function makeTriggerEvent(
+  signal: TradingSignal,
+  quote: CanonicalQuote,
+  receivedAtMs: number,
+): OutcomeEvent | null {
+  const price = executableEntryPrice(signal, quote);
+  if (price === null) return null;
+  return Object.freeze({
+    id: signal.id + ":TRIGGERED",
+    setupId: signal.id,
+    instrumentId: signal.instrumentId,
+    side: signal.side,
+    milestone: "TRIGGERED",
+    targetPrice: signal.entry,
+    observedPrice: price,
+    provider: quote.provider,
+    priceBasis: quote.priceBasis,
+    observedPriceBasis: signal.side === "BUY" ? "ask" : "bid",
+    digits: quote.digits,
+    sourceTimeMs: quote.sourceTimeMs,
+    receivedTimeMs: receivedAtMs,
+  });
 }
 
 /**
@@ -167,15 +220,20 @@ export class OutcomeMonitor {
         reachedTargets: [...reached],
         lastEvaluatedSourceTimeMs: lastEventTime,
         closedAt: terminalEvent?.sourceTimeMs ?? setup.closedAt,
+        // Older persisted setups were already considered active; don't
+        // generate a retroactive trigger alert immediately after upgrade.
+        triggeredAtMs: Object.prototype.hasOwnProperty.call(setup, "triggeredAtMs")
+          ? setup.triggeredAtMs ?? null
+          : setup.createdAt,
       }));
     }
     this.publish();
   }
 
-  private async persistAndNotify(setup: SetupOutcome, event: OutcomeEvent): Promise<void> {
+  private async persistAndNotify(setup: SetupOutcome, event: OutcomeEvent, setupAlreadySaved = false): Promise<void> {
     if (this.persistence) {
       try {
-        await this.persistence.saveSetup(setup);
+        if (!setupAlreadySaved) await this.persistence.saveSetup(setup);
         await this.persistence.appendEvent(event);
       } catch (error) {
         console.error("TradeSight could not persist an outcome milestone", error);
@@ -202,6 +260,7 @@ export class OutcomeMonitor {
       lastEvaluatedSourceTimeMs: signal.quoteTimeMs,
       createdAt: now,
       closedAt: null,
+      triggeredAtMs: now,
     });
     this.setups.set(signal.id, setup);
     this.publish();
@@ -213,16 +272,27 @@ export class OutcomeMonitor {
     return true;
   }
 
-  /** Register and persist before the caller emits a new-setup notification. */
-  async registerPersisted(signal: TradingSignal): Promise<boolean> {
+  /** Save a pending entry without notifying until its executable price reaches entry. */
+  async registerPersisted(signal: TradingSignal, initialQuote: CanonicalQuote): Promise<boolean> {
     if (!validSignal(signal) || this.setups.has(signal.id)) return false;
+    if (
+      initialQuote.instrumentId !== signal.instrumentId ||
+      initialQuote.provider !== signal.source ||
+      initialQuote.priceBasis !== signal.priceBasis ||
+      isSnapshotQuote(initialQuote)
+    ) return false;
+
+    const orderType = classifyEntryOrder(signal, initialQuote);
+    const immediate = orderType === "MARKET";
     const setup: SetupOutcome = Object.freeze({
       signal,
       status: "ACTIVE",
       reachedTargets: [],
-      lastEvaluatedSourceTimeMs: signal.quoteTimeMs,
+      lastEvaluatedSourceTimeMs: initialQuote.sourceTimeMs,
       createdAt: this.now(),
       closedAt: null,
+      entryOrderType: orderType,
+      triggeredAtMs: immediate ? initialQuote.sourceTimeMs : null,
     });
     this.setups.set(signal.id, setup);
     if (this.persistence) {
@@ -231,6 +301,14 @@ export class OutcomeMonitor {
       } catch (error) {
         this.setups.delete(signal.id);
         throw error;
+      }
+    }
+
+    if (immediate) {
+      const event = makeTriggerEvent(signal, initialQuote, this.now());
+      if (event) {
+        this.events.set(event.id, event);
+        await this.persistAndNotify(setup, event, true);
       }
     }
     this.publish();
@@ -259,6 +337,46 @@ export class OutcomeMonitor {
         quote.sourceTimeMs <= signal.quoteTimeMs ||
         quote.sourceTimeMs <= current.lastEvaluatedSourceTimeMs
       ) continue;
+
+      const storedTriggerState = Object.prototype.hasOwnProperty.call(current, "triggeredAtMs")
+        ? current.triggeredAtMs ?? null
+        : current.createdAt;
+      if (storedTriggerState === null) {
+        const executable = executableEntryPrice(signal, quote);
+        if (executable === null) continue;
+        const orderType = current.entryOrderType ?? classifyEntryOrder(signal, quote);
+        const pendingUpdate: SetupOutcome = Object.freeze({
+          ...current,
+          entryOrderType: orderType,
+          lastEvaluatedSourceTimeMs: quote.sourceTimeMs,
+        });
+        if (!orderType || !entryIsTriggered(orderType, signal.entry, executable)) {
+          this.setups.set(setupId, pendingUpdate);
+          if (this.persistence) {
+            void this.persistence.saveSetup(pendingUpdate).catch((error: unknown) => {
+              console.error("TradeSight could not persist pending entry progress", error);
+            });
+          }
+          continue;
+        }
+
+        const triggered: SetupOutcome = Object.freeze({
+          ...pendingUpdate,
+          triggeredAtMs: quote.sourceTimeMs,
+        });
+        this.setups.set(setupId, triggered);
+        const triggerEvent = makeTriggerEvent(signal, quote, receivedAtMs);
+        if (triggerEvent && !this.events.has(triggerEvent.id)) {
+          this.events.set(triggerEvent.id, triggerEvent);
+          emitted.push(triggerEvent);
+          void this.persistAndNotify(triggered, triggerEvent);
+        } else if (this.persistence) {
+          void this.persistence.saveSetup(triggered).catch((error: unknown) => {
+            console.error("TradeSight could not persist triggered entry state", error);
+          });
+        }
+        continue;
+      }
 
       // A BUY closes by selling at bid; a SELL closes by buying at ask.
       // Monitoring targets against last/mid would create broker-like false hits.
