@@ -718,9 +718,8 @@ function CollapsibleSection({ title, children, visible = true, defaultOpen = fal
     try { window.localStorage.setItem(storageKey, String(open)) } catch { /* storage may be unavailable */ }
   }, [storageKey, open])
   return <section className={`compact-expand-card ${open ? 'is-open' : ''}`} style={{ display: visible ? 'block' : 'none' }}>
-    <button type="button" className={summary ? 'compact-expand-tab has-summary' : 'compact-expand-tab'} aria-expanded={open} onClick={() => setOpen(value => !value)}>
+    <button type="button" className={summary ? 'compact-expand-tab has-summary' : 'compact-expand-tab'} aria-label={title} aria-expanded={open} onClick={() => setOpen(value => !value)}>
       {summary ? <span className="compact-expand-summary-wrap">{summary}</span> : <span className="compact-expand-title">{title}</span>}
-      <span className="compact-expand-action">{open ? 'Collapse' : 'Expand'}</span>
     </button>
     {(open || (keepMounted && visible)) && <div className="compact-expand-content" style={{ display: open ? 'block' : 'none' }}>{children}</div>}
   </section>
@@ -3836,7 +3835,6 @@ export default function App() {
     </section></CollapsibleSection>
     <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}>{activeTab === 'trade' && <Suspense fallback={<p className="muted">Loading backtest and validation tools…</p>}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></Suspense>}</div></CollapsibleSection>
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
-    <CollapsibleSection title="Profile & settings" visible={activeTab === 'settings'}>
     <section className="panel settings-panel profile-account-panel" style={{display: activeTab === 'settings' ? 'block' : 'none'}}>
       <div className="profile-account-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile & preferences</h2><p className="muted">Manage your details, workspace and alerts in one place.</p></div></div>
       <div className="settings-group profile-settings-group">
@@ -3937,7 +3935,6 @@ export default function App() {
     
       </section>
     </section>
-    </CollapsibleSection>
     <nav className="app-bottom-nav" aria-label="Main navigation">
       {([
         {id:'home',label:'Home',icon:<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg>},

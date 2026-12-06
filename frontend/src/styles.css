@@ -1400,26 +1400,13 @@ html[data-theme="light"] .market-session-banner>span:not(.market-session-banner-
   width: 100%;
   min-width: 0;
 }
-.compact-expand-tab.has-summary .compact-expand-action {
-  position: absolute;
-  top: 18px;
-  right: 18px;
-  z-index: 2;
-  padding: 8px 13px;
-  border: 1px solid rgba(166, 210, 193, .25);
-  border-radius: 11px;
-  background: rgba(10, 31, 27, .82);
-  color: #b9d8cb;
-  font-size: 11px;
-  font-weight: 700;
-}
 .compact-summary-account {
   display: flex;
   flex-direction: column;
   gap: 7px;
   width: 100%;
   min-width: 0;
-  padding: 20px 112px 18px 20px;
+  padding: 20px;
   border: 1px solid #3c6558;
   border-radius: 14px;
   background: linear-gradient(110deg, #15352e, #174f47);
@@ -1524,15 +1511,14 @@ html[data-theme="light"] .market-session-banner>span:not(.market-session-banner-
 }
 @media (max-width: 480px) {
   .compact-expand-tab.has-summary { padding: 8px; }
-  .compact-expand-tab.has-summary .compact-expand-action { top: 15px; right: 15px; padding: 7px 10px; font-size: 10px; }
-  .compact-summary-account { padding: 17px 94px 16px 15px; }
+  .compact-summary-account { padding: 17px 15px 16px; }
   .compact-summary-account-value { font-size: clamp(21px, 5.8vw, 27px); }
   .compact-summary-nigeria { grid-template-columns: minmax(0, 1fr) minmax(80px, .38fr); gap: 8px; padding: 17px 13px; }
   .compact-summary-nigeria-rate { font-size: clamp(20px, 5.1vw, 26px); }
   .compact-summary-nigeria-brand { padding-top: 26px; }
 }
 @media (max-width: 360px) {
-  .compact-summary-account { padding-right: 84px; }
+  .compact-summary-account { padding-right: 15px; }
   .compact-summary-nigeria { grid-template-columns: minmax(0, 1fr) 76px; }
   .compact-summary-nigeria-brand strong { font-size: 10px; }
 }
