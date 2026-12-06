@@ -1,3 +1,23 @@
+const V1_CLEAN_HISTORY_CACHE_MARKER = 'tradesight-v1-clean-demo-history-2026-12-06';
+
+/**
+ * Drop only V1's cached setup list and cached demo-account snapshot on the
+ * first launch after the clean-start release. Market/chart caches, credentials,
+ * instrument preferences, notification preferences and provider settings stay.
+ */
+export function initializeV1CleanHistoryClientCaches(): void {
+  try {
+    if (window.localStorage.getItem('tradesight-v1-clean-demo-history-cache-version') === V1_CLEAN_HISTORY_CACHE_MARKER) {
+      return;
+    }
+    window.localStorage.removeItem('goldsight-setup-history-cache');
+    window.localStorage.removeItem('goldsight-demo-account-snapshot-v1');
+    window.localStorage.setItem('tradesight-v1-clean-demo-history-cache-version', V1_CLEAN_HISTORY_CACHE_MARKER);
+  } catch {
+    // The server-side migration remains authoritative when device storage is unavailable.
+  }
+}
+
 const PERSISTENT_TOKEN_KEY = 'tradesight-demo-write-token-v1';
 const LEGACY_SESSION_TOKEN_KEY = PERSISTENT_TOKEN_KEY;
 
