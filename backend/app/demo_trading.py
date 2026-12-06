@@ -1684,12 +1684,11 @@ def set_demo_automation(enabled: bool) -> dict[str, Any]:
     return get_demo_account()
 
 def _recover_legacy_break_even_demo_trades(conn) -> int:
-    """Reopen only legacy break-even exits contradicted by the linked setup history.
+    """Reconcile legacy break-even exits against the exact linked setup history.
 
-    A recovered trade must have been closed by an SL event exactly at entry,
-    while its exact setup recorded TP progress and no original-SL notification.
-    The stop is restored from that setup. Existing scale-out percentages are
-    preserved, and any target slices missed by the demo ledger are booked once.
+    Target progress is authoritative. If the original saved SL was later hit,
+    book reached TP slices and close the remainder at that original SL. If it
+    was not hit, reopen the position at the saved SL for normal live marking.
     """
     rows = conn.execute("""
       SELECT d.*,
@@ -1700,7 +1699,14 @@ def _recover_legacy_break_even_demo_trades(conn) -> int:
              h.reached_target AS setup_reached_target,
              h.targets_hit AS setup_targets_hit,
              e.id AS legacy_exit_event_id,
-             e.volume_closed AS legacy_exit_volume
+             e.volume_closed AS legacy_exit_volume,
+             (
+               SELECT n.created_at
+               FROM goldsight_notifications n
+               WHERE n.event_key='trade-outcome:' || h.id::text || ':SL'
+               ORDER BY n.created_at DESC
+               LIMIT 1
+             ) AS setup_original_sl_at
       FROM goldsight_demo_trades d
       JOIN LATERAL (
         SELECT h.*
@@ -1730,12 +1736,12 @@ def _recover_legacy_break_even_demo_trades(conn) -> int:
         AND ABS(d.exit_price-d.entry) <= GREATEST(ABS(d.entry)*1e-8,1e-8)
         AND d.stop_loss IS NOT NULL
         AND ABS(d.stop_loss-d.entry) <= GREATEST(ABS(d.entry)*1e-8,1e-8)
-        AND h.status IN ('TP1_HIT','TP2_HIT','TP3_HIT')
-        AND e.volume_closed IS NOT NULL AND e.volume_closed > 0
-        AND NOT EXISTS (
-          SELECT 1 FROM goldsight_notifications n
-          WHERE n.event_key='trade-outcome:' || h.id::text || ':SL'
+        AND (
+          h.status IN ('TP1_HIT','TP2_HIT','TP3_HIT')
+          OR COALESCE(h.reached_target,0) > 0
+          OR jsonb_array_length(COALESCE(h.targets_hit,'[]'::jsonb)) > 0
         )
+        AND e.volume_closed IS NOT NULL AND e.volume_closed > 0
       ORDER BY d.closed_at,d.id
       FOR UPDATE OF d
     """).fetchall()
@@ -1775,8 +1781,6 @@ def _recover_legacy_break_even_demo_trades(conn) -> int:
             continue
         original_lot = closed_volume / remaining_fraction
         remaining_lot = closed_volume
-        # Use the saved original stop while calculating any target slices that
-        # the demo ledger missed before the old break-even close.
         trade["stop_loss"] = float(original_stop)
         trade["lot_size"] = original_lot
         tp_percentages = _tp_scaleout_percentages(trade)
@@ -1797,43 +1801,81 @@ def _recover_legacy_break_even_demo_trades(conn) -> int:
 
         if remaining_lot <= 0:
             continue
-        partial_pnl += newly_realized
-        occurred_at = trade.get("closed_at") or now
+        partial_after_targets = partial_pnl + newly_realized
+        event_at = trade.get("setup_original_sl_at")
+        event_at = event_at or trade.get("closed_at") or now
+
         for event_type, event_price, volume_closed, event_pnl in target_events:
             conn.execute(
                 """INSERT INTO goldsight_demo_trade_events
                    (trade_id,event_type,price,volume_closed,pnl,occurred_at)
                    VALUES (%s,%s,%s,%s,%s,%s)
                    ON CONFLICT DO NOTHING""",
-                (trade["id"], event_type, event_price, volume_closed, event_pnl, occurred_at),
+                (trade["id"], event_type, event_price, volume_closed, event_pnl, event_at),
             )
 
-        # Retain the old exit as an audit entry, but mark it as reversed rather
-        # than allowing it to count as the trade's final stop-loss outcome.
+        # Preserve the old entry-level exit as an audit event, not as the
+        # trade's actual final stop-loss result.
         conn.execute(
             """UPDATE goldsight_demo_trade_events
                SET event_type='LEGACY_BE_RECOVERED'
                WHERE id=%s AND event_type='SL'""",
             (trade["legacy_exit_event_id"],),
         )
-        conn.execute(
-            """UPDATE goldsight_demo_trades
-               SET status='OPEN',closed_at=NULL,exit_price=NULL,pnl=%s,
-                   close_reason=NULL,stop_loss=%s,lot_size=%s,
-                   tp1_done=%s,tp2_done=%s,tp3_done=%s,partial_pnl=%s
-               WHERE id=%s AND status='CLOSED'""",
-            (
-                partial_pnl, float(original_stop), remaining_lot,
-                flags[0], flags[1], flags[2], partial_pnl, trade["id"],
-            ),
-        )
-        if newly_realized:
+
+        if trade.get("setup_original_sl_at"):
+            # The setup tracker confirms that price later reached the original
+            # SL. Close the remaining volume there, retaining every TP milestone
+            # reached first. This prevents reopening a position past its real SL.
+            final_lot = remaining_lot
+            final_pnl = _demo_slice_pnl(trade, final_lot, float(original_stop), original_lot)
+            total_pnl = partial_after_targets + final_pnl
+            result_reason = _demo_result_reason("SL", total_pnl)
             conn.execute(
-                "UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1",
-                (newly_realized, now),
+                """UPDATE goldsight_demo_trades
+                   SET status='CLOSED',closed_at=%s,exit_price=%s,pnl=%s,
+                       partial_pnl=%s,close_reason=%s,stop_loss=%s,lot_size=0,
+                       tp1_done=%s,tp2_done=%s,tp3_done=%s
+                   WHERE id=%s AND status='CLOSED'""",
+                (
+                    event_at, float(original_stop), total_pnl, partial_after_targets,
+                    result_reason, float(original_stop), flags[0], flags[1], flags[2], trade["id"],
+                ),
             )
+            conn.execute(
+                """INSERT INTO goldsight_demo_trade_events
+                   (trade_id,event_type,price,volume_closed,pnl,occurred_at)
+                   VALUES (%s,'SL',%s,%s,%s,%s)""",
+                (trade["id"], float(original_stop), final_lot, final_pnl, event_at),
+            )
+            balance_delta = newly_realized + final_pnl
+            if balance_delta:
+                conn.execute(
+                    "UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1",
+                    (balance_delta, now),
+                )
+        else:
+            # No hit at the original SL: continue the position with its saved
+            # stop and target milestones; the frontend will mark it from quotes.
+            conn.execute(
+                """UPDATE goldsight_demo_trades
+                   SET status='OPEN',closed_at=NULL,exit_price=NULL,pnl=%s,
+                       close_reason=NULL,stop_loss=%s,lot_size=%s,
+                       tp1_done=%s,tp2_done=%s,tp3_done=%s,partial_pnl=%s
+                   WHERE id=%s AND status='CLOSED'""",
+                (
+                    partial_after_targets, float(original_stop), remaining_lot,
+                    flags[0], flags[1], flags[2], partial_after_targets, trade["id"],
+                ),
+            )
+            if newly_realized:
+                conn.execute(
+                    "UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1",
+                    (newly_realized, now),
+                )
         recovered += 1
     return recovered
+
 
 
 def get_demo_account() -> dict[str, Any]:
