@@ -119,10 +119,6 @@ export default function DemoAccountPanel() {
     () => openPositions.find((position) => position.id === selectedPositionId) ?? null,
     [openPositions, selectedPositionId],
   );
-  const closedPositions = useMemo(
-    () => snapshot.positions.filter((position) => position.status === "CLOSED").slice(0, 6),
-    [snapshot.positions],
-  );
   const unrealizedPnl = openPositions.reduce((sum, position) => sum + position.unrealizedPnl, 0);
   const equity = (account?.balance ?? 0) + unrealizedPnl;
   const totalRisk = openPositions.reduce((sum, position) => sum + position.riskAmount * position.remainingFraction, 0);
@@ -298,12 +294,6 @@ export default function DemoAccountPanel() {
             )}
           </div>
 
-          <div className="demo-ledger-section">
-            <div className="journal-history-heading"><div><span className="card-kicker">RECENT RESULTS</span><h3>Closed trades</h3></div><span>{snapshot.positions.filter((position) => position.status === "CLOSED").length} closed</span></div>
-            {closedPositions.length ? (
-              <div className="demo-position-list">{closedPositions.map((position) => <DemoPositionCard key={position.id} position={position} />)}</div>
-            ) : <p className="journal-empty">Closed demo positions appear here after TP/SL or when you manually exit.</p>}
-          </div>
         </>
       )}
 
