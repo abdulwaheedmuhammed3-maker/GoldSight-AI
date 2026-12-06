@@ -2345,6 +2345,75 @@ export default function App() {
     return prices
   }, [allTf, sharedProviderQuotes])
   const demoOpenTrades = (demoAccount?.trades || []).filter((trade: any) => trade.status === 'OPEN')
+  const demoOpenSymbolKey = [...new Set(demoOpenTrades.map((trade: any) => String(trade.symbol || '').toUpperCase()).filter(Boolean))].sort().join('|')
+  useEffect(() => {
+    if (activeTab !== 'trade' || !demoOpenSymbolKey) return
+    const symbols = demoOpenSymbolKey.split('|') as Symbol[]
+    let cancelled = false
+    let inFlight = false
+    let timer: number | undefined
+
+    const refreshOpenDemoQuotes = async () => {
+      if (cancelled || inFlight || document.visibilityState !== 'visible') return
+      inFlight = true
+      try {
+        await Promise.all(symbols.map(async marketSymbol => {
+          try {
+            const response = await fetch(`${API}/api/v1/quotes/${marketSymbol}`, { cache: 'no-store' })
+            const quote = await response.json()
+            const sourceTimeMs = typeof quote.updated_at === 'string' ? Date.parse(quote.updated_at) : Number.NaN
+            const ageMs = Date.now() - sourceTimeMs
+            const maximumAgeMs = marketSymbol === 'BTCUSD' ? 5_000 : 30_000
+            const live = response.ok &&
+              quote.status === 'LIVE' &&
+              typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0 &&
+              Number.isFinite(sourceTimeMs) && ageMs >= -5_000 && ageMs <= maximumAgeMs
+            if (!cancelled) rememberSharedProviderQuote(marketSymbol, { ...quote, status: live ? 'LIVE' : 'OFFLINE' })
+          } catch {
+            if (!cancelled) rememberSharedProviderQuote(marketSymbol, {
+              status: 'OFFLINE', price: null, updated_at: null, provider: null,
+            })
+          }
+        }))
+      } finally {
+        inFlight = false
+      }
+    }
+
+    const stop = () => {
+      if (timer !== undefined) {
+        window.clearInterval(timer)
+        timer = undefined
+      }
+    }
+    const start = () => {
+      if (cancelled || document.visibilityState !== 'visible' || timer !== undefined) return
+      void refreshOpenDemoQuotes()
+      timer = window.setInterval(() => { void refreshOpenDemoQuotes() }, 2_000)
+    }
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') start()
+      else stop()
+    }
+    const onResume = () => {
+      if (document.visibilityState === 'visible') void refreshOpenDemoQuotes()
+    }
+
+    window.addEventListener('online', onResume)
+    window.addEventListener('focus', onResume)
+    window.addEventListener('offline', stop)
+    document.addEventListener('visibilitychange', onVisibility)
+    start()
+    return () => {
+      cancelled = true
+      stop()
+      window.removeEventListener('online', onResume)
+      window.removeEventListener('focus', onResume)
+      window.removeEventListener('offline', stop)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [activeTab, demoOpenSymbolKey, rememberSharedProviderQuote])
+
   const demoMarks = demoOpenTrades.map((trade: any) => {
     const liveMark = calculateDemoPositionMark(trade, demoMarkPrices[trade.symbol] || null)
     // The demo backend also persists its latest mark after checking the setup's
@@ -2352,6 +2421,9 @@ export default function App() {
     // while its server timestamp remains fresh.
     return liveMark.pnl != null ? liveMark : calculateDemoStoredPositionMark(trade)
   })
+  const demoMarkByTradeId = new Map<string, any>(
+    demoOpenTrades.map((trade: any, index: number) => [String(trade.id), demoMarks[index]]),
+  )
   const demoPnlSummary = summarizeDemoPnl(
     Number(demoAccount?.balance ?? 300000),
     Number(demoAccount?.starting_balance ?? 300000),
@@ -3528,8 +3600,13 @@ export default function App() {
         const eventTypes = (trade.tp_events || []).map((event: any) => String(event.event_type || '').toUpperCase())
         const closeReason = String(trade.close_reason || 'CLOSED').toUpperCase()
         const stopLossHit = eventTypes.includes('SL') || closeReason === 'SL'
-        const totalPnl = Number(trade.pnl ?? trade.partial_pnl ?? 0)
-        const hasRealisedPnl = (trade.pnl != null || trade.partial_pnl != null) && Number.isFinite(totalPnl)
+        const livePositionMark = isOpen ? demoMarkByTradeId.get(String(trade.id)) : null
+        const totalPnl = isOpen
+          ? Number(trade.partial_pnl || 0) + Number(livePositionMark?.pnl ?? 0)
+          : Number(trade.pnl ?? trade.partial_pnl ?? 0)
+        const hasRealisedPnl = isOpen
+          ? typeof livePositionMark?.pnl === 'number' && Number.isFinite(totalPnl)
+          : (trade.pnl != null || trade.partial_pnl != null) && Number.isFinite(totalPnl)
         const resultTone = demoPnlTone(hasRealisedPnl ? totalPnl : null)
         const statusLabel = isOpen
           ? 'OPEN'
@@ -3543,8 +3620,8 @@ export default function App() {
         const statusTone = isOpen ? 'open' : stopLossHit ? 'stop-loss' : resultTone
         const footerLabel = isOpen
           ? reachedTargets.size
-            ? 'Partial targets secured · remaining position open'
-            : 'Position is active'
+            ? 'Partial targets secured · Floating P/L'
+            : 'Floating P/L'
           : stopLossHit
             ? 'Remaining position stopped'
             : closeReason.startsWith('TP')
