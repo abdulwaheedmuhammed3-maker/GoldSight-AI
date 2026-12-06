@@ -1447,6 +1447,24 @@ button { cursor: pointer; }
 .demo-toggle { min-width: 52px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: var(--surface-soft); font-size: 8px; font-weight: 900; }
 .demo-toggle.enabled { border-color: #a9dfcc; color: #167957; background: #e8f8f1; }
 .demo-risk-control input[type="range"] { width: min(40%,220px); accent-color: #655cce; }
+.demo-risk-control { flex-wrap: wrap; }
+.demo-risk-apply {
+  min-height: 35px;
+  padding: 8px 12px;
+  border: 1px solid #b9b3f0;
+  border-radius: 9px;
+  color: #5148bb;
+  background: #f2f0ff;
+  font-size: 8px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.demo-risk-apply:disabled { opacity: .5; cursor: not-allowed; }
+.theme-dark .demo-risk-apply {
+  border-color: #514778;
+  color: #d3ceff;
+  background: #302d52;
+}
 .demo-add-funds { display: flex; gap: 6px; width: min(52%,280px); }
 .demo-add-funds input { width: 100%; min-height: 34px; font-size: 9px; }
 .demo-add-funds button { padding: 8px 12px; border: 0; border-radius: 9px; color: #fff; background: #6058ce; font-size: 8px; font-weight: 900; }
