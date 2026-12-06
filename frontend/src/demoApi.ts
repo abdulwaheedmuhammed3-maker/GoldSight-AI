@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core'
+import { Dialog } from '@capacitor/dialog'
+
 const V1_CLEAN_HISTORY_CACHE_MARKER = 'tradesight-v1-clean-demo-history-2026-12-06';
 
 /**
@@ -22,7 +25,7 @@ const PERSISTENT_TOKEN_KEY = 'tradesight-demo-write-token-v1';
 const LEGACY_SESSION_TOKEN_KEY = PERSISTENT_TOKEN_KEY;
 
 let memoryToken: string | null = null;
-let tokenPromptAttempted = false;
+let tokenRequestInFlight: Promise<string> | null = null;
 let tokenRejected = false;
 
 function readPersistentToken(): string | null {
@@ -49,7 +52,27 @@ function clearStoredToken(): void {
   try { window.sessionStorage.removeItem(LEGACY_SESSION_TOKEN_KEY); } catch {}
 }
 
-function getDemoWriteToken(): string {
+async function promptForDemoWriteToken(): Promise<string> {
+  const message = 'Enter the shared demo access key configured on the TradeSight backend (DEMO_WRITE_TOKEN). It is stored only on this device.';
+  if (Capacitor.isNativePlatform()) {
+    try {
+      const result = await Dialog.prompt({
+        title: 'TradeSight demo access',
+        message,
+        inputPlaceholder: 'Shared demo access key',
+        okButtonTitle: 'Continue',
+        cancelButtonTitle: 'Cancel',
+      });
+      return result.cancelled ? '' : result.value.trim();
+    } catch {
+      throw new Error('TradeSight could not open the Android access-key prompt. Update the app and try again.');
+    }
+  }
+
+  return window.prompt(message)?.trim() || '';
+}
+
+async function getDemoWriteToken(): Promise<string> {
   if (memoryToken) return memoryToken;
   const saved = readPersistentToken();
   if (saved) {
@@ -59,29 +82,36 @@ function getDemoWriteToken(): string {
   if (tokenRejected) {
     throw new Error('Demo access was rejected. Reload TradeSight and enter the correct configured access key.');
   }
-  if (tokenPromptAttempted) {
-    throw new Error('The shared demo access key is required. Reload TradeSight to try again.');
+
+  // Multiple first-load API requests share one prompt instead of racing each
+  // other and causing later requests to fail while the first prompt is open.
+  if (!tokenRequestInFlight) {
+    tokenRequestInFlight = (async () => {
+      const token = await promptForDemoWriteToken();
+      if (!token) {
+        throw new Error('The shared demo access key is required to access the trading account and its controls.');
+      }
+
+      memoryToken = token;
+      try {
+        window.localStorage.setItem(PERSISTENT_TOKEN_KEY, token);
+      } catch {
+        // If storage is disabled, keep the key in memory for this app session only.
+      }
+      return token;
+    })();
   }
 
-  tokenPromptAttempted = true;
-  const entered = window.prompt('Enter the TradeSight shared demo access key configured on the backend (DEMO_WRITE_TOKEN):');
-  const token = entered?.trim() || '';
-  if (!token) {
-    throw new Error('The shared demo access key is required to access the demo account and setup history.');
-  }
-
-  memoryToken = token;
   try {
-    window.localStorage.setItem(PERSISTENT_TOKEN_KEY, token);
-  } catch {
-    // If storage is disabled, keep the key in memory for this app session only.
+    return await tokenRequestInFlight;
+  } finally {
+    tokenRequestInFlight = null;
   }
-  return token;
 }
 
 /** Adds the private shared-account header without storing the key in app caches. */
 export async function demoApiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
-  const token = getDemoWriteToken();
+  const token = await getDemoWriteToken();
   const headers = new Headers(init.headers);
   headers.set('X-Demo-Write-Token', token);
   const response = await fetch(input, { ...init, headers });
