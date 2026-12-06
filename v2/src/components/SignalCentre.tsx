@@ -73,7 +73,7 @@ function TrendPill({ label, value }: { label: string; value: string }) {
 }
 
 function SignalResultCard({ signal }: { signal: TradingSignal }) {
-  const digits = getInstrumentPriceDigits(signal.instrumentId);
+
   return (
     <div className="signal-result-card">
       <div className="signal-result-top">
@@ -84,19 +84,19 @@ function SignalResultCard({ signal }: { signal: TradingSignal }) {
         <span className={"signal-side signal-side-" + signal.side.toLowerCase()}>{signal.side}</span>
       </div>
       <div className="signal-entry-row">
-        <div><small>ENTRY</small><b>{formatPrice(signal.entry, digits)}</b></div>
-        <div><small>STOP LOSS</small><b className="signal-price-down">{formatPrice(signal.stopLoss, digits)}</b></div>
+        <div><small>ENTRY</small><b>{formatPrice(signal.entry, signal.instrumentId)}</b></div>
+        <div><small>STOP LOSS</small><b className="signal-price-down">{formatPrice(signal.stopLoss, signal.instrumentId)}</b></div>
         <div><small>RULE ALIGNMENT</small><b>{signal.confidence}/100</b></div>
       </div>
       <div className="signal-target-grid">
-        <div><small>TP1 · 1R</small><b>{formatPrice(signal.takeProfits.tp1, digits)}</b></div>
-        <div><small>TP2 · 2R</small><b>{formatPrice(signal.takeProfits.tp2, digits)}</b></div>
-        <div><small>TP3 · 3R</small><b>{formatPrice(signal.takeProfits.tp3, digits)}</b></div>
-        <div><small>TP4 · 4R</small><b>{formatPrice(signal.takeProfits.tp4, digits)}</b></div>
+        <div><small>TP1 · 1R</small><b>{formatPrice(signal.takeProfits.tp1, signal.instrumentId)}</b></div>
+        <div><small>TP2 · 2R</small><b>{formatPrice(signal.takeProfits.tp2, signal.instrumentId)}</b></div>
+        <div><small>TP3 · 3R</small><b>{formatPrice(signal.takeProfits.tp3, signal.instrumentId)}</b></div>
+        <div><small>TP4 · 4R</small><b>{formatPrice(signal.takeProfits.tp4, signal.instrumentId)}</b></div>
       </div>
       <div className="signal-zone-summary">
         <small>{signal.zone.kind === "DEMAND_SUPPORT" ? "DEMAND / SUPPORT ZONE" : "SUPPLY / RESISTANCE ZONE"}</small>
-        <strong>{formatPrice(signal.zone.lower, digits)} – {formatPrice(signal.zone.upper, digits)}</strong>
+        <strong>{formatPrice(signal.zone.lower, signal.instrumentId)} – {formatPrice(signal.zone.upper, signal.instrumentId)}</strong>
         <span>Zone strength {signal.zone.strengthScore}/100 · {signal.zone.touchCount} reactions</span>
       </div>
       <details className="signal-setup-details">
