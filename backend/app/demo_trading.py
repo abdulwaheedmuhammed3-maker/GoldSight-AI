@@ -754,10 +754,6 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                     )
                 continue
 
-            # OHLC cannot prove intrabar ordering; SL wins ties.
-            exit_price = float(trade["stop_loss"]) if hit_sl else float(hit_targets[-1][1])
-            won = not hit_sl
-            reason = "SL" if hit_sl else f"TP{hit_targets[-1][0]}"
             current_lot = float(trade.get("lot_size") or 1.0)  # Remaining volume on this open row.
             tp1_done, tp2_done, tp3_done = bool(trade.get("tp1_done")), bool(trade.get("tp2_done")), bool(trade.get("tp3_done"))
             tp1_close_pct, tp2_close_pct, tp3_close_pct = _tp_scaleout_percentages(trade)
@@ -767,86 +763,167 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             staged = bool(trade.get("staged_management")) and len(targets) >= 3
             partial_pnl = float(trade.get("partial_pnl") or 0)
 
+            # Match Setup History's target-first outcome policy. For a staged
+            # trade, TP1/TP2 are recorded as milestones/scale-outs first and
+            # the original SL can still close the remaining volume. A final
+            # TP (TP3 on a 3-target legacy setup, TP4 on the current plan)
+            # completes the trade if it is touched in the same candle.
+            reached_final_target = (
+                (len(targets) == 3 and any(index >= 3 for index, _ in hit_targets))
+                or (len(targets) >= 4 and any(index >= 4 for index, _ in hit_targets))
+            )
+            if hit_sl and hit_targets and (not staged or reached_final_target):
+                hit_sl = False
+
+            exit_price = float(trade["stop_loss"]) if hit_sl else float(hit_targets[-1][1])
+            won = not hit_sl
+            reason = "SL" if hit_sl else f"TP{hit_targets[-1][0]}"
+            remaining_lot = current_lot
+            newly_realized = 0.0
+            realized_events: list[tuple[str, float, float, float]] = []
+
             def _slice_pnl(lot, price, is_win):
                 # is_win is retained at the call sites for clarity, but P/L is
                 # always derived from signed movement relative to entry.
                 return _demo_slice_pnl(trade, lot, price, original_lot)
 
-            if not won or not staged:
-                # For an SL after earlier scale-outs, close/P&L only the
-                # remaining volume. A non-staged legacy position still has
-                # current_lot == original_lot.
+            if staged:
+                # Apply every reached TP milestone before settling any SL.
+                if not tp1_done and any(index >= 1 for index, _ in hit_targets):
+                    qty = min(remaining_lot, original_lot * (tp1_close_pct / 100.0))
+                    slice_pnl = _slice_pnl(qty, targets[0], True)
+                    newly_realized += slice_pnl
+                    realized_events.append(("TP1", targets[0], qty, slice_pnl))
+                    remaining_lot -= qty
+                    tp1_done = True
+                if tp1_done and not tp2_done and len(targets) >= 2 and any(index >= 2 for index, _ in hit_targets):
+                    qty = min(remaining_lot, original_lot * (tp2_close_pct / 100.0))
+                    slice_pnl = _slice_pnl(qty, targets[1], True)
+                    newly_realized += slice_pnl
+                    realized_events.append(("TP2", targets[1], qty, slice_pnl))
+                    remaining_lot -= qty
+                    tp2_done = True
+                if tp1_done and tp2_done and len(targets) >= 4 and not tp3_done and any(index >= 3 for index, _ in hit_targets):
+                    qty = min(remaining_lot, original_lot * (tp3_close_pct / 100.0))
+                    slice_pnl = _slice_pnl(qty, targets[2], True)
+                    newly_realized += slice_pnl
+                    realized_events.append(("TP3", targets[2], qty, slice_pnl))
+                    remaining_lot -= qty
+                    tp3_done = True
+            else:
+                # A non-staged trade has a single all-volume exit, but its
+                # progress badges must still match the linked setup history.
+                tp1_done = tp1_done or any(index >= 1 for index, _ in hit_targets)
+                tp2_done = tp2_done or any(index >= 2 for index, _ in hit_targets)
+                tp3_done = tp3_done or any(index >= 3 for index, _ in hit_targets)
+
+            if hit_sl:
+                # Targets already reached are retained in the TP ledger. The
+                # SL closes only the volume left after any staged TP slices.
+                final_lot = max(0.0, remaining_lot)
+                final_pnl = _slice_pnl(final_lot, exit_price, False)
+                partial_after_targets = partial_pnl + newly_realized
+                total_pnl = partial_after_targets + final_pnl
+                result_reason = _demo_result_reason("SL", total_pnl)
+                conn.execute(
+                    """UPDATE goldsight_demo_trades
+                       SET status='CLOSED',closed_at=%s,exit_price=%s,pnl=%s,
+                           partial_pnl=%s,close_reason=%s,lot_size=0,
+                           tp1_done=%s,tp2_done=%s,tp3_done=%s
+                       WHERE id=%s""",
+                    (now, exit_price, total_pnl, partial_after_targets,
+                     result_reason, tp1_done, tp2_done, tp3_done, trade["id"]),
+                )
+                for event_type, event_price, volume_closed, event_pnl in realized_events:
+                    conn.execute(
+                        """INSERT INTO goldsight_demo_trade_events
+                           (trade_id,event_type,price,volume_closed,pnl,occurred_at)
+                           VALUES (%s,%s,%s,%s,%s,%s)""",
+                        (trade["id"], event_type, event_price, volume_closed, event_pnl, now),
+                    )
+                conn.execute(
+                    """INSERT INTO goldsight_demo_trade_events
+                       (trade_id,event_type,price,volume_closed,pnl,occurred_at)
+                       VALUES (%s,'SL',%s,%s,%s,%s)""",
+                    (trade["id"], exit_price, final_lot, final_pnl, now),
+                )
+                balance_delta = newly_realized + final_pnl
+                if balance_delta:
+                    conn.execute(
+                        "UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1",
+                        (balance_delta, now),
+                    )
+                trade_state_changed = True
+                continue
+
+            if not staged:
+                # Keep the existing single-target behaviour for legacy trades.
                 final_lot = current_lot
-                final_pnl = _slice_pnl(final_lot, exit_price, won)
+                final_pnl = _slice_pnl(final_lot, exit_price, True)
                 total_pnl = partial_pnl + final_pnl
-                # close_reason is the overall trade result; trade_events keeps
-                # the mechanical exit trigger (SL) for auditability.
-                result_reason = _demo_result_reason(reason, total_pnl)
-                conn.execute("""UPDATE goldsight_demo_trades SET status='CLOSED',closed_at=%s,
-                  exit_price=%s,pnl=%s,close_reason=%s,lot_size=0 WHERE id=%s""",
-                  (now, exit_price, total_pnl, result_reason, trade["id"]))
+                conn.execute(
+                    """UPDATE goldsight_demo_trades
+                       SET status='CLOSED',closed_at=%s,exit_price=%s,pnl=%s,
+                           close_reason=%s,lot_size=0,tp1_done=%s,tp2_done=%s,tp3_done=%s
+                       WHERE id=%s""",
+                    (now, exit_price, total_pnl, reason, tp1_done, tp2_done, tp3_done, trade["id"]),
+                )
                 conn.execute(
                     """INSERT INTO goldsight_demo_trade_events
                        (trade_id,event_type,price,volume_closed,pnl,occurred_at)
                        VALUES (%s,%s,%s,%s,%s,%s)""",
                     (trade["id"], reason, exit_price, final_lot, final_pnl, now),
                 )
-                conn.execute("UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1", (final_pnl, now))
+                if final_pnl:
+                    conn.execute(
+                        "UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1",
+                        (final_pnl, now),
+                    )
                 trade_state_changed = True
                 continue
 
-            # New four-target setup: 15% at TP1, 25% at TP2, 30% at TP3 and 30% at TP4.
-            remaining_lot = current_lot
-            newly_realized = 0.0
-            realized_events: list[tuple[str, float, float, float]] = []
-            if not tp1_done and any(index >= 1 for index, _ in hit_targets):
-                qty = min(remaining_lot, original_lot * (tp1_close_pct / 100.0))
-                slice_pnl = _slice_pnl(qty, targets[0], True)
-                newly_realized += slice_pnl
-                realized_events.append(("TP1", targets[0], qty, slice_pnl))
-                remaining_lot -= qty
-                tp1_done = True
-            if tp1_done and not tp2_done and len(targets) >= 2 and any(index >= 2 for index, _ in hit_targets):
-                qty = min(remaining_lot, original_lot * (tp2_close_pct / 100.0))
-                slice_pnl = _slice_pnl(qty, targets[1], True)
-                newly_realized += slice_pnl
-                realized_events.append(("TP2", targets[1], qty, slice_pnl))
-                remaining_lot -= qty
-                tp2_done = True
-            if tp1_done and tp2_done and len(targets) >= 4 and not tp3_done and any(index >= 3 for index, _ in hit_targets):
-                qty = min(remaining_lot, original_lot * (tp3_close_pct / 100.0))
-                slice_pnl = _slice_pnl(qty, targets[2], True)
-                newly_realized += slice_pnl
-                realized_events.append(("TP3", targets[2], qty, slice_pnl))
-                remaining_lot -= qty
-                tp3_done = True
+            # TP4 closes the final 50%; a legacy three-target plan closes at TP3.
             if tp1_done and tp2_done and tp3_done and len(targets) >= 4 and any(index >= 4 for index, _ in hit_targets):
-                slice_pnl = _slice_pnl(remaining_lot, targets[3], True)
-                newly_realized += slice_pnl
-                realized_events.append(("TP4", targets[3], remaining_lot, slice_pnl))
+                final_pnl = _slice_pnl(remaining_lot, targets[3], True)
+                newly_realized += final_pnl
+                realized_events.append(("TP4", targets[3], remaining_lot, final_pnl))
                 total_pnl = partial_pnl + newly_realized
-                conn.execute("""UPDATE goldsight_demo_trades SET status='CLOSED',closed_at=%s,
-                  exit_price=%s,pnl=%s,partial_pnl=%s,close_reason='TP4',lot_size=0,
-                  tp1_done=TRUE,tp2_done=TRUE,tp3_done=TRUE WHERE id=%s""",
-                  (now, targets[3], total_pnl, total_pnl, trade["id"]))
+                conn.execute(
+                    """UPDATE goldsight_demo_trades
+                       SET status='CLOSED',closed_at=%s,exit_price=%s,pnl=%s,
+                           partial_pnl=%s,close_reason='TP4',lot_size=0,
+                           tp1_done=TRUE,tp2_done=TRUE,tp3_done=TRUE
+                       WHERE id=%s""",
+                    (now, targets[3], total_pnl, total_pnl, trade["id"]),
+                )
             elif tp1_done and tp2_done and len(targets) == 3 and any(index >= 3 for index, _ in hit_targets):
-                slice_pnl = _slice_pnl(remaining_lot, targets[2], True)
-                newly_realized += slice_pnl
-                realized_events.append(("TP3", targets[2], remaining_lot, slice_pnl))
+                final_pnl = _slice_pnl(remaining_lot, targets[2], True)
+                newly_realized += final_pnl
+                realized_events.append(("TP3", targets[2], remaining_lot, final_pnl))
                 total_pnl = partial_pnl + newly_realized
-                conn.execute("""UPDATE goldsight_demo_trades SET status='CLOSED',closed_at=%s,
-                  exit_price=%s,pnl=%s,partial_pnl=%s,close_reason='TP3',lot_size=0,
-                  tp1_done=TRUE,tp2_done=TRUE WHERE id=%s""",
-                  (now, targets[2], total_pnl, total_pnl, trade["id"]))
+                conn.execute(
+                    """UPDATE goldsight_demo_trades
+                       SET status='CLOSED',closed_at=%s,exit_price=%s,pnl=%s,
+                           partial_pnl=%s,close_reason='TP3',lot_size=0,
+                           tp1_done=TRUE,tp2_done=TRUE
+                       WHERE id=%s""",
+                    (now, targets[2], total_pnl, total_pnl, trade["id"]),
+                )
             elif realized_events:
                 partial_pnl += newly_realized
                 # Keep the original stop-loss unchanged after TP1/TP2.
                 # V1 has no break-even stop-management stage.
-                conn.execute("""UPDATE goldsight_demo_trades SET lot_size=%s,
-                  tp1_done=%s,tp2_done=%s,tp3_done=%s,partial_pnl=%s,pnl=%s,close_reason=%s,last_mark_price=%s,last_mark_at=%s WHERE id=%s""",
-                  (remaining_lot, tp1_done, tp2_done, tp3_done, partial_pnl, partial_pnl, reason,
-                   float(mark_price if mark_price is not None else bar["close"]),
-                   quote_stamp if quote_matches_setup and quote_stamp else now, trade["id"]))
+                conn.execute(
+                    """UPDATE goldsight_demo_trades
+                       SET lot_size=%s,tp1_done=%s,tp2_done=%s,tp3_done=%s,
+                           partial_pnl=%s,pnl=%s,close_reason=%s,
+                           last_mark_price=%s,last_mark_at=%s
+                       WHERE id=%s""",
+                    (remaining_lot, tp1_done, tp2_done, tp3_done, partial_pnl, partial_pnl,
+                     reason, float(mark_price if mark_price is not None else bar["close"]),
+                     quote_stamp if quote_matches_setup and quote_stamp else now, trade["id"]),
+                )
+
             for event_type, event_price, volume_closed, event_pnl in realized_events:
                 conn.execute(
                     """INSERT INTO goldsight_demo_trade_events
@@ -857,7 +934,10 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             if realized_events:
                 trade_state_changed = True
             if newly_realized:
-                conn.execute("UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1", (newly_realized, now))
+                conn.execute(
+                    "UPDATE goldsight_demo_account SET balance=balance+%s,updated_at=%s WHERE id=1",
+                    (newly_realized, now),
+                )
 
         # Recorder-driven automatic demo execution takes its saved-setup queue
         # path below. Avoid the legacy quote/risk/capacity path entirely when
