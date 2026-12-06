@@ -108,6 +108,82 @@ function makeState(quote: CanonicalQuote): InstrumentQuoteState {
   };
 }
 
+describe("Demo account restoration safety", () => {
+  it("waits for hydration and refuses to replace an existing saved account", async () => {
+    const repository = new MemoryDemoRepository();
+    const existing: DemoAccount = {
+      id: "primary",
+      currency: "NGN",
+      startingBalance: 300_000,
+      balance: 325_894.94,
+      riskPercent: 5,
+      autoTrading: true,
+      createdAtMs: 1_000,
+      updatedAtMs: 2_000,
+    };
+    repository.account = existing;
+    const position: DemoPosition = {
+      id: "saved-position",
+      signal: makeSignal("BTCUSD", "saved-position"),
+      status: "OPEN",
+      entryPrice: 46_600,
+      stopLoss: 46_000,
+      takeProfits: { tp1: 47_200, tp2: 47_800, tp3: 48_400, tp4: 49_000 },
+      riskPercent: 5,
+      riskAmount: 16_294.747,
+      realizedPnl: 0,
+      remainingFraction: 1,
+      reachedTargets: [],
+      openedAtMs: 2_000,
+      closedAtMs: null,
+      exitPrice: null,
+      closeReason: null,
+      lastMarkPrice: 46_600,
+      unrealizedPnl: 2_988.83,
+    };
+    repository.positions.set(position.id, position);
+
+    const engine = new DemoTradingEngine(repository, () => 3_000);
+    expect(engine.getHydrationState()).toBe("NOT_STARTED");
+
+    // Simulates the first screen render offering a default 300,000 balance
+    // while the persisted account is still being read.
+    await expect(engine.createAccount(300_000)).rejects.toThrow(/already exists/i);
+
+    expect(engine.getHydrationState()).toBe("READY");
+    expect(engine.getSnapshot().account).toEqual(existing);
+    expect(engine.getSnapshot().positions).toEqual([position]);
+    expect(repository.account).toEqual(existing);
+  });
+
+  it("does not create an account when saved storage cannot be read", async () => {
+    const repository = new MemoryDemoRepository();
+    repository.load = async () => {
+      throw new Error("IndexedDB read failed.");
+    };
+    let saveCalls = 0;
+    repository.saveAccount = async () => { saveCalls += 1; };
+
+    const engine = new DemoTradingEngine(repository, () => 3_000);
+    await expect(engine.createAccount(300_000)).rejects.toThrow(/IndexedDB read failed/);
+    expect(engine.getHydrationState()).toBe("ERROR");
+    expect(engine.getHydrationError()).toContain("IndexedDB read failed");
+    expect(saveCalls).toBe(0);
+    expect(engine.getSnapshot().account).toBeNull();
+  });
+
+  it("publishes hydration state transitions to subscribed screens", async () => {
+    const engine = new DemoTradingEngine(new MemoryDemoRepository(), () => 3_000);
+    const states: string[] = [];
+    engine.subscribeHydration(() => states.push(engine.getHydrationState()));
+
+    await engine.hydrate();
+
+    expect(states).toContain("LOADING");
+    expect(states[states.length - 1]).toBe("READY");
+  });
+});
+
 describe("Demo account risk controls", () => {
   it("calculates risk from balance and rejects any value above 5%", () => {
     expect(calculateDemoRiskAmount(300_000, 1)).toBe(3_000);

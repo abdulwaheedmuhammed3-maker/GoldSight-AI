@@ -117,6 +117,12 @@ A pending setup is marked **VOID** when its first target or stop/invalidation is
 
 Displayed market, setup, chart, portfolio and notification prices use the same precision as V1: BTCUSD/XAUUSD/USDNGN use 2 decimal places, USDJPY uses 3, and other instruments use 5. Provider precision remains available internally for quote validation; it is not used to pad user-facing BTC prices with trailing zeros.
 
+## Demo-account update safety and recovery
+
+The V2 demo account and its positions are stored locally in the Android/WebView IndexedDB database `tradesight-v2-demo-account`, under the `com.tradesight.mobile` app identity. The app waits for this storage to finish loading before it offers the option to create a new demo account. If saved account data cannot be read or validated, the screen displays a recovery error and does not create or overwrite an account.
+
+The app does not sync demo-account balances or positions to the backend. Before reinstalling the app, clearing Android app storage or moving between the website and Android app, create an encrypted backup from **Settings → Backup & Restore** and restore it on the destination installation. An ordinary in-place APK update using the same package identity and signing key should retain app-private data; uninstalling or clearing app storage removes local data unless an encrypted backup exists.
+
 ## Notification preferences
 
 V2 keeps device notification permission separate from the user's alert-category approval, matching the V1 approval model. The trading-alert category defaults OFF. Approving it enables entry-triggered setup notifications and TP1, TP2, TP3, TP4 and Stop Loss outcome notifications; turning it off silences device alerts without removing setup or outcome events from Signal History. Preferences are saved locally for this app installation.
