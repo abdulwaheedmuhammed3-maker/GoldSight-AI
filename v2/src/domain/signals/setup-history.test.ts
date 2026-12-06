@@ -70,6 +70,13 @@ describe("setup history filters", () => {
     expect(matchesSetupHistoryFilter(voided, "ACTIVE")).toBe(false);
   });
 
+  it("recovers TP progress from a saved TP status when the target list is empty", () => {
+    expect(getSetupHistoryOutcomeLabel(setup({
+      status: "TP2_HIT",
+      reachedTargets: [],
+    }))).toBe("TP2 HIT");
+  });
+
   it("shows combined TP and SL results in the history label", () => {
     expect(getSetupHistoryOutcomeLabel(setup({
       status: "SL_HIT",
