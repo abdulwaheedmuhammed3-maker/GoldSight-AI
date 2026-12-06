@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { outcomeMonitor } from "../domain/market-data/runtime";
 import type { OutcomeMonitorSnapshot } from "../domain/signals/outcome-monitor";
 import { formatInstrumentPrice } from "../domain/market-data/instrument-price-format";
+import { isSetupActive } from "../domain/signals/setup-history";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
 
 function formatPrice(value: number, instrumentId: string): string {
@@ -20,7 +21,7 @@ export default function HomeSignalPreview({ onOpenSignals }: { onOpenSignals: ()
 
   const activeSetups = useMemo(
     () => snapshot.setups.filter((setup) =>
-      setup.status === "ACTIVE" && visibleSymbolSet.has(setup.signal.instrumentId),
+      isSetupActive(setup) && visibleSymbolSet.has(setup.signal.instrumentId),
     ),
     [snapshot.setups, visibleSymbolSet],
   );
