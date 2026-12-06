@@ -1122,8 +1122,11 @@ def test_demo_recovers_closed_legacy_break_even_exit_when_setup_has_target_progr
     assert "e.price-d.entry" in recovery
     assert "h.status IN ('TP1_HIT','TP2_HIT','TP3_HIT')" in recovery
     assert "trade-outcome:' || h.id::text || ':SL" in recovery
+    assert "setup_original_sl_at" in recovery
+    assert "jsonb_array_length(COALESCE(h.targets_hit,'[]'::jsonb)) > 0" in recovery
     assert "SET event_type='LEGACY_BE_RECOVERED'" in recovery
     assert "status='OPEN',closed_at=NULL,exit_price=NULL" in recovery
+    assert "SET status='CLOSED',closed_at=%s,exit_price=%s" in recovery
     assert "stop_loss=%s,lot_size=%s" in recovery
     account_reader = code[code.index("def get_demo_account"):code.index("\ndef initialize_clean_v1_demo_history")]
     assert "_recover_legacy_break_even_demo_trades(conn)" in account_reader
@@ -1141,3 +1144,27 @@ def test_demo_records_reached_targets_before_settling_same_candle_stop():
     assert "balance_delta = newly_realized + final_pnl" in manager
     assert "tp1_done=%s,tp2_done=%s,tp3_done=%s" in manager
     assert "reached_final_target" in manager
+
+
+def test_demo_break_even_recovery_keeps_original_sl_after_tp_progress():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    recovery = code[code.index("def _recover_legacy_break_even_demo_trades"):code.index("\ndef get_demo_account")]
+    assert "if trade.get(\"setup_original_sl_at\")" in recovery
+    assert "_demo_slice_pnl(trade, final_lot, float(original_stop), original_lot)" in recovery
+    assert "result_reason = _demo_result_reason(\"SL\", total_pnl)" in recovery
+    assert "UPDATE goldsight_demo_trade_events" in recovery
+    assert "SET status='OPEN',closed_at=NULL,exit_price=NULL" in recovery
+
+
+def test_demo_break_even_recovery_reopens_only_when_original_sl_was_not_hit():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    recovery = code[code.index("def _recover_legacy_break_even_demo_trades"):code.index("\ndef get_demo_account")]
+    assert "setup_original_sl_at" in recovery
+    assert "else:\n            # No hit at the original SL" in recovery
+    assert "stop_loss=%s,lot_size=%s" in recovery
