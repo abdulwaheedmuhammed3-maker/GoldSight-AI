@@ -3,6 +3,7 @@ import type { DemoPosition } from "./demo-trading";
 import {
   getDemoTradeResultR,
   calculateDemoTradePnl,
+  calculateTodayDemoPnl,
   selectClosedDemoPositions,
   summarizeDemoTrades,
 } from "./demo-portfolio";
@@ -99,6 +100,63 @@ describe("demo portfolio selectors", () => {
     });
     const closed = makePosition("closed", { realizedPnl: -10 });
     expect(calculateDemoTradePnl([partiallyRealizedOpen, closed])).toBe(65);
+  });
+
+  it("calculates today's P&L from trades closed or opened during the local day", () => {
+    const now = new Date(2026, 11, 6, 15, 30, 0).getTime();
+    const todayStart = new Date(2026, 11, 6, 0, 0, 0).getTime();
+    const yesterday = new Date(2026, 11, 5, 10, 0, 0).getTime();
+    const tomorrow = new Date(2026, 11, 7, 0, 0, 0).getTime();
+
+    const closedToday = makePosition("closed-today", {
+      openedAtMs: yesterday,
+      closedAtMs: now,
+      realizedPnl: 120,
+    });
+    const openedToday = makePosition("open-today", {
+      status: "OPEN",
+      openedAtMs: todayStart,
+      closedAtMs: null,
+      realizedPnl: 30,
+      unrealizedPnl: 20,
+    });
+    const closedYesterday = makePosition("closed-yesterday", {
+      openedAtMs: yesterday,
+      closedAtMs: yesterday,
+      realizedPnl: 900,
+    });
+    const openFromYesterday = makePosition("open-yesterday", {
+      status: "OPEN",
+      openedAtMs: yesterday,
+      closedAtMs: null,
+      realizedPnl: 800,
+      unrealizedPnl: 700,
+    });
+    const closesTomorrow = makePosition("closes-tomorrow", {
+      status: "CLOSED",
+      openedAtMs: todayStart,
+      closedAtMs: tomorrow,
+      realizedPnl: 500,
+    });
+
+    expect(calculateTodayDemoPnl([
+      closedToday,
+      openedToday,
+      closedYesterday,
+      openFromYesterday,
+      closesTomorrow,
+    ], now)).toBe(170);
+  });
+
+  it("returns zero today's P&L when no demo positions qualify for the local day", () => {
+    const now = new Date(2026, 11, 6, 15, 30, 0).getTime();
+    const yesterday = new Date(2026, 11, 5, 10, 0, 0).getTime();
+    const closedYesterday = makePosition("closed-yesterday", {
+      openedAtMs: yesterday,
+      closedAtMs: yesterday,
+      realizedPnl: 400,
+    });
+    expect(calculateTodayDemoPnl([closedYesterday], now)).toBe(0);
   });
 
   it("returns an empty summary when no demo trades have closed", () => {
