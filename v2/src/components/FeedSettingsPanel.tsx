@@ -19,6 +19,7 @@ import {
   saveSiftingIoCredential,
 } from "../domain/market-data/secure-credentials";
 import { useInstrumentMarketState } from "../hooks/use-market-data";
+import { formatInstrumentPrice } from "../domain/market-data/instrument-price-format";
 import {
   announceFeedSelectionChanged,
   FEED_SELECTION_STORAGE_KEY,
@@ -46,11 +47,8 @@ const initialAppliedSymbols = (): FeedSymbol[] =>
     FEED_SYMBOLS.some((item) => item.symbol === symbol),
   );
 
-function formatPrice(price: number, digits: number): string {
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: digits,
-    maximumFractionDigits: digits,
-  }).format(price);
+function formatPrice(price: number, instrumentId: string): string {
+  return formatInstrumentPrice(price, instrumentId);
 }
 
 function FeedInstrumentStatus({ symbol }: { symbol: FeedSymbol }) {
@@ -60,7 +58,7 @@ function FeedInstrumentStatus({ symbol }: { symbol: FeedSymbol }) {
     <div className="feed-status-row">
       <div>
         <strong>{symbol}</strong>
-        <span>{quote ? formatPrice(quote.price, quote.digits) : "—"}</span>
+        <span>{quote ? formatPrice(quote.price, symbol) : "—"}</span>
       </div>
     </div>
   );
