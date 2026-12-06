@@ -2140,3 +2140,15 @@ body,
   .setup-history-card { padding: 9px; }
   .setup-history-target-progress { gap: 4px; }
 }
+
+.backup-content-preview {
+  gap: 6px;
+}
+.backup-content-preview .backup-content-warning {
+  color: #a3485b;
+  font-weight: 800;
+  line-height: 1.5;
+}
+.theme-dark .backup-content-preview .backup-content-warning {
+  color: #ffb9c3;
+}
