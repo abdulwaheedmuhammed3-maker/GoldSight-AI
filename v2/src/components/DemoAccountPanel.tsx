@@ -7,6 +7,7 @@ import {
 import type { DemoPosition } from "../domain/trades/demo-trading";
 import { calculateDemoTradePnl, calculateTodayDemoPnl } from "../domain/trades/demo-portfolio";
 import TradeSetupChart from "./TradeSetupChart";
+import { formatInstrumentPrice } from "../domain/market-data/instrument-price-format";
 
 function formatNgn(value: number): string {
   return new Intl.NumberFormat("en-NG", {
@@ -16,11 +17,8 @@ function formatNgn(value: number): string {
   }).format(value);
 }
 
-function formatPrice(value: number, digits = 5): string {
-  return new Intl.NumberFormat("en-US", {
-    minimumFractionDigits: Math.min(digits, 2),
-    maximumFractionDigits: Math.min(Math.max(digits, 2), 8),
-  }).format(value);
+function formatPrice(value: number, instrumentId: string): string {
+  return formatInstrumentPrice(value, instrumentId);
 }
 
 
@@ -55,8 +53,8 @@ function DemoPositionCard({
         </span>
       </div>
       <div className="demo-position-metrics">
-        <div><small>ENTRY</small><b>{formatPrice(position.entryPrice, signal.instrumentId === "BTCUSD" || signal.instrumentId === "XAUUSD" ? 2 : 5)}</b></div>
-        <div><small>STOP LOSS</small><b>{formatPrice(position.stopLoss, signal.instrumentId === "BTCUSD" || signal.instrumentId === "XAUUSD" ? 2 : 5)}</b></div>
+        <div><small>ENTRY</small><b>{formatPrice(position.entryPrice, signal.instrumentId)}</b></div>
+        <div><small>STOP LOSS</small><b>{formatPrice(position.stopLoss, signal.instrumentId)}</b></div>
         <div><small>RISK BUDGET</small><b>{formatNgn(position.riskAmount)}</b></div>
       </div>
       <div className="demo-target-progress">
