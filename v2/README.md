@@ -109,6 +109,12 @@ Risk per entry is configurable from 0.25% up to a hard 5% of the account cash ba
 This is simulation only. No broker orders are sent. The simulator uses R-multiple cash accounting in NGN rather than broker contract sizes; spread, commission, swap, slippage and currency-conversion differences are not modeled. Automatic demo management requires the app to be running and receiving fresh live WebSocket ticks. Signal notifications are silent while scanned or saved as pending; the app notifies once when the executable entry price triggers, then at TP1–TP4 and Stop Loss. Demo account balances and positions are included in newly created encrypted backups. Export a new backup after demo trading activity and store it separately from the phone before reinstalling or clearing app data.
 
 
+## Notification preferences
+
+V2 keeps device notification permission separate from the user's alert-category approval, matching the V1 approval model. The trading-alert category defaults OFF. Approving it enables entry-triggered setup notifications and TP1, TP2, TP3, TP4 and Stop Loss outcome notifications; turning it off silences device alerts without removing setup or outcome events from Signal History. Preferences are saved locally for this app installation.
+
+Settings provides separate actions to enable Android/browser notification permission and send a test notification. A test notification checks device delivery independently of the trading-alert approval. V2 currently provides trading setup/outcome alerts only; V1 news, technology/careers and stock-suggestion categories are not exposed in V2 because those V1 content/event sources are not part of the V2 app.
+
 ## V2 signal timeframe validation
 
 The V2 signal engine uses completed 1W candles as mandatory directional context and 4H, 1H, 15M and 5M as execution frames. A valid setup requires at least 40 completed weekly bars, a latest completed weekly close no older than ten days, and 1W direction aligned with the 4H bias. At least three fresh directions among 1W/4H/1H/15M/5M must align; missing or stale readings do not count. SiftingIO weekly candles are aggregated from daily bars to retain enough weekly history.

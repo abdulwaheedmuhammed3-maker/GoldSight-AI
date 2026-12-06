@@ -13,8 +13,19 @@ vi.mock("@capacitor/local-notifications", () => ({
 }));
 
 import { LocalNotifications } from "@capacitor/local-notifications";
-import { DeviceOutcomeNotification } from "./notification-service";
+import {
+  DeviceOutcomeNotification,
+  getNotificationPreferences,
+  saveNotificationPreferences,
+  sendTestNotification,
+} from "./notification-service";
 import type { OutcomeEvent } from "./outcome-monitor";
+
+const preferenceStorage = new Map<string, string>();
+vi.stubGlobal("localStorage", {
+  getItem: (key: string) => preferenceStorage.get(key) ?? null,
+  setItem: (key: string, value: string) => { preferenceStorage.set(key, value); },
+});
 
 const notification = new DeviceOutcomeNotification();
 
@@ -37,7 +48,11 @@ function event(milestone: OutcomeEvent["milestone"]): OutcomeEvent {
 }
 
 describe("DeviceOutcomeNotification", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    preferenceStorage.clear();
+    saveNotificationPreferences({ setups: true });
+  });
 
   it.each(["TRIGGERED", "TP1", "TP2", "TP3", "TP4", "SL"] as const)(
     "sends a device notification for %s",
@@ -67,4 +82,26 @@ describe("DeviceOutcomeNotification", () => {
       );
     },
   );
+
+  it("defaults every trading notification approval to OFF", () => {
+    preferenceStorage.clear();
+    expect(getNotificationPreferences()).toEqual({ setups: false });
+  });
+
+  it("keeps outcome events silent until setup alerts are approved", async () => {
+    saveNotificationPreferences({ setups: false });
+    await notification.notify(event("TRIGGERED"));
+    expect(LocalNotifications.checkPermissions).not.toHaveBeenCalled();
+    expect(LocalNotifications.schedule).not.toHaveBeenCalled();
+  });
+
+  it("sends a test notification independently of category approval", async () => {
+    saveNotificationPreferences({ setups: false });
+    await sendTestNotification();
+    expect(LocalNotifications.schedule).toHaveBeenCalledOnce();
+    expect(vi.mocked(LocalNotifications.schedule).mock.calls[0][0].notifications[0]).toMatchObject({
+      title: "TradeSight test notification",
+      body: "Success — this device can display TradeSight trading alerts.",
+    });
+  });
 });
