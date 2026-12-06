@@ -444,6 +444,102 @@ def test_live_quote_outcome_monitor_ignores_unverified_quotes(monkeypatch):
 
 
 
+
+
+def test_live_quote_entry_touch_emits_trigger_once_and_not_on_detection(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    import app.setup_history as history
+    import app.push_notifications as notifications
+
+    monkeypatch.setattr(history, "database_configured", lambda: True)
+    now = datetime.now(timezone.utc)
+    row = {
+        "id": 404,
+        "timeframe": "5m",
+        "side": "BUY",
+        "signal_time": now - timedelta(minutes=2),
+        "entry": 4000.0,
+        "stop_loss": 3980.0,
+        "take_profits": [4010.0, 4020.0, 4030.0, 4040.0],
+        "status": "DETECTED",
+        "entered_at": None,
+        "targets_hit": [],
+        "reached_target": None,
+        "provider": "Test provider",
+    }
+    statements = []
+    queued = []
+    sent = []
+
+    class FakeCursor:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, sql, params=None):
+            self.connection.statements.append((sql, params))
+
+        def fetchall(self):
+            return [row]
+
+    class FakeConnection:
+        def __init__(self):
+            self.statements = statements
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def cursor(self, row_factory=None):
+            return FakeCursor(self)
+
+        def execute(self, sql, params=None):
+            self.statements.append((sql, params))
+            if "SET status='ACTIVE', entered_at=%s" in sql:
+                row["status"] = "ACTIVE"
+                row["entered_at"] = params[0]
+
+        def commit(self):
+            self.statements.append(("COMMIT", None))
+
+    class FakePool:
+        def connection(self):
+            return FakeConnection()
+
+    monkeypatch.setattr(history, "_get_pool", lambda: FakePool())
+    monkeypatch.setattr(
+        notifications, "queue_trade_outcome_notification",
+        lambda _conn, event: queued.append(event),
+    )
+    monkeypatch.setattr(
+        notifications, "send_trade_outcome_notification",
+        lambda event: sent.append(event),
+    )
+
+    quote = {
+        "status": "LIVE",
+        "provider": "Test provider",
+        "price": 3999.0,
+        "updated_at": now.isoformat(),
+    }
+    # BUY LIMIT: price crosses down through the saved entry.
+    assert history.refresh_setup_outcomes_from_quote("XAUUSD", quote, 4001.0) == 1
+    assert [event["event_type"] for event in queued] == ["TRIGGERED"]
+    assert [event["event_type"] for event in sent] == ["TRIGGERED"]
+    assert queued[0]["target_price"] == 4000.0
+
+    # The persisted ACTIVE state prevents a second trigger notification.
+    assert history.refresh_setup_outcomes_from_quote("XAUUSD", quote, 4001.0) == 0
+    assert len(queued) == 1
+    assert len(sent) == 1
+
 def test_setup_history_accepts_all_chart_and_scanner_timeframes():
     expected = {"1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M"}
     assert SUPPORTED_SETUP_TIMEFRAMES == expected
@@ -480,7 +576,7 @@ def test_history_startup_reopens_ambiguous_same_entry_candle_outcomes():
     assert "'SL_HIT','TP1_HIT','TP2_HIT','TP3_HIT','TP4_HIT'" in startup
 
 
-def test_activation_candle_cannot_immediately_stop_a_sell_setup(monkeypatch):
+def test_candle_entry_touch_notifies_trigger_without_same_candle_tp_or_sl(monkeypatch):
     from datetime import datetime, timezone
     import app.setup_history as history
     import app.push_notifications as notifications
