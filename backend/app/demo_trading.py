@@ -1785,6 +1785,7 @@ def get_demo_account() -> dict[str, Any]:
               OR (d.side = 'SELL' AND h.stop_loss > d.entry)
             )
         """)
+        _recover_legacy_break_even_demo_trades(conn)
         account = _account(conn)
         # Keep the history payload bounded, but calculate account-wide metrics
         # independently so the 100-row display limit cannot distort totals.
