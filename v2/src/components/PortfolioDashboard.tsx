@@ -1,100 +1,238 @@
-import { useEffect, useMemo, useState } from "react";
-import { tradeJournalRepository, type TradeJournalRecord } from "../domain/trades/trade-journal";
+import { useMemo, useState, useSyncExternalStore } from "react";
+import { demoTradingEngine } from "../domain/market-data/runtime";
+import {
+  getDemoTradeResultR,
+  selectClosedDemoPositions,
+  summarizeDemoTrades,
+} from "../domain/trades/demo-portfolio";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
 import DemoAccountPanel from "./DemoAccountPanel";
-import JournalWorkspace from "./JournalWorkspace";
+
+function formatNgn(value: number): string {
+  return new Intl.NumberFormat("en-NG", {
+    style: "currency",
+    currency: "NGN",
+    maximumFractionDigits: 2,
+  }).format(value);
+}
+
+function formatPrice(value: number, instrumentId: string): string {
+  const digits = instrumentId === "XAUUSD" || instrumentId === "BTCUSD" ? 2 : 5;
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: digits,
+  }).format(value);
+}
+
+function formatDate(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(value);
+}
+
+function closeReasonLabel(reason: "TP4" | "TP3" | "SL" | "MANUAL" | null): string {
+  switch (reason) {
+    case "TP4": return "TAKE PROFIT 4";
+    case "TP3": return "TAKE PROFIT 3";
+    case "SL": return "STOP LOSS";
+    case "MANUAL": return "MANUAL EXIT";
+    default: return "CLOSED";
+  }
+}
 
 export default function PortfolioDashboard() {
   const visibleInstrumentSymbols = useVisibleInstrumentSymbols();
-  const visibleInstrumentSet = useMemo(() => new Set<string>(visibleInstrumentSymbols), [visibleInstrumentSymbols]);
-  const [records, setRecords] = useState<readonly TradeJournalRecord[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const visibleInstrumentSet = useMemo(
+    () => new Set<string>(visibleInstrumentSymbols),
+    [visibleInstrumentSymbols],
+  );
+  const snapshot = useSyncExternalStore(
+    demoTradingEngine.subscribe,
+    demoTradingEngine.getSnapshot,
+    demoTradingEngine.getSnapshot,
+  );
+  const [instrumentFilter, setInstrumentFilter] = useState("ALL");
 
-  useEffect(() => {
-    let active = true;
-    void tradeJournalRepository.list()
-      .then((items) => { if (active) setRecords(items); })
-      .catch((reason: unknown) => {
-        if (active) setError(reason instanceof Error ? reason.message : "Could not load the local trade journal.");
-      })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
-
-  const visibleRecords = useMemo(
-    () => records.filter((record) => visibleInstrumentSet.has(record.instrumentId)),
-    [records, visibleInstrumentSet],
+  const closedPositions = useMemo(
+    () => selectClosedDemoPositions(
+      snapshot.positions,
+      instrumentFilter === "ALL"
+        ? visibleInstrumentSet
+        : new Set([instrumentFilter]),
+    ),
+    [snapshot.positions, instrumentFilter, visibleInstrumentSet],
   );
 
-  const stats = useMemo(() => {
-    const wins = visibleRecords.filter((record) => record.resultR > 0);
-    const losses = visibleRecords.filter((record) => record.resultR < 0);
-    const netR = visibleRecords.reduce((sum, record) => sum + record.resultR, 0);
-    const grossWinR = wins.reduce((sum, record) => sum + record.resultR, 0);
-    const grossLossR = Math.abs(losses.reduce((sum, record) => sum + record.resultR, 0));
-    return {
-      count: visibleRecords.length,
-      winRate: visibleRecords.length ? wins.length / visibleRecords.length * 100 : 0,
-      netR,
-      averageR: visibleRecords.length ? netR / visibleRecords.length : 0,
-      profitFactor: grossLossR > 0 ? grossWinR / grossLossR : grossWinR > 0 ? null : 0,
-      best: visibleRecords.length ? Math.max(...visibleRecords.map((record) => record.resultR)) : null,
-      worst: visibleRecords.length ? Math.min(...visibleRecords.map((record) => record.resultR)) : null,
-    };
-  }, [visibleRecords]);
+  const stats = useMemo(
+    () => summarizeDemoTrades(closedPositions),
+    [closedPositions],
+  );
 
   const instrumentBreakdown = useMemo(() => {
-    const grouped = new Map<string, { count: number; netR: number; wins: number }>();
-    for (const record of visibleRecords) {
-      const current = grouped.get(record.instrumentId) ?? { count: 0, netR: 0, wins: 0 };
+    const grouped = new Map<string, { count: number; wins: number; netPnl: number }>();
+    for (const position of closedPositions) {
+      const symbol = position.signal.instrumentId;
+      const current = grouped.get(symbol) ?? { count: 0, wins: 0, netPnl: 0 };
       current.count += 1;
-      current.netR += record.resultR;
-      if (record.resultR > 0) current.wins += 1;
-      grouped.set(record.instrumentId, current);
+      current.netPnl += position.realizedPnl;
+      if (position.realizedPnl > 0) current.wins += 1;
+      grouped.set(symbol, current);
     }
-    return [...grouped.entries()].map(([symbol, value]) => ({ symbol, ...value }))
-      .sort((a, b) => b.netR - a.netR);
-  }, [visibleRecords]);
+    return [...grouped.entries()]
+      .map(([symbol, value]) => ({ symbol, ...value }))
+      .sort((a, b) => b.netPnl - a.netPnl);
+  }, [closedPositions]);
+
+  const allClosedCount = snapshot.positions.filter((position) => position.status === "CLOSED").length;
 
   return (
     <div className="portfolio-dashboard">
       <DemoAccountPanel />
+
       <section className="portfolio-intro surface">
-        <div><span className="card-kicker">PERFORMANCE OVERVIEW</span><h2>Your trading statistics</h2><p>Calculated from completed trades for your selected instruments, XAUUSD and BTCUSD.</p></div>
-        <span className="portfolio-r-unit">UNIT: R-MULTIPLE</span>
+        <div>
+          <span className="card-kicker">DEMO TRADE PERFORMANCE</span>
+          <h2>Your trading statistics</h2>
+          <p>Automatically calculated from positions opened and closed by your V2 demo account. No manual trade entries.</p>
+        </div>
+        <span className="portfolio-r-unit">REALIZED P&amp;L · NGN / R</span>
       </section>
-      {loading ? <p className="journal-empty">Loading portfolio statistics…</p> : null}
-      {error ? <p className="journal-error">{error}</p> : null}
-      {!loading && !error ? (
-        <>
-          <section className="portfolio-stat-grid">
-            <article className="portfolio-stat-card surface"><small>RECORDED TRADES</small><strong>{stats.count}</strong><span>Completed journal entries</span></article>
-            <article className="portfolio-stat-card surface"><small>WIN RATE</small><strong>{stats.count ? stats.winRate.toFixed(1) + "%" : "—"}</strong><span>Wins ÷ all recorded trades</span></article>
-            <article className="portfolio-stat-card surface"><small>NET RESULT</small><strong className={stats.netR > 0 ? "is-positive" : stats.netR < 0 ? "is-negative" : ""}>{stats.count ? (stats.netR > 0 ? "+" : "") + stats.netR.toFixed(2) + "R" : "—"}</strong><span>Sum of each trade's R result</span></article>
-            <article className="portfolio-stat-card surface"><small>AVERAGE RESULT</small><strong>{stats.count ? (stats.averageR > 0 ? "+" : "") + stats.averageR.toFixed(2) + "R" : "—"}</strong><span>Average R per trade</span></article>
-          </section>
-          <section className="portfolio-detail-grid">
-            <article className="surface portfolio-detail-card">
-              <div className="journal-history-heading"><div><span className="card-kicker">RISK PERFORMANCE</span><h2>Trade quality</h2></div></div>
-              <div className="portfolio-metric-row"><span>Profit factor</span><strong>{stats.profitFactor === null ? "∞" : stats.count ? stats.profitFactor.toFixed(2) : "—"}</strong></div>
-              <div className="portfolio-metric-row"><span>Best trade</span><strong className="is-positive">{stats.best === null ? "—" : "+" + stats.best.toFixed(2) + "R"}</strong></div>
-              <div className="portfolio-metric-row"><span>Worst trade</span><strong className="is-negative">{stats.worst === null ? "—" : stats.worst.toFixed(2) + "R"}</strong></div>
-              <details className="portfolio-disclaimer-details"><summary>Performance calculation details</summary><p className="portfolio-disclaimer">R-multiple statistics are not account equity or cash P&amp;L. Commission, spread, swap, position size and broker contract specifications are not included.</p></details>
-            </article>
-            <article className="surface portfolio-detail-card">
-              <div className="journal-history-heading"><div><span className="card-kicker">INSTRUMENTS</span><h2>By market</h2></div></div>
-              {instrumentBreakdown.length ? instrumentBreakdown.map((item) => (
-                <div className="portfolio-instrument-row" key={item.symbol}>
-                  <div><strong>{item.symbol}</strong><small>{item.count} trades · {item.count ? (item.wins / item.count * 100).toFixed(0) : 0}% wins</small></div>
-                  <b className={item.netR > 0 ? "is-positive" : item.netR < 0 ? "is-negative" : ""}>{item.netR > 0 ? "+" : ""}{item.netR.toFixed(2)}R</b>
-                </div>
-              )) : <p className="journal-empty">Your instrument breakdown will appear after you record trades.</p>}
-            </article>
-          </section>
-        </>
-      ) : null}
-      <JournalWorkspace />
+
+      <section className="portfolio-stat-grid">
+        <article className="portfolio-stat-card surface">
+          <small>COMPLETED DEMO TRADES</small>
+          <strong>{stats.count}</strong>
+          <span>Positions closed by TP, SL or exit</span>
+        </article>
+        <article className="portfolio-stat-card surface">
+          <small>WIN RATE</small>
+          <strong>{stats.count ? stats.winRate.toFixed(1) + "%" : "—"}</strong>
+          <span>Winning ÷ completed demo trades</span>
+        </article>
+        <article className="portfolio-stat-card surface">
+          <small>NET REALIZED P&amp;L</small>
+          <strong className={stats.netPnl > 0 ? "is-positive" : stats.netPnl < 0 ? "is-negative" : ""}>
+            {stats.count ? (stats.netPnl > 0 ? "+" : "") + formatNgn(stats.netPnl) : "—"}
+          </strong>
+          <span>Closed-position results only</span>
+        </article>
+        <article className="portfolio-stat-card surface">
+          <small>AVERAGE RESULT</small>
+          <strong>{stats.count ? (stats.averageR > 0 ? "+" : "") + stats.averageR.toFixed(2) + "R" : "—"}</strong>
+          <span>Average realized R per trade</span>
+        </article>
+      </section>
+
+      <section className="portfolio-detail-grid">
+        <article className="surface portfolio-detail-card">
+          <div className="journal-history-heading">
+            <div><span className="card-kicker">RISK PERFORMANCE</span><h2>Trade quality</h2></div>
+          </div>
+          <div className="portfolio-metric-row">
+            <span>Profit factor</span>
+            <strong>{stats.profitFactor === null ? "∞" : stats.count ? stats.profitFactor.toFixed(2) : "—"}</strong>
+          </div>
+          <div className="portfolio-metric-row">
+            <span>Best trade</span>
+            <strong className="is-positive">{stats.bestR === null ? "—" : "+" + stats.bestR.toFixed(2) + "R"}</strong>
+          </div>
+          <div className="portfolio-metric-row">
+            <span>Worst trade</span>
+            <strong className="is-negative">{stats.worstR === null ? "—" : stats.worstR.toFixed(2) + "R"}</strong>
+          </div>
+          <details className="portfolio-disclaimer-details">
+            <summary>Performance calculation details</summary>
+            <p className="portfolio-disclaimer">Every result comes from the demo engine's realized P&amp;L divided by its original risk amount. Open positions and floating P&amp;L are excluded until the position closes. This is simulated NGN performance, not broker cash P&amp;L.</p>
+          </details>
+        </article>
+
+        <article className="surface portfolio-detail-card">
+          <div className="journal-history-heading">
+            <div><span className="card-kicker">INSTRUMENTS</span><h2>By market</h2></div>
+          </div>
+          {instrumentBreakdown.length ? instrumentBreakdown.map((item) => (
+            <div className="portfolio-instrument-row" key={item.symbol}>
+              <div>
+                <strong>{item.symbol}</strong>
+                <small>{item.count} completed · {item.count ? (item.wins / item.count * 100).toFixed(0) : 0}% wins</small>
+              </div>
+              <b className={item.netPnl > 0 ? "is-positive" : item.netPnl < 0 ? "is-negative" : ""}>
+                {item.netPnl > 0 ? "+" : ""}{formatNgn(item.netPnl)}
+              </b>
+            </div>
+          )) : <p className="journal-empty">Instrument performance will appear after a demo position closes.</p>}
+        </article>
+      </section>
+
+      <section className="journal-history-panel surface">
+        <div className="journal-history-heading">
+          <div>
+            <span className="card-kicker">AUTOMATIC DEMO RECORDS</span>
+            <h2>Trade history</h2>
+          </div>
+          <label className="journal-history-filter">
+            <span>INSTRUMENT</span>
+            <select
+              id="demo-trade-history-filter"
+              aria-label="Filter demo trade history by instrument"
+              value={instrumentFilter}
+              onChange={(event) => setInstrumentFilter(event.target.value)}
+            >
+              <option value="ALL">All instruments</option>
+              {visibleInstrumentSymbols.map((symbol) => <option key={symbol} value={symbol}>{symbol}</option>)}
+            </select>
+          </label>
+        </div>
+
+        {closedPositions.length === 0 ? (
+          <div className="journal-empty-state">
+            <span>▤</span>
+            <strong>{snapshot.account ? "No completed demo trades yet" : "Create your demo account to begin"}</strong>
+            <p>{snapshot.account
+              ? "Every demo position closed by Take Profit, Stop Loss or Exit Trade will appear here automatically."
+              : "Once the demo account is active, trades taken from validated setups will be recorded here when they close."}</p>
+          </div>
+        ) : (
+          <div className="journal-record-list">
+            {closedPositions.map((position) => {
+              const resultR = getDemoTradeResultR(position);
+              const resultClass = position.realizedPnl > 0 ? "is-positive" : position.realizedPnl < 0 ? "is-negative" : "";
+              const outcomeClass = position.realizedPnl > 0 ? "outcome-win" : position.realizedPnl < 0 ? "outcome-loss" : "outcome-breakeven";
+              const reason = closeReasonLabel(position.closeReason);
+              return (
+                <article className="journal-record" key={position.id}>
+                  <div className="journal-record-main">
+                    <div className="journal-record-title">
+                      <strong>{position.signal.instrumentId}</strong>
+                      <span className={position.signal.side === "BUY" ? "journal-side-buy" : "journal-side-sell"}>{position.signal.side}</span>
+                      <small>{position.signal.timeframe.toUpperCase()}</small>
+                    </div>
+                    <p>{formatDate(position.openedAtMs)} → {formatDate(position.closedAtMs)}</p>
+                    <p className="journal-record-notes">
+                      Entry {formatPrice(position.entryPrice, position.signal.instrumentId)}
+                      {" · "}Exit {formatPrice(position.exitPrice ?? position.lastMarkPrice, position.signal.instrumentId)}
+                      {" · "}SL {formatPrice(position.stopLoss, position.signal.instrumentId)}
+                      {" · "}Targets {position.reachedTargets.length ? position.reachedTargets.join(", ") : "none"}
+                    </p>
+                  </div>
+                  <div className="journal-record-result">
+                    <strong className={resultClass}>
+                      {position.realizedPnl > 0 ? "+" : ""}{formatNgn(position.realizedPnl)}
+                    </strong>
+                    <span className={"journal-outcome " + outcomeClass}>{reason}</span>
+                    <small className={resultClass}>{resultR > 0 ? "+" : ""}{resultR.toFixed(2)}R</small>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+        <p className="journal-storage-note">
+          {allClosedCount} closed demo position{allClosedCount === 1 ? "" : "s"} stored on this device. History updates automatically as the demo account closes trades.
+        </p>
+      </section>
     </div>
   );
 }
