@@ -53,6 +53,8 @@ export interface DemoAccountSnapshot {
   readonly positions: readonly DemoPosition[];
 }
 
+export type DemoAccountHydrationState = "NOT_STARTED" | "LOADING" | "READY" | "ERROR";
+
 export interface DemoAccountRepository {
   load(): Promise<DemoAccountSnapshot>;
   saveAccount(account: DemoAccount): Promise<void>;
@@ -240,6 +242,10 @@ function isValidSignalGeometry(signal: TradingSignal): boolean {
 export class DemoTradingEngine {
   private snapshot: DemoAccountSnapshot = EMPTY_SNAPSHOT;
   private readonly listeners = new Set<(snapshot: DemoAccountSnapshot) => void>();
+  private readonly hydrationListeners = new Set<() => void>();
+  private hydrationState: DemoAccountHydrationState = "NOT_STARTED";
+  private hydrationError: string | null = null;
+  private hydrationPromise: Promise<void> | null = null;
   private operationQueue: Promise<void> = Promise.resolve();
 
   constructor(
@@ -248,6 +254,19 @@ export class DemoTradingEngine {
   ) {}
 
   getSnapshot = (): DemoAccountSnapshot => this.snapshot;
+  getHydrationState = (): DemoAccountHydrationState => this.hydrationState;
+  getHydrationError = (): string | null => this.hydrationError;
+
+  subscribeHydration = (listener: () => void): (() => void) => {
+    this.hydrationListeners.add(listener);
+    return () => this.hydrationListeners.delete(listener);
+  };
+
+  private setHydrationState(state: DemoAccountHydrationState, error: string | null = null): void {
+    this.hydrationState = state;
+    this.hydrationError = error;
+    for (const listener of this.hydrationListeners) listener();
+  }
 
   subscribe = (listener: (snapshot: DemoAccountSnapshot) => void): (() => void) => {
     this.listeners.add(listener);
@@ -270,39 +289,100 @@ export class DemoTradingEngine {
   }
 
   async hydrate(): Promise<void> {
-    const stored = await this.repository.load();
-    const account = stored.account && validPositiveAmount(stored.account.balance)
-      ? Object.freeze({ ...stored.account })
-      : null;
-    const positions = stored.positions.filter((position) =>
-      position && typeof position.id === "string" &&
-      position.signal && typeof position.signal.instrumentId === "string" &&
-      Number.isFinite(position.riskAmount) && position.riskAmount > 0 &&
-      Number.isFinite(position.entryPrice) && position.entryPrice > 0,
-    );
-    this.snapshot = Object.freeze({ account, positions: Object.freeze(positions) });
-    this.publish();
+    if (this.hydrationPromise) return this.hydrationPromise;
+
+    this.setHydrationState("LOADING");
+    const hydration = (async () => {
+      try {
+        const stored = await this.repository.load();
+        if (!stored || !Array.isArray(stored.positions)) {
+          throw new Error("The saved demo-account record could not be read. Your data has not been changed.");
+        }
+
+        if (stored.account && (
+          stored.account.id !== DEMO_ACCOUNT_ID ||
+          stored.account.currency !== "NGN" ||
+          !validPositiveAmount(stored.account.balance) ||
+          !validPositiveAmount(stored.account.startingBalance) ||
+          !Number.isFinite(stored.account.riskPercent) ||
+          stored.account.riskPercent <= 0 ||
+          stored.account.riskPercent > DEMO_MAX_RISK_PERCENT ||
+          typeof stored.account.autoTrading !== "boolean"
+        )) {
+          throw new Error("The saved demo-account settings could not be validated. Your data has been left untouched.");
+        }
+
+        if (!stored.account && stored.positions.length > 0) {
+          throw new Error("Saved demo positions were found without their account. TradeSight stopped recovery to protect the records.");
+        }
+
+        const validPosition = (position: DemoPosition) =>
+          position &&
+          typeof position.id === "string" &&
+          position.signal &&
+          typeof position.signal.instrumentId === "string" &&
+          Number.isFinite(position.riskAmount) && position.riskAmount > 0 &&
+          Number.isFinite(position.entryPrice) && position.entryPrice > 0 &&
+          Number.isFinite(position.realizedPnl) &&
+          Number.isFinite(position.remainingFraction) &&
+          position.remainingFraction >= 0 &&
+          position.remainingFraction <= 1 &&
+          (position.status === "OPEN" || position.status === "CLOSED");
+
+        if (!stored.positions.every(validPosition)) {
+          throw new Error("Some saved demo positions could not be validated. TradeSight stopped recovery instead of hiding or replacing them.");
+        }
+
+        const account = stored.account ? Object.freeze({ ...stored.account }) : null;
+        const positions = stored.positions.map((position) => Object.freeze({ ...position }));
+        this.snapshot = Object.freeze({ account, positions: Object.freeze(positions) });
+        this.publish();
+        this.setHydrationState("READY");
+      } catch (cause) {
+        const message = cause instanceof Error
+          ? cause.message
+          : "TradeSight could not restore the saved demo account.";
+        this.setHydrationState("ERROR", message);
+        throw cause;
+      }
+    })();
+
+    this.hydrationPromise = hydration;
+    try {
+      await hydration;
+    } finally {
+      if (this.hydrationPromise === hydration) this.hydrationPromise = null;
+    }
   }
 
   async createAccount(startingBalance: number): Promise<void> {
-    if (this.snapshot.account) throw new Error("A demo account already exists.");
-    if (!validPositiveAmount(startingBalance)) {
-      throw new Error("Enter a positive starting balance.");
-    }
-    const now = this.now();
-    const account: DemoAccount = Object.freeze({
-      id: DEMO_ACCOUNT_ID,
-      currency: "NGN",
-      startingBalance,
-      balance: startingBalance,
-      riskPercent: DEMO_DEFAULT_RISK_PERCENT,
-      autoTrading: false,
-      createdAtMs: now,
-      updatedAtMs: now,
+    // Never allow a fresh account to replace an existing account just because
+    // the first React render happened before IndexedDB restoration completed.
+    if (this.hydrationState !== "READY") await this.hydrate();
+
+    await this.enqueue(async () => {
+      if (this.snapshot.account) throw new Error("A demo account already exists.");
+      if (this.snapshot.positions.length > 0) {
+        throw new Error("Saved demo positions exist without an account. Restore the account backup before creating a new one.");
+      }
+      if (!validPositiveAmount(startingBalance)) {
+        throw new Error("Enter a positive starting balance.");
+      }
+      const now = this.now();
+      const account: DemoAccount = Object.freeze({
+        id: DEMO_ACCOUNT_ID,
+        currency: "NGN",
+        startingBalance,
+        balance: startingBalance,
+        riskPercent: DEMO_DEFAULT_RISK_PERCENT,
+        autoTrading: false,
+        createdAtMs: now,
+        updatedAtMs: now,
+      });
+      await this.repository.saveAccount(account);
+      this.snapshot = Object.freeze({ ...this.snapshot, account });
+      this.publish();
     });
-    await this.repository.saveAccount(account);
-    this.snapshot = Object.freeze({ ...this.snapshot, account });
-    this.publish();
   }
 
   async addFunds(amount: number): Promise<void> {
