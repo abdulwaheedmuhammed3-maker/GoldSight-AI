@@ -2818,3 +2818,24 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
     font-size:7px;
   }
 }
+.history-trade-pnl {
+  display:grid;
+  justify-items:end;
+  gap:3px;
+  text-align:right;
+}
+.history-trade-pnl small {
+  color:var(--trade-muted,#a2b2c5);
+  font-size:8px;
+  font-weight:800;
+  letter-spacing:.6px;
+}
+.history-trade-pnl strong {
+  font-size:13px;
+  line-height:1.2;
+  font-weight:900;
+  font-variant-numeric:tabular-nums;
+}
+.history-trade-pnl strong.profit { color:var(--trade-buy,#36d6a3); }
+.history-trade-pnl strong.loss { color:var(--trade-sell,#ff7188); }
+.history-trade-pnl strong.neutral { color:var(--trade-text,#edf2fc); }
