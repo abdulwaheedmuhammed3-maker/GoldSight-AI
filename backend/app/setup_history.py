@@ -330,35 +330,7 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
         ))
         inserted_row = result.fetchone()
         inserted = inserted_row is not None
-        inserted_setup_id = int(inserted_row[0]) if inserted_row else None
-        notification_signal = None
-        order_type = None
-        if inserted:
-            # Commit the confirmed setup and its notification outbox event in
-            # the same transaction. A crash between recording and push delivery
-            # therefore leaves a retryable event, never an orphaned setup.
-            from app.push_notifications import classify_order_type, queue_setup_notification
-            quote_price = market_data.get("ask") if side == "BUY" else market_data.get("bid")
-            if quote_price is None:
-                quote_price = market_data.get("price")
-            order_type = classify_order_type(side, entry, quote_price)
-            notification_signal = dict(signal)
-            notification_signal["order_type"] = order_type
-            notification_signal["setup_id"] = inserted_setup_id
-            notification_signal["signal_key"] = key
-            queue_setup_notification(
-                conn, symbol, timeframe, notification_signal, order_type
-            )
         conn.commit()
-    if inserted and notification_signal is not None:
-        try:
-            from app.push_notifications import send_setup_notification
-            # The durable outbox row already exists; this is an immediate
-            # delivery attempt. The background retry recovers any interruption.
-            send_setup_notification(symbol, timeframe, notification_signal, order_type)
-        except Exception:
-            import logging
-            logging.getLogger(__name__).exception("Could not deliver setup push notification")
     return inserted
 
 
@@ -507,10 +479,23 @@ def refresh_setup_outcomes_from_quote(
                        WHERE id=%s AND status='DETECTED' AND entered_at IS NULL""",
                     (entered_at, row["id"]),
                 )
+                outcome_events.append({
+                    "setup_id": row["id"],
+                    "signal_key": f"{symbol}:{timeframe}:{side}:{row['signal_time'].isoformat()}",
+                    "symbol": symbol,
+                    "timeframe": timeframe,
+                    "side": side,
+                    "signal_time": row["signal_time"].isoformat(),
+                    "entry": entry,
+                    "stop_loss": stop,
+                    "take_profits": targets,
+                    "event_type": "TRIGGERED",
+                    "target_price": entry,
+                    "outcome_at": outcome_at.isoformat(),
+                })
                 updated += 1
-                # Entry activation is an internal history state only. The setup
-                # notification was sent when the setup was saved to Setup History.
-                # Do not infer TP/SL from the same sparse quote.
+                # The trigger notification is separate from the saved/detected
+                # setup and from later TP/SL milestone notifications.
                 continue
 
             touched = [
@@ -677,6 +662,21 @@ def refresh_setup_outcomes(symbol: str, timeframe: str, market_data: dict[str, A
                             break
                         continue
                     entered_at = stamp
+                    if row["status"] == "DETECTED":
+                        outcome_events.append({
+                            "setup_id": row["id"],
+                            "signal_key": f"{symbol}:{timeframe}:{side}:{row['signal_time'].isoformat()}",
+                            "symbol": symbol,
+                            "timeframe": timeframe,
+                            "side": side,
+                            "signal_time": row["signal_time"].isoformat(),
+                            "entry": entry,
+                            "stop_loss": stop,
+                            "take_profits": targets,
+                            "event_type": "TRIGGERED",
+                            "target_price": entry,
+                            "outcome_at": stamp.isoformat(),
+                        })
                     # This OHLC bar may contain extremes that occurred before
                     # entry was reached. Do not infer TP/SL from the activation bar.
                     continue
