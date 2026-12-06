@@ -2639,3 +2639,62 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
 .stock-fundamental-grid b{display:block;color:var(--text-primary,#193b34);font-size:14px;overflow-wrap:anywhere}
 .stock-dividend-next,.stock-fundamental-status{font-size:12px;line-height:1.55;color:var(--text-secondary,#718079);margin:8px 0}
 @media(min-width:620px){.stock-fundamental-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+
+/* V1 demo positions: compact trade ticket with visible levels and scale-out progress. */
+.demo-trade-card-list { display:grid; gap:12px; }
+.demo-trade-card {
+  display:grid; gap:14px; min-width:0; padding:16px;
+  border:1px solid var(--border,#2b394b); border-radius:20px;
+  background:var(--surface,#151e2c); color:var(--text,#edf2fc);
+}
+.demo-trade-card-header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.demo-trade-card-identity { display:flex; align-items:baseline; flex-wrap:wrap; gap:9px; min-width:0; }
+.demo-trade-card-identity>strong { color:var(--text,#edf2fc); font-size:16px; font-weight:850; }
+.demo-trade-card-side { font-size:10px; font-weight:850; letter-spacing:.55px; }
+.demo-trade-card-side.buy { color:var(--trade-buy,#36d6a3); }
+.demo-trade-card-side.sell { color:var(--trade-sell,#ff7188); }
+.demo-trade-card-status {
+  flex:0 0 auto; padding:8px 13px; border-radius:999px;
+  background:var(--surface-soft,#202a3b); color:var(--muted,#a2b2c5);
+  font-size:9px; font-weight:850; letter-spacing:.55px; text-align:center;
+}
+.demo-trade-card-status.open,.demo-trade-card-status.profit { background:rgba(54,214,163,.13); color:var(--trade-buy,#36d6a3); }
+.demo-trade-card-status.stop-loss,.demo-trade-card-status.loss { background:rgba(255,113,136,.12); color:var(--trade-sell,#ff7188); }
+.demo-trade-card-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.demo-trade-card-metrics>div { display:grid; gap:8px; min-width:0; }
+.demo-trade-card-metrics span { color:var(--muted,#a2b2c5); font-size:9px; font-weight:850; letter-spacing:.8px; }
+.demo-trade-card-metrics strong {
+  color:var(--text,#edf2fc); font-size:14px; font-weight:850;
+  font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+}
+.demo-trade-card-targets { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.demo-trade-card-targets>span {
+  display:flex; align-items:center; justify-content:center; min-width:0; min-height:43px;
+  padding:8px 5px; border-radius:13px; color:var(--muted,#a2b2c5);
+  background:var(--surface-soft,#202a3b); font-size:10px; font-weight:850; text-align:center;
+}
+.demo-trade-card-targets>span.hit { color:var(--trade-buy,#36d6a3); background:rgba(36,190,132,.16); }
+.demo-trade-card-footer {
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  padding-top:12px; border-top:1px solid var(--border,#2b394b);
+}
+.demo-trade-card-footer>span { color:var(--muted,#a2b2c5); font-size:12px; line-height:1.4; }
+.demo-trade-card-footer>strong { flex:0 0 auto; font-size:15px; font-weight:900; font-variant-numeric:tabular-nums; }
+.demo-trade-card-footer>strong.profit { color:var(--trade-buy,#36d6a3); }
+.demo-trade-card-footer>strong.loss { color:var(--trade-sell,#ff7188); }
+.demo-trade-card-footer>strong.neutral { color:var(--text,#edf2fc); }
+.demo-trade-card-actions { display:flex; justify-content:flex-end; }
+.demo-trade-card-actions .demo-summary-exit { min-height:34px; border-radius:10px; }
+@media(max-width:480px) {
+  .demo-trade-card { padding:13px; gap:12px; border-radius:17px; }
+  .demo-trade-card-identity>strong { font-size:14px; }
+  .demo-trade-card-status { padding:7px 9px; font-size:8px; }
+  .demo-trade-card-metrics { gap:7px; }
+  .demo-trade-card-metrics span { font-size:8px; letter-spacing:.55px; }
+  .demo-trade-card-metrics strong { font-size:12px; }
+  .demo-trade-card-targets { gap:6px; }
+  .demo-trade-card-targets>span { min-height:39px; font-size:9px; }
+  .demo-trade-card-footer>span { font-size:11px; }
+  .demo-trade-card-footer>strong { font-size:13px; }
+}
