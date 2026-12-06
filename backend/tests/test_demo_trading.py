@@ -351,7 +351,7 @@ def test_demo_staged_tp_management_requires_four_target_setup():
     assert 'realized_events.append(("TP3"' in code
     assert 'float(trade["entry"]) if tp1_done' not in code
     assert "V1 has no break-even stop-management stage" in code
-    assert "SET lot_size=%s,\n                  tp1_done=%s" in code
+    assert "SET lot_size=%s,tp1_done=%s,tp2_done=%s,tp3_done=%s" in code
     assert "When a completed candle touches both SL and a target" in code
 
 
@@ -389,8 +389,8 @@ def test_demo_stop_after_partial_tp_closes_only_remaining_volume():
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
     management = code[code.index("def _manage_demo_market("):code.index("\ndef _drain_demo_setup_queue")]
-    assert "final_lot = current_lot" in management
-    assert "_slice_pnl(final_lot, exit_price, won)" in management
+    assert "final_lot = max(0.0, remaining_lot)" in management
+    assert "_slice_pnl(final_lot, exit_price, False)" in management
     assert "(trade[\"id\"], reason, exit_price, final_lot, final_pnl, now)" in management
 
 
@@ -985,7 +985,7 @@ def test_demo_settlement_keeps_mechanical_sl_event_but_persists_net_result():
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
     management = code[code.index("def _manage_demo_market"):code.index("\ndef _drain_demo_setup_queue")]
-    assert "_demo_result_reason(reason, total_pnl)" in management
+    assert "_demo_result_reason(\"SL\", total_pnl)" in management
     assert "(trade[\"id\"], reason, exit_price, final_lot, final_pnl, now)" in management
 
 
@@ -1108,3 +1108,36 @@ def test_demo_account_restores_original_stop_for_open_legacy_break_even_trade_on
     assert "d.side = h.side" in account_reader
     assert "h.stop_loss <> d.entry" in account_reader
     assert "d.side = 'BUY' AND h.stop_loss < d.entry" in account_reader
+
+
+def test_demo_recovers_closed_legacy_break_even_exit_when_setup_has_target_progress():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    recovery = code[code.index("def _recover_legacy_break_even_demo_trades"):code.index("\ndef get_demo_account")]
+    assert "d.status='CLOSED'" in recovery
+    assert "d.stop_loss-d.entry" in recovery
+    assert "e.event_type='SL'" in recovery
+    assert "e.price-d.entry" in recovery
+    assert "h.status IN ('TP1_HIT','TP2_HIT','TP3_HIT')" in recovery
+    assert "trade-outcome:' || h.id::text || ':SL" in recovery
+    assert "SET event_type='LEGACY_BE_RECOVERED'" in recovery
+    assert "status='OPEN',closed_at=NULL,exit_price=NULL" in recovery
+    assert "stop_loss=%s,lot_size=%s" in recovery
+    account_reader = code[code.index("def get_demo_account"):code.index("\ndef initialize_clean_v1_demo_history")]
+    assert "_recover_legacy_break_even_demo_trades(conn)" in account_reader
+
+
+def test_demo_records_reached_targets_before_settling_same_candle_stop():
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    manager = code[code.index("def _manage_demo_market"):code.index("\ndef _drain_demo_setup_queue")]
+    target_processing = manager.index("Apply every reached TP milestone before settling any SL")
+    stop_settlement = manager.index("if hit_sl:", target_processing)
+    assert target_processing < stop_settlement
+    assert "balance_delta = newly_realized + final_pnl" in manager
+    assert "tp1_done=%s,tp2_done=%s,tp3_done=%s" in manager
+    assert "reached_final_target" in manager
