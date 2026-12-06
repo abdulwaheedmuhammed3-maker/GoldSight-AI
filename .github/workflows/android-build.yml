@@ -103,7 +103,7 @@ jobs:
           set -euo pipefail
           WRAPPER_PROPS="gradle/wrapper/gradle-wrapper.properties"
           test -f "$WRAPPER_PROPS"
-          sed -i 's#^distributionUrl=.*#distributionUrl=https\\://mirrors.aliyun.com/gradle/distributions/v8.14.3/gradle-8.14.3-all.zip#' "$WRAPPER_PROPS"
+          sed -i 's#^distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.3-bin.zip#' "$WRAPPER_PROPS"
           if grep -q '^networkTimeout=' "$WRAPPER_PROPS"; then
             sed -i 's/^networkTimeout=.*/networkTimeout=120000/' "$WRAPPER_PROPS"
           else
