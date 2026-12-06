@@ -426,7 +426,7 @@ export function analyzeTradingSignal(input: SignalEngineInput): SignalEngineResu
 
   const contextReasons: string[] = [
     "Primary location: " + (candidateSide === "BUY" ? "DEMAND / SUPPORT" : "SUPPLY / RESISTANCE") +
-      " zone " + selectedZone.zone!.lower + "–" + selectedZone.zone!.upper +
+      " zone " + formatInstrumentPrice(selectedZone.zone!.lower, instrumentId) + "–" + formatInstrumentPrice(selectedZone.zone!.upper, instrumentId) +
       " (strength " + selectedZone.zone!.strengthScore + "/100; " +
       (selectedZone.distanceAtr ?? 0).toFixed(2) + " ATR away).",
     "Completed-candle zone reaction: " +
