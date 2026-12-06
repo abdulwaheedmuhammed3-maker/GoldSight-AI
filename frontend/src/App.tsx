@@ -3444,6 +3444,130 @@ export default function App() {
         </article>)}</div> : <div className="history-empty">No items in this category right now.</div>}
       </section>
     })}
+
+
+    <section className="reference-demo-heading" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+      <p className="eyebrow">ACCOUNT OVERVIEW</p><h1>Trading account</h1><p>Review your balance, open positions and completed trades.</p>
+    </section>
+    <CollapsibleSection title="Trading account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+      <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div></div>
+      
+      <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>All-time realized P/L: <b className={demoPnlTone(Number(demoAccount?.realized_pnl ?? 0))}>₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</b></small></div>
+      <div className="metrics demo-metrics">
+        <article className="metric"><span>FLOATING P/L</span><strong className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</strong><small>{demoPnlCoverage}</small></article>
+        <article className="metric"><span>ACCOUNT EQUITY</span><strong className={demoPnlTone(demoPnlSummary.totalPnl)}>{demoPnlText(demoPnlSummary.equity)}</strong><small>{demoLastMarkCount > 0 ? 'Includes last-known P/L · not live' : demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : demoPnlMarkNote}</small></article>
+        <article className="metric"><span>TODAY'S REALIZED P/L</span><strong className={demoPnlTone(Number(demoAccount?.today_realized_pnl ?? 0))}>₦{fmt(demoAccount?.today_realized_pnl ?? 0, 2)}</strong><small>TP and SL exits booked today</small></article>
+        <article className="metric"><span>TOTAL P/L</span><strong className={demoPnlTone(demoPnlSummary.totalPnl)}>{demoPnlText(demoPnlSummary.totalPnl)}</strong><small>{demoLastMarkCount > 0 ? 'Includes last-known P/L · not live' : demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : 'Net account P/L'}</small></article>
+      </div>
+      <div className="metrics demo-metrics">
+        <article className="metric"><span>OPEN POSITIONS</span><strong>{demoAccount?.open_count ?? 0} / 3</strong></article>
+        <article className="metric"><span>RISK PER TRADE</span><strong>{demoAccount?.risk_per_trade_pct ?? 1}%</strong><small>Of current balance</small></article>
+      </div>
+      <details className="demo-diagnostics">
+        <summary>Latest automatic demo checks</summary>
+        <p className="muted">Recorder: {demoRecorderStatus?.running ? 'RUNNING' : demoRecorderStatus?.enabled ? 'NOT RUNNING' : 'UNAVAILABLE'} · Last poll: {dateFmt(demoRecorderStatus?.last_poll_at || null)}</p>
+        {latestDemoChecks.length ? <div className="demo-diagnostic-list">
+          {latestDemoChecks.map((item: any, index: number) => <article className="demo-diagnostic-row" key={`${item.symbol}-${item.timeframe}-${item.last_completed_candle_time || index}`}>
+            <div className="demo-diagnostic-heading"><b>{item.symbol} · {formatTimeframeLabel(String(item.timeframe || ''))}</b><span>{item.signal_status} · {item.demo_status}</span></div>
+            <p>{item.demo_reason || 'No demo-entry reason was reported.'}</p>
+          </article>)}
+        </div> : <p className="muted">No BUY/SELL candidate was reported in the latest recorder poll.</p>}
+        {demoRecorderStatus?.last_error && <p className="muted">Recorder warning: {demoRecorderStatus.last_error}</p>}
+      </details>
+
+      <div className="panel-head demo-trades-head"><h2>Open Positions ({demoOpenTrades.length} / 3)</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
+      {demoOpenTrades.length ? <div className="demo-trade-card-list">{demoOpenTrades.slice(0, 3).map((trade: any) => {
+        const isOpen = trade.status === 'OPEN'
+        let targetLevels: number[] = []
+        try {
+          const rawTargets = Array.isArray(trade.target_levels) ? trade.target_levels : JSON.parse(trade.target_levels || '[]')
+          targetLevels = Array.isArray(rawTargets) ? rawTargets.map(Number).filter((value: number) => Number.isFinite(value) && value > 0) : []
+        } catch { targetLevels = [] }
+        if (!targetLevels.length && Number(trade.take_profit) > 0) targetLevels = [Number(trade.take_profit)]
+        const reachedTargets = new Set<number>([
+          ...(trade.tp1_done ? [1] : []), ...(trade.tp2_done ? [2] : []), ...(trade.tp3_done ? [3] : []),
+          ...(trade.tp_events || []).flatMap((event: any) => {
+            const match = String(event.event_type || '').toUpperCase().match(/^TP([1-4])$/)
+            return match ? [Number(match[1])] : []
+          }),
+        ])
+        const eventTypes = (trade.tp_events || []).map((event: any) => String(event.event_type || '').toUpperCase())
+        const closeReason = String(trade.close_reason || 'CLOSED').toUpperCase()
+        const stopLossHit = eventTypes.includes('SL') || closeReason === 'SL'
+        const livePositionMark = isOpen ? demoMarkByTradeId.get(String(trade.id)) : null
+        const totalPnl = isOpen
+          ? Number(trade.partial_pnl || 0) + Number(livePositionMark?.pnl ?? 0)
+          : Number(trade.pnl ?? trade.partial_pnl ?? 0)
+        const hasRealisedPnl = isOpen
+          ? typeof livePositionMark?.pnl === 'number' && Number.isFinite(totalPnl)
+          : (trade.pnl != null || trade.partial_pnl != null) && Number.isFinite(totalPnl)
+        const resultTone = demoPnlTone(hasRealisedPnl ? totalPnl : null)
+        const highestReachedTarget = reachedTargets.size ? Math.max(...reachedTargets) : 0
+        const targetBeforeStop = stopLossHit && highestReachedTarget > 0
+        const statusLabel = isOpen
+          ? 'OPEN'
+          : targetBeforeStop
+            ? `TP${highestReachedTarget} + SL`
+            : stopLossHit
+              ? 'STOP LOSS'
+              : closeReason.startsWith('TP')
+                ? closeReason.replace('_', ' ') + ' HIT'
+                : closeReason === 'MANUAL'
+                  ? 'MANUAL EXIT'
+                  : closeReason.replace(/_/g, ' ')
+        const statusTone = isOpen ? 'open' : targetBeforeStop ? resultTone : stopLossHit ? 'stop-loss' : resultTone
+        const footerLabel = isOpen
+          ? reachedTargets.size
+            ? 'Partial targets secured · Floating P/L'
+            : 'Floating P/L'
+          : targetBeforeStop
+            ? `TP${highestReachedTarget} secured · Remaining position stopped`
+            : stopLossHit
+              ? 'Remaining position stopped'
+              : closeReason.startsWith('TP')
+                ? 'All targets completed'
+                : closeReason === 'MANUAL'
+                  ? 'Position exited manually'
+                  : resultTone === 'profit'
+                    ? 'Trade closed in profit'
+                    : 'Trade closed'
+        const riskBudget = Number(trade.risk_amount)
+        const riskBudgetText = Number.isFinite(riskBudget) && riskBudget >= 0
+          ? '₦' + fmt(riskBudget, 2)
+          : '—'
+        const signedAmount = (value: number) => (value > 0 ? '+' : value < 0 ? '−' : '') + '₦' + fmt(Math.abs(value), 2)
+        return <article className="history-row demo-trade-card" key={trade.id}>
+          <div className="demo-trade-card-header">
+            <div className="demo-trade-card-identity">
+              <strong>{trade.symbol}</strong>
+              <span className={'demo-trade-card-side ' + String(trade.side).toLowerCase()}>{trade.side} · {formatTimeframeLabel(trade.timeframe)}</span>
+            </div>
+            <span className={'demo-trade-card-status ' + statusTone}>{statusLabel}</span>
+          </div>
+          <div className="demo-trade-card-metrics">
+            <div><span>ENTRY</span><strong>{fmt(trade.entry, priceDigitsFor(trade.symbol))}</strong></div>
+            <div><span>STOP LOSS</span><strong>{fmt(trade.stop_loss, priceDigitsFor(trade.symbol))}</strong></div>
+            <div><span>RISK BUDGET</span><strong>{riskBudgetText}</strong></div>
+          </div>
+          <div className="demo-trade-card-targets" aria-label="Take-profit progress">
+            {[1, 2, 3, 4].map((target) => {
+              const hit = reachedTargets.has(target)
+              return <span key={target} className={hit ? 'hit' : 'pending'}>TP{target}{hit ? ' ✓' : ''}</span>
+            })}
+          </div>
+          <div className="demo-trade-card-footer">
+            <span>{footerLabel}</span>
+            <strong className={resultTone}>{hasRealisedPnl ? signedAmount(totalPnl) : '—'}</strong>
+          </div>
+          {isOpen ? <div className="demo-trade-card-actions">
+            <button type="button" className="refresh demo-summary-exit" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit trade'}</button>
+          </div> : null}
+        </article>
+      })}</div> : <div className="history-empty">No open positions. Your active demo trades will appear here.</div>}
+      <p className="chart-foot">Showing open simulated positions only. Past setups and their outcomes are kept in Setup History.</p>
+    </section></CollapsibleSection>
+
+
     <CollapsibleSection title="Setup history" visible={activeTab === 'trade'}><section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="panel-head"><div><p className="eyebrow">PAST SETUPS · PRICE-TRACKED</p><h2>Setup History</h2></div><span className="history-count">{history.length} saved</span></div>
       <div className="news-filters history-status-filters">{[{id:'ALL',label:'All'},{id:'ACTIVE',label:'Active'},{id:'VOID',label:'Void'},{id:'SL_HIT',label:'SL hit'},{id:'TP_HIT',label:'TP hit'}].map(filter => <button key={filter.id} className={historyFilter===filter.id?'selected':''} onClick={() => {setHistoryFilter(filter.id as typeof historyFilter);setShowAllHistory(false)}}>{filter.label}</button>)}</div>
@@ -3604,128 +3728,6 @@ export default function App() {
       </div>}
       <p className="chart-foot">{historyStatus}</p>
     </section></CollapsibleSection>
-
-    <section className="reference-demo-heading" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <p className="eyebrow">ACCOUNT OVERVIEW</p><h1>Trading account</h1><p>Review your balance, open positions and completed trades.</p>
-    </section>
-    <CollapsibleSection title="Trading account" visible={activeTab === 'trade'}><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div></div>
-      
-      <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>All-time realized P/L: <b className={demoPnlTone(Number(demoAccount?.realized_pnl ?? 0))}>₦{fmt(demoAccount?.realized_pnl ?? 0, 2)}</b></small></div>
-      <div className="metrics demo-metrics">
-        <article className="metric"><span>FLOATING P/L</span><strong className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</strong><small>{demoPnlCoverage}</small></article>
-        <article className="metric"><span>ACCOUNT EQUITY</span><strong className={demoPnlTone(demoPnlSummary.totalPnl)}>{demoPnlText(demoPnlSummary.equity)}</strong><small>{demoLastMarkCount > 0 ? 'Includes last-known P/L · not live' : demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : demoPnlMarkNote}</small></article>
-        <article className="metric"><span>TODAY'S REALIZED P/L</span><strong className={demoPnlTone(Number(demoAccount?.today_realized_pnl ?? 0))}>₦{fmt(demoAccount?.today_realized_pnl ?? 0, 2)}</strong><small>TP and SL exits booked today</small></article>
-        <article className="metric"><span>TOTAL P/L</span><strong className={demoPnlTone(demoPnlSummary.totalPnl)}>{demoPnlText(demoPnlSummary.totalPnl)}</strong><small>{demoLastMarkCount > 0 ? 'Includes last-known P/L · not live' : demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : 'Net account P/L'}</small></article>
-      </div>
-      <div className="metrics demo-metrics">
-        <article className="metric"><span>OPEN POSITIONS</span><strong>{demoAccount?.open_count ?? 0} / 3</strong></article>
-        <article className="metric"><span>RISK PER TRADE</span><strong>{demoAccount?.risk_per_trade_pct ?? 1}%</strong><small>Of current balance</small></article>
-      </div>
-      <details className="demo-diagnostics">
-        <summary>Latest automatic demo checks</summary>
-        <p className="muted">Recorder: {demoRecorderStatus?.running ? 'RUNNING' : demoRecorderStatus?.enabled ? 'NOT RUNNING' : 'UNAVAILABLE'} · Last poll: {dateFmt(demoRecorderStatus?.last_poll_at || null)}</p>
-        {latestDemoChecks.length ? <div className="demo-diagnostic-list">
-          {latestDemoChecks.map((item: any, index: number) => <article className="demo-diagnostic-row" key={`${item.symbol}-${item.timeframe}-${item.last_completed_candle_time || index}`}>
-            <div className="demo-diagnostic-heading"><b>{item.symbol} · {formatTimeframeLabel(String(item.timeframe || ''))}</b><span>{item.signal_status} · {item.demo_status}</span></div>
-            <p>{item.demo_reason || 'No demo-entry reason was reported.'}</p>
-          </article>)}
-        </div> : <p className="muted">No BUY/SELL candidate was reported in the latest recorder poll.</p>}
-        {demoRecorderStatus?.last_error && <p className="muted">Recorder warning: {demoRecorderStatus.last_error}</p>}
-      </details>
-
-      <div className="panel-head demo-trades-head"><h2>Open Positions ({demoOpenTrades.length} / 3)</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
-      {demoOpenTrades.length ? <div className="demo-trade-card-list">{demoOpenTrades.slice(0, 3).map((trade: any) => {
-        const isOpen = trade.status === 'OPEN'
-        let targetLevels: number[] = []
-        try {
-          const rawTargets = Array.isArray(trade.target_levels) ? trade.target_levels : JSON.parse(trade.target_levels || '[]')
-          targetLevels = Array.isArray(rawTargets) ? rawTargets.map(Number).filter((value: number) => Number.isFinite(value) && value > 0) : []
-        } catch { targetLevels = [] }
-        if (!targetLevels.length && Number(trade.take_profit) > 0) targetLevels = [Number(trade.take_profit)]
-        const reachedTargets = new Set<number>([
-          ...(trade.tp1_done ? [1] : []), ...(trade.tp2_done ? [2] : []), ...(trade.tp3_done ? [3] : []),
-          ...(trade.tp_events || []).flatMap((event: any) => {
-            const match = String(event.event_type || '').toUpperCase().match(/^TP([1-4])$/)
-            return match ? [Number(match[1])] : []
-          }),
-        ])
-        const eventTypes = (trade.tp_events || []).map((event: any) => String(event.event_type || '').toUpperCase())
-        const closeReason = String(trade.close_reason || 'CLOSED').toUpperCase()
-        const stopLossHit = eventTypes.includes('SL') || closeReason === 'SL'
-        const livePositionMark = isOpen ? demoMarkByTradeId.get(String(trade.id)) : null
-        const totalPnl = isOpen
-          ? Number(trade.partial_pnl || 0) + Number(livePositionMark?.pnl ?? 0)
-          : Number(trade.pnl ?? trade.partial_pnl ?? 0)
-        const hasRealisedPnl = isOpen
-          ? typeof livePositionMark?.pnl === 'number' && Number.isFinite(totalPnl)
-          : (trade.pnl != null || trade.partial_pnl != null) && Number.isFinite(totalPnl)
-        const resultTone = demoPnlTone(hasRealisedPnl ? totalPnl : null)
-        const highestReachedTarget = reachedTargets.size ? Math.max(...reachedTargets) : 0
-        const targetBeforeStop = stopLossHit && highestReachedTarget > 0
-        const statusLabel = isOpen
-          ? 'OPEN'
-          : targetBeforeStop
-            ? `TP${highestReachedTarget} + SL`
-            : stopLossHit
-              ? 'STOP LOSS'
-              : closeReason.startsWith('TP')
-                ? closeReason.replace('_', ' ') + ' HIT'
-                : closeReason === 'MANUAL'
-                  ? 'MANUAL EXIT'
-                  : closeReason.replace(/_/g, ' ')
-        const statusTone = isOpen ? 'open' : targetBeforeStop ? resultTone : stopLossHit ? 'stop-loss' : resultTone
-        const footerLabel = isOpen
-          ? reachedTargets.size
-            ? 'Partial targets secured · Floating P/L'
-            : 'Floating P/L'
-          : targetBeforeStop
-            ? `TP${highestReachedTarget} secured · Remaining position stopped`
-            : stopLossHit
-              ? 'Remaining position stopped'
-              : closeReason.startsWith('TP')
-                ? 'All targets completed'
-                : closeReason === 'MANUAL'
-                  ? 'Position exited manually'
-                  : resultTone === 'profit'
-                    ? 'Trade closed in profit'
-                    : 'Trade closed'
-        const riskBudget = Number(trade.risk_amount)
-        const riskBudgetText = Number.isFinite(riskBudget) && riskBudget >= 0
-          ? '₦' + fmt(riskBudget, 2)
-          : '—'
-        const signedAmount = (value: number) => (value > 0 ? '+' : value < 0 ? '−' : '') + '₦' + fmt(Math.abs(value), 2)
-        return <article className="history-row demo-trade-card" key={trade.id}>
-          <div className="demo-trade-card-header">
-            <div className="demo-trade-card-identity">
-              <strong>{trade.symbol}</strong>
-              <span className={'demo-trade-card-side ' + String(trade.side).toLowerCase()}>{trade.side} · {formatTimeframeLabel(trade.timeframe)}</span>
-            </div>
-            <span className={'demo-trade-card-status ' + statusTone}>{statusLabel}</span>
-          </div>
-          <div className="demo-trade-card-metrics">
-            <div><span>ENTRY</span><strong>{fmt(trade.entry, priceDigitsFor(trade.symbol))}</strong></div>
-            <div><span>STOP LOSS</span><strong>{fmt(trade.stop_loss, priceDigitsFor(trade.symbol))}</strong></div>
-            <div><span>RISK BUDGET</span><strong>{riskBudgetText}</strong></div>
-          </div>
-          <div className="demo-trade-card-targets" aria-label="Take-profit progress">
-            {[1, 2, 3, 4].map((target) => {
-              const hit = reachedTargets.has(target)
-              return <span key={target} className={hit ? 'hit' : 'pending'}>TP{target}{hit ? ' ✓' : ''}</span>
-            })}
-          </div>
-          <div className="demo-trade-card-footer">
-            <span>{footerLabel}</span>
-            <strong className={resultTone}>{hasRealisedPnl ? signedAmount(totalPnl) : '—'}</strong>
-          </div>
-          {isOpen ? <div className="demo-trade-card-actions">
-            <button type="button" className="refresh demo-summary-exit" disabled={demoBusy} onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit trade'}</button>
-          </div> : null}
-        </article>
-      })}</div> : <div className="history-empty">No open positions. Your active demo trades will appear here.</div>}
-      <p className="chart-foot">Showing open simulated positions only. Past setups and their outcomes are kept in Setup History.</p>
-    </section></CollapsibleSection>
-
 
     <CollapsibleSection title="MT5 connection" visible={activeTab === 'trade'}><section className="connect-dashboard" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="tab-hero connect-hero"><p className="eyebrow">MT5 TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
