@@ -3480,7 +3480,7 @@ export default function App() {
           {Object.entries(groups).map(([dateKey, items]) => {
             const heading = dateKey === todayKey ? 'Today' : dateKey === yesterdayKey ? 'Yesterday' : dateKey === 'Unknown date' ? dateKey : new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', dateStyle: 'full' }).format(new Date(dateKey + 'T12:00:00+01:00'));
             return <section className="history-day" key={dateKey}>
-              <h3>{heading}<span>{items.length} {items.length === 1 ? 'signal' : 'signals'}</span></h3>
+              <h3>{heading}<span>{items.length} {items.length === 1 ? 'setup' : 'setups'}</span></h3>
               {items.map(item => {
                 const linkedTrade = (demoAccount?.trades || []).find((trade: any) => {
                   if (item.id != null && Number(trade.setup_id) === Number(item.id)) return true;
@@ -3559,10 +3559,10 @@ export default function App() {
                   </div>
                   <div className="demo-trade-card-footer">
                     <span>{combinedOutcome ? `TP${highestTarget} secured · Remaining position stopped` : outcomeLabel}</span>
-                    <strong className={tradePnlTone}>{tradePnlText}</strong>
+                    <div className="history-trade-pnl"><small>NET P/L</small><strong className={tradePnlTone}>{tradePnlText}</strong></div>
                   </div>
                   <div className="history-trade-meta">
-                    <span>NET P/L</span><time>{dateFmt(item.outcomeAt || item.time)}</time>
+                    <time>{dateFmt(item.outcomeAt || item.time)}</time>
                   </div>
                   {canTakeTrade && <div className="demo-trade-card-actions">
                     {demoAccount?.auto_trade
