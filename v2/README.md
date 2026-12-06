@@ -86,14 +86,16 @@ Read docs/android-background-monitoring.md for foreground-service limits, setup 
 The isolated V2 foundation contains the responsive React app, canonical quote store, BTC spot stream, selectable Gold/FX stream, synchronized chart candle engine, IndexedDB persistence for quotes/candles/outcomes, multi-timeframe signal engine and scanner, TP/SL outcome monitoring, notification controls, PWA shell, Cloudflare static deployment workflow, and Android foreground-monitoring integration. The deployment pipeline needs the maintainer's one-time Cloudflare API token secret. Provider coverage and background reliability still require device/provider acceptance tests; the optional Windows MT5 companion remains to be built.
 
 
-## Trade journal and portfolio
+## Demo trade history and portfolio
 
-Portfolio keeps previously saved local journal records available for review and derives its R-multiple statistics from those records. The V2 screen no longer includes a manual completed-trade entry form. These statistics are not broker balance, equity or cash P&L. Existing journal data stays in the current browser or Android app installation and is not synced across devices.
+Portfolio is driven entirely by positions stored by the V2 demo-trading engine. Every position entered from a validated signal—either through Auto Trade or **Take This Trade**—is persisted with its entry, original risk, targets, partial realized results, close price, close time and close reason. Open positions remain in the Demo Account section. Once a position closes at TP/SL or through **Exit Trade**, it appears automatically in Portfolio Trade history and contributes to completed-trade statistics.
+
+Win rate, net realized NGN P&L, average R, profit factor, best/worst result and instrument breakdown are calculated from those completed demo positions. Floating P&L from still-open positions is excluded from completed-trade statistics. There is no manual trade-entry form or separate manually maintained trade history. Older local journal entries are not used for Portfolio statistics; the legacy journal payload remains readable in older encrypted backups for compatibility.
 
 
 ## User data backup and restore
 
-TradeSight stores the journal, saved signal outcomes, outcome events, cached quotes/candles and feed selection locally on the device. Android app uninstall removes app-private/WebView storage, so **install new APKs over the existing app; do not uninstall first unless you have exported a backup**.
+TradeSight stores the demo account and positions, saved signal outcomes, outcome events, cached quotes/candles and feed selection locally on the device. Older installations may also contain legacy journal records. Android app uninstall removes app-private/WebView storage, so **install new APKs over the existing app; do not uninstall first unless you have exported a backup**.
 
 Open **Settings → Backup and restore**, enter a password of at least eight characters, and create an encrypted backup file before reinstalling, changing phones or clearing app data. Restore that file from the same panel after installing. Backups use AES-256-GCM with PBKDF2-SHA256 key derivation. Import merges records by their IDs; it does not wipe existing local data. The SiftingIO API key is deliberately excluded and must be entered again on a new installation. Store the backup file somewhere separate from the phone and remember its password; TradeSight cannot recover a forgotten backup password.
 
