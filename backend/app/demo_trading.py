@@ -277,8 +277,8 @@ def _demo_slice_pnl(
             return 0.0
         if trade.get("lot_size") and trade.get("contract_size") and trade.get("quote_to_account_rate"):
             return signed_move * lot * float(trade["contract_size"]) * float(trade["quote_to_account_rate"])
-        # A moved-to-entry stop has no remaining loss distance. Its residual
-        # position closes at zero P/L; previously realised TP slices are kept.
+        # A zero-distance stop can occur on legacy positions; close that
+        # remaining slice at zero P/L while preserving previously realised TP slices.
         if abs(signed_move) <= 1e-12:
             return 0.0
         risk_distance = abs(entry - float(trade["stop_loss"]))
@@ -291,7 +291,7 @@ def _demo_slice_pnl(
 
 
 def _demo_result_reason(exit_reason: str, total_pnl: float) -> str:
-    """Report the net result; a non-negative breakeven-stop close is PROFIT."""
+    """Report the overall net result, including any previously realised TP slices."""
     reason = str(exit_reason or "CLOSED").upper()
     try:
         net = float(total_pnl)
@@ -840,10 +840,11 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                   (now, targets[2], total_pnl, total_pnl, trade["id"]))
             elif realized_events:
                 partial_pnl += newly_realized
-                conn.execute("""UPDATE goldsight_demo_trades SET lot_size=%s,stop_loss=%s,
+                # Keep the original stop-loss unchanged after TP1/TP2.
+                # V1 has no break-even stop-management stage.
+                conn.execute("""UPDATE goldsight_demo_trades SET lot_size=%s,
                   tp1_done=%s,tp2_done=%s,tp3_done=%s,partial_pnl=%s,pnl=%s,close_reason=%s,last_mark_price=%s,last_mark_at=%s WHERE id=%s""",
-                  (remaining_lot, float(trade["entry"]) if tp1_done else float(trade["stop_loss"]),
-                   tp1_done, tp2_done, tp3_done, partial_pnl, partial_pnl, reason,
+                  (remaining_lot, tp1_done, tp2_done, tp3_done, partial_pnl, partial_pnl, reason,
                    float(mark_price if mark_price is not None else bar["close"]),
                    quote_stamp if quote_matches_setup and quote_stamp else now, trade["id"]))
             for event_type, event_price, volume_closed, event_pnl in realized_events:
