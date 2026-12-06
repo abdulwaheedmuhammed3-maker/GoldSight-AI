@@ -112,6 +112,33 @@ describe("OutcomeMonitor", () => {
     expect(monitor.register(signal)).toBe(false);
   });
 
+  it("marks a pending BUY limit VOID when TP1 is reached before entry", async () => {
+    const notify = vi.fn();
+    const monitor = new OutcomeMonitor({
+      now: () => now,
+      maxQuoteAgeMs: () => 5_000,
+      notification: { notify },
+    });
+    const signal = makeSignal();
+    const initialQuote = makeQuote(100.4, now - 500);
+    expect(await monitor.registerPersisted(signal, initialQuote)).toBe(true);
+    expect(monitor.getSnapshot().setups[0].status).toBe("ACTIVE");
+    expect(monitor.getSnapshot().setups[0].triggeredAtMs).toBeNull();
+
+    expect(monitor.ingestQuote(makeQuote(102.2, now))).toEqual([]);
+    const setup = monitor.getSnapshot().setups[0];
+    expect(setup.status).toBe("VOID");
+    expect(setup.closedAt).toBe(now);
+    expect(setup.voidReason).toContain("TP1");
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("marks an already-invalid pending BUY limit VOID at registration", async () => {
+    const monitor = new OutcomeMonitor({ now: () => now, maxQuoteAgeMs: () => 5_000 });
+    expect(await monitor.registerPersisted(makeSignal(), makeQuote(102.2, now - 500))).toBe(true);
+    expect(monitor.getSnapshot().setups[0].status).toBe("VOID");
+  });
+
   it("keeps a BUY LIMIT silent until entry is reached, then notifies exactly once", async () => {
     const notify = vi.fn();
     const monitor = new OutcomeMonitor({
@@ -225,6 +252,7 @@ describe("OutcomeMonitor", () => {
     expect(first.every((event) => event.observedPrice === 104.15)).toBe(true);
     expect(duplicate).toEqual([]);
     expect(notify).toHaveBeenCalledTimes(2);
+    expect(monitor.getSnapshot().setups[0].status).toBe("TP2_HIT");
   });
 
   it("does not evaluate targets when the executable exit-side price is missing", () => {
@@ -266,13 +294,14 @@ describe("OutcomeMonitor", () => {
     expect(monitor.ingestQuote(makeQuote(97, now + 100), now + 100)).toEqual([]);
   });
 
-  it("keeps a setup active at TP3 and closes only when TP4 is reached", () => {
+  it("records TP3 progress but keeps a four-target setup active until TP4", () => {
     const monitor = new OutcomeMonitor({ now: () => now, maxQuoteAgeMs: () => 5_000 });
     monitor.register(makeSignal());
 
     const tp3Events = monitor.ingestQuote(makeQuote(106.2, now));
     expect(tp3Events.map((event) => event.milestone)).toEqual(["TP1", "TP2", "TP3"]);
-    expect(monitor.getSnapshot().setups[0].status).toBe("ACTIVE");
+    expect(monitor.getSnapshot().setups[0].status).toBe("TP3_HIT");
+    expect(monitor.getSnapshot().setups[0].closedAt).toBeNull();
     expect(monitor.getSnapshot().setups[0].reachedTargets).toEqual(["TP1", "TP2", "TP3"]);
 
     const tp4Events = monitor.ingestQuote(makeQuote(108.2, now + 100));
