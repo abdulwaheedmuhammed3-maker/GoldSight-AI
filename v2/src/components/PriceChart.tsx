@@ -37,6 +37,9 @@ interface PriceLineHandle {}
 
 interface CandleSeriesHandle {
   setData(data: CandlePoint[]): void;
+  applyOptions(options: {
+    priceFormat: { type: "price"; precision: number; minMove: number };
+  }): void;
   createPriceLine(options: {
     price: number;
     color: string;
@@ -124,6 +127,17 @@ export default function PriceChart({
       quotePriceLineRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const precision = getInstrumentPriceDigits(instrumentId);
+    seriesRef.current?.applyOptions({
+      priceFormat: {
+        type: "price",
+        precision,
+        minMove: 1 / (10 ** precision),
+      },
+    });
+  }, [instrumentId]);
 
   useEffect(() => {
     const series = seriesRef.current;
