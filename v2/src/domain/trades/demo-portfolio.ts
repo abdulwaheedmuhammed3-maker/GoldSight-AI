@@ -34,6 +34,41 @@ export function calculateDemoTradePnl(positions: readonly DemoPosition[]): numbe
   }, 0);
 }
 
+/**
+ * Today's demo P&L uses the device's local calendar day:
+ * - closed positions count when they were closed today;
+ * - open positions count when they were opened today, including their
+ *   realized partial exits and current floating P&L.
+ *
+ * Cash deposits and starting balance are never included. The position model
+ * does not timestamp partial exits individually, so partial exits on older
+ * still-open positions cannot be attributed to a specific day.
+ */
+export function calculateTodayDemoPnl(
+  positions: readonly DemoPosition[],
+  nowMs = Date.now(),
+): number {
+  const dayStart = new Date(nowMs);
+  dayStart.setHours(0, 0, 0, 0);
+  const startMs = dayStart.getTime();
+  const nextDay = new Date(dayStart);
+  nextDay.setDate(nextDay.getDate() + 1);
+  const endMs = nextDay.getTime();
+
+  return positions.reduce((total, position) => {
+    if (position.status === "CLOSED") {
+      const closedAt = position.closedAtMs;
+      if (closedAt === null || closedAt < startMs || closedAt >= endMs) return total;
+      return total + (Number.isFinite(position.realizedPnl) ? position.realizedPnl : 0);
+    }
+
+    if (position.openedAtMs < startMs || position.openedAtMs >= endMs) return total;
+    const realized = Number.isFinite(position.realizedPnl) ? position.realizedPnl : 0;
+    const floating = Number.isFinite(position.unrealizedPnl) ? position.unrealizedPnl : 0;
+    return total + realized + floating;
+  }, 0);
+}
+
 /** Return only completed demo positions, newest close first. */
 export function selectClosedDemoPositions(
   positions: readonly DemoPosition[],
