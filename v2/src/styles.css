@@ -657,6 +657,29 @@ button { cursor: pointer; }
 .signal-meta-row span { padding: 5px 7px; border-radius: 7px; color: #6660ca; background: #efeeff; font-size: 7px; font-weight: 800; }
 .signal-reasoning { display: grid; gap: 4px; margin-top: 10px; }
 .signal-reasoning p { margin: 0; color: #858da5; font-size: 8px; line-height: 1.5; }
+
+/* Keep internal signal diagnostics available without filling the trade card. */
+.signal-setup-details {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.signal-setup-details > summary {
+  width: fit-content;
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 800;
+  cursor: pointer;
+  list-style-position: inside;
+}
+.signal-setup-details-content {
+  display: grid;
+  gap: 8px;
+  padding-top: 3px;
+}
+.signal-setup-details-content .signal-meta-row {
+  margin-top: 5px;
+}
 .signal-centre-panel .signal-foot { margin-top: 12px; }
 .theme-dark .signal-market-reference { border-color: #39375e; background: linear-gradient(110deg,#292747,#222b43); }
 .theme-dark .signal-market-reference strong,.theme-dark .signal-result-top strong,.theme-dark .signal-entry-row b { color: #f1f2ff; }

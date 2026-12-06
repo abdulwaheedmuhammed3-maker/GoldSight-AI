@@ -246,7 +246,7 @@ export default function DemoAccountPanel() {
             <div className="demo-capacity-track"><span style={{ width: (openPositions.length / DEMO_MAX_OPEN_POSITIONS * 100) + "%" }} /></div>
             <small>{availableSlots} slot{availableSlots === 1 ? "" : "s"} available · {formatNgn(totalRisk)} remaining risk currently open</small>
           </div>
-          <p className="demo-scale-out-plan">Scale-out plan: TP1 15% · TP2 25% · TP3 30% · TP4 30%</p>
+          
 
           <div className="demo-ledger-section">
             <div className="journal-history-heading"><div><span className="card-kicker">PAPER POSITIONS</span><h3>Open trades</h3></div><span>{openPositions.length} open</span></div>
