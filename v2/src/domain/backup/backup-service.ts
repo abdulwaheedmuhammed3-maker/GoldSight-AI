@@ -56,6 +56,19 @@ export interface BackupRestoreResult {
   readonly createdAt: string;
 }
 
+export interface BackupContentsSummary {
+  readonly demoAccountPresent: boolean;
+  readonly demoPositions: number;
+  readonly openDemoPositions: number;
+  readonly closedDemoPositions: number;
+  readonly setups: number;
+  readonly outcomeEvents: number;
+  readonly quotes: number;
+  readonly candleSets: number;
+  readonly journalRecords: number;
+  readonly selectedFeedSymbols: number;
+}
+
 function assertPassphrase(passphrase: string): void {
   if (passphrase.trim().length < 8) {
     throw new Error("Use a backup password with at least 8 characters.");
@@ -199,6 +212,29 @@ function validatePayload(value: unknown): BackupPayload {
   return value as unknown as BackupPayload;
 }
 
+export async function inspectBackupContents(): Promise<BackupContentsSummary> {
+  if (!marketDataPersistence) {
+    throw new Error("Local market-data storage is unavailable in this runtime.");
+  }
+  const [marketData, journal, demoAccount] = await Promise.all([
+    marketDataPersistence.exportAll(),
+    tradeJournalRepository.list(),
+    demoAccountRepository.exportAll(),
+  ]);
+  return {
+    demoAccountPresent: Boolean(demoAccount.account),
+    demoPositions: demoAccount.positions.length,
+    openDemoPositions: demoAccount.positions.filter((position) => position.status === "OPEN").length,
+    closedDemoPositions: demoAccount.positions.filter((position) => position.status === "CLOSED").length,
+    setups: marketData.setups.length,
+    outcomeEvents: marketData.events.length,
+    quotes: marketData.quotes.length,
+    candleSets: marketData.candles.length,
+    journalRecords: journal.length,
+    selectedFeedSymbols: readSelectedSiftingIoSymbols().length,
+  };
+}
+
 export async function createEncryptedBackup(passphrase: string): Promise<string> {
   assertPassphrase(passphrase);
   if (!marketDataPersistence) {
@@ -222,7 +258,13 @@ export async function createEncryptedBackup(passphrase: string): Promise<string>
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveKey(passphrase, salt);
   const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+  if (plaintext.byteLength === 0) {
+    throw new Error("TradeSight generated an empty backup payload. No file was saved.");
+  }
   const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv: toArrayBuffer(iv) }, key, plaintext);
+  if (encrypted.byteLength === 0) {
+    throw new Error("TradeSight encryption returned an empty backup. No file was saved.");
+  }
   const envelope: EncryptedBackupEnvelope = {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -233,7 +275,11 @@ export async function createEncryptedBackup(passphrase: string): Promise<string>
     iv: bytesToBase64(iv),
     ciphertext: bytesToBase64(new Uint8Array(encrypted)),
   };
-  return JSON.stringify(envelope);
+  const serialized = JSON.stringify(envelope);
+  if (!serialized || new TextEncoder().encode(serialized).byteLength === 0) {
+    throw new Error("TradeSight generated an empty encrypted backup file.");
+  }
+  return serialized;
 }
 
 export async function restoreEncryptedBackup(
