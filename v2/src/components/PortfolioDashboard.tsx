@@ -85,8 +85,6 @@ export default function PortfolioDashboard() {
       .sort((a, b) => b.netPnl - a.netPnl);
   }, [closedPositions]);
 
-  const allClosedCount = snapshot.positions.filter((position) => position.status === "CLOSED").length;
-
   return (
     <div className="portfolio-dashboard">
       <DemoAccountPanel />
@@ -230,7 +228,7 @@ export default function PortfolioDashboard() {
           </div>
         )}
         <p className="journal-storage-note">
-          {allClosedCount} closed demo position{allClosedCount === 1 ? "" : "s"} stored on this device. History updates automatically as the demo account closes trades.
+          {closedPositions.length} completed demo trade{closedPositions.length === 1 ? "" : "s"} shown. History updates automatically as the demo account closes trades.
         </p>
       </section>
     </div>
