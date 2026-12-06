@@ -63,10 +63,13 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          ANDROID_VERSION_CODE: ${{ github.run_number }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          # Keep Android version codes above legacy build numbers so updates are
+          # never rejected as downgrades when workflow run numbers reset.
+          export ANDROID_VERSION_CODE="$((100000 + GITHUB_RUN_NUMBER))"
+          echo "Android version code: $ANDROID_VERSION_CODE"
           for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [ -z "${!name:-}" ]; then
               echo "Missing required GitHub Actions secret: $name"
@@ -94,7 +97,6 @@ jobs:
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_VERSION_CODE: ${{ github.run_number }}
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
@@ -113,7 +115,8 @@ jobs:
           echo "Application ID: $APP_ID"
           echo "Version code: $VERSION_CODE"
           test "$APP_ID" = "com.tradesight.mobile"
-          test "$VERSION_CODE" = "$ANDROID_VERSION_CODE"
+          EXPECTED_VERSION_CODE="$((100000 + GITHUB_RUN_NUMBER))"
+          test "$VERSION_CODE" = "$EXPECTED_VERSION_CODE"
 
       - name: Upload signed TradeSight v2 APK
         uses: actions/upload-artifact@v4
