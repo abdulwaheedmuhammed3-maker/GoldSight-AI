@@ -289,7 +289,7 @@ export default function DemoAccountPanel() {
       {error ? <p className="demo-message error" role="alert">{error}</p> : null}
       <details className="demo-disclaimer-details">
         <summary>Demo account details</summary>
-        <p className="demo-disclaimer">Simulation only; no broker orders are sent. Risk is capped at 5% per position and three positions can be open at once. New four-target positions scale out 15% at TP1, 25% at TP2, 30% at TP3 and 30% at TP4. Positions opened before this plan keep their original scale-out behaviour. Spread, commission, swap, slippage, contract-size and currency-conversion differences are not modeled. Auto Trade is controlled in Settings.</p>
+        <p className="demo-disclaimer">Simulation only; no broker orders are sent. Risk is capped at 5% per position and three positions can be open at once. New four-target positions close 0% at TP1, 0% at TP2, 50% at TP3 and the final 50% at TP4. Positions opened before this plan keep their original scale-out behaviour. Spread, commission, swap, slippage, contract-size and currency-conversion differences are not modeled. Auto Trade is controlled in Settings.</p>
       </details>
     </section>
   );
