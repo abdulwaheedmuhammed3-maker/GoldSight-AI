@@ -3,6 +3,7 @@ import {
   aggregateWeeklyCandles,
   consumeSiftingIoInitialSnapshot,
   describeSiftingIoRequestError,
+  getSiftingIoReconnectDelayMs,
   normalizeSiftingIoTick,
   normalizeSiftingIoTopOfBookQuote,
   parseSiftingIoRetryAfter,
@@ -10,6 +11,18 @@ import {
   siftingIoResponseError,
   SiftingIoHttpError,
 } from "./siftingio-adapter";
+
+describe("SiftingIO relay reconnect backoff", () => {
+  it("honours a server Retry-After cooldown over the normal retry delay", () => {
+    expect(getSiftingIoReconnectDelayMs(2_000, 60_000)).toBe(60_000);
+    expect(getSiftingIoReconnectDelayMs(4_000, 120_000)).toBe(120_000);
+  });
+
+  it("keeps the normal exponential retry delay when no server cooldown is supplied", () => {
+    expect(getSiftingIoReconnectDelayMs(8_000)).toBe(8_000);
+    expect(getSiftingIoReconnectDelayMs(8_000, 0)).toBe(8_000);
+  });
+});
 
 describe("SiftingIO weekly candle aggregation", () => {
   it("builds forty complete weekly candles from daily source bars", () => {
