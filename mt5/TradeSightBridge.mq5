@@ -183,7 +183,7 @@ void SendHeartbeat(long login,string server,string company,string currency,long 
    body+="\"terminal_build\":\""+JsonEscape(version)+"\",";
    body+="\"connected\":"+(connected ? "true" : "false")+",";
    body+="\"open_positions\":"+(string)PositionsTotal()+",";
-   body+="\\\"order_execution_enabled\\\":"+(EnableOrderExecution ? "true" : "false")+",";
+   body+="\"order_execution_enabled\":"+(EnableOrderExecution ? "true" : "false")+",";
    body+="\"position_items\":"+PositionRecordsJson()+",";
    body+="\"recent_closed_trades\":"+ClosedTradeRecordsJson();
    if(EnableAccountSnapshot || EnableOrderExecution)
