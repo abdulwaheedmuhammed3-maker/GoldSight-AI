@@ -52,6 +52,16 @@ export function parseSiftingIoRetryAfter(
   return Number.isFinite(retryAt) ? Math.max(0, retryAt - nowMs) : 0;
 }
 
+/** Honor a server rate-limit cooldown instead of retrying a relay session too early. */
+export function getSiftingIoReconnectDelayMs(
+  baseDelayMs: number,
+  minimumDelayMs = 0,
+): number {
+  const base = Number.isFinite(baseDelayMs) ? Math.max(0, baseDelayMs) : 0;
+  const minimum = Number.isFinite(minimumDelayMs) ? Math.max(0, minimumDelayMs) : 0;
+  return Math.ceil(Math.max(base, minimum));
+}
+
 export async function siftingIoResponseError(response: Response, operation: string): Promise<Error> {
   let detail = "";
   try {
@@ -601,7 +611,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
   }
 
   private openSocket(): void {
-    if (this.stopped || !this.apiKey || this.socket || this.relaySessionOpening) return;
+    if (this.stopped || !this.apiKey || this.socket || this.relaySessionOpening || this.reconnectTimer !== null) return;
     this.relaySessionOpening = true;
     this.notifyStreamSymbols("CONNECTING", "Requesting the backend-owned SiftingIO stream.");
     void this.openBackendRelay();
@@ -624,10 +634,17 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
         if (error instanceof SiftingIoHttpError && [401, 403, 422].includes(error.status)) {
           this.relayBlockedDetail = error.message;
         }
-        this.notifyStreamSymbols("ERROR", error.message);
+        const retryAfterMs = error instanceof SiftingIoHttpError && error.status === 429
+          ? error.retryAfterMs
+          : 0;
+        const detail = retryAfterMs > 0
+          ? error.message + " Retrying after the server cooldown (" +
+            Math.ceil(retryAfterMs / 1_000) + "s)."
+          : error.message;
+        this.notifyStreamSymbols("ERROR", detail);
         void this.pollRestSnapshots();
         if (!(error instanceof SiftingIoHttpError) || ![401, 403, 422].includes(error.status)) {
-          this.scheduleReconnect();
+          this.scheduleReconnect(retryAfterMs);
         }
         return;
       }
@@ -798,9 +815,9 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     }
   }
 
-  private scheduleReconnect(): void {
+  private scheduleReconnect(minimumDelayMs = 0): void {
     if (this.stopped || this.activeStreamSymbols().length === 0 || this.reconnectTimer !== null) return;
-    const delay = this.retryDelayMs;
+    const delay = getSiftingIoReconnectDelayMs(this.retryDelayMs, minimumDelayMs);
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = null;
       void this.openSocket();

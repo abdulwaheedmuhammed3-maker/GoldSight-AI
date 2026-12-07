@@ -46,3 +46,30 @@ export function shouldRecoverFeed(
     ageMs === null ||
     ageMs > Math.max(0, policy.maxLiveQuoteAgeMs);
 }
+
+
+export interface SharedFeedRecoveryCandidate {
+  readonly status: FeedStatus;
+  readonly quoteState: InstrumentQuoteState;
+  readonly policy: FeedRecoveryPolicy;
+}
+
+/**
+ * A SiftingIO adapter owns one socket for every selected symbol. Never recycle
+ * that shared socket because only one instrument has an expired REST/initial
+ * snapshot while the other selected symbols are still delivering live ticks.
+ * Reconnect the group only when every active symbol needs recovery.
+ */
+export function shouldRecoverSharedFeed(
+  candidates: readonly SharedFeedRecoveryCandidate[],
+  nowMs: number,
+  allowDisconnectedRetry = true,
+): boolean {
+  if (candidates.length === 0) return false;
+  if (!allowDisconnectedRetry && candidates.some(({ status }) =>
+    status === "DISCONNECTED" || status === "ERROR"
+  )) return false;
+  return candidates.every(({ status, quoteState, policy }) =>
+    shouldRecoverFeed(status, quoteState, nowMs, policy)
+  );
+}
