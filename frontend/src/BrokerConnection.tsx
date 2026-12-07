@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { readDataCache, writeDataCache } from './dataCache'
 
 const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
@@ -129,7 +129,6 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
   const [lastChecked, setLastChecked] = useState<Date | null>(null)
   const [history, setHistory] = useState<Record<string, PricePoint[]>>({})
   const [pendingAction, setPendingAction] = useState(false)
-  const autoAttempted = useRef(new Set<string>())
 
   const snapshot = status?.snapshot
   const heartbeatTime = status?.last_seen_at || snapshot?.received_at || null
@@ -297,12 +296,11 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
     } finally { setPendingAction(false) }
   }
 
-  const takeLiveTrade = async (automatic = false) => {
+  const takeLiveTrade = async () => {
     if (!liveToken || !signalReady || !settings?.execution_enabled || pendingAction) return
-    if (automatic && !settings.auto_trade_enabled) return
     const cleanSymbol = String(symbol || '').toUpperCase()
     const keyBase = [cleanSymbol, timeframe || signal?.timeframe || '', signalSide, signal?.signal_time || signal?.entry || ''].join(':')
-    const idempotencyKey = ((automatic ? 'v1-auto:' : 'v1-manual:') + keyBase).replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 120)
+    const idempotencyKey = ('v1-manual:' + keyBase).replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 120)
     setPendingAction(true); setMessage('')
     try {
       const response = await fetch(API + '/api/v1/mt5-bridge/orders', {
@@ -318,7 +316,7 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
           confidence: signal?.confidence ?? 0,
           setup_id: signal?.signal_time || keyBase,
           idempotency_key: idempotencyKey,
-          automatic,
+          automatic: false,
         }),
       })
       const queued = await parseResponse(response)
@@ -329,18 +327,6 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
       setPendingAction(false)
     }
   }
-
-  useEffect(() => {
-    if (!settings?.execution_enabled || !settings.auto_trade_enabled || !settings.terminal_ready || !signalReady || pendingAction) return
-    const signalTimestamp = Date.parse(signal?.signal_time || '')
-    const age = Date.now() - signalTimestamp
-    if (!Number.isFinite(signalTimestamp) || age < -5000 || age > 60000 || signal?.signal_fresh === false) return
-    const setupKey = [String(symbol || '').toUpperCase(), timeframe || signal?.timeframe || '', signalSide, signal?.signal_time || ''].join(':')
-    const key = ('v1-auto:' + setupKey).replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 120)
-    if (autoAttempted.current.has(key)) return
-    autoAttempted.current.add(key)
-    void takeLiveTrade(true)
-  }, [settings?.execution_enabled, settings?.auto_trade_enabled, settings?.terminal_ready, signalReady, signal?.signal_time, signal?.signal_fresh, signalSide, symbol, timeframe, pendingAction, takeLiveTrade])
 
   const closePosition = async (position: Position) => {
     if (!liveToken || !settings?.terminal_ready || !position.ticket || !position.symbol || pendingAction) return
