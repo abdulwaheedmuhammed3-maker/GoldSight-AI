@@ -209,3 +209,8 @@ def test_persisted_quote_restoration_is_symbol_scoped():
     payload = _live_quote(datetime.now(timezone.utc).isoformat())
 
     assert manager._restore_persisted_quote("NOTREAL", payload) is False
+
+
+def test_quote_tracker_interval_matches_scanner_cadence():
+    assert manager.POLL_SECONDS == 30
+    assert manager.STALE_AFTER_SECONDS >= manager.POLL_SECONDS * 2
