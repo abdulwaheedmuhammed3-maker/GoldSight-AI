@@ -282,3 +282,52 @@ def test_history_proxy_accepts_one_minute_bars(monkeypatch):
     assert response.status_code == 200
     assert calls[0][0] == "/v1/hist/forex/EURUSD/bars"
     assert calls[0][1]["interval"] == "1m"
+
+
+def test_shared_stream_uses_ticket_subprotocol_and_relays_provider_events(monkeypatch):
+    import asyncio
+
+    ticket = "one-time-relay-ticket-123456789"
+    queue = asyncio.Queue(maxsize=8)
+    queue.put_nowait({
+        "f": "tick", "s": "EURUSD", "p": "1.08425",
+        "b": "1.08420", "a": "1.08430", "t": 1_800_000_000_000,
+        "initial": True,
+    })
+    claimed = []
+    released = []
+    monkeypatch.setattr(
+        proxy,
+        "claim_v2_relay_session",
+        lambda value: claimed.append(value) or {"symbols": ["EURUSD"], "queue": queue}
+        if value == ticket else None,
+    )
+    monkeypatch.setattr(proxy, "release_v2_relay_session", lambda value: released.append(value))
+
+    with client.websocket_connect(
+        "/api/v1/direct-feed/siftingio/stream",
+        subprotocols=["tradesight-relay", "tradesight-ticket." + ticket],
+    ) as websocket:
+        assert websocket.accepted_subprotocol == "tradesight-relay"
+        assert websocket.receive_json()["op"] == "auth"
+        connecting = websocket.receive_json()
+        assert connecting["f"] == "status"
+        assert connecting["status"] == "CONNECTING"
+        tick = websocket.receive_json()
+        assert tick["f"] == "tick"
+        assert tick["s"] == "EURUSD"
+        assert tick["initial"] is True
+        websocket.send_json({"op": "ping"})
+        assert websocket.receive_json()["f"] == "pong"
+
+    assert claimed == [ticket]
+    assert released == [ticket]
+
+
+def test_shared_stream_rejects_missing_ticket_subprotocol():
+    with pytest.raises(Exception):
+        with client.websocket_connect(
+            "/api/v1/direct-feed/siftingio/stream",
+            subprotocols=["tradesight-relay"],
+        ):
+            pass
