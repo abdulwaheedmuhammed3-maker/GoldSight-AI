@@ -17,15 +17,6 @@ TradeSight is Android-first and desktop-capable, local-first, and does not requi
 
 - Responsive web/PWA layout using the same domain and UI packages.
 - Browser IndexedDB stores the same local market data for desktop/PWA use. Data is local to that browser profile and does not automatically sync across devices.
-- Optional Windows companion may expose a local-only authenticated endpoint for MT5 integration and additional processing.
-
-### Optional Windows companion
-
-- Python service attached to the user's running MT5 terminal.
-- Provides broker/account telemetry and optional local-market feed access.
-- It is not the source of truth for Android market prices when Windows is shut down.
-- Local-network pairing must use short-lived/revocable device credentials, TLS where feasible, and least-privilege read-only MT5 permissions by default.
-- Core Android quote collection and signal generation must continue without this companion.
 
 ## Shared domain packages
 
