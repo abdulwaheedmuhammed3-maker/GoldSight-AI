@@ -134,6 +134,47 @@ def test_live_execution_switches_require_explicit_environment_opt_in(monkeypatch
 
 
 
+def test_open_command_uses_saved_mt5_risk_and_position_limits(monkeypatch):
+    from unittest.mock import patch
+    from app import mt5_execution
+
+    device = {"device_id": "device-1"}
+    state = {
+        "execution_enabled": True,
+        "auto_trade_enabled": False,
+        "risk_percent": 2.5,
+        "max_open_positions": 2,
+        "snapshot": {"open_positions": 0, "position_items": []},
+    }
+    queued = {
+        "command_id": "command-1",
+        "action": "OPEN",
+        "payload": {},
+        "status": "PENDING",
+        "result": None,
+        "created_at": None,
+    }
+    with (
+        patch.object(mt5_execution, "_authorized_device", return_value=device),
+        patch.object(mt5_execution, "database_configured", return_value=True),
+        patch.object(mt5_execution, "_database_url", return_value="postgresql://test:test@localhost/test"),
+        patch.object(mt5_execution, "execution_server_enabled", return_value=True),
+        patch.object(mt5_execution, "_device_state", return_value=state),
+        patch.object(mt5_execution, "_terminal_ready"),
+        patch.object(mt5_execution, "_enqueue", return_value=queued) as enqueue,
+        patch.object(mt5_execution.psycopg, "connect") as connect,
+    ):
+        conn = connect.return_value.__enter__.return_value
+        conn.execute.return_value.fetchone.side_effect = [{"n": 0}, None]
+
+        result = mt5_execution.queue_open_order("paired-token", valid_order())
+
+    assert result["accepted"] is True
+    command_payload = enqueue.call_args.args[4]
+    assert command_payload["risk_percent"] == 2.5
+    assert command_payload["max_open_positions"] == 2
+
+
 def test_close_request_remains_available_when_new_entries_are_disabled(monkeypatch):
     from datetime import datetime, timezone
     from unittest.mock import patch
