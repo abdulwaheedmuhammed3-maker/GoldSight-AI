@@ -1195,6 +1195,8 @@ export default function App() {
   const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
   // Keep the MT5 bearer token only in app memory so Home can refresh status across tabs.
   const [mt5BridgeToken, setMt5BridgeToken] = useState('')
+  const brokerAutoSubmittedRef = useRef<Set<string>>(new Set())
+  const brokerAutoInFlightRef = useRef<Set<string>>(new Set())
   const [demoBusy, setDemoBusy] = useState(false)
   const marketRequestId = useRef(0)
   const marketLoadInFlight = useRef<Partial<Record<Symbol, boolean>>>({})
@@ -2827,6 +2829,60 @@ export default function App() {
   }, [allTf, marketClosed, symbol])
   const signalForUi = latestSetupForUi.signal
   const signalForUiTimeframe = latestSetupForUi.timeframe
+
+  // Broker Auto Trade is a separate device-level opt-in. The MT5 terminal
+  // performs the final fresh-tick, spread, symbol and cash-risk checks.
+  useEffect(() => {
+    const signal = signalForUi
+    if (!mt5BridgeToken || !isLive || !signal || !signal.signal_fresh ||
+        (signal.status !== 'BUY' && signal.status !== 'SELL') ||
+        !Number.isFinite(signal.entry) || !Number.isFinite(signal.stop_loss) ||
+        !Array.isArray(signal.take_profits) || signal.take_profits.length < 3) return
+
+    const signalId = [
+      'V1', symbol, signalForUiTimeframe || timeframe, signal.status,
+      signal.signal_time || signal.entry, signal.stop_loss,
+    ].join(':').slice(0, 150)
+    if (brokerAutoSubmittedRef.current.has(signalId) || brokerAutoInFlightRef.current.has(signalId)) return
+
+    let active = true
+    const queueWhenEnabled = async () => {
+      brokerAutoInFlightRef.current.add(signalId)
+      try {
+        const headers = { Authorization: 'Bearer ' + mt5BridgeToken }
+        const settingsResponse = await fetch(API + '/api/v1/mt5-bridge/execution-settings', {
+          headers, cache: 'no-store',
+        })
+        const settings = await settingsResponse.json()
+        if (!settingsResponse.ok || !active ||
+            !settings.execution_enabled || !settings.auto_trade_enabled) return
+
+        const orderResponse = await fetch(API + '/api/v1/mt5-bridge/orders', {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            source_app: 'V1',
+            signal_id: signalId,
+            symbol,
+            side: signal.status,
+            timeframe: signalForUiTimeframe || timeframe,
+            volume: 0.01,
+            entry: signal.entry,
+            stop_loss: signal.stop_loss,
+            take_profits: signal.take_profits.slice(0, 4),
+            risk_percent: settings.risk_percent,
+          }),
+        })
+        if (orderResponse.ok && active) brokerAutoSubmittedRef.current.add(signalId)
+      } catch {
+        // A failed request is retried on a later fresh quote; the terminal remains fail-closed.
+      } finally {
+        brokerAutoInFlightRef.current.delete(signalId)
+      }
+    }
+    void queueWhenEnabled()
+    return () => { active = false }
+  }, [mt5BridgeToken, signalForUi, signalForUiTimeframe, symbol, timeframe, isLive])
   // Native Android uses Firebase Cloud Messaging; browser/PWA keeps Web Push.
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) {
