@@ -200,8 +200,12 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
   useEffect(() => {
     if (!authToken) return
     let active = true
-    void fetchSettings(authToken).then(value => { if (active) setSettings(value) }).catch(() => undefined)
-    return () => { active = false }
+    const refresh = () => {
+      void fetchSettings(authToken).then(value => { if (active) setSettings(value) }).catch(() => undefined)
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 5000)
+    return () => { active = false; window.clearInterval(timer) }
   }, [authToken])
 
   useEffect(() => {
