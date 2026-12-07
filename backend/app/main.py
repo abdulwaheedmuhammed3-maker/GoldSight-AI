@@ -2398,8 +2398,12 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
             "signal_fresh": False,
             "signal_age_seconds": None,
         }
+        quote_is_live = str(quote_snapshot.get("status") or "").upper() == "LIVE"
+
         def quote_or_history(field: str):
-            value = quote_snapshot.get(field)
+            # Retained offline snapshots are useful for diagnostics, but must
+            # never override actual historical candle data in a closed-market chart.
+            value = quote_snapshot.get(field) if quote_is_live else None
             return value if value is not None else market_data.get(field)
 
         frame_provider = market_data.get("provider") or quote_provider
@@ -2420,8 +2424,8 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
             "bid": quote_or_history("bid"),
             "ask": quote_or_history("ask"),
             "spread": quote_or_history("spread"),
-            "digits": quote_snapshot.get("digits", market_data.get("digits", 2)),
-            "updated_at": quote_snapshot.get("updated_at") or market_data.get("updated_at"),
+            "digits": (quote_snapshot.get("digits") if quote_is_live else None) or market_data.get("digits", 2),
+            "updated_at": (quote_snapshot.get("updated_at") if quote_is_live else None) or market_data.get("updated_at"),
             # These are verified historical provider bars, never synthetic bars.
             "candles": candles,
             "signal": signal,
