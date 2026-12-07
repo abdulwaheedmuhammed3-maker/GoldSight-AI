@@ -136,8 +136,8 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
   const signalSide = String(signal?.status || signal?.side || '').toUpperCase()
   const signalTargets = Array.isArray(signal?.take_profits) ? signal!.take_profits!.map(Number) : []
   const signalReady = ['BUY', 'SELL'].includes(signalSide) &&
-    Number.isFinite(signal?.entry) && Number(signal?.entry) > 0 &&
-    Number.isFinite(signal?.stop_loss) && Number(signal?.stop_loss) > 0 &&
+    Number.isFinite(Number(signal?.entry)) && Number(signal?.entry) > 0 &&
+    Number.isFinite(Number(signal?.stop_loss)) && Number(signal?.stop_loss) > 0 &&
     signalTargets.length >= 3 && signalTargets.slice(0, 4).every(value => Number.isFinite(value) && value > 0)
   const activePnl = positions.reduce((sum, item) => sum + (item.profit || 0) + (item.swap || 0), 0)
   const liveToken = authToken || token
