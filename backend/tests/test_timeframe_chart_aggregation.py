@@ -72,7 +72,7 @@ def test_aggregation_does_not_create_a_bar_when_source_intervals_are_missing() -
 
 @pytest.mark.parametrize(
     ("source", "target"),
-    [("5m", "1M"), ("1h", "30m"), ("1m", "2h")],
+    [("5m", "1M"), ("1h", "30m"), ("3m", "2h")],
 )
 def test_unsupported_aggregation_pairs_are_rejected(source: str, target: str) -> None:
     with pytest.raises(ValueError):
