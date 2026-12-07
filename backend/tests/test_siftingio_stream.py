@@ -442,3 +442,43 @@ def test_relay_disconnect_keeps_gold_upstream_when_backend_scanner_needs_it(monk
     assert "active" not in stream._relay_sessions
     assert stopped == []
     assert diffs == [True]
+
+
+def test_symbol_selected_again_during_unsubscribe_is_resubscribed_after_ack(monkeypatch):
+    import json
+
+    sent = []
+    state = {"authenticated": True}
+    monkeypatch.setattr(stream, "_state", state)
+    monkeypatch.setattr(stream, "_internal_xau_required", False)
+    monkeypatch.setattr(stream, "_relay_sessions", {})
+    monkeypatch.setattr(stream, "_provider_subscribed_symbols", {"EURUSD"})
+    monkeypatch.setattr(stream, "_provider_pending_symbols", set())
+    monkeypatch.setattr(stream, "_provider_pending_unsubscribe", set())
+    monkeypatch.setattr(stream, "_provider_initial_ticks_pending", set())
+
+    class FakeWS:
+        def send(self, payload):
+            sent.append(json.loads(payload))
+
+    ws = FakeWS()
+    # The previous session has just gone away, so an unsubscribe is issued.
+    stream._send_provider_subscription_diff(ws)
+    assert sent == [{"op": "unsubscribe", "product": "fx", "symbols": ["EURUSD"]}]
+    assert stream._provider_pending_unsubscribe == {"EURUSD"}
+
+    # A new claimed session requests the same symbol while that unsubscribe is in flight.
+    monkeypatch.setattr(stream, "_relay_sessions", {
+        "new-session": {"symbols": ["EURUSD"], "claimed": True, "expires_at_ms": 9_999_999_999_999}
+    })
+    stream._send_provider_subscription_diff(ws)
+    assert len(sent) == 1
+
+    # Once SiftingIO confirms the unsubscribe, the backend must subscribe again.
+    stream._on_message(
+        ws,
+        '{"f":"ack","op":"unsubscribe","symbols":["EURUSD"]}',
+    )
+    assert sent[-1] == {"op": "subscribe", "product": "fx", "symbols": ["EURUSD"]}
+    assert stream._provider_pending_symbols == {"EURUSD"}
+    assert stream._provider_pending_unsubscribe == set()
