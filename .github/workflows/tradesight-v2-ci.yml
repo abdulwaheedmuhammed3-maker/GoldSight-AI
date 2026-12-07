@@ -1,4 +1,4 @@
-name: TradeSight V2 Foundation
+name: TradeSight V2 Foundation — shared SiftingIO relay checks
 
 on:
   pull_request:
