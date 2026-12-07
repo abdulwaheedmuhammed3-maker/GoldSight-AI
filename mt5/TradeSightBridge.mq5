@@ -1,5 +1,5 @@
 //| TradeSightBridge.mq5                                             |
-//| Read-only MT5 companion. Optional authenticated telemetry only.  |
+//| Authenticated Exness execution and live position telemetry.        |
 //+------------------------------------------------------------------+
 #property strict
 
@@ -653,7 +653,7 @@ void ProcessNextCommand()
    string tag=CommandComment(commandId);
    if(action=="OPEN" && HasCommandInHistory(tag))
    {
-      ReportCommandResult(commandId,"{\"status\":\"FILLED\",\"reason\":\"Order already exists in MT5 history for this command.\"}");
+      RejectCommand(commandId,"Duplicate execution was blocked; the original order remains in MT5 history.");
       return;
    }
    if(action=="OPEN") ExecuteOpenCommand(body,commandId);
