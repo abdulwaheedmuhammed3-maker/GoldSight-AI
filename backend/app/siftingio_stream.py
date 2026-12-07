@@ -852,6 +852,11 @@ def _on_error(ws: websocket.WebSocketApp, error: Any) -> None:
         "SiftingIO WebSocket error type=%s authenticated=%s subscribed=%s ticks_received=%s last_provider_frame=%s",
         error_type, authenticated, subscribed, ticks_received, last_provider_frame_type,
     )
+    _broadcast_relay_event({
+        "f": "status",
+        "status": "ERROR",
+        "detail": "Backend SiftingIO connection error: " + error_type,
+    })
 
 
 def _on_ping(ws: websocket.WebSocketApp, payload: Any) -> None:
@@ -907,6 +912,14 @@ def _on_close(ws: websocket.WebSocketApp, close_status_code: Any, close_msg: Any
         last_provider_frame_type, app_pings_sent, app_pongs_received,
         last_app_ping_at, last_app_pong_at, control_pings, control_pongs,
     )
+    with _lock:
+        _provider_subscribed_symbols.clear()
+        _provider_pending_symbols.clear()
+    _broadcast_relay_event({
+        "f": "status",
+        "status": "DISCONNECTED",
+        "detail": f"Backend SiftingIO connection closed ({close_code}: {detail}). Reconnecting upstream.",
+    })
 
 
 def _run() -> None:
@@ -974,7 +987,8 @@ def start_xau_stream() -> None:
             "environment_variable=SIFTING_API_KEY"
         )
         return
-    _start_active_persistence_worker()
+    if SYMBOL in _desired_stream_symbols():
+        _start_active_persistence_worker()
     with _lock:
         if _thread is not None and _thread.is_alive():
             LOGGER.info("SiftingIO XAUUSD stream worker already running")
