@@ -1879,3 +1879,52 @@ def test_biquote_market_dispatch_supports_xauusd_and_usdngn(monkeypatch):
     assert market._market_from_provider("XAUUSD", "15m", 90, "biquote")["symbol"] == "XAUUSD"
     assert market._market_from_provider("USDNGN", "15m", 45, "biquote")["symbol"] == "USDNGN"
     assert calls == [("XAUUSD", "15m", 90), ("USDNGN", "15m", 45)]
+
+
+def test_biquote_market_returns_real_history_when_live_quote_is_unavailable(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app import market
+
+    now = datetime.now(timezone.utc)
+    first = now - timedelta(minutes=15 * 45)
+    bars = []
+    for index in range(45):
+        stamp = first + timedelta(minutes=15 * index)
+        base = 4100 + index * 0.1
+        bars.append({
+            "openTime": stamp.isoformat(),
+            "open": base,
+            "high": base + 0.3,
+            "low": base - 0.2,
+            "close": base + 0.1,
+            "tickVolume": 12,
+            "isOpen": False,
+        })
+
+    requests = []
+    monkeypatch.setattr(market, "_http_json", lambda url: requests.append(url) or {
+        "symbol": "XAUUSD", "interval": "15m", "bars": bars,
+    })
+    monkeypatch.setattr(market, "_fresh_tracked_quote", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        market,
+        "biquote_quote",
+        lambda symbol: (_ for _ in ()).throw(
+            market.MarketUnavailable("BiQuote XAUUSD quote is stale or market-closed (2047s old).")
+        ),
+    )
+
+    result = market.biquote_market("XAUUSD", "15m", limit=45)
+
+    assert requests == ["https://biquote.io/api/XAUUSD/ohlc?interval=15m&limit=45"]
+    assert result["status"] == "HISTORY_ONLY"
+    assert result["quote_status"] == "OFFLINE"
+    assert result["history_only"] is True
+    assert result["price"] == pytest.approx(bars[-1]["close"])
+    assert result["bid"] is None
+    assert result["ask"] is None
+    assert result["spread"] is None
+    assert result["quote_error"] == "BiQuote XAUUSD quote is stale or market-closed (2047s old)."
+    assert len(result["candles"]) == 45
+    assert result["provider"] == "BiQuote REST OHLC · historical candles"
+
