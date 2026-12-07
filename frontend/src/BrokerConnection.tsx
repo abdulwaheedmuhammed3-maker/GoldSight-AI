@@ -133,7 +133,7 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
   const heartbeatTime = status?.last_seen_at || snapshot?.received_at || null
   const recent = !status?.cached && heartbeatTime ? Date.now() - new Date(heartbeatTime).getTime() < 90000 : false
   const positions = snapshot?.position_items || []
-  const signalSide = String(signal?.status || signal?.side || '').toUpperCase()
+  const signalSide = String(signal?.side || signal?.status || '').toUpperCase()
   const signalTargets = Array.isArray(signal?.take_profits) ? signal!.take_profits!.map(Number) : []
   const signalReady = ['BUY', 'SELL'].includes(signalSide) &&
     Number.isFinite(Number(signal?.entry)) && Number(signal?.entry) > 0 &&
