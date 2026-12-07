@@ -1,8 +1,10 @@
-//+------------------------------------------------------------------+
 //| TradeSightBridge.mq5                                             |
 //| Read-only MT5 companion. Optional authenticated telemetry only.  |
 //+------------------------------------------------------------------+
 #property strict
+
+#include <Trade/Trade.mqh>
+
 #property version   "1.11"
 #property description "TradeSight read-only terminal diagnostics and optional telemetry. Does not trade."
 
@@ -14,6 +16,23 @@ input int RefreshSeconds = 30;
 input int MaxPositionRecords = 50;
 input int ClosedHistoryDays = 30;
 input int MaxClosedTradeRecords = 50;
+
+// Order execution is deliberately disabled until explicitly enabled in MT5.
+// The server has a separate MT5_EXECUTION_ENABLED switch; both must be ON.
+input bool EnableOrderExecution = false;
+input bool AllowLiveTrading = false;
+input double MaxRiskPercent = 0.5;
+input int MaxOpenPositions = 3;
+input int MaxSpreadPoints = 250;
+input int MaxDeviationPoints = 30;
+input int CommandPollSeconds = 2;
+input string SymbolAliasXAUUSD = "XAUUSD";
+input string SymbolAliasBTCUSD = "BTCUSD";
+input string SymbolAliasEURUSD = "EURUSD";
+input string SymbolAliasGBPUSD = "GBPUSD";
+
+CTrade g_trade;
+datetime g_lastCommandPoll = 0;
 
 // Transient telemetry failures use exponential backoff to avoid hammering the API.
 int g_heartbeatFailureCount=0;
@@ -95,7 +114,8 @@ void OnInit()
    ReportSnapshot();
 }
 void OnDeinit(const int reason) { EventKillTimer(); Comment(""); }
-void OnTimer() { ReportSnapshot(); }
+void OnTimer() { ReportSnapshot(); ProcessNextCommand(); }
+void OnTick() { ManagePartialExits(); }
 
 void ReportSnapshot()
 {
@@ -119,8 +139,8 @@ void ReportSnapshot()
    report+="Connected: "+(connected ? "YES" : "NO")+"\n";
    report+="Open positions: "+(string)PositionsTotal()+"\n";
    report+="Remote telemetry: "+(EnableRemoteTelemetry ? "ENABLED" : "DISABLED")+"\n";
-   report+="Order execution: DISABLED";
-   if(EnableAccountSnapshot)
+   report+="Order execution: "+(EnableOrderExecution ? "ARMED · risk checks active" : "DISABLED");
+   if(EnableAccountSnapshot || EnableOrderExecution)
    {
       report+="\nBalance: "+DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE),2);
       report+="\nEquity: "+DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY),2);
@@ -132,9 +152,9 @@ void ReportSnapshot()
    // snapshot looking current until the heartbeat timeout expires.
    if(EnableRemoteTelemetry)
    {
-      if(tradeMode!=ACCOUNT_TRADE_MODE_DEMO)
+      if(tradeMode!=ACCOUNT_TRADE_MODE_DEMO && !(tradeMode==ACCOUNT_TRADE_MODE_REAL && AllowLiveTrading))
       {
-         Print("TradeSight Bridge: DEMO-ONLY mode. Telemetry blocked because this MT5 account is not a demo account.");
+         Print("TradeSight Bridge: execution telemetry blocked. Use a DEMO account, or explicitly enable AllowLiveTrading for a REAL account.");
          return;
       }
       SendHeartbeat(login,server,company,currency,leverage,terminal,version,connected,accountType);
@@ -165,7 +185,7 @@ void SendHeartbeat(long login,string server,string company,string currency,long 
    body+="\"open_positions\":"+(string)PositionsTotal()+",";
    body+="\"position_items\":"+PositionRecordsJson()+",";
    body+="\"recent_closed_trades\":"+ClosedTradeRecordsJson();
-   if(EnableAccountSnapshot)
+   if(EnableAccountSnapshot || EnableOrderExecution)
    {
       body+=",\"balance\":"+DoubleToString(AccountInfoDouble(ACCOUNT_BALANCE),2);
       body+=",\"equity\":"+DoubleToString(AccountInfoDouble(ACCOUNT_EQUITY),2);
@@ -209,4 +229,409 @@ void SendHeartbeat(long login,string server,string company,string currency,long 
          " retry_in_seconds=",retrySeconds,
          " response_body=",responseBody);
 }
+//+------------------------------------------------------------------+
+
+
+string BridgeBaseUrl()
+{
+   int marker=StringFind(BridgeApiUrl,"/heartbeat");
+   if(marker>=0) return StringSubstr(BridgeApiUrl,0,marker);
+   int slash=StringLen(BridgeApiUrl);
+   while(slash>0 && StringGetCharacter(BridgeApiUrl,slash-1)=='/') slash--;
+   return StringSubstr(BridgeApiUrl,0,slash);
+}
+
+string BridgeEndpoint(string path)
+{
+   return BridgeBaseUrl()+path;
+}
+
+string JsonStringValue(string json,string key)
+{
+   string needle="\""+key+"\"";
+   int pos=StringFind(json,needle);
+   if(pos<0) return "";
+   pos=StringFind(json,":",pos);
+   if(pos<0) return "";
+   pos++;
+   while(pos<StringLen(json) && (StringGetCharacter(json,pos)==' ' || StringGetCharacter(json,pos)=='\r' || StringGetCharacter(json,pos)=='\n')) pos++;
+   if(pos>=StringLen(json) || StringGetCharacter(json,pos)!='"') return "";
+   pos++;
+   string value="";
+   bool escaped=false;
+   for(int i=pos;i<StringLen(json);i++)
+   {
+      ushort ch=StringGetCharacter(json,i);
+      if(escaped) { value+=ShortToString(ch); escaped=false; continue; }
+      if(ch=='\\') { escaped=true; continue; }
+      if(ch=='"') break;
+      value+=ShortToString(ch);
+   }
+   return value;
+}
+
+double JsonNumberValue(string json,string key,double fallback=0.0)
+{
+   string needle="\""+key+"\"";
+   int pos=StringFind(json,needle);
+   if(pos<0) return fallback;
+   pos=StringFind(json,":",pos);
+   if(pos<0) return fallback;
+   pos++;
+   while(pos<StringLen(json) && StringGetCharacter(json,pos)==' ') pos++;
+   int end=pos;
+   while(end<StringLen(json))
+   {
+      ushort ch=StringGetCharacter(json,end);
+      if(ch==',' || ch=='}' || ch==']' || ch==' ' || ch=='\r' || ch=='\n') break;
+      end++;
+   }
+   if(end<=pos) return fallback;
+   return StringToDouble(StringSubstr(json,pos,end-pos));
+}
+
+int JsonNumberArray(string json,string key,double &values[])
+{
+   ArrayResize(values,0);
+   string needle="\""+key+"\"";
+   int pos=StringFind(json,needle);
+   if(pos<0) return 0;
+   pos=StringFind(json,"[",pos);
+   if(pos<0) return 0;
+   pos++;
+   string number="";
+   for(int i=pos;i<StringLen(json);i++)
+   {
+      ushort ch=StringGetCharacter(json,i);
+      bool numeric=(ch>='0' && ch<='9') || ch=='-' || ch=='+' || ch=='.' || ch=='e' || ch=='E';
+      if(numeric) number+=ShortToString(ch);
+      else
+      {
+         if(StringLen(number)>0)
+         {
+            int n=ArraySize(values);
+            ArrayResize(values,n+1);
+            values[n]=StringToDouble(number);
+            number="";
+         }
+         if(ch==']') break;
+      }
+   }
+   return ArraySize(values);
+}
+
+int HttpGet(string url,string &body)
+{
+   char data[],response[];
+   string responseHeaders;
+   ArrayResize(data,0);
+   string headers="Authorization: Bearer "+DeviceToken+"\r\n";
+   ResetLastError();
+   int status=WebRequest("GET",url,headers,8000,data,response,responseHeaders);
+   body=CharArrayToString(response,0,-1,CP_UTF8);
+   if(status==-1) Print("TradeSight Bridge GET failed. URL=",url," error=",GetLastError());
+   return status;
+}
+
+int HttpPostJson(string url,string body,string &responseBody)
+{
+   char data[],response[];
+   string responseHeaders;
+   int bytes=StringToCharArray(body,data,0,WHOLE_ARRAY,CP_UTF8);
+   if(bytes>0) ArrayResize(data,bytes-1);
+   string headers="Content-Type: application/json\r\nAuthorization: Bearer "+DeviceToken+"\r\n";
+   ResetLastError();
+   int status=WebRequest("POST",url,headers,8000,data,response,responseHeaders);
+   responseBody=CharArrayToString(response,0,-1,CP_UTF8);
+   if(status==-1) Print("TradeSight Bridge POST failed. URL=",url," error=",GetLastError());
+   return status;
+}
+
+bool CanExecuteOrders()
+{
+   if(!EnableRemoteTelemetry || !EnableOrderExecution) return false;
+   if(!TerminalInfoInteger(TERMINAL_CONNECTED) ||
+      !TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) ||
+      !MQLInfoInteger(MQL_TRADE_ALLOWED)) return false;
+   long mode=AccountInfoInteger(ACCOUNT_TRADE_MODE);
+   if(mode==ACCOUNT_TRADE_MODE_DEMO) return true;
+   if(mode==ACCOUNT_TRADE_MODE_REAL && AllowLiveTrading) return true;
+   return false;
+}
+
+string ResolveSymbol(string symbol)
+{
+   if(symbol=="XAUUSD" && StringLen(SymbolAliasXAUUSD)>0) return SymbolAliasXAUUSD;
+   if(symbol=="BTCUSD" && StringLen(SymbolAliasBTCUSD)>0) return SymbolAliasBTCUSD;
+   if(symbol=="EURUSD" && StringLen(SymbolAliasEURUSD)>0) return SymbolAliasEURUSD;
+   if(symbol=="GBPUSD" && StringLen(SymbolAliasGBPUSD)>0) return SymbolAliasGBPUSD;
+   return symbol;
+}
+
+string CommandComment(string commandId)
+{
+   return "TS:"+StringSubstr(commandId,0,18);
+}
+
+bool HasCommandInHistory(string tag)
+{
+   for(int i=0;i<PositionsTotal();i++)
+   {
+      ulong ticket=PositionGetTicket(i);
+      if(ticket==0) continue;
+      if(StringFind(PositionGetString(POSITION_COMMENT),tag)==0) return true;
+   }
+   if(HistorySelect(TimeCurrent()-86400*30,TimeCurrent()))
+   {
+      for(int i=HistoryOrdersTotal()-1;i>=0;i--)
+      {
+         ulong ticket=HistoryOrderGetTicket(i);
+         if(ticket>0 && StringFind(HistoryOrderGetString(ticket,ORDER_COMMENT),tag)==0) return true;
+      }
+      for(int i=HistoryDealsTotal()-1;i>=0;i--)
+      {
+         ulong ticket=HistoryDealGetTicket(i);
+         if(ticket>0 && StringFind(HistoryDealGetString(ticket,DEAL_COMMENT),tag)==0) return true;
+      }
+   }
+   return false;
+}
+
+void ReportCommandResult(string commandId,string resultJson)
+{
+   string responseBody="";
+   string url=BridgeEndpoint("/orders/"+commandId+"/result");
+   int status=HttpPostJson(url,resultJson,responseBody);
+   if(status!=200)
+      Print("TradeSight Bridge could not acknowledge order result. HTTP=",status," body=",StringSubstr(responseBody,0,240));
+}
+
+void RejectCommand(string commandId,string reason)
+{
+   string payload="{\"status\":\"REJECTED\",\"reason\":\""+JsonEscape(reason)+"\"}";
+   ReportCommandResult(commandId,payload);
+}
+
+void ExecuteOpenCommand(string json,string commandId)
+{
+   string sourceSymbol=JsonStringValue(json,"symbol");
+   string symbol=ResolveSymbol(sourceSymbol);
+   string side=JsonStringValue(json,"side");
+   double volume=JsonNumberValue(json,"volume");
+   double stopLoss=JsonNumberValue(json,"stop_loss");
+   double riskPercent=JsonNumberValue(json,"risk_percent");
+   double targets[];
+   int targetCount=JsonNumberArray(json,"take_profits",targets);
+
+   if(StringLen(symbol)==0 || (side!="BUY" && side!="SELL") ||
+      volume<=0 || stopLoss<=0 || targetCount<3)
+   { RejectCommand(commandId,"Malformed order command."); return; }
+
+   if(!SymbolSelect(symbol,true))
+   { RejectCommand(commandId,"Broker symbol is not available in Market Watch: "+symbol); return; }
+
+   MqlTick tick;
+   if(!SymbolInfoTick(symbol,tick) || tick.bid<=0 || tick.ask<=0 ||
+      tick.time<=0 || TimeCurrent()-tick.time>15)
+   { RejectCommand(commandId,"No fresh broker tick is available for "+symbol+"."); return; }
+
+   double point=SymbolInfoDouble(symbol,SYMBOL_POINT);
+   if(point<=0)
+   { RejectCommand(commandId,"Broker symbol has invalid point size."); return; }
+   double spread=(tick.ask-tick.bid)/point;
+   if(MaxSpreadPoints>0 && spread>MaxSpreadPoints)
+   { RejectCommand(commandId,"Broker spread is above the configured maximum."); return; }
+
+   if(PositionsTotal()>=MathMin(3,MathMax(1,MaxOpenPositions)))
+   { RejectCommand(commandId,"The MT5 account has reached its three-position safety cap."); return; }
+   if(PositionSelect(symbol))
+   { RejectCommand(commandId,"A position is already open for this broker symbol."); return; }
+
+   double minVolume=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN);
+   double maxVolume=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MAX);
+   double step=SymbolInfoDouble(symbol,SYMBOL_VOLUME_STEP);
+   if(step<=0 || volume<minVolume-1e-8 || volume>maxVolume+1e-8 ||
+      MathAbs(volume/step-MathRound(volume/step))>1e-6)
+   { RejectCommand(commandId,"Lot size does not match this broker symbol's minimum, maximum or volume step."); return; }
+
+   double entry=(side=="BUY" ? tick.ask : tick.bid);
+   double finalTarget=targets[targetCount-1];
+   if(side=="BUY")
+   {
+      if(!(stopLoss<entry && entry<targets[0]))
+      { RejectCommand(commandId,"Current broker ask has moved beyond the BUY entry/TP1 geometry."); return; }
+      for(int i=1;i<targetCount;i++)
+         if(targets[i]<=targets[i-1])
+         { RejectCommand(commandId,"BUY targets are not strictly ascending."); return; }
+   }
+   else
+   {
+      if(!(stopLoss>entry && entry>targets[0]))
+      { RejectCommand(commandId,"Current broker bid has moved beyond the SELL entry/TP1 geometry."); return; }
+      for(int i=1;i<targetCount;i++)
+         if(targets[i]>=targets[i-1])
+         { RejectCommand(commandId,"SELL targets are not strictly descending."); return; }
+   }
+
+   if(riskPercent<=0 || riskPercent>MaxRiskPercent || riskPercent>5.0)
+   { RejectCommand(commandId,"Requested risk exceeds the local MT5 MaxRiskPercent limit."); return; }
+
+   ENUM_ORDER_TYPE orderType=(side=="BUY" ? ORDER_TYPE_BUY : ORDER_TYPE_SELL);
+   double projectedPnl=0;
+   if(!OrderCalcProfit(orderType,symbol,volume,entry,stopLoss,projectedPnl) || projectedPnl>=0)
+   { RejectCommand(commandId,"MT5 could not calculate a valid loss at the requested stop-loss."); return; }
+   double equity=AccountInfoDouble(ACCOUNT_EQUITY);
+   double riskBudget=equity*riskPercent/100.0;
+   double projectedLoss=MathAbs(projectedPnl);
+   if(equity<=0 || projectedLoss>riskBudget+0.01)
+   {
+      RejectCommand(commandId,"Calculated broker loss at stop-loss exceeds the configured risk budget.");
+      return;
+   }
+
+   string tag=CommandComment(commandId);
+   if(HasCommandInHistory(tag))
+   {
+      ReportCommandResult(commandId,"{\"status\":\"FILLED\",\"reason\":\"Existing MT5 order matched this idempotency tag.\"}");
+      return;
+   }
+
+   g_trade.SetExpertMagicNumber(20261207);
+   g_trade.SetDeviationInPoints((ulong)MathMax(0,MaxDeviationPoints));
+   g_trade.SetTypeFillingBySymbol(symbol);
+   bool sent=(side=="BUY")
+      ? g_trade.Buy(volume,symbol,0.0,stopLoss,finalTarget,tag)
+      : g_trade.Sell(volume,symbol,0.0,stopLoss,finalTarget,tag);
+
+   uint retcode=g_trade.ResultRetcode();
+   bool filled=sent && (retcode==TRADE_RETCODE_DONE || retcode==TRADE_RETCODE_DONE_PARTIAL);
+   if(!filled)
+   {
+      RejectCommand(commandId,"MT5 rejected the order: "+g_trade.ResultRetcodeDescription());
+      return;
+   }
+
+   ulong orderTicket=g_trade.ResultOrder();
+   ulong dealTicket=g_trade.ResultDeal();
+   double fillPrice=g_trade.ResultPrice();
+   if(targetCount>=4 && PositionSelect(symbol))
+   {
+      ulong positionTicket=(ulong)PositionGetInteger(POSITION_TICKET);
+      string tp3Key="TS_TP3_"+(string)positionTicket;
+      string tp3DoneKey="TS_TP3_DONE_"+(string)positionTicket;
+      GlobalVariableSet(tp3Key,targets[2]);
+      GlobalVariableSet(tp3DoneKey,0.0);
+   }
+
+   string result="{\"status\":\"FILLED\"";
+   result+=",\"broker_order_ticket\":\""+(string)orderTicket+"\"";
+   result+=",\"broker_deal_ticket\":\""+(string)dealTicket+"\"";
+   result+=",\"symbol\":\""+JsonEscape(symbol)+"\"";
+   result+=",\"side\":\""+side+"\"";
+   result+=",\"volume\":"+DoubleToString(volume,2);
+   result+=",\"fill_price\":"+DoubleToString(fillPrice,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS));
+   result+=",\"stop_loss\":"+DoubleToString(stopLoss,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS));
+   result+=",\"take_profit\":"+DoubleToString(finalTarget,(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS));
+   result+=",\"retcode\":\""+(string)retcode+"\"";
+   result+=",\"retcode_text\":\""+JsonEscape(g_trade.ResultRetcodeDescription())+"\"}";
+   ReportCommandResult(commandId,result);
+}
+
+void ExecuteCloseCommand(string json,string commandId)
+{
+   string ticketText=JsonStringValue(json,"ticket");
+   string symbol=JsonStringValue(json,"symbol");
+   ulong ticket=(ulong)StringToInteger(ticketText);
+   if(ticket==0 || !PositionSelectByTicket(ticket))
+   { RejectCommand(commandId,"The requested MT5 position is no longer open."); return; }
+
+   string actualSymbol=PositionGetString(POSITION_SYMBOL);
+   if(actualSymbol!=symbol)
+   { RejectCommand(commandId,"The MT5 ticket does not match the requested symbol."); return; }
+
+   g_trade.SetDeviationInPoints((ulong)MathMax(0,MaxDeviationPoints));
+   bool closed=g_trade.PositionClose(ticket,(ulong)MathMax(0,MaxDeviationPoints));
+   uint retcode=g_trade.ResultRetcode();
+   if(!closed || (retcode!=TRADE_RETCODE_DONE && retcode!=TRADE_RETCODE_DONE_PARTIAL))
+   { RejectCommand(commandId,"MT5 rejected the close request: "+g_trade.ResultRetcodeDescription()); return; }
+
+   string result="{\"status\":\"FILLED\",\"broker_order_ticket\":\""+(string)g_trade.ResultOrder()+"\"";
+   result+=",\"broker_deal_ticket\":\""+(string)g_trade.ResultDeal()+"\"";
+   result+=",\"symbol\":\""+JsonEscape(actualSymbol)+"\"";
+   result+=",\"volume\":"+DoubleToString(g_trade.ResultVolume(),2);
+   result+=",\"fill_price\":"+DoubleToString(g_trade.ResultPrice(),(int)SymbolInfoInteger(actualSymbol,SYMBOL_DIGITS));
+   result+=",\"retcode\":\""+(string)retcode+"\"}";
+   ReportCommandResult(commandId,result);
+}
+
+void ProcessNextCommand()
+{
+   if(!CanExecuteOrders()) return;
+   if(g_lastCommandPoll>0 && TimeLocal()-g_lastCommandPoll<MathMax(1,CommandPollSeconds)) return;
+   g_lastCommandPoll=TimeLocal();
+
+   string body="";
+   int status=HttpGet(BridgeEndpoint("/orders/next"),body);
+   if(status!=200) return;
+   if(JsonStringValue(body,"status")!="command") return;
+
+   string commandId=JsonStringValue(body,"command_id");
+   string action=JsonStringValue(body,"action");
+   if(StringLen(commandId)<16) return;
+
+   string tag=CommandComment(commandId);
+   if(action=="OPEN" && HasCommandInHistory(tag))
+   {
+      ReportCommandResult(commandId,"{\"status\":\"FILLED\",\"reason\":\"Order already exists in MT5 history for this command.\"}");
+      return;
+   }
+   if(action=="OPEN") ExecuteOpenCommand(body,commandId);
+   else if(action=="CLOSE") ExecuteCloseCommand(body,commandId);
+   else RejectCommand(commandId,"Unsupported MT5 command action.");
+}
+
+void ManagePartialExits()
+{
+   if(!EnableOrderExecution || !TerminalInfoInteger(TERMINAL_CONNECTED)) return;
+   for(int i=PositionsTotal()-1;i>=0;i--)
+   {
+      ulong ticket=PositionGetTicket(i);
+      if(ticket==0) continue;
+      string comment=PositionGetString(POSITION_COMMENT);
+      if(StringFind(comment,"TS:")!=0) continue;
+
+      string targetKey="TS_TP3_"+(string)ticket;
+      string doneKey="TS_TP3_DONE_"+(string)ticket;
+      if(!GlobalVariableCheck(targetKey) || !GlobalVariableCheck(doneKey)) continue;
+      if(GlobalVariableGet(doneKey)>=1.0) continue;
+
+      double target=GlobalVariableGet(targetKey);
+      string symbol=PositionGetString(POSITION_SYMBOL);
+      long type=PositionGetInteger(POSITION_TYPE);
+      MqlTick tick;
+      if(!SymbolInfoTick(symbol,tick)) continue;
+      bool reached=(type==POSITION_TYPE_BUY ? tick.bid>=target : tick.ask<=target);
+      if(!reached) continue;
+
+      double volume=PositionGetDouble(POSITION_VOLUME);
+      double minimum=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN);
+      double step=SymbolInfoDouble(symbol,SYMBOL_VOLUME_STEP);
+      if(step<=0 || volume<=0) continue;
+      double closeVolume=MathFloor((volume*0.5)/step+1e-8)*step;
+      closeVolume=NormalizeDouble(closeVolume,8);
+      if(closeVolume<minimum || volume-closeVolume<minimum) closeVolume=volume;
+
+      g_trade.SetDeviationInPoints((ulong)MathMax(0,MaxDeviationPoints));
+      bool closed=(closeVolume>=volume-1e-8)
+         ? g_trade.PositionClose(ticket,(ulong)MathMax(0,MaxDeviationPoints))
+         : g_trade.PositionClosePartial(ticket,closeVolume,(ulong)MathMax(0,MaxDeviationPoints));
+      uint retcode=g_trade.ResultRetcode();
+      if(closed && (retcode==TRADE_RETCODE_DONE || retcode==TRADE_RETCODE_DONE_PARTIAL))
+      {
+         GlobalVariableSet(doneKey,1.0);
+         Print("TradeSight partial exit executed at TP3. Ticket=",ticket," volume=",closeVolume);
+      }
+   }
+}
+
 //+------------------------------------------------------------------+
