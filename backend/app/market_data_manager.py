@@ -23,7 +23,7 @@ from app.setup_history import database_configured, _database_url, _get_pool, sam
 SUPPORTED_SYMBOLS = ("XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP")
 # Backward-compatible alias used by quote monitoring and market-data diagnostics.
 SYMBOLS = SUPPORTED_SYMBOLS
-POLL_SECONDS = 15
+POLL_SECONDS = max(15, int(os.getenv("MARKET_QUOTE_POLL_SECONDS", "30")))
 STALE_AFTER_SECONDS = 60
 
 _tasks: dict[str, asyncio.Task] = {}

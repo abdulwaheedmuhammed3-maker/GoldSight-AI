@@ -51,7 +51,7 @@ def test_opportunity_news_uses_one_minute_cache_and_supports_forced_refresh(monk
     second = opportunity_news.get_opportunity_news()
     forced = opportunity_news.get_opportunity_news(force_refresh=True)
 
-    assert first["cache_seconds"] == 60
+    assert first["cache_seconds"] == 300
     assert second["updated_at"] == first["updated_at"]
     assert first["updated_at"] is None
     assert forced["updated_at"] is not None
@@ -119,15 +119,16 @@ def test_opportunity_news_refreshes_after_cache_expiry(monkeypatch):
     assert len(calls) == 0
 
 
-def test_opportunity_news_background_monitor_uses_one_minute_cadence():
-    assert opportunity_news.MONITOR_INTERVAL_SECONDS == 60
+def test_opportunity_news_background_monitor_uses_five_minute_cadence():
+    assert opportunity_news.MONITOR_INTERVAL_SECONDS == 300
 
 
 def test_fundamental_news_notifications_are_checked_each_recorder_cycle():
     from app import setup_recorder
 
     assert setup_recorder.POLL_SECONDS == 30
-    assert setup_recorder.NEWS_POLL_SECONDS == 60
+    assert setup_recorder.NEWS_POLL_SECONDS == 300
+    assert 1 <= setup_recorder.SCAN_CONCURRENCY <= 4
     assert "news_every" not in setup_recorder._run.__code__.co_names
 
 

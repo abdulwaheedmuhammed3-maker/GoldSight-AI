@@ -1,6 +1,8 @@
 """Curated technology, web-development and remote-career RSS feeds."""
 from __future__ import annotations
 from datetime import datetime, timezone
+import http.client
+import os
 from email.utils import parsedate_to_datetime
 import re, time, urllib.error, urllib.request, xml.etree.ElementTree as ET
 from urllib.parse import quote, urlparse
@@ -37,8 +39,8 @@ FEEDS = (
  ("RemoteFirstJobs · Python","https://remotefirstjobs.com/rss/jobs/python.rss","JOBS"),
  ("We Work Remotely · All Jobs","https://weworkremotely.com/remote-jobs.rss","JOBS"),
 )
-CACHE_SECONDS=60
-MONITOR_INTERVAL_SECONDS=60
+CACHE_SECONDS=300
+MONITOR_INTERVAL_SECONDS=max(300,int(os.getenv("OPPORTUNITY_NEWS_MONITOR_INTERVAL_SECONDS","300")))
 _monitor_task=None
 _monitor_stop=None
 _seen_urls=set()
@@ -113,7 +115,7 @@ def _fetch(name,url,category):
    summary=_clean(_text(node,("description","summary","encoded","content")))
    items.append({"id":name+":"+link,"title":_clean(title,240),"summary":summary,"url":link,"source":name,"image_url":_image(node),"source_image_url":"https://www.google.com/s2/favicons?domain="+quote(urlparse(link).hostname or "news")+"&sz=256","published_at":_date(_text(node,("pubdate","published","updated","date"))),"category":category,"eligibility":_eligibility(title+" "+summary) if category=="JOBS" else None,"interpretation":"Publisher-linked item. Open the original source to verify details."})
   return items,{"source":name,"status":"LIVE","count":len(items),"error":None}
- except (OSError,TimeoutError,ET.ParseError,urllib.error.URLError,ValueError) as exc: return [],{"source":name,"status":"OFFLINE","count":0,"error":str(exc)[:160]}
+ except (http.client.HTTPException,OSError,TimeoutError,ET.ParseError,urllib.error.URLError,ValueError) as exc: return [],{"source":name,"status":"OFFLINE","count":0,"error":str(exc)[:160]}
 
 async def start_news_monitor():
  global _monitor_task, _monitor_stop
@@ -149,7 +151,7 @@ def get_opportunity_news(limit=60,force_refresh=False):
  # snapshot, never wait for RSS network calls or the refresh lock.
  if force_refresh:
   with _refresh_lock:
-   with ThreadPoolExecutor(max_workers=min(8,len(FEEDS))) as pool:
+   with ThreadPoolExecutor(max_workers=min(4,len(FEEDS))) as pool:
     results=list(pool.map(lambda feed:_fetch(*feed),FEEDS))
    items=[]; feeds=[]
    for found,status in results:

@@ -20,15 +20,15 @@ from app.market_data_manager import SYMBOLS, _instrument_session_open
 
 logger = logging.getLogger(__name__)
 POLL_SECONDS = max(30, int(os.getenv("SETUP_RECORDER_INTERVAL_SECONDS", "30")))
-NEWS_POLL_SECONDS = max(60, int(os.getenv("NEWS_MONITOR_INTERVAL_SECONDS", "60")))
+NEWS_POLL_SECONDS = max(60, int(os.getenv("NEWS_MONITOR_INTERVAL_SECONDS", "300")))
 try:
-    _configured_scan_concurrency = int(os.getenv("SETUP_RECORDER_SCAN_CONCURRENCY", "10"))
+    _configured_scan_concurrency = int(os.getenv("SETUP_RECORDER_SCAN_CONCURRENCY", "3"))
 except ValueError:
-    _configured_scan_concurrency = 10
+    _configured_scan_concurrency = 3
 # Market scans are I/O-bound. Use an explicit pool so Python's default executor
 # size (which can be only five workers on a one-CPU host) cannot serialize scans.
 # market.py still applies a separate process-wide cap to upstream provider calls.
-SCAN_CONCURRENCY = max(1, min(10, _configured_scan_concurrency))
+SCAN_CONCURRENCY = max(1, min(4, _configured_scan_concurrency))
 _SCAN_EXECUTOR = ThreadPoolExecutor(
     max_workers=SCAN_CONCURRENCY,
     thread_name_prefix="tradesight-market-scan",
