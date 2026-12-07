@@ -76,6 +76,15 @@ describe("V2 feed status presentation", () => {
     expect(getFeedStatusDetail(state, "SNAPSHOT")).toContain("Initial cached WebSocket frame");
   });
 
+  it("shows LIVE when a fresh validated tick arrives before the adapter status callback", () => {
+    const state = input({
+      feedStatus: "CONNECTING",
+      detail: "Connecting selected pair through the shared backend SiftingIO stream.",
+      quoteState: quoteState("WEBSOCKET"),
+    });
+    expect(getFeedStatusLabel(state)).toBe("LIVE");
+  });
+
   it("shows LIVE only for a fresh validated WebSocket quote", () => {
     const state = input({
       feedStatus: "CONNECTED",
