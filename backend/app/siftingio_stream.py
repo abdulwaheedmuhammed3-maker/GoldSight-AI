@@ -1094,7 +1094,8 @@ def stop_xau_stream() -> None:
         app = _ws
         thread = _thread
         _ws = None
-        _thread = None
+        # Keep the thread reference until it has actually exited. A new
+        # session must not start a second provider socket during this window.
         _provider_subscribed_symbols.clear()
         _provider_pending_symbols.clear()
         _provider_pending_unsubscribe.clear()
@@ -1105,16 +1106,23 @@ def stop_xau_stream() -> None:
         except Exception:
             LOGGER.exception("Failed to close SiftingIO WebSocket cleanly")
     if thread is not None and thread.is_alive():
-        thread.join(timeout=3)
+        thread.join(timeout=10)
+    with _lock:
+        if _thread is thread and (thread is None or not thread.is_alive()):
+            _thread = None
 
     # Flush one last active snapshot on graceful shutdown. It is quarantined on
     # the next boot and cannot be promoted into a completed signal candle.
     _active_persist_stop.set()
     with _lock:
         persist_thread = _active_persist_thread
-        _active_persist_thread = None
     if persist_thread is not None and persist_thread.is_alive():
-        persist_thread.join(timeout=3)
+        persist_thread.join(timeout=5)
+    with _lock:
+        if _active_persist_thread is persist_thread and (
+            persist_thread is None or not persist_thread.is_alive()
+        ):
+            _active_persist_thread = None
     _persist_active_snapshot()
     _set_state(status="STOPPED", connected=False, subscribed=False)
 
