@@ -24,6 +24,12 @@ export function shouldRecoverFeed(
   const quote = quoteState.quote;
   const ageMs = quoteState.quoteAgeMs;
 
+  // The first frame on a SiftingIO subscription is explicitly a cached
+  // WebSocket snapshot. Do not tear down the whole shared five-symbol socket
+  // just because that one symbol has not produced its next tick yet. An actual
+  // socket failure still changes status to DISCONNECTED/ERROR and is recovered.
+  if (status === "CONNECTED" && quote?.transport === "WEBSOCKET_SNAPSHOT") return false;
+
   if (quote && isSnapshotQuote(quote)) {
     return ageMs === null || ageMs > Math.max(0, policy.snapshotGraceMs);
   }
