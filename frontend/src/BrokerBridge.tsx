@@ -14,16 +14,21 @@ type Props = {
   timeframe: string
   signal: BridgeSignal
   livePrice?: number | null
+  authToken?: string
+  signalId?: string | null
+  riskPercent?: number
 }
 
 const price = (value: number | null | undefined, digits: number) =>
   value == null || !Number.isFinite(value) ? '—' : value.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 
-export default function BrokerBridge({ symbol, timeframe, signal, livePrice }: Props) {
+export default function BrokerBridge({ symbol, timeframe, signal, livePrice, authToken = "", signalId, riskPercent = 0.5 }: Props) {
   const [broker, setBroker] = useState('Exness')
   const [platform, setPlatform] = useState('MetaTrader 5')
   const [volume, setVolume] = useState('0.01')
   const [copied, setCopied] = useState(false)
+  const [executionBusy, setExecutionBusy] = useState(false)
+  const [executionMessage, setExecutionMessage] = useState("")
   const digits = symbol === 'EURUSD' || symbol === 'GBPUSD' ? 5 : 2
   const valid = (signal.status === 'BUY' || signal.status === 'SELL') &&
     Number.isFinite(signal.entry) && Number.isFinite(signal.stop_loss) &&
@@ -54,6 +59,47 @@ export default function BrokerBridge({ symbol, timeframe, signal, livePrice }: P
     const storeUrl = 'https://play.google.com/store/apps/details?id=' + packageName
     const fallback = encodeURIComponent(storeUrl)
     window.location.href = 'intent://launch/#Intent;scheme=' + scheme + ';package=' + packageName + ';S.browser_fallback_url=' + fallback + ';end'
+  }
+
+  const executeOnMt5 = async () => {
+    if (!authToken || !valid || executionBusy) return
+    const lotSize = Number(volume)
+    const targets = (signal.take_profits || []).slice(0, 4)
+    if (!Number.isFinite(lotSize) || lotSize <= 0 || targets.length < 3) {
+      setExecutionMessage("Enter a valid lot size and confirm the setup has at least three targets.")
+      return
+    }
+    const stableSignalId = String(signalId || [symbol, timeframe, signal.status, signal.entry, signal.stop_loss].join(":")).slice(0, 150)
+    setExecutionBusy(true)
+    setExecutionMessage("")
+    try {
+      const base = (import.meta.env.VITE_API_BASE_URL || "https://goldsight-ai-api.onrender.com").replace(/\/$/, "")
+      const response = await fetch(base + "/api/v1/mt5-bridge/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + authToken },
+        body: JSON.stringify({
+          source_app: "V1",
+          signal_id: "V1:" + stableSignalId,
+          symbol,
+          side: signal.side || signal.status,
+          timeframe,
+          volume: lotSize,
+          entry: signal.entry,
+          stop_loss: signal.stop_loss,
+          take_profits: targets,
+          risk_percent: riskPercent,
+        }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.detail || "TradeSight could not queue this MT5 order.")
+      setExecutionMessage(result.status === "duplicate"
+        ? "This setup already has an MT5 order request. Check broker positions and order history."
+        : "Order queued. MT5 will verify the live broker quote and risk before sending it.")
+    } catch (error) {
+      setExecutionMessage(error instanceof Error ? error.message : "MT5 order request failed.")
+    } finally {
+      setExecutionBusy(false)
+    }
   }
 
   const copyTicket = async () => {
@@ -96,8 +142,12 @@ export default function BrokerBridge({ symbol, timeframe, signal, livePrice }: P
     </div> : <div className="no-setup"><b>No confirmed setup to transfer</b><p>Open a valid BUY or SELL signal in Forecast to prepare its order ticket.</p></div>}
     <div className="broker-bridge-actions">
       <button type="button" className="refresh" onClick={() => void copyTicket()} disabled={!valid || !/^\d+(\.\d+)?$/.test(volume) || Number(volume) <= 0}>{copied ? '✓ Ticket copied' : 'Copy trade ticket'}</button>
+      <button type="button" className="refresh" onClick={() => void executeOnMt5()} disabled={!authToken || !valid || executionBusy || !/^\d+(\.\d+)?$/.test(volume) || Number(volume) <= 0}>
+        {executionBusy ? "Queueing…" : "Execute on MT5"}
+      </button>
       <button type="button" className="refresh broker-open-mt5" onClick={openTradingPlatform}>Open {platform === 'MetaTrader 4' ? 'MT4' : 'MT5'} ↗</button>
     </div>
-    <p className="score-note">This first phase copies the exact setup details and attempts to open MT5. It does not connect to your broker account or place orders automatically. Verify lot size, contract specifications, margin and execution price inside MT5.</p>
+    {executionMessage ? <p className="score-note" role="status">{executionMessage}</p> : null}
+    <p className="score-note">The order is only queued here. The connected terminal validates the broker tick, spread, volume step and loss at stop before placing it. Execution must be armed in TradeSight Settings and in the MT5 Expert Advisor.</p>
   </section>
 }
