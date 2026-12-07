@@ -23,6 +23,7 @@ import javax.crypto.spec.GCMParameterSpec;
 public final class SecureCredentialsPlugin extends Plugin {
     private static final String PREFS = "tradesight_secure_credentials";
     private static final String KEY_SIFTING = "siftingio_api_key";
+    private static final String KEY_MT5_BRIDGE = "mt5_bridge_token";
     private static final String KEY_ALIAS = "com.tradesight.mobile.siftingio.aes";
 
     @PluginMethod
@@ -72,6 +73,58 @@ public final class SecureCredentialsPlugin extends Plugin {
             .edit().remove(KEY_SIFTING).commit();
         if (!cleared) {
             call.reject("The saved SiftingIO key could not be removed from device storage.");
+            return;
+        }
+        JSObject result = new JSObject();
+        result.put("cleared", true);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void saveMt5BridgeToken(PluginCall call) {
+        String token = call.getString("token");
+        if (token == null || token.trim().length() < 40) {
+            call.reject("A valid paired MT5 bridge token is required.");
+            return;
+        }
+        try {
+            byte[] encrypted = encrypt(token.trim().getBytes(StandardCharsets.UTF_8));
+            String encoded = Base64.encodeToString(encrypted, Base64.NO_WRAP);
+            boolean stored = getContext().getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+                .edit().putString(KEY_MT5_BRIDGE, encoded).commit();
+            if (!stored) throw new IllegalStateException("MT5 bridge token could not be committed to disk.");
+            JSObject result = new JSObject();
+            result.put("saved", true);
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject("Could not securely save the MT5 bridge token (" + error.getClass().getSimpleName() + ").");
+        }
+    }
+
+    @PluginMethod
+    public void getMt5BridgeToken(PluginCall call) {
+        try {
+            String encoded = getContext().getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+                .getString(KEY_MT5_BRIDGE, null);
+            JSObject result = new JSObject();
+            if (encoded == null || encoded.isEmpty()) {
+                result.put("token", (String) null);
+            } else {
+                byte[] plaintext = decrypt(Base64.decode(encoded, Base64.NO_WRAP));
+                result.put("token", new String(plaintext, StandardCharsets.UTF_8));
+            }
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject("Could not read the saved MT5 bridge token (" + error.getClass().getSimpleName() + ").");
+        }
+    }
+
+    @PluginMethod
+    public void clearMt5BridgeToken(PluginCall call) {
+        boolean cleared = getContext().getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+            .edit().remove(KEY_MT5_BRIDGE).commit();
+        if (!cleared) {
+            call.reject("The saved MT5 bridge token could not be removed from device storage.");
             return;
         }
         JSObject result = new JSObject();
