@@ -17,6 +17,7 @@ import { isMarketSessionOpen } from "./market-session";
 import { shouldRecoverFeed } from "./feed-recovery";
 import { SIFTING_IO_INSTRUMENTS, type SiftingIoInstrument } from "./instrument-catalog";
 import { DemoTradingEngine } from "../trades/demo-trading";
+import { queueAutomaticMt5Signal } from "../trades/broker-execution";
 export { SIFTING_IO_INSTRUMENTS };
 export type { SiftingIoInstrument };
 
@@ -103,6 +104,7 @@ marketEngine.addQuoteObserver((quote) => {
 
     void demoTradingEngine.onValidatedSignal(setup.signal, state)
       .catch((error: unknown) => console.error("TradeSight automatic demo entry failed", error));
+    void queueAutomaticMt5Signal(setup.signal);
   }
 
   void demoTradingEngine.onQuote(quote, state)
