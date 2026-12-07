@@ -55,46 +55,54 @@ function formatPrice(price: number, instrumentId: string): string {
 function FeedInstrumentStatus({
   symbol,
   hasSiftingIoKey,
+  isSelected = true,
 }: {
   symbol: FeedStatusSymbol;
   hasSiftingIoKey: boolean;
+  isSelected?: boolean;
 }) {
   const state = useInstrumentMarketState(symbol);
   const quote = state.quote.quote;
   const isSnapshot = quote?.transport === "REST_SNAPSHOT" || quote?.transport === "WEBSOCKET_SNAPSHOT";
   const requiresKey = symbol !== "BTCUSD";
 
-  const statusLabel = state.feedStatus === "ERROR"
-    ? "ERROR"
-    : state.feedStatus === "CONNECTING"
-      ? "CONNECTING"
-      : state.feedStatus === "DISCONNECTED" && requiresKey && !hasSiftingIoKey
-        ? "KEY REQUIRED"
-        : isSnapshot
-          ? "SNAPSHOT"
-          : state.quote.freshness === "LIVE"
-            ? "LIVE"
-            : state.quote.freshness === "STALE"
-              ? "STALE"
-              : state.feedStatus === "CONNECTED"
-                ? "CONNECTED"
-                : "OFFLINE";
+  const statusLabel = requiresKey && !isSelected
+    ? "NOT SELECTED"
+    : state.feedStatus === "ERROR"
+      ? "ERROR"
+      : state.feedStatus === "CONNECTING"
+        ? "CONNECTING"
+        : state.feedStatus === "DISCONNECTED" && requiresKey && !hasSiftingIoKey
+          ? "KEY REQUIRED"
+          : isSnapshot
+            ? "SNAPSHOT"
+            : state.quote.freshness === "LIVE"
+              ? "LIVE"
+              : state.quote.freshness === "STALE"
+                ? "STALE"
+                : state.feedStatus === "CONNECTED"
+                  ? "CONNECTED"
+                  : "OFFLINE";
 
-  const statusClass = statusLabel === "LIVE" || statusLabel === "CONNECTED"
-    ? "feed-connected"
-    : statusLabel === "CONNECTING"
-      ? "feed-connecting"
-      : statusLabel === "SNAPSHOT"
-        ? "feed-snapshot"
-        : statusLabel === "KEY REQUIRED"
-          ? "feed-key-required"
-          : statusLabel === "STALE"
-            ? "feed-stale"
-            : statusLabel === "ERROR"
-              ? "feed-error"
-              : "feed-disconnected";
+  const statusClass = statusLabel === "NOT SELECTED"
+    ? "feed-not-selected"
+    : statusLabel === "LIVE" || statusLabel === "CONNECTED"
+      ? "feed-connected"
+      : statusLabel === "CONNECTING"
+        ? "feed-connecting"
+        : statusLabel === "SNAPSHOT"
+          ? "feed-snapshot"
+          : statusLabel === "KEY REQUIRED"
+            ? "feed-key-required"
+            : statusLabel === "STALE"
+              ? "feed-stale"
+              : statusLabel === "ERROR"
+                ? "feed-error"
+                : "feed-disconnected";
 
-  const detail = state.detail ||
+  const detail = !isSelected && requiresKey
+    ? "This instrument is not in your five selected SiftingIO subscriptions. Select it above and reconnect."
+    : state.detail ||
     (isSnapshot
       ? "Reference snapshot only; not used for signal or TP/SL monitoring."
       : state.feedStatus === "CONNECTED"
