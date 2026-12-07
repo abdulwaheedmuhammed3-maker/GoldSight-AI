@@ -3,6 +3,8 @@ name: TradeSight 2.0 Android Release
 on:
   workflow_dispatch:
   push:
+    branches:
+      - main
     tags:
       - "tradesight-v2-v*"
 
