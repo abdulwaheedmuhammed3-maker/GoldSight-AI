@@ -39,6 +39,75 @@ def _validated_api_key(value: str) -> str:
     return key
 
 
+def _safe_retry_after(value: object) -> str | None:
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(seconds) or seconds <= 0:
+        return None
+    return str(max(1, int(math.ceil(seconds))))
+
+
+def _provider_rate_limit_error(exc: urllib.error.HTTPError) -> tuple[str, dict[str, str]]:
+    """Preserve safe quota diagnostics without exposing the API key or raw body."""
+    payload: dict[str, object] = {}
+    try:
+        raw = exc.read(16_384)
+        parsed = json.loads(raw.decode("utf-8"))
+        if isinstance(parsed, dict):
+            payload = parsed
+    except (OSError, UnicodeDecodeError, ValueError):
+        payload = {}
+
+    code = str(payload.get("error") or "").strip().lower()
+    if not code.replace("_", "").isalnum():
+        code = ""
+
+    raw_retry = payload.get("retry_after")
+    if raw_retry is None and exc.headers is not None:
+        raw_retry = exc.headers.get("Retry-After")
+    retry_after = _safe_retry_after(raw_retry)
+
+    response_headers: dict[str, str] = {}
+    if retry_after:
+        response_headers["Retry-After"] = retry_after
+    if exc.headers is not None:
+        for name in (
+            "X-RateLimit-Limit",
+            "X-RateLimit-Remaining",
+            "X-Quota-Limit",
+            "X-Quota-Used",
+            "X-Quota-Remaining",
+        ):
+            value = exc.headers.get(name)
+            if value is not None and len(str(value)) <= 64:
+                response_headers[name] = str(value)
+
+    if code == "monthly_quota_exceeded":
+        used = payload.get("used")
+        quota = payload.get("quota")
+        detail = "SiftingIO monthly REST quota exhausted"
+        if isinstance(used, (int, float)) and isinstance(quota, (int, float)):
+            detail += f" ({int(used)}/{int(quota)} calls used)"
+        if retry_after:
+            detail += f"; provider says retry after {retry_after} seconds"
+        detail += ". REST snapshots will remain unavailable until the quota resets."
+        return detail, response_headers
+
+    if code == "rate_limit_exceeded":
+        detail = "SiftingIO REST rate limit reached"
+        if retry_after:
+            detail += f"; wait {retry_after} seconds before retrying"
+        detail += "."
+        return detail, response_headers
+
+    detail = "SiftingIO returned HTTP 429 but did not provide a recognised rate-limit code."
+    if retry_after:
+        detail += f" Provider retry-after: {retry_after} seconds."
+    return detail, response_headers
+
+
 def _provider_json(
     path: str,
     api_key: str,
@@ -67,13 +136,18 @@ def _provider_json(
                 raw = gzip.decompress(raw)
         payload = json.loads(raw.decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        # Do not echo the provider body: it can contain account or request details.
         status = exc.code if 400 <= exc.code < 500 else 502
+        if exc.code == 429:
+            detail, response_headers = _provider_rate_limit_error(exc)
+            raise HTTPException(
+                status_code=429,
+                detail=detail,
+                headers=response_headers or None,
+            ) from exc
         detail = {
             401: "SiftingIO rejected this API key.",
             403: "This SiftingIO key is not permitted to access the requested market data.",
             404: "SiftingIO does not have this symbol or endpoint available.",
-            429: "SiftingIO rate limit reached. Wait before requesting another snapshot.",
             503: "SiftingIO temporarily has no fresh data for this request.",
         }.get(exc.code, "SiftingIO market-data request failed.")
         raise HTTPException(status_code=status, detail=detail) from exc
