@@ -93,9 +93,9 @@ function FeedInstrumentStatus({
         : statusLabel === "SNAPSHOT"
           ? "feed-snapshot"
           : statusLabel === "KEY REQUIRED"
-            ? "feed-key-required"
+            ? "feed-pinned"
             : statusLabel === "STALE"
-              ? "feed-stale"
+              ? "feed-disconnected"
               : statusLabel === "ERROR"
                 ? "feed-error"
                 : "feed-disconnected";
