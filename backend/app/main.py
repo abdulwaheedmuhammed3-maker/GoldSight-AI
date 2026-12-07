@@ -964,7 +964,7 @@ def xau_stream_status():
 
 @app.get("/api/v1/stream/XAUUSD/candles")
 def xau_stream_candles(
-    timeframe: str = Query("15m", pattern="^(1m|5m|15m|30m|45m|1h|2h|4h|1d|1w|1M)$"),
+    timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4h)$"),
     limit: int = Query(200, ge=1, le=500),
 ):
     """Read-only OHLC bars aggregated from validated live SiftingIO ticks."""
@@ -3004,7 +3004,7 @@ def market_batch(symbol: str):
 @app.get("/api/v1/market/{symbol}/history")
 def market_history(
     symbol: str,
-    timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4h|1w)$"),
+    timeframe: str = Query("15m", pattern="^(1m|5m|15m|30m|45m|1h|2h|4h|1d|1w|1M)$"),
     start: int | None = Query(None, ge=0),
     end: int | None = Query(None, ge=0),
     limit: int = Query(1000, ge=45, le=1000),
