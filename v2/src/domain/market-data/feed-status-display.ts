@@ -36,12 +36,14 @@ export function getFeedStatusLabel(input: FeedStatusDisplayInput): FeedStatusLab
 
   const quote = input.quoteState.quote;
   const displayFreshness = getQuoteDisplayFreshness(input.quoteState);
+  // A failed relay authentication or upstream connection must remain visible
+  // even while the last-known REST snapshot is still on screen.
+  if (input.feedStatus === "ERROR") return "ERROR";
   if (quote && isSnapshotQuote(quote)) {
     return displayFreshness === "SNAPSHOT" ? "SNAPSHOT" : "STALE SNAPSHOT";
   }
 
   if (backendReservedSingleConnection(input.detail)) return "REST ONLY";
-  if (input.feedStatus === "ERROR") return "ERROR";
   if (input.feedStatus === "CONNECTING") return "CONNECTING";
   if (input.feedStatus === "DISCONNECTED" && input.requiresKey && !input.hasKey) {
     return "KEY REQUIRED";
