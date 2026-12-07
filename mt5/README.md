@@ -69,7 +69,7 @@ The EA runs a five-second timer. It polls the command queue every two seconds, s
 - Manual mode: with Auto Trade OFF, a validated setup has a Take Live Trade action. The request is queued; it is not an open position until Exness MT5 returns a successful broker fill.
 - Automatic mode: with Broker execution ON and Auto Trade ON, fresh triggered setups may be submitted automatically. Use a demo account to test this before considering real-money use.
 - Lot sizing: broker-specific tick value/contract calculations, risk percentage, broker min/max/step, current spread, entry deviation and margin are checked on the MT5 terminal.
-- Protection: the requested stop-loss and TP4 are sent with the initial market order. TP1, TP2 and TP3 each request a 50% reduction of the remaining position volume when reached; partial exits are confirmed by MT5. The SL and final TP stay attached to the remaining broker position.
+- Protection: the requested stop-loss and TP4 are sent with the initial market order. Each target before the final target requests a 50% reduction of the remaining position volume when reached (TP1–TP2 for three-target signals; TP1–TP3 for four-target signals). Partial exits are confirmed by MT5. The SL and final TP stay attached to the remaining broker position.
 - Close: TradeSight queues a close request for the current broker position ticket. The UI reports completion only after MT5 confirms it.
 - Price chart: actual current price and floating P/L are sampled from the broker's open position on each heartbeat. The app does not synthesize fills or use demo P/L for this display.
 
