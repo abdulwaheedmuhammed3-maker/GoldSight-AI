@@ -773,6 +773,11 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             "symbols": affected,
             "detail": f"SiftingIO {code}: {detail}",
         }, symbols=affected if affected else None)
+        if code == "max_connections":
+            try:
+                ws.close(status=1000, reason="max connections")
+            except Exception:
+                LOGGER.exception("Could not close provider stream after max_connections rejection")
         return
     if frame != "tick":
         return
