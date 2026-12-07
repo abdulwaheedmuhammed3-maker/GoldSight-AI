@@ -506,11 +506,13 @@ def record_position_samples(device_id: str, snapshot: dict[str, Any]) -> None:
     if not values:
         return
     with psycopg.connect(_database_url(), connect_timeout=8) as conn:
-        conn.executemany("""
-            INSERT INTO tradesight_mt5_position_samples
-                (device_id,ticket,symbol,side,sampled_at,price_current,profit,swap)
-            VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
-        """, values)
+        # psycopg 3 exposes executemany on cursors, not Connection objects.
+        with conn.cursor() as cursor:
+            cursor.executemany("""
+                INSERT INTO tradesight_mt5_position_samples
+                    (device_id,ticket,symbol,side,sampled_at,price_current,profit,swap)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+            """, values)
         # Seven days of detailed marks are enough for the in-app open-trade chart.
         conn.execute("""
             DELETE FROM tradesight_mt5_position_samples
