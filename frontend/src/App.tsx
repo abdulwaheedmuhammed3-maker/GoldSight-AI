@@ -14,13 +14,8 @@ import { calculateDemoPositionMark, calculateDemoStoredPositionMark, summarizeDe
 
 const Education = lazy(() => import('./Education'))
 const StockPortfolio = lazy(() => import('./StockPortfolio'))
-const BacktestAnalytics = lazy(() => import('./BacktestAnalytics'))
-const WalkForwardValidation = lazy(() => import('./WalkForwardValidation'))
-const RollingWalkForward = lazy(() => import('./RollingWalkForward'))
-const MarketRegimeAnalysis = lazy(() => import('./MarketRegimeAnalysis'))
 const GoldCycleIndex = lazy(() => import('./GoldCycleIndex'))
 const MultiAssetCycleIndex = lazy(() => import('./MultiAssetCycleIndex'))
-const SetupPerformance = lazy(() => import('./SetupPerformance'))
 
 type OverlayPlugin = {
   checkPermission(): Promise<{ granted: boolean }>
@@ -3931,7 +3926,6 @@ export default function App() {
         <p className="muted" role="status" aria-live="polite">{demoStatus || (demoAccount ? 'This control affects only the internal TradeSight demo account. It never sends live broker orders.' : 'Create your TradeSight demo account before enabling demo auto trading.')}</p>
       </section>
     </CollapsibleSection>
-    <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}>{activeTab === 'trade' && <Suspense fallback={<p className="muted">Loading backtest and validation tools…</p>}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></Suspense>}</div></CollapsibleSection>
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
     <section className="panel settings-panel profile-account-panel" style={{display: activeTab === 'settings' ? 'block' : 'none'}}>
       <div className="profile-account-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile & preferences</h2><p className="muted">Manage your details, workspace and alerts in one place.</p></div></div>
