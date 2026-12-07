@@ -678,9 +678,10 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
         if operation == "auth":
             with _lock:
                 already_authenticated = bool(_state.get("authenticated"))
-                _provider_subscribed_symbols.clear()
-                _provider_pending_symbols.clear()
-                _provider_initial_ticks_pending.clear()
+                if not already_authenticated:
+                    _provider_subscribed_symbols.clear()
+                    _provider_pending_symbols.clear()
+                    _provider_initial_ticks_pending.clear()
             if not already_authenticated:
                 _set_state(
                     authenticated=True,
