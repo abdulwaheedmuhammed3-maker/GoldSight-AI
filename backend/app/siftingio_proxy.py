@@ -7,6 +7,7 @@ stored, returned, or written to logs.
 from __future__ import annotations
 
 from datetime import datetime
+import http.client
 import gzip
 import json
 import math
@@ -57,7 +58,7 @@ def _provider_rate_limit_error(exc: urllib.error.HTTPError) -> tuple[str, dict[s
         parsed = json.loads(raw.decode("utf-8"))
         if isinstance(parsed, dict):
             payload = parsed
-    except (OSError, UnicodeDecodeError, ValueError):
+    except (http.client.HTTPException, OSError, UnicodeDecodeError, ValueError):
         payload = {}
 
     code = str(payload.get("error") or "").strip().lower()
