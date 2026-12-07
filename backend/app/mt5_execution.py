@@ -28,6 +28,10 @@ _HEARTBEAT_MAX_AGE = timedelta(seconds=90)
 _COMMAND_TTL = timedelta(seconds=90)
 _COMMAND_LEASE = timedelta(seconds=20)
 _DEFAULT_RISK_PERCENT = 0.5
+_MIN_RISK_PERCENT = 0.1
+_MAX_RISK_PERCENT = 5.0
+_MIN_OPEN_POSITIONS = 1
+_MAX_OPEN_POSITIONS = 3
 
 
 def _enabled(name: str) -> bool:
@@ -54,9 +58,11 @@ def initialize_execution_store() -> None:
                 execution_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 auto_trade_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 risk_percent DOUBLE PRECISION NOT NULL DEFAULT 0.5,
+                max_open_positions INTEGER NOT NULL DEFAULT 3,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
+        conn.execute("ALTER TABLE tradesight_mt5_execution_settings ADD COLUMN IF NOT EXISTS max_open_positions INTEGER NOT NULL DEFAULT 3")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS tradesight_mt5_order_commands (
                 command_id UUID PRIMARY KEY,
@@ -110,17 +116,22 @@ def _authorized_device(token: str) -> dict[str, Any]:
     return device
 
 
-def _device_state(conn: psycopg.Connection, device_id: str) -> dict[str, Any]:
+def _device_state(
+    conn: psycopg.Connection, device_id: str, *, for_update: bool = False
+) -> dict[str, Any]:
     row = conn.execute("""
         SELECT d.device_name, d.last_seen_at, d.last_snapshot, d.revoked_at,
                COALESCE(s.execution_enabled, FALSE) AS execution_enabled,
                COALESCE(s.auto_trade_enabled, FALSE) AS auto_trade_enabled,
                COALESCE(s.risk_percent, %s) AS risk_percent,
+               COALESCE(s.max_open_positions, %s) AS max_open_positions,
                s.updated_at AS settings_updated_at
         FROM tradesight_mt5_devices d
         LEFT JOIN tradesight_mt5_execution_settings s ON s.device_id=d.device_id
         WHERE d.device_id=%s
-    """, (_DEFAULT_RISK_PERCENT, device_id)).fetchone()
+    """ + (" FOR UPDATE OF d" if for_update else ""),
+        (_DEFAULT_RISK_PERCENT, _MAX_OPEN_POSITIONS, device_id),
+    ).fetchone()
     if not row or row["revoked_at"] is not None:
         raise PermissionError("This MT5 terminal has been revoked.")
     snapshot = row["last_snapshot"] if isinstance(row["last_snapshot"], dict) else {}
