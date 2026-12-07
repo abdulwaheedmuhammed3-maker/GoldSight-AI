@@ -74,11 +74,11 @@ def pair_device(admin_key: str, device_name: str) -> dict[str, Any]:
         "device_name": name,
         "device_token": token,
         "token_storage": "Only a SHA-256 hash is stored by the server. Copy this token now; it cannot be retrieved later.",
-        "read_only": not bool((row["last_snapshot"] or {}).get("order_execution_enabled")),
-        "order_execution_enabled": bool((row["last_snapshot"] or {}).get("order_execution_enabled")),
-        "execution_enabled": bool(row.get("execution_enabled", False)),
-        "auto_trade_enabled": bool(row.get("auto_trade_enabled", False)),
-        "risk_percent": float(row.get("risk_percent", 0.5)),
+        "read_only": True,
+        "order_execution_enabled": False,
+        "execution_enabled": False,
+        "auto_trade_enabled": False,
+        "risk_percent": 0.5,
     }
 
 
@@ -254,6 +254,9 @@ def device_status(token: str) -> dict[str, Any]:
         "created_at": row["created_at"],
         "last_seen_at": row["last_seen_at"],
         "snapshot": row["last_snapshot"],
-        "read_only": True,
-        "order_execution_enabled": False,
+        "read_only": not bool((row["last_snapshot"] or {}).get("order_execution_enabled")),
+        "order_execution_enabled": bool((row["last_snapshot"] or {}).get("order_execution_enabled")),
+        "execution_enabled": bool(row.get("execution_enabled", False)),
+        "auto_trade_enabled": bool(row.get("auto_trade_enabled", False)),
+        "risk_percent": float(row.get("risk_percent", 0.5)),
     }
