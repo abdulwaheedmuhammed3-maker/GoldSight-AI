@@ -561,6 +561,9 @@ button { cursor: pointer; }
 .feed-symbol-option small { color: var(--muted); font-size: 7px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .feed-plan-note { margin: 8px 0 0; color: var(--muted); font-size: 8px; line-height: 1.55; }
 .feed-connected-list { display: grid; gap: 7px; margin-top: 10px; }
+.feed-connected-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.feed-connected-heading strong { color: var(--ink); font: 800 10px Manrope,sans-serif; }
+.feed-connected-heading span { color: var(--muted); font-size: 8px; }
 .feed-connected-list .feed-status-row { margin-top: 0; padding: 10px 11px; }
 .feed-connected-list .feed-status-row span:not(.feed-state) { font-size: 15px; }
 .theme-dark .feed-symbol-option { border-color: var(--line); background: #1b2035; }
