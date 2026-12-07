@@ -257,13 +257,42 @@ def create_v2_relay_session(
                 "The backend Gold stream already uses one slot, so include XAUUSD in the five selected instruments."
             )
         ticket = secrets.token_urlsafe(32)
+        relay_queue: asyncio.Queue = asyncio.Queue(maxsize=256)
+        subscribed_now = [symbol for symbol in normalized if symbol in _provider_subscribed_symbols]
+        cached_ticks = dict(_state.get("market_ticks") or {})
+        now_ms = int(time.time() * 1000)
         _relay_sessions[ticket] = {
             "symbols": normalized,
-            "queue": asyncio.Queue(maxsize=256),
+            "queue": relay_queue,
             "loop": loop,
             "claimed": False,
-            "expires_at_ms": int(time.time() * 1000) + RELAY_TICKET_TTL_SECONDS * 1000,
+            "expires_at_ms": now_ms + RELAY_TICKET_TTL_SECONDS * 1000,
         }
+        # A newly opened V2 client can immediately display the backend's
+        # last validated quote, but it remains explicitly tagged as a snapshot.
+        if subscribed_now:
+            relay_queue.put_nowait({
+                "f": "status",
+                "status": "CONNECTED",
+                "symbols": subscribed_now,
+                "detail": "The backend already has these SiftingIO subscriptions active.",
+            })
+        for symbol in subscribed_now:
+            tick = cached_ticks.get(symbol)
+            if not isinstance(tick, dict):
+                continue
+            age_seconds = (now_ms - int(tick.get("timestamp_ms", 0))) / 1000.0
+            if age_seconds < 0 or age_seconds > STALE_AFTER_SECONDS:
+                continue
+            relay_queue.put_nowait({
+                "f": "tick",
+                "s": symbol,
+                "p": str(tick["price"]),
+                "b": str(tick["bid"]),
+                "a": str(tick["ask"]),
+                "t": int(tick["timestamp_ms"]),
+                "initial": True,
+            })
 
     # The single upstream socket is created only by this backend service.
     start_xau_stream()
