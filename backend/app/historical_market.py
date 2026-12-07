@@ -13,7 +13,7 @@ import urllib.parse
 
 from .market import (
     MarketUnavailable, _http_json, _oanda_json, _validated_oanda_candle,
-    _validated_mt5_candle, normalize_candles, TIMEFRAME_SECONDS,
+    normalize_candles, TIMEFRAME_SECONDS,
 )
 
 SUPPORTED = {
@@ -22,7 +22,6 @@ SUPPORTED = {
 }
 OANDA_GRANULARITY = {"5m": "M5", "15m": "M15", "30m": "M30", "1h": "H1", "4h": "H4", "1w": "W"}
 BINANCE_INTERVAL = {"5m": "5m", "15m": "15m", "30m": "30m", "1h": "1h", "4h": "4h", "1w": "1w"}
-MT5_TIMEFRAME = {"5m": "TIMEFRAME_M5", "15m": "TIMEFRAME_M15", "30m": "TIMEFRAME_M30", "1h": "TIMEFRAME_H1", "4h": "TIMEFRAME_H4", "1w": "TIMEFRAME_W1"}
 
 
 def _provider_for(symbol: str) -> str:
@@ -163,33 +162,6 @@ def _binance(start_ts: int, end_ts: int, timeframe: str, page_size: int) -> list
     return [by_time[t] for t in sorted(by_time)]
 
 
-def _mt5(symbol: str, timeframe: str, start_ts: int, end_ts: int) -> tuple[list[dict[str, Any]], str]:
-    """Return normalized MT5 bars together with the broker-resolved symbol."""
-    from .market import MT5_LOCK, _mt5, _mt5_symbol
-    with MT5_LOCK:
-        mt5 = _mt5()
-        try:
-            actual = _mt5_symbol(mt5, symbol)
-            tf = getattr(mt5, MT5_TIMEFRAME[timeframe])
-            rows = mt5.copy_rates_range(
-                actual, tf,
-                datetime.fromtimestamp(start_ts, timezone.utc),
-                datetime.fromtimestamp(end_ts, timezone.utc),
-            )
-            if rows is None:
-                raise MarketUnavailable(f"MT5 historical retrieval failed: {mt5.last_error()}.")
-            candles = []
-            for row in rows:
-                try:
-                    candle = _validated_mt5_candle(row)
-                    if start_ts <= candle["time"] <= end_ts:
-                        candles.append(candle)
-                except (KeyError, TypeError, ValueError, OverflowError):
-                    continue
-            return normalize_candles(candles), actual
-        finally:
-            mt5.shutdown()
-
 
 def fetch_historical_candles(
     symbol: str, timeframe: str, start_ts: int, end_ts: int, page_size: int = 500,
@@ -208,8 +180,6 @@ def fetch_historical_candles(
     elif provider == "binance" and symbol == "BTCUSD":
         candles = _binance(start_ts, end_ts, timeframe, page_size)
         provider_symbol = "BTCUSDT"
-    elif provider == "mt5":
-        candles, provider_symbol = _mt5(symbol, timeframe, start_ts, end_ts)
     elif provider == "biquote" and symbol == "USDNGN":
         raise MarketUnavailable("BiQuote date-range history is not supported by the current adapter; only its bounded recent-candle endpoint is verified.")
     elif provider == "siftingio" and symbol == "XAUUSD":
