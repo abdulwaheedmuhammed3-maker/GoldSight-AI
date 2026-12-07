@@ -9,6 +9,7 @@ import CurrencyConverter from './CurrencyConverter'
 import BrokerBridge from './BrokerBridge'
 import BrokerConnection from './BrokerConnection'
 import BrokerExecutionSettings from './BrokerExecutionSettings'
+import BrokerAutoTradeRuntime from './BrokerAutoTradeRuntime'
 import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
@@ -3277,6 +3278,7 @@ export default function App() {
     ? value.toLocaleString('en-US', { maximumFractionDigits: digits })
     : '—'
   return <main className={`shell ${activeTab === 'home' ? 'is-home-screen' : ''}`}>
+    <BrokerAutoTradeRuntime authToken={mt5BridgeToken} signal={signalForUi} symbol={symbol} timeframe={signalForUiTimeframe || timeframe} />
     {showLaunchScreen && <div className="tradesight-launch-screen" role="status" aria-label="Launching TradeSight"><img src="/tradesight-splash.png" alt="TradeSight — Markets Beyond Borders" /><span className="tradesight-launch-spinner" /><span className="tradesight-launch-label">Loading TradeSight...</span></div>}
     {selectedSetup && <TradeSetupChart setup={selectedSetup} theme={theme} onClose={() => setSelectedSetup(null)} />}
     <header className="topbar"><a className="brand" href="#"><span className="brand-mark"><img src="/tradesight-header-logo.png" alt="TradeSight — Markets Beyond Borders" /></span><span>TradeSight<small>REAL-TIME MARKET INTELLIGENCE</small></span></a><div className="topbar-actions"><div className={`status ${pageActive ? 'is-live' : 'is-offline'}`}><span className="dot" />{pageActive ? 'APP ACTIVE' : 'IN BACKGROUND'} <span className="divider">|</span> <span>{pageActive ? 'Market updates enabled' : 'Updates paused in background'}</span></div></div></header>
