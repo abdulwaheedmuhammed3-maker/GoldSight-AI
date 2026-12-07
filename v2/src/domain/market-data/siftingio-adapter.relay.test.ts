@@ -79,7 +79,7 @@ describe("V2 shared SiftingIO backend relay", () => {
     const statuses: string[] = [];
     const adapter = new SiftingIoAdapter("device-key-for-test", ["EURUSD"]);
     const connection = adapter.connect("EURUSD", {
-      onQuote: (quote) => quotes.push({ transport: quote.transport, price: quote.price }),
+      onQuote: (quote) => quotes.push({ transport: quote.transport ?? "unknown", price: quote.price }),
       onStatus: (status) => statuses.push(status),
     });
 
