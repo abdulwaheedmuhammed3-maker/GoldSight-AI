@@ -1,8 +1,7 @@
 """Live market adapters and transparent rule-based signal analysis.
 
-Gold quotes come only from a connected MetaTrader 5 terminal (e.g. Exness).
-BTC can use the public Binance spot feed when MT5 is unavailable. No synthetic
-prices or candles are returned from these providers.
+Quotes and candles are fetched through configured API providers. No local
+trading-terminal connection or synthetic price/candle generation is used.
 """
 from __future__ import annotations
 
@@ -63,8 +62,6 @@ def _provider_auth_failure_active(symbol: str, provider: str) -> bool:
             return False
         return True
 
-
-MT5_LOCK = Lock()
 
 # The recorder scans several symbols, and each 5m analysis fetches up to four
 # timeframes. Permit moderate parallelism while keeping a process-wide ceiling
@@ -345,157 +342,6 @@ def _http_json(url: str) -> Any:
     except (urllib.error.URLError, TimeoutError, ValueError) as exc:
         raise MarketUnavailable(f"Live provider request failed: {exc}") from exc
 
-
-def _mt5():
-    """Return an initialized MT5 module or raise a clear offline reason."""
-    try:
-        import MetaTrader5 as mt5  # type: ignore
-    except ImportError as exc:
-        raise MarketUnavailable(
-            "MetaTrader5 Python package is not installed. Run the feed on Windows "
-            "with the Exness MT5 terminal installed and logged in."
-        ) from exc
-    # Optional explicit terminal path is useful when Exness MT5 is installed
-    # in a non-default directory. Authentication stays inside the logged-in terminal.
-    terminal_path = os.getenv("MT5_TERMINAL_PATH", "").strip()
-    initialized = mt5.initialize(terminal_path) if terminal_path else mt5.initialize()
-    if not initialized:
-        raise MarketUnavailable(
-            f"MT5 initialize failed (code {mt5.last_error()}). Open Exness MT5, "
-            "sign in to the intended account, check Algo Trading permissions if "
-            "your terminal requires them, and verify MT5_TERMINAL_PATH."
-        )
-    return mt5
-
-
-def mt5_connection_status() -> dict[str, Any]:
-    """Read-only diagnostic; never returns account number, balance or credentials."""
-    mt5 = _mt5()
-    try:
-        terminal = mt5.terminal_info()
-        if terminal is None:
-            raise MarketUnavailable(f"MT5 terminal_info failed: {mt5.last_error()}.")
-        connected = bool(getattr(terminal, "connected", False))
-        version = mt5.version()
-        return {
-            "provider": "Exness MT5 terminal",
-            "status": "CONNECTED" if connected else "NOT_CONNECTED",
-            "terminal_connected": connected,
-            "terminal_version": list(version) if version else None,
-            "read_only": True,
-            "order_execution_enabled": False,
-        }
-    finally:
-        mt5.shutdown()
-
-
-def _mt5_symbol(mt5, symbol: str) -> str:
-    configured = os.getenv("MT5_SYMBOL_" + symbol.upper())
-    candidates = [configured] if configured else []
-    if symbol == "XAUUSD":
-        candidates += ["XAUUSD", "XAUUSD.a", "XAUUSDm", "GOLD"]
-    elif symbol == "BTCUSD":
-        candidates += ["BTCUSD", "BTCUSDm", "BTCUSD.a"]
-    else:
-        # FX brokers commonly append an account-specific suffix to major pairs.
-        # Prefer the exact market name, then only well-known suffix variants.
-        candidates += [symbol, f"{symbol}.a", f"{symbol}m", f"{symbol}.r"]
-    for name in candidates:
-        if not name:
-            continue
-        info = mt5.symbol_info(name)
-        if info is not None:
-            if not info.visible:
-                mt5.symbol_select(name, True)
-            return name
-    raise MarketUnavailable(
-        f"No matching {symbol} symbol found in MT5. Set MT5_SYMBOL_{symbol} to the exact "
-        "symbol shown in Market Watch."
-    )
-
-
-def _validated_mt5_candle(row: Any) -> dict[str, Any]:
-    """Validate an MT5 rate before exposing it as a market candle."""
-    raw_time = row["time"]
-    raw_volume = row["tick_volume"]
-    if isinstance(raw_time, bool) or isinstance(raw_volume, bool):
-        raise ValueError("MT5 candle timestamp and volume must be numeric.")
-    stamp_value = float(raw_time)
-    volume_value = float(raw_volume)
-    if (
-        not math.isfinite(stamp_value) or not stamp_value.is_integer()
-        or not math.isfinite(volume_value) or volume_value < 0
-        or not volume_value.is_integer()
-    ):
-        raise ValueError("MT5 candle timestamp or volume is invalid.")
-    raw_prices = tuple(row[key] for key in ("open", "high", "low", "close"))
-    if any(isinstance(value, bool) for value in raw_prices):
-        raise ValueError("MT5 candle OHLC values must be numeric, not boolean.")
-    opening, high, low, close = (float(value) for value in raw_prices)
-    prices = (opening, high, low, close)
-    if (
-        not all(math.isfinite(value) and value > 0 for value in prices)
-        or high < max(opening, close, low)
-        or low > min(opening, close, high)
-    ):
-        raise ValueError("MT5 candle OHLC geometry is invalid.")
-    return {
-        "time": int(stamp_value), "open": opening, "high": high,
-        "low": low, "close": close, "volume": int(volume_value),
-    }
-
-
-def _mt5_market_locked(symbol: str, timeframe: str, limit: int = 240) -> dict[str, Any]:
-    mt5 = _mt5()
-    try:
-        actual = _mt5_symbol(mt5, symbol)
-        tf_map = {
-            "1m": mt5.TIMEFRAME_M1, "5m": mt5.TIMEFRAME_M5,
-            "15m": mt5.TIMEFRAME_M15, "30m": mt5.TIMEFRAME_M30,
-            "1h": mt5.TIMEFRAME_H1, "2h": mt5.TIMEFRAME_H2,
-            "4h": mt5.TIMEFRAME_H4, "1d": mt5.TIMEFRAME_D1,
-            "1w": mt5.TIMEFRAME_W1, "1M": mt5.TIMEFRAME_MN1,
-        }
-        ticks = mt5.copy_rates_from_pos(actual, tf_map[timeframe], 0, limit)
-        if ticks is None or len(ticks) < 40:
-            raise MarketUnavailable(f"MT5 returned insufficient {timeframe} candles for {actual}.")
-        candles_by_time: dict[int, dict[str, Any]] = {}
-        now_ts = datetime.now(timezone.utc).timestamp()
-        for row in ticks:
-            try:
-                candle = _validated_mt5_candle(row)
-                # Reject provider bars whose opening timestamp is in the future;
-                # a small clock tolerance accommodates minor terminal skew.
-                if candle["time"] > now_ts + 30:
-                    continue
-                candles_by_time[candle["time"]] = candle
-            except (KeyError, TypeError, ValueError, OverflowError):
-                continue
-        candles = [candles_by_time[stamp] for stamp in sorted(candles_by_time)]
-        if len(candles) < 40:
-            raise MarketUnavailable(
-                f"MT5 returned fewer than 40 distinct valid {timeframe} candles for {actual}."
-            )
-        tick = mt5.symbol_info_tick(actual)
-        info = mt5.symbol_info(actual)
-        if tick is None:
-            raise MarketUnavailable(f"MT5 has no current tick for {actual}.")
-        _mt5_quote_age(tick.time)
-        bid, ask = _parse_quote_pair(tick.bid, tick.ask, "MT5")
-        return {
-            "symbol": symbol, "provider_symbol": actual, "provider": "Exness MT5 terminal",
-            "status": "LIVE", "price": _quote_midpoint_spread(bid, ask, "MT5")[0], "bid": bid, "ask": ask,
-            "spread": _quote_midpoint_spread(bid, ask, "MT5")[1], "digits": int(info.digits) if info else 2,
-            "updated_at": _utc_iso(int(float(tick.time))), "candles": candles,
-        }
-    finally:
-        mt5.shutdown()
-
-
-def mt5_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, Any]:
-    # The MT5 Python API uses a shared terminal connection; serialize concurrent timeframe requests.
-    with MT5_LOCK:
-        return _mt5_market_locked(symbol, timeframe, limit)
 
 
 def _binance_base_urls() -> tuple[str, ...]:
@@ -786,39 +632,6 @@ def _oanda_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, An
 
 
 
-def _mt5_quote_age(raw_timestamp: Any) -> float:
-    """Validate an MT5 tick timestamp and return its age in seconds."""
-    if isinstance(raw_timestamp, bool):
-        raise MarketUnavailable("MT5 quote has an invalid tick timestamp.")
-    try:
-        tick_time = float(raw_timestamp)
-        age = datetime.now(timezone.utc).timestamp() - tick_time
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise MarketUnavailable("MT5 quote has an invalid tick timestamp.") from exc
-    if not math.isfinite(tick_time) or not math.isfinite(age):
-        raise MarketUnavailable("MT5 quote has an invalid tick timestamp.")
-    if age > 180 or age < -30:
-        raise MarketUnavailable(f"MT5 quote is stale ({int(age)} seconds old).")
-    return age
-
-
-def mt5_quote(symbol: str) -> dict[str, Any]:
-    with MT5_LOCK:
-        mt5 = _mt5()
-        try:
-            actual = _mt5_symbol(mt5, symbol)
-            tick = mt5.symbol_info_tick(actual)
-            info = mt5.symbol_info(actual)
-            if tick is None:
-                raise MarketUnavailable(f"MT5 has no current tick for {actual}.")
-            _mt5_quote_age(tick.time)
-            bid, ask = _parse_quote_pair(tick.bid, tick.ask, "MT5")
-            midpoint, spread = _quote_midpoint_spread(bid, ask, "MT5")
-            return {"symbol": symbol, "provider_symbol": actual, "provider": "Exness MT5 terminal · tick feed",
-                "status": "LIVE", "price": midpoint, "bid": bid, "ask": ask, "spread": spread,
-                "digits": int(info.digits) if info else 2, "updated_at": _utc_iso(int(float(tick.time))), "quote_type": "broker_quote"}
-        finally:
-            mt5.shutdown()
 
 def binance_quote(symbol: str) -> dict[str, Any]:
     """Fetch a fresh public BTCUSDT bid/ask quote from Binance without credentials."""
@@ -1799,8 +1612,6 @@ def _quote_from_provider(symbol: str, provider: str) -> dict[str, Any]:
         return binance_quote(symbol)
     if provider == "oanda":
         return _oanda_quote(symbol)
-    if provider == "mt5":
-        return mt5_quote(symbol)
     if provider == "biquote" and symbol in {"XAUUSD", "USDNGN"}:
         return biquote_quote(symbol)
     raise MarketUnavailable(f"Provider '{provider}' does not support {symbol} quotes.")
@@ -1833,8 +1644,6 @@ def _market_from_provider(symbol: str, timeframe: str, limit: int, provider: str
         return binance_market(timeframe, limit=limit)
     if provider == "oanda":
         return _oanda_market(symbol, timeframe, limit=limit)
-    if provider == "mt5":
-        return mt5_market(symbol, timeframe, limit=limit)
     if provider == "biquote" and symbol in {"XAUUSD", "USDNGN"}:
         return biquote_market(symbol, timeframe, limit=limit)
     raise MarketUnavailable(f"Provider '{provider}' does not support {symbol} {timeframe} candles.")
@@ -1865,7 +1674,7 @@ def _primary_provider(symbol: str) -> str:
             requested = ""
         if not requested:
             requested = os.getenv("MARKET_DATA_PROVIDER", "exness").strip().lower()
-        return requested if requested in {"exness", "oanda", "mt5", "biquote"} else "exness"
+        return requested if requested in {"exness", "oanda", "biquote"} else "exness"
     defaults = {
         "XAUUSD": "exness",
         "BTCUSD": "exness",
