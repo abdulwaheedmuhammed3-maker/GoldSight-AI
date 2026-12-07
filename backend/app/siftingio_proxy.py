@@ -308,7 +308,7 @@ async def shared_stream(websocket: WebSocket, ticket: str = Query(..., min_lengt
 
     symbols = session["symbols"]
     queue_ref = session["queue"]
-    await websocket.accept()
+    accepted = False
     send_lock = asyncio.Lock()
 
     async def send(payload: dict) -> None:
@@ -316,6 +316,8 @@ async def shared_stream(websocket: WebSocket, ticket: str = Query(..., min_lengt
             await websocket.send_json(payload)
 
     try:
+        await websocket.accept()
+        accepted = True
         # This is a downstream application relay, not a second SiftingIO
         # connection. Omit max_conn so the provider's one-connection limit is
         # never confused with the browser-to-backend socket.
@@ -388,10 +390,11 @@ async def shared_stream(websocket: WebSocket, ticket: str = Query(..., min_lengt
         pass
     finally:
         release_v2_relay_session(ticket)
-        try:
-            await websocket.close()
-        except Exception:
-            pass
+        if accepted:
+            try:
+                await websocket.close()
+            except Exception:
+                pass
 
 
 @router.get("/history/{symbol}")
