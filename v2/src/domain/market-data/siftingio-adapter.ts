@@ -627,23 +627,11 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           this.maxSubscriptions = Number.isSafeInteger(message.max_subs) && Number(message.max_subs) >= 0
             ? Number(message.max_subs)
             : null;
-          const maxConnections = Number.isSafeInteger(message.max_conn) && Number(message.max_conn) >= 0
-            ? Number(message.max_conn)
-            : null;
-          const activeConnections = Number.isSafeInteger(message.active_conn) && Number(message.active_conn) >= 0
-            ? Number(message.active_conn)
-            : null;
-          const finalConnectionSlot =
-            maxConnections !== null &&
-            (maxConnections === 1 || (activeConnections !== null && activeConnections >= maxConnections));
-          if (finalConnectionSlot) {
-            this.notifyStreamSymbols(
-              "CONNECTING",
-              "This connection would use the final SiftingIO WebSocket slot. TradeSight reserves one slot for the backend XAUUSD signal feed; this client is switching to REST snapshots.",
-            );
-            socket.close(1000, "TradeSight backend stream reserved");
-            return;
-          }
+          // This is the user's own API key and this socket has already been
+          // authenticated by SiftingIO. max_conn: 1 describes the account's
+          // allowance; it does not mean the accepted socket must be closed.
+          // If another client already owns the slot, SiftingIO rejects auth
+          // with max_connections instead of acknowledging this connection.
           this.sendSubscriptions();
           return;
         }
@@ -661,7 +649,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           if (String(message.code ?? "").toLowerCase() === "max_connections") {
             this.notifyStreamSymbols(
               "CONNECTING",
-              "SiftingIO's concurrent-connection limit is occupied. This client is switching to REST snapshots and pausing WebSocket retries so the backend can use the available slot.",
+              "SiftingIO reports that another client is already using this API key's single connection allowance. This client is switching to REST snapshots; close the other session before reconnecting.",
             );
             void this.pollRestSnapshots();
             socket.close(1000, "max connections");
@@ -724,14 +712,11 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       this.subscribed.clear();
       this.pendingInitialSnapshots.clear();
       if (this.stopped || this.activeStreamSymbols().length === 0) return;
-      const yieldedToBackend = closeReason.toLowerCase().includes("backend stream reserved");
       const connectionLimitReached = /max[_ -]?connections/i.test(closeReason);
-      if (yieldedToBackend || connectionLimitReached) {
+      if (connectionLimitReached) {
         this.notifyStreamSymbols(
-          "CONNECTING",
-          yieldedToBackend
-            ? "This one-connection SiftingIO tier is reserved for TradeSight's backend XAUUSD signal feed. REST snapshots remain active in this client."
-            : "SiftingIO's connection slot is already occupied. REST snapshots remain active; WebSocket retries are paused to avoid competing with the backend feed.",
+          "ERROR",
+          "SiftingIO's single connection allowance is already in use by another session using this API key. REST snapshots remain active; close that session before reconnecting.",
         );
         void this.pollRestSnapshots();
         return;
