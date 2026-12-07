@@ -17,15 +17,15 @@ TradeSight is a mobile-first market-intelligence and demo-trading platform for *
 
 ## Live data sources
 
-- **XAUUSD and FX:** the backend supports configured Exness, OANDA or MT5 provider modes. OANDA requires a valid API token, account ID and account-supported instrument; MT5 requires a running, logged-in terminal on the host. Provider configuration and symbol availability determine whether a market is LIVE. If the configured provider is unavailable or data is stale, TradeSight displays **OFFLINE** rather than inventing a quote or signal.
+- **XAUUSD and FX:** the backend supports configured Exness Trader API or OANDA provider modes. OANDA requires a valid API token, account ID and account-supported instrument. Provider configuration and symbol availability determine whether a market is LIVE. If the configured provider is unavailable or data is stale, TradeSight displays **OFFLINE** rather than inventing a quote or signal.
 - **All supported instruments (including BTCUSD):** Exness is the primary live quote and candle provider. If Exness is unavailable, the configured `MARKET_DATA_FALLBACK_PROVIDER` (OANDA by default) may provide live data where the account supports the instrument. USDNGN uses BiQuote as its secondary fallback. Fallback provenance is surfaced in the provider metadata; no synthetic candles or quotes are generated.
-- Provider credentials are not embedded in frontend code. MT5 uses the logged-in desktop terminal. Binance public endpoints need no secret key.
+- Provider credentials are kept on the backend and are never embedded in frontend code. Binance public endpoints need no secret key.
 
 ## Requirements
 
 - Node.js 22+ and npm
-- Python 3.11+ (Windows recommended for Exness MT5 integration)
-- A configured market-data provider and valid credentials for the selected provider; a Windows MT5 terminal is required only when using the MT5 provider
+- Python 3.11+
+- A configured market-data provider and valid credentials for the selected provider
 - Same trusted Wi-Fi for PC and Android during local LAN testing
 
 ## Run on Windows
@@ -39,29 +39,20 @@ py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-# MetaTrader5 is installed automatically on Windows by requirements.txt
-$env:MARKET_DATA_PROVIDER="mt5"
+$env:MARKET_DATA_PROVIDER="exness"
 $env:DEMO_WRITE_TOKEN="replace-with-a-random-secret-of-32-or-more-characters"
 $env:DEMO_RESET_TOKEN="replace-with-a-different-random-reset-secret"
-# Optional: set this only if MT5 is installed outside its default location
-$env:MT5_TERMINAL_PATH="C:\Program Files\MetaTrader 5 EXNESS\terminal64.exe"
-# Override these if your Exness Market Watch uses suffixes or different names
-$env:MT5_SYMBOL_XAUUSD="XAUUSD"
-$env:MT5_SYMBOL_BTCUSD="BTCUSD"
-$env:MT5_SYMBOL_EURUSD="EURUSD"
-$env:MT5_SYMBOL_GBPUSD="GBPUSD"
 uvicorn app.main:app --host 0.0.0.0 --port 8000
 ```
 
-Before starting the API, install and open **Exness MT5 for Windows**, sign in to the intended account, and confirm the four instruments appear in Market Watch. The bridge uses that logged-in terminal session; do not put your MT5 password in source code, a committed `.env` file, or frontend variables. This integration is read-only and does not call any MT5 order functions.
+TradeSight uses provider APIs for market data and does not need a desktop trading terminal. Keep all provider credentials in backend environment variables.
 
 If PowerShell blocks activation, run `.venv\Scripts\python.exe -m pip install -r requirements.txt`, set the same environment variables in that PowerShell window, then run `.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000`.
 
 Verify the connection:
-- `http://127.0.0.1:8000/api/v1/health` should report `provider_mode: mt5`.
-- `http://127.0.0.1:8000/api/v1/mt5/status` should report `status: CONNECTED` and `order_execution_enabled: false`.
+- `http://127.0.0.1:8000/api/v1/health` should report the configured provider mode.
 - `http://127.0.0.1:8000/api/v1/market/XAUUSD?timeframe=15m` should return `status: LIVE`, a fresh bid/ask and candles. Repeat for BTCUSD, EURUSD and GBPUSD.
-- If a symbol is not found, set its `MT5_SYMBOL_*` variable to the exact name displayed in Exness Market Watch. If status is OFFLINE, check the terminal is open, logged in and receiving ticks.
+- If a symbol is unavailable, check that the selected provider supports it and that its credentials and instrument mapping are correct.
 
 
 ### 2. Start the frontend
