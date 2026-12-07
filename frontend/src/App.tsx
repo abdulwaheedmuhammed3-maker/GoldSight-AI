@@ -7,6 +7,7 @@ import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, use
 import { createChart, CandlestickSeries, type IChartApi, type CandlestickData, type Time } from 'lightweight-charts'
 import CurrencyConverter from './CurrencyConverter'
 import BrokerBridge from './BrokerBridge'
+import BrokerExecutionSettings from './BrokerExecutionSettings'
 import BrokerConnection from './BrokerConnection'
 import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
@@ -3988,7 +3989,7 @@ export default function App() {
       <BrokerConnection authToken={mt5BridgeToken} onAuthenticated={handleMt5Authenticated} onDisconnect={handleMt5Disconnect} />
     </section></CollapsibleSection>
     <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}>{activeTab === 'trade' && <Suspense fallback={<p className="muted">Loading backtest and validation tools…</p>}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></Suspense>}</div></CollapsibleSection>
-    <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
+    <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} authToken={mt5BridgeToken} signalId={signalForUi.signal_time} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
     <section className="panel settings-panel profile-account-panel" style={{display: activeTab === 'settings' ? 'block' : 'none'}}>
       <div className="profile-account-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile & preferences</h2><p className="muted">Manage your details, workspace and alerts in one place.</p></div></div>
       <div className="settings-group profile-settings-group">
@@ -4011,6 +4012,7 @@ export default function App() {
           }}>{demoBusy ? 'Saving…' : demoAccount?.auto_trade ? 'Turn OFF' : 'Turn ON'}</button>
         </div>
       </div>
+      <BrokerExecutionSettings authToken={mt5BridgeToken} />
             <div className="settings-group profile-settings-group profile-settings-compact">
         <div className="profile-compact-heading">
           <div><span>Profile details</span><p className="muted">Your public TradeSight identity</p></div>
