@@ -644,8 +644,12 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
 
       const url = new URL(API_BASE + "/api/v1/direct-feed/siftingio/stream");
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
-      url.searchParams.set("ticket", ticket);
-      const socket = new WebSocket(url.toString());
+      // Keep the short-lived bearer ticket out of the URL so access logs
+      // cannot capture it as a query parameter.
+      const socket = new WebSocket(url.toString(), [
+        "tradesight-relay",
+        "tradesight-ticket." + ticket,
+      ]);
       this.socket = socket;
       this.connectTimer = setTimeout(() => {
         if (this.socket === socket && socket.readyState === WebSocket.CONNECTING) {
