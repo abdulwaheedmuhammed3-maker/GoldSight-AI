@@ -646,6 +646,9 @@ def _on_open(ws: websocket.WebSocketApp) -> None:
         last_control_ping_at=None,
         last_control_pong_at=None,
     )
+    _broadcast_relay_event(
+        {"f": "status", "status": "CONNECTING", "detail": "Backend is connecting to the shared SiftingIO stream."}
+    )
 
 
 def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
@@ -653,6 +656,7 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
         message = json.loads(raw)
     except (TypeError, ValueError):
         _set_state(last_error="Received a non-JSON WebSocket frame.")
+        _broadcast_relay_event({"f": "status", "status": "ERROR", "detail": "SiftingIO returned a non-JSON frame."})
         return
     if not isinstance(message, dict):
         return
@@ -664,10 +668,10 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
     if frame == "ack":
         operation = message.get("op")
         if operation == "auth":
-            # A provider auth ACK is mandatory; never send a subscribe frame
-            # until the key and account tier have been accepted.
             with _lock:
                 already_authenticated = bool(_state.get("authenticated"))
+                _provider_subscribed_symbols.clear()
+                _provider_pending_symbols.clear()
             if not already_authenticated:
                 _set_state(
                     authenticated=True,
@@ -685,9 +689,9 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
                     message.get("max_conn"),
                     message.get("max_subs"),
                 )
-                ws.send(json.dumps({"op": "subscribe", "product": "com", "symbols": [SYMBOL]}))
-                # Send the first keepalive immediately; subsequent pings run on
-                # their own thread and remain independent of market tick traffic.
+                # max_conn=1 is expected: this backend is the single owner of
+                # the connection. The provider ACK is not a reason to close it.
+                _send_provider_subscription_diff(ws)
                 ws.send(json.dumps({"op": "ping"}))
                 _set_state(
                     application_pings_sent=1,
@@ -701,8 +705,32 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
                 ).start()
             return
         if operation == "subscribe":
-            _set_state(subscribed=True, status="SUBSCRIBED")
-            LOGGER.warning("SIFTING_DIAGNOSTIC subscription_acknowledged product=com symbol=%s", SYMBOL)
+            raw_symbols = message.get("symbols")
+            symbols = [str(item).upper() for item in raw_symbols] if isinstance(raw_symbols, list) else []
+            with _lock:
+                _provider_subscribed_symbols.update(symbols)
+                _provider_pending_symbols.difference_update(symbols)
+            if SYMBOL in symbols:
+                _set_state(subscribed=True, status="SUBSCRIBED")
+            LOGGER.warning(
+                "SIFTING_DIAGNOSTIC subscription_acknowledged product=%s symbols=%s",
+                str(message.get("product") or "unknown")[:12],
+                ",".join(symbols)[:160],
+            )
+            _broadcast_relay_event({
+                "f": "status",
+                "status": "CONNECTED",
+                "symbols": symbols,
+                "detail": "Backend SiftingIO subscription acknowledged; waiting for fresh ticks.",
+            }, symbols=symbols)
+            return
+        if operation == "unsubscribe":
+            raw_symbols = message.get("symbols")
+            symbols = [str(item).upper() for item in raw_symbols] if isinstance(raw_symbols, list) else []
+            with _lock:
+                _provider_subscribed_symbols.difference_update(symbols)
+                _provider_pending_symbols.difference_update(symbols)
+            return
         return
     if frame == "pong":
         with _lock:
@@ -717,16 +745,28 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
     if frame == "error":
         code = str(message.get("code") or "provider_error")[:80]
         detail = str(message.get("message") or "Provider rejected the stream request.")[:240]
+        raw_symbols = message.get("symbols")
+        affected = [str(item).upper() for item in raw_symbols] if isinstance(raw_symbols, list) else []
+        product = str(message.get("product") or "")
+        if not affected and product in {"com", "fx"}:
+            affected = [symbol for symbol in _desired_stream_symbols() if _product_for_symbol(symbol) == product]
         _set_state(
-            authenticated=False,
-            subscribed=False,
+            authenticated=False if code == "max_connections" else bool(_state.get("authenticated")),
+            subscribed=False if code == "max_connections" else bool(_state.get("subscribed")),
             last_error=f"{code}: {detail}",
             status="ERROR",
         )
         LOGGER.warning("SiftingIO stream provider error code=%s message=%s", code, detail)
+        _broadcast_relay_event({
+            "f": "status",
+            "status": "ERROR",
+            "symbols": affected,
+            "detail": f"SiftingIO {code}: {detail}",
+        }, symbols=affected if affected else None)
         return
     if frame != "tick":
         return
+
     with _lock:
         tick_frames_received = int(_state.get("tick_frames_received", 0)) + 1
         _state["tick_frames_received"] = tick_frames_received
@@ -738,11 +778,30 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             "SIFTING_DIAGNOSTIC first_tick_frame_received symbol=%s",
             str(message.get("s") or "unknown")[:24],
         )
-    global _last_arrival_monotonic, _last_provider_tick_ms
-    arrival_monotonic = time.monotonic()
+
     tick = _valid_tick(message)
     if tick is None:
         return
+    symbol = tick["symbol"]
+    frame_payload = {
+        "f": "tick",
+        "s": symbol,
+        "p": str(tick["price"]),
+        "b": str(tick["bid"]),
+        "a": str(tick["ask"]),
+        "t": int(tick["timestamp_ms"]),
+    }
+    with _lock:
+        market_ticks = dict(_state.get("market_ticks") or {})
+        market_ticks[symbol] = tick
+        _state["market_ticks"] = market_ticks
+    _broadcast_relay_event(frame_payload, symbol=symbol)
+
+    if symbol != SYMBOL:
+        return
+
+    global _last_arrival_monotonic, _last_provider_tick_ms
+    arrival_monotonic = time.monotonic()
     with _lock:
         if _last_arrival_monotonic is not None:
             arrival_gap = max(0.0, arrival_monotonic - _last_arrival_monotonic)
@@ -773,12 +832,10 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             _state["first_valid_tick_at"] = datetime.now(timezone.utc).isoformat()
     if ticks_received == 1:
         LOGGER.warning(
-            "SIFTING_DIAGNOSTIC first_valid_tick_received tick_age_seconds=%.3f "
-            "provider_timestamp=%s",
+            "SIFTING_DIAGNOSTIC first_valid_tick_received tick_age_seconds=%.3f provider_timestamp=%s",
             float(tick["age_seconds"]),
             str(tick["timestamp"])[:40],
         )
-
 
 def _on_error(ws: websocket.WebSocketApp, error: Any) -> None:
     error_type = type(error).__name__
