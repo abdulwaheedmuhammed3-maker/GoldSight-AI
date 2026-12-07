@@ -7,7 +7,7 @@ type Position = {
   ticket?: string; symbol?: string; type?: string; volume?: number
   price_open?: number; price_current?: number; stop_loss?: number
   take_profit?: number; profit?: number; swap?: number; time?: number
-  reached_targets?: number[]
+  trade_targets?: number[]; reached_targets?: number[]
 }
 type Snapshot = {
   account_type?: string
@@ -428,7 +428,7 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
                 </svg>
                 <span>{points.length ? points.length + ' broker price samples · 5-second updates' : 'Collecting broker price history…'}</span>
               </div>
-              <div className="bridge-target-progress">{[1, 2, 3].map(target => <span key={target} className={targetHits.has(target) ? 'hit' : ''}>TP{target}{targetHits.has(target) ? ' ✓' : ''}</span>)}</div>
+              <div className="bridge-target-progress">{[1, 2, 3].map(target => <span key={target} className={targetHits.has(target) ? 'hit' : ''}>TP{target} {position.trade_targets?.[target - 1] ?? '—'}{targetHits.has(target) ? ' ✓' : ''}</span>)}</div>
               {settings?.execution_enabled ? <button type="button" className="bridge-secondary danger" disabled={pendingAction || !position.ticket} onClick={() => void closePosition(position)}>{pendingAction ? 'Processing…' : 'Close position'}</button> : null}
             </article>
           })}</div>}
