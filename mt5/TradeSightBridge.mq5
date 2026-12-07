@@ -442,11 +442,23 @@ bool HasCommandInHistory(string tag)
 bool RecoverExecutedCommand(string commandId,string tag,string requestedSymbol,string requestedSide)
 {
    if(!HistorySelect(TimeCurrent()-86400*30,TimeCurrent())) return false;
+   ulong matchedOrder=0;
+   for(int i=HistoryOrdersTotal()-1;i>=0;i--)
+   {
+      ulong historicalOrder=HistoryOrderGetTicket(i);
+      if(historicalOrder>0 && StringFind(HistoryOrderGetString(historicalOrder,ORDER_COMMENT),tag)==0)
+      {
+         matchedOrder=historicalOrder;
+         break;
+      }
+   }
    for(int i=HistoryDealsTotal()-1;i>=0;i--)
    {
       ulong deal=HistoryDealGetTicket(i);
       if(deal==0) continue;
-      if(StringFind(HistoryDealGetString(deal,DEAL_COMMENT),tag)!=0) continue;
+      bool commentMatch=(StringFind(HistoryDealGetString(deal,DEAL_COMMENT),tag)==0);
+      bool orderMatch=(matchedOrder>0 && (ulong)HistoryDealGetInteger(deal,DEAL_ORDER)==matchedOrder);
+      if(!commentMatch && !orderMatch) continue;
       if((ENUM_DEAL_ENTRY)HistoryDealGetInteger(deal,DEAL_ENTRY)!=DEAL_ENTRY_IN) continue;
 
       ENUM_DEAL_TYPE dealType=(ENUM_DEAL_TYPE)HistoryDealGetInteger(deal,DEAL_TYPE);
