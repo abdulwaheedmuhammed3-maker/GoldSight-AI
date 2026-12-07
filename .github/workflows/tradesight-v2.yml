@@ -5,11 +5,13 @@ on:
     branches: [main, tradesight-2-foundation]
     paths:
       - "v2/**"
+      - "backend/**"
       - ".github/workflows/tradesight-v2.yml"
   pull_request:
     branches: [main]
     paths:
       - "v2/**"
+      - "backend/**"
       - ".github/workflows/tradesight-v2.yml"
 
 permissions:
@@ -50,9 +52,29 @@ jobs:
         working-directory: v2
         run: npm run build
 
+  backend-relay-tests:
+    name: Backend API and shared feed relay tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: pip install -r requirements.txt
+
+      - name: Run backend tests
+        working-directory: backend
+        run: pytest
+
   android-build:
     name: Native Android debug APK build
-    needs: verify
+    needs: [verify, backend-relay-tests]
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
