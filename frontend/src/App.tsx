@@ -2890,6 +2890,14 @@ export default function App() {
         setOverlayStatus('Floating panel stopped.')
         return
       }
+      const notificationPermission = await PushNotifications.checkPermissions()
+      if (notificationPermission.receive !== 'granted') {
+        const requested = await PushNotifications.requestPermissions()
+        if (requested.receive !== 'granted') {
+          setOverlayStatus('Allow TradeSight notifications so the Trading Account spotlight can stay in your notification panel.')
+          return
+        }
+      }
       const permission = await TradeSightOverlay.checkPermission()
       if (!permission.granted) {
         await TradeSightOverlay.requestPermission()
