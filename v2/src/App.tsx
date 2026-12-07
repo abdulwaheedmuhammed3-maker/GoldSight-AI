@@ -4,8 +4,6 @@ import MarketChartPanel from "./components/MarketChartPanel";
 import FeedSettingsPanel from "./components/FeedSettingsPanel";
 import BackupRestorePanel from "./components/BackupRestorePanel";
 import NotificationSettingsPanel from "./components/NotificationSettingsPanel";
-import LiveAutoTradeRuntime from "./components/LiveAutoTradeRuntime";
-import { startLiveBrokerPolling } from "./domain/trades/live-execution";
 import SignalCentre from "./components/SignalCentre";
 import HomeSignalPreview from "./components/HomeSignalPreview";
 import PortfolioDashboard from "./components/PortfolioDashboard";
@@ -100,7 +98,7 @@ const pageDescriptions: Record<string, string> = {
   overview: "Market prices, active setups and one focused trading workspace.",
   markets: "Track your selected instruments, plus Gold and Bitcoin, without losing the last accepted quote.",
   signals: "Multi-timeframe analysis, validated setups, setup history and TP/SL outcome monitoring.",
-  portfolio: "Manage external MT5 execution, internal Demo Auto Trading and trade performance separately.",
+  portfolio: "Manage your Demo account and trade performance.",
   settings: "Manage notification preferences, market-data feeds and local backups.",
 };
 
@@ -159,8 +157,6 @@ export default function App() {
   const [activeTimeframe, setActiveTimeframe] = useState<SupportedTimeframe>(() =>
     readSavedValue("tradesight-v2-chart-timeframe-v1", SUPPORTED_CHART_TIMEFRAMES, "15m"),
   );
-
-  useEffect(() => startLiveBrokerPolling(), []);
 
   useEffect(() => {
     try {
@@ -242,7 +238,6 @@ export default function App() {
         </header>
 
         <div className="page-content">
-          <LiveAutoTradeRuntime />
           <section className="page-heading">
             <div>
               <div className="eyebrow">TRADESIGHT 2.0 · TRADING WORKSPACE</div>

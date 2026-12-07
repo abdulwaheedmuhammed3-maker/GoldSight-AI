@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Query, Header, Body
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from app.market import MarketUnavailable, TIMEFRAME_SECONDS, analyze, fetch_market, fetch_cycle_weekly_history, no_setup, normalize_candles, completed_candles, candle_close_timestamp, calculate_trend, mt5_connection_status, siftingio_history_diagnostics
+from app.market import MarketUnavailable, TIMEFRAME_SECONDS, analyze, fetch_market, fetch_cycle_weekly_history, no_setup, normalize_candles, completed_candles, candle_close_timestamp, calculate_trend, siftingio_history_diagnostics
 from app.gold_cycle import calculate_gold_cycle_index, validate_gold_cycle_index
 from app.multi_asset_cycle import ASSET_PROFILES as MCI_ASSET_PROFILES, calculate_multi_asset_cycle_index
 from app.liquidity_delivery import analyze_liquidity_delivery
@@ -43,18 +43,6 @@ from app.nigeria_economy import get_nigeria_economy
 from app.ngx_intelligence import get_ngx_intelligence
 from app.stock_intelligence import get_stock_intelligence, get_stock_fundamentals
 from app.stock_portfolio import initialize_portfolio_store, get_portfolio, deposit as stock_wallet_deposit, trade as stock_portfolio_trade
-from app.mt5_bridge import initialize_bridge_store, pair_device, record_heartbeat, list_devices, revoke_device
-from app.mt5_execution import (
-    initialize_execution_store,
-    get_execution_settings,
-    update_execution_settings,
-    queue_open_order,
-    queue_close_order,
-    claim_next_command,
-    report_command_result,
-    list_order_commands,
-    position_price_history,
-)
 from app.siftingio_proxy import router as siftingio_direct_feed_router
 
 
@@ -899,7 +887,7 @@ def _restore_xau_stream_candles_if_selected() -> None:
 
 
 def _start_xau_stream_if_selected() -> None:
-    """Avoid a second SiftingIO socket when Gold is routed through OANDA/Exness/MT5."""
+    """Avoid a second SiftingIO socket when Gold is routed through OANDA or Exness."""
     import logging
     if not _xau_siftingio_is_primary():
         logging.getLogger("goldsight.startup").info(
@@ -942,8 +930,6 @@ async def start_setup_history_recorder():
         return initialize_clean_v1_demo_history()
 
     await run_stage("v1_clean_demo_history", initialize_v1_clean_demo_history, threaded=True)
-    await run_stage("mt5_bridge_store", initialize_bridge_store, threaded=True)
-    await run_stage("mt5_execution_store", initialize_execution_store, threaded=True)
     await run_stage("stock_portfolio_store", initialize_portfolio_store, threaded=True)
     await run_stage("xau_candle_store", initialize_xau_candle_store, threaded=True)
     await run_stage("xau_candle_restore", _restore_xau_stream_candles_if_selected, threaded=True)
@@ -1641,239 +1627,6 @@ async def opportunity_news_stream():
 def root():
     return {"name": "GoldSight AI API", "docs": "/docs", "status": "ready"}
 
-@app.post("/api/v1/mt5-bridge/pair")
-def mt5_bridge_pair(
-    payload: dict = Body(...),
-    x_bridge_admin_key: str | None = Header(default=None, alias="X-Bridge-Admin-Key"),
-):
-    """Create a one-time device token. Requires an administrator secret; never accepts broker passwords."""
-    device_name = payload.get("device_name", "")
-    if not isinstance(device_name, str):
-        raise HTTPException(status_code=422, detail="Device name must be text.")
-    try:
-        return pair_device(x_bridge_admin_key or "", device_name)
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-@app.post("/api/v1/mt5-bridge/heartbeat")
-def mt5_bridge_heartbeat(
-    payload: dict = Body(...),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-):
-    """Accept allow-listed read-only terminal metadata from a paired EA."""
-    token = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else ""
-    try:
-        return record_heartbeat(token, payload)
-    except PermissionError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-@app.get("/api/v1/mt5-bridge/status")
-def mt5_bridge_status(authorization: str | None = Header(default=None, alias="Authorization")):
-    """Return the paired terminal's latest read-only snapshot to its token holder."""
-    from app.mt5_bridge import device_status
-    token = authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else ""
-    try:
-        return device_status(token)
-    except PermissionError as exc:
-        raise HTTPException(status_code=401, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-@app.get("/api/v1/mt5-bridge/devices")
-def mt5_bridge_devices(
-    x_bridge_admin_key: str | None = Header(default=None, alias="X-Bridge-Admin-Key"),
-):
-    """List paired terminals without exposing device tokens."""
-    import secrets
-    configured = os.getenv("MT5_BRIDGE_ADMIN_KEY", "").strip()
-    if len(configured) < 32 or not x_bridge_admin_key or not secrets.compare_digest(x_bridge_admin_key, configured):
-        raise HTTPException(status_code=403, detail="Bridge administration authorization failed.")
-    try:
-        return {"status": "ok", "devices": list_devices()}
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-@app.delete("/api/v1/mt5-bridge/devices/{device_id}")
-def mt5_bridge_revoke(
-    device_id: str,
-    x_bridge_admin_key: str | None = Header(default=None, alias="X-Bridge-Admin-Key"),
-):
-    """Revoke a paired device token immediately."""
-    try:
-        changed = revoke_device(x_bridge_admin_key or "", device_id)
-        if not changed:
-            raise HTTPException(status_code=404, detail="Active bridge device not found.")
-        return {"status": "revoked", "device_id": device_id}
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-def _mt5_device_token(authorization: str | None) -> str:
-    return authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else ""
-
-
-@app.get("/api/v1/mt5-bridge/execution-settings")
-def mt5_execution_settings(authorization: str | None = Header(default=None, alias="Authorization")):
-    try:
-        return get_execution_settings(_mt5_device_token(authorization))
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-@app.put("/api/v1/mt5-bridge/execution-settings")
-def mt5_update_execution_settings(
-    payload: dict = Body(...),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-):
-    try:
-        return update_execution_settings(
-            _mt5_device_token(authorization),
-            execution_enabled=payload.get("execution_enabled"),
-            auto_trade_enabled=payload.get("auto_trade_enabled"),
-            risk_percent=payload.get("risk_percent"),
-            max_open_positions=payload.get("max_open_positions"),
-        )
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-@app.post("/api/v1/mt5-bridge/orders")
-def mt5_queue_order(
-    payload: dict = Body(...),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-):
-    automatic = payload.get("automatic", False)
-    if not isinstance(automatic, bool):
-        raise HTTPException(status_code=422, detail="automatic must be boolean.")
-    try:
-        return queue_open_order(_mt5_device_token(authorization), payload, automatic=automatic)
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-@app.get("/api/v1/mt5-bridge/orders/next")
-def mt5_claim_next_order(authorization: str | None = Header(default=None, alias="Authorization")):
-    try:
-        return claim_next_command(_mt5_device_token(authorization))
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-@app.post("/api/v1/mt5-bridge/orders/{command_id}/result")
-def mt5_order_result(
-    command_id: str,
-    payload: dict = Body(...),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-):
-    try:
-        return report_command_result(_mt5_device_token(authorization), command_id, payload)
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-@app.get("/api/v1/mt5-bridge/orders")
-def mt5_execution_orders(
-    limit: int = Query(default=30, ge=1, le=100),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-):
-    try:
-        return list_order_commands(_mt5_device_token(authorization), limit)
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-@app.post("/api/v1/mt5-bridge/positions/{ticket}/close")
-def mt5_close_position(
-    ticket: str,
-    payload: dict = Body(...),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-):
-    try:
-        return queue_close_order(
-            _mt5_device_token(authorization),
-            ticket,
-            payload.get("symbol", ""),
-            payload.get("idempotency_key", ""),
-        )
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-@app.get("/api/v1/mt5-bridge/positions/{ticket}/history")
-def mt5_position_history(
-    ticket: str,
-    limit: int = Query(default=500, ge=10, le=1000),
-    authorization: str | None = Header(default=None, alias="Authorization"),
-):
-    try:
-        return position_price_history(_mt5_device_token(authorization), ticket, limit)
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-
-
-@app.get("/api/v1/mt5/status")
-def mt5_status():
-    """Read-only MT5 terminal diagnostic; no account credentials or balances returned."""
-    if os.getenv("MARKET_DATA_PROVIDER", "exness").strip().lower() != "mt5":
-        return {
-            "provider": "Exness MT5 terminal",
-            "status": "NOT_SELECTED",
-            "message": "Set MARKET_DATA_PROVIDER=mt5 on the Windows backend.",
-            "read_only": True,
-            "order_execution_enabled": False,
-        }
-    try:
-        return mt5_connection_status()
-    except MarketUnavailable as exc:
-        return {
-            "provider": "Exness MT5 terminal",
-            "status": "OFFLINE",
-            "terminal_connected": False,
-            "detail": str(exc),
-            "read_only": True,
-            "order_execution_enabled": False,
-        }
-
 
 @app.get("/api/v1/provider/status")
 def provider_status():
@@ -1889,7 +1642,7 @@ def provider_status():
         label = "OANDA v20 API"
     else:
         required = ()
-        label = "MetaTrader 5 terminal" if provider == "mt5" else provider
+        label = provider
 
     missing = [name for name in required if not os.getenv(name, "").strip()]
     symbols = {}
@@ -1921,8 +1674,6 @@ def provider_status():
                 "configured": symbol in {"XAUUSD", "USDNGN"},
                 "note": "Independent reference feed; not the user's broker execution quote.",
             }
-        elif selected == "mt5":
-            symbols[symbol] = {"provider": "MetaTrader 5 terminal", "data_type": "BROKER_FEED", "role": "BROKER_FEED", "configured": False, "note": "A separately hosted MT5 bridge is required for Render access."}
         else:
             symbols[symbol] = {"provider": selected, "data_type": "UNKNOWN", "role": "UNVERIFIED", "configured": False}
 

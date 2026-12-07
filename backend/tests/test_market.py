@@ -208,28 +208,6 @@ def test_major_fx_symbols_reach_provider_instead_of_being_rejected(monkeypatch):
 
 
 
-def test_mt5_symbol_resolves_common_fx_broker_suffixes(monkeypatch):
-    from app.market import _mt5_symbol
-
-    class FakeMT5:
-        def __init__(self, available):
-            self.available = set(available)
-            self.selected = []
-
-        def symbol_info(self, name):
-            return type("Info", (), {"visible": name in self.selected})() if name in self.available else None
-
-        def symbol_select(self, name, visible):
-            self.selected.append(name)
-            return True
-
-    for available, expected in [
-        ({"EURUSDm"}, "EURUSDm"),
-        ({"GBPUSD.a"}, "GBPUSD.a"),
-    ]:
-        mt5 = FakeMT5(available)
-        assert _mt5_symbol(mt5, expected[:6]) == expected
-
 
 def test_normalize_candles_drops_invalid_ohlc_geometry_and_non_finite_prices():
     from app.market import normalize_candles
@@ -544,138 +522,6 @@ def test_aggregate_45m_candles_omits_incomplete_groups_with_missing_source_bars(
     assert len(result) == 1
     assert result[0]["time"] == first_bucket + 2700
 
-def test_mt5_market_rejects_future_historical_candles(monkeypatch):
-    from datetime import datetime, timedelta, timezone
-    from app import market
-
-    future_start = int((datetime.now(timezone.utc) + timedelta(days=30)).timestamp())
-
-    class FakeMT5:
-        TIMEFRAME_M1 = 1
-        TIMEFRAME_M5 = 5
-        TIMEFRAME_M15 = 15
-        TIMEFRAME_M30 = 30
-        TIMEFRAME_H1 = 60
-        TIMEFRAME_H2 = 120
-        TIMEFRAME_H4 = 240
-        TIMEFRAME_D1 = 1440
-        TIMEFRAME_W1 = 10080
-        TIMEFRAME_MN1 = 43200
-
-        def copy_rates_from_pos(self, symbol, timeframe, start, count):
-            return [
-                {"time": future_start + i * 300, "open": 2000.0, "high": 2002.0,
-                 "low": 1998.0, "close": 2001.0, "tick_volume": 10}
-                for i in range(40)
-            ]
-
-        def shutdown(self):
-            pass
-
-    monkeypatch.setattr(market, "_mt5", lambda: FakeMT5())
-    monkeypatch.setattr(market, "_mt5_symbol", lambda mt5, symbol: symbol)
-    with pytest.raises(market.MarketUnavailable, match="fewer than 40 distinct valid"):
-        market._mt5_market_locked("XAUUSD", "5m")
-
-
-@pytest.mark.parametrize("bad_tick_time", [float("nan"), float("inf"), float("-inf"), True, None, "invalid"])
-def test_mt5_market_rejects_non_finite_tick_timestamp(monkeypatch, bad_tick_time):
-    from app import market
-
-    class FakeMT5:
-        TIMEFRAME_M1 = 1
-        TIMEFRAME_M5 = 5
-        TIMEFRAME_M15 = 15
-        TIMEFRAME_M30 = 30
-        TIMEFRAME_H1 = 60
-        TIMEFRAME_H2 = 120
-        TIMEFRAME_H4 = 240
-        TIMEFRAME_D1 = 1440
-        TIMEFRAME_W1 = 10080
-        TIMEFRAME_MN1 = 43200
-
-        def copy_rates_from_pos(self, symbol, timeframe, start, count):
-            return [
-                {"time": 1_700_000_000 + i * 300, "open": 2000.0, "high": 2002.0,
-                 "low": 1998.0, "close": 2001.0, "tick_volume": 10}
-                for i in range(40)
-            ]
-
-        def symbol_info_tick(self, symbol):
-            return type("Tick", (), {"time": bad_tick_time, "bid": 2000.0, "ask": 2001.0})()
-
-        def symbol_info(self, symbol):
-            return type("Info", (), {"digits": 2})()
-
-        def shutdown(self):
-            pass
-
-    monkeypatch.setattr(market, "_mt5", lambda: FakeMT5())
-    monkeypatch.setattr(market, "_mt5_symbol", lambda mt5, symbol: symbol)
-    with pytest.raises(market.MarketUnavailable, match="invalid tick timestamp"):
-        market._mt5_market_locked("XAUUSD", "5m")
-
-
-@pytest.mark.parametrize("bid,ask", [(1e308, 1e308)])
-def test_mt5_quote_rejects_non_finite_midpoint_or_spread(monkeypatch, bid, ask):
-    from datetime import datetime, timezone
-    from app import market
-
-    class FakeMT5:
-        def symbol_info_tick(self, symbol):
-            return type("Tick", (), {"time": datetime.now(timezone.utc).timestamp(),
-                                     "bid": bid, "ask": ask})()
-
-        def symbol_info(self, symbol):
-            return type("Info", (), {"digits": 2})()
-
-        def shutdown(self):
-            pass
-
-    monkeypatch.setattr(market, "_mt5", lambda: FakeMT5())
-    monkeypatch.setattr(market, "_mt5_symbol", lambda mt5, symbol: symbol)
-    with pytest.raises(market.MarketUnavailable, match="non-finite"):
-        market.mt5_quote("XAUUSD")
-
-
-@pytest.mark.parametrize("bad_tick_time", [float("nan"), float("inf"), float("-inf")])
-def test_mt5_quote_rejects_non_finite_tick_timestamp(monkeypatch, bad_tick_time):
-    from app import market
-
-    class FakeMT5:
-        def symbol_info_tick(self, symbol):
-            return type("Tick", (), {"time": bad_tick_time, "bid": 2000.0, "ask": 2001.0})()
-
-        def symbol_info(self, symbol):
-            return type("Info", (), {"digits": 2})()
-
-        def shutdown(self):
-            pass
-
-    monkeypatch.setattr(market, "_mt5", lambda: FakeMT5())
-    monkeypatch.setattr(market, "_mt5_symbol", lambda mt5, symbol: symbol)
-    with pytest.raises(market.MarketUnavailable, match="invalid tick timestamp"):
-        market.mt5_quote("XAUUSD")
-
-
-@pytest.mark.parametrize(("bid", "ask"), [(True, 2001.0), (2000.0, "bad"), ("NaN", 2001.0), (2001.0, 2000.0)])
-def test_mt5_quote_rejects_malformed_bid_ask(monkeypatch, bid, ask):
-    from datetime import datetime, timezone
-    from app import market
-
-    class FakeMT5:
-        def symbol_info_tick(self, symbol):
-            return type("Tick", (), {"time": datetime.now(timezone.utc).timestamp(), "bid": bid, "ask": ask})()
-        def symbol_info(self, symbol):
-            return type("Info", (), {"digits": 2})()
-        def shutdown(self):
-            pass
-
-    monkeypatch.setattr(market, "_mt5", lambda: FakeMT5())
-    monkeypatch.setattr(market, "_mt5_symbol", lambda mt5, symbol: symbol)
-    with pytest.raises(market.MarketUnavailable, match="invalid bid/ask"):
-        market.mt5_quote("XAUUSD")
-
 
 @pytest.mark.parametrize("bad_timestamp", [
     None,
@@ -739,33 +585,6 @@ def test_oanda_quote_age_rejects_stale_or_future_timestamp(offset_seconds):
         _oanda_quote_age(timestamp)
 
 
-
-@pytest.mark.parametrize("bad_rate", [
-    {"time": True, "open": 2000, "high": 2002, "low": 1998, "close": 2001, "tick_volume": 10},
-    {"time": 1_700_000_000, "open": 2000, "high": float("nan"), "low": 1998, "close": 2001, "tick_volume": 10},
-    {"time": 1_700_000_000, "open": 2000, "high": 1999, "low": 1998, "close": 2001, "tick_volume": 10},
-    {"time": 1_700_000_000, "open": 2000, "high": 2002, "low": 1998, "close": 2001, "tick_volume": float("inf")},
-    {"time": 1_700_000_000, "open": 2000, "high": 2002, "low": 1998, "close": 2001, "tick_volume": -1},
-])
-def test_mt5_historical_candle_rejects_invalid_timestamp_ohlc_or_volume(bad_rate):
-    from app.market import _validated_mt5_candle
-
-    with pytest.raises((ValueError, TypeError, KeyError)):
-        _validated_mt5_candle(bad_rate)
-
-
-def test_mt5_historical_candle_preserves_valid_rate_fields():
-    from app.market import _validated_mt5_candle
-
-    rate = {
-        "time": 1_700_000_000, "open": 2000, "high": 2002,
-        "low": 1998, "close": 2001, "tick_volume": 12,
-    }
-
-    assert _validated_mt5_candle(rate) == {
-        "time": 1_700_000_000, "open": 2000.0, "high": 2002.0,
-        "low": 1998.0, "close": 2001.0, "volume": 12,
-    }
 
 
 @pytest.mark.parametrize("volume", [12, 12.5, "12.5"])
@@ -949,18 +768,6 @@ def test_oanda_standalone_quote_normalizes_offset_timestamp_to_utc(monkeypatch):
         datetime.fromisoformat(stamp).astimezone(timezone.utc).timestamp()
     )
 
-
-@pytest.mark.parametrize("field", ["open", "high", "low", "close"])
-def test_mt5_candle_rejects_boolean_ohlc(field):
-    from app.market import _validated_mt5_candle
-
-    rate = {
-        "time": 1_700_000_000, "open": 2000, "high": 2002,
-        "low": 1998, "close": 2001, "tick_volume": 12,
-    }
-    rate[field] = True
-    with pytest.raises(ValueError, match="boolean"):
-        _validated_mt5_candle(rate)
 
 
 @pytest.mark.parametrize("field", ["o", "h", "l", "c"])
@@ -1562,15 +1369,6 @@ def test_rule_alignment_score_exposes_weighted_component_breakdown():
     )
 
 
-
-def test_xauusd_defaults_to_exness_but_allows_explicit_mt5_override(monkeypatch):
-    from app import market
-
-    monkeypatch.delenv("MARKET_DATA_PROVIDER_XAUUSD", raising=False)
-    assert market._primary_provider("XAUUSD") == "exness"
-
-    monkeypatch.setenv("MARKET_DATA_PROVIDER_XAUUSD", "mt5")
-    assert market._primary_provider("XAUUSD") == "mt5"
 
 
 def test_batch_provider_errors_exposes_offline_independent_quote_tracker():
