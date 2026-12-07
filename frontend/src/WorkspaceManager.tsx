@@ -48,11 +48,16 @@ function readWorkspaces(): Workspace[] {
 type WorkspaceManagerProps = {
   demoRiskPct: number
   maxOpenTrades: number
+  demoAutoTradeEnabled: boolean
+  demoAutoTradeBusy: boolean
+  demoAutoTradeCanToggle: boolean
+  demoAutoTradeMessage: string
+  onToggleDemoAutoTrade: () => void
   onSaveDemoRisk: (riskPct: number) => Promise<number>
   onSaveMaxOpenTrades: (maxOpenTrades: number) => Promise<number>
 }
 
-export default function WorkspaceManager({ demoRiskPct, maxOpenTrades, onSaveDemoRisk, onSaveMaxOpenTrades }: WorkspaceManagerProps) {
+export default function WorkspaceManager({ demoRiskPct, maxOpenTrades, demoAutoTradeEnabled, demoAutoTradeBusy, demoAutoTradeCanToggle, demoAutoTradeMessage, onToggleDemoAutoTrade, onSaveDemoRisk, onSaveMaxOpenTrades }: WorkspaceManagerProps) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>(readWorkspaces)
   const [activeId, setActiveId] = useState(() => safeGet('tradesight-active-workspace-v1') || 'personal')
   const [newName, setNewName] = useState('')
@@ -172,6 +177,28 @@ export default function WorkspaceManager({ demoRiskPct, maxOpenTrades, onSaveDem
         <label className="workspace-field"><span>Broker</span><select id="workspace-broker" value={active.broker} onChange={event => updateActive({broker:event.target.value})}><option>Not connected</option><option>Exness</option><option>Headway</option><option>Other</option></select></label>
         <label className="workspace-field"><span>Account type</span><select id="workspace-account" value={active.accountType} onChange={event => updateActive({accountType:event.target.value as Workspace['accountType']})}><option value="Demo">Trading account</option><option value="Live">Real account</option></select></label>
       </div>
+    </section>
+
+    <section className="workspace-section workspace-auto-trading" aria-label="Demo Auto Trading settings">
+      <div className="workspace-risk-head workspace-auto-trading-head">
+        <div>
+          <b>Demo Auto Trading</b>
+          <small>{demoAutoTradeEnabled ? "ON · Validated setups open automatically in your simulated account." : "OFF · Setups wait for your manual approval."}</small>
+        </div>
+        <button
+          type="button"
+          className={demoAutoTradeEnabled ? "workspace-auto-toggle is-on" : "workspace-auto-toggle is-off"}
+          aria-pressed={demoAutoTradeEnabled}
+          aria-label={demoAutoTradeEnabled ? "Turn Demo Auto Trading off" : "Turn Demo Auto Trading on"}
+          disabled={demoAutoTradeBusy || !demoAutoTradeCanToggle}
+          onClick={onToggleDemoAutoTrade}
+        >
+          <span className="workspace-auto-toggle-track" aria-hidden="true"><i /></span>
+          <span>{demoAutoTradeBusy ? "Saving…" : demoAutoTradeEnabled ? "ON" : "OFF"}</span>
+        </button>
+      </div>
+      {!demoAutoTradeCanToggle ? <small className="workspace-auto-trading-note">Create your demo account before enabling automatic entries.</small> : null}
+      {demoAutoTradeMessage ? <p className="workspace-auto-trading-message" role="status" aria-live="polite">{demoAutoTradeMessage}</p> : null}
     </section>
 
     <section className="workspace-section" aria-label="Demo account risk settings">
