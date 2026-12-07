@@ -1268,9 +1268,6 @@ def biquote_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, A
         )
 
     quote_types = {"market_reference"} if symbol == "XAUUSD" else {"fx_reference"}
-    quote = _fresh_tracked_quote(symbol, "BiQuote", quote_types)
-    if quote is None:
-        quote = biquote_quote(symbol)
 
     if timeframe != "1w":
         newest_age = datetime.now(timezone.utc).timestamp() - int(candles[-1]["time"])
@@ -1280,12 +1277,53 @@ def biquote_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, A
                 f"BiQuote {symbol} {timeframe} completed candle is stale ({int(max(0, newest_age))}s old)."
             )
 
+    # Historical OHLC and the live quote are separate data products. A closed
+    # market or stale quote must not hide genuine provider candles from charts.
+    # Keep HISTORY_ONLY explicit so callers cannot mistake a candle close for
+    # an executable/live bid and ask.
+    quote = _fresh_tracked_quote(symbol, "BiQuote", quote_types)
+    quote_error = None
+    if quote is None:
+        try:
+            quote = biquote_quote(symbol)
+        except MarketUnavailable as exc:
+            quote_error = str(exc)
+            latest = candles[-1]
+            quote = {
+                "symbol": symbol,
+                "provider_symbol": symbol,
+                "provider": "BiQuote REST OHLC · historical candles",
+                "status": "HISTORY_ONLY",
+                "price": float(latest["close"]),
+                "bid": None,
+                "ask": None,
+                "spread": None,
+                "digits": 2 if symbol == "XAUUSD" else 4,
+                "updated_at": _utc_iso(int(latest["time"])),
+                "quote_type": "market_reference" if symbol == "XAUUSD" else "fx_reference",
+                "provider_role": "MARKET_DATA",
+                "quote_status": "OFFLINE",
+                "quote_error": quote_error,
+                "history_only": True,
+            }
+
     quote.update({
         "candles": candles,
         "timeframe": timeframe,
-        "provider": "BiQuote REST OHLC + quote",
+        "provider": (
+            "BiQuote REST OHLC + quote"
+            if quote.get("status") == "LIVE"
+            else "BiQuote REST OHLC · historical candles"
+        ),
         "provider_role": "MARKET_DATA",
     })
+    if quote.get("status") != "LIVE":
+        quote["quote_status"] = "OFFLINE"
+        quote["history_only"] = True
+        if quote_error:
+            quote["quote_error"] = quote_error
+    else:
+        quote["quote_status"] = "LIVE"
     return quote
 
 def _binance_weekly_history(limit: int = 500) -> dict[str, Any]:
