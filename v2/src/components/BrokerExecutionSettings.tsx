@@ -47,12 +47,12 @@ export default function BrokerExecutionSettings() {
   };
 
   return (
-    <section className="surface settings-panel" aria-label="Exness live execution settings">
+    <section className="surface settings-panel" aria-label="MT5 connection and auto trading settings">
       <div className="section-heading">
         <div>
-          <span className="eyebrow">EXNESS MT5 · LIVE BROKER</span>
-          <h2>Live trade execution</h2>
-          <p>Connect your MT5 terminal to take trades, monitor broker P/L and close positions inside TradeSight.</p>
+          <span className="eyebrow">EXNESS MT5 · EXTERNAL EXECUTION</span>
+          <h2>MT5 Connection &amp; Auto Trading</h2>
+          <p>Manage the paired terminal, external order execution, automatic entries and broker risk limits. These controls never change the internal Demo account.</p>
         </div>
         <span className={"execution-state " + (state.connected ? "is-connected" : "")}>{state.connected ? "TERMINAL LINKED" : "NOT CONNECTED"}</span>
       </div>
@@ -92,7 +92,18 @@ export default function BrokerExecutionSettings() {
               disabled={busy || !settings?.server_execution_available}
               onChange={(event) => void update({ risk_percent: Number(event.target.value) })}
             >
-              {[0.1, 0.25, 0.5, 0.75, 1].map((value) => <option key={value} value={value}>{value}%</option>)}
+              {[0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value}%</option>)}
+            </select>
+          </div>
+          <div className="settings-row">
+            <div><strong>Maximum open positions</strong><p>Account-wide limit, including positions opened manually in MT5.</p></div>
+            <select
+              aria-label="Maximum open MT5 positions"
+              value={settings?.max_open_positions ?? 3}
+              disabled={busy || !settings?.server_execution_available}
+              onChange={(event) => void update({ max_open_positions: Number(event.target.value) })}
+            >
+              {[1, 2, 3].map((value) => <option key={value} value={value}>{value} {value === 1 ? "position" : "positions"}</option>)}
             </select>
           </div>
           <div className="settings-row">
