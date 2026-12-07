@@ -994,7 +994,11 @@ def test_closed_batch_keeps_historical_chart_candles_without_scanning(monkeypatc
             })
         return {
             "symbol": symbol, "timeframe": timeframe, "status": "LIVE",
-            "provider": "test historical provider", "candles": candles,
+            "provider": "test historical provider",
+            "price": candles[-1]["close"],
+            "bid": None, "ask": None, "spread": None,
+            "updated_at": datetime.fromtimestamp(candles[-1]["time"], timezone.utc).isoformat(),
+            "candles": candles,
         }
 
     monkeypatch.setattr(main, "get_tracked_quote", lambda symbol: dict(quote))
@@ -1013,7 +1017,10 @@ def test_closed_batch_keeps_historical_chart_candles_without_scanning(monkeypatc
     assert payload["provider_fetches"] == 11
     assert len(fetched) == 11
     assert payload["live_market_watch_quote"]["price"] == quote["price"]
-    assert payload["timeframes"]["5m"]["price"] == quote["price"]
+    expected_history_close = 1.05 + 59 * 0.0005 + 0.0002
+    assert payload["timeframes"]["5m"]["price"] == pytest.approx(expected_history_close)
+    assert payload["timeframes"]["5m"]["price"] != quote["price"]
+    assert payload["timeframes"]["5m"]["quote_status"] == "OFFLINE"
     assert payload["timeframes"]["5m"]["status"] == "MARKET_CLOSED"
     assert payload["timeframes"]["5m"]["candles"]
     assert payload["timeframes"]["1w"]["status"] == "MARKET_CLOSED"
