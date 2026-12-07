@@ -103,9 +103,27 @@ function sparkline(points: PricePoint[]) {
   }).join(' ')
 }
 async function parseResponse(response: Response) {
-  const result = await response.json()
-  if (!response.ok) throw new Error(result.detail || result.message || 'TradeSight request failed.')
+  const raw = await response.text()
+  let result: any = {}
+  try { result = raw ? JSON.parse(raw) : {} } catch { result = { detail: raw || 'The API returned an empty response.' } }
+  if (!response.ok) throw new Error(result.detail || result.message || `TradeSight API returned HTTP ${response.status}.`)
   return result
+}
+function requestError(error: unknown) {
+  if (error instanceof Error) return error.message
+  return 'Unknown browser network error.'
+}
+async function checkApiReachability() {
+  let response: Response
+  try {
+    response = await fetch(API + '/api/v1/health', { cache: 'no-store', mode: 'cors' })
+  } catch (error) {
+    throw new Error(`Stage 1/3 — API reachability failed at ${API}/api/v1/health: ${requestError(error)}. The browser could not reach the TradeSight API.`)
+  }
+  if (!response.ok) {
+    throw new Error(`Stage 1/3 — API reachability returned HTTP ${response.status} from ${API}/api/v1/health.`)
+  }
+  return parseResponse(response)
 }
 async function fetchSettings(token: string): Promise<ExecutionSettings> {
   const response = await fetch(API + '/api/v1/mt5-bridge/execution-settings', {
@@ -169,10 +187,21 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
       setError('Paste the full device token created during administrator pairing.')
       return
     }
-    setBusy(true); setError('')
+    setBusy(true); setError(''); setMessage('')
     try {
-      const refreshed = await refreshStatus(clean)
-      const execution = await refreshSettings(clean)
+      await checkApiReachability()
+      let refreshed: BridgeStatus | undefined
+      try {
+        refreshed = await refreshStatus(clean)
+      } catch (err) {
+        throw new Error(`Stage 2/3 — API is reachable, but MT5 device verification failed: ${requestError(err)}. If this says "Failed to fetch", the browser's Authorization preflight or the backend connection is failing.`)
+      }
+      let execution: ExecutionSettings
+      try {
+        execution = await refreshSettings(clean)
+      } catch (err) {
+        throw new Error(`Stage 3/3 — MT5 device status succeeded, but execution settings failed: ${requestError(err)}.`)
+      }
       setToken(clean)
       onAuthenticated?.(clean, refreshed!)
       setMessage(execution?.terminal_ready
