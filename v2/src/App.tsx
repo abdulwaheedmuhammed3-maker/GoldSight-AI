@@ -5,6 +5,7 @@ import FeedSettingsPanel from "./components/FeedSettingsPanel";
 import BackupRestorePanel from "./components/BackupRestorePanel";
 import NotificationSettingsPanel from "./components/NotificationSettingsPanel";
 import DemoExecutionSettings from "./components/DemoExecutionSettings";
+import BrokerExecutionSettings from "./components/BrokerExecutionSettings";
 import SignalCentre from "./components/SignalCentre";
 import HomeSignalPreview from "./components/HomeSignalPreview";
 import PortfolioDashboard from "./components/PortfolioDashboard";
@@ -310,6 +311,7 @@ export default function App() {
           {activePage === "portfolio" ? <PortfolioDashboard /> : null}
           {activePage === "settings" ? (
             <>
+              <BrokerExecutionSettings />
               <DemoExecutionSettings />
               <NotificationSettingsPanel />
               <FeedSettingsPanel />
