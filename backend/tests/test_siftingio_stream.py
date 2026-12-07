@@ -3,6 +3,10 @@ import pytest
 from app import siftingio_stream as stream
 
 
+def test_provider_application_keepalive_uses_documented_60_second_interval():
+    assert stream.APPLICATION_PING_INTERVAL_SECONDS == 60.0
+
+
 def test_valid_siftingio_xau_tick_is_normalized(monkeypatch):
     monkeypatch.setattr(stream, "_last_tick_ms", 0)
     tick = stream._valid_tick({
