@@ -299,8 +299,21 @@ async def create_stream_session(
 
 
 @router.websocket("/stream")
-async def shared_stream(websocket: WebSocket, ticket: str = Query(..., min_length=20, max_length=128)):
-    """Fan provider ticks out to one V2 client without exposing a provider key."""
+async def shared_stream(websocket: WebSocket):
+    """Fan provider ticks out to one V2 client without exposing a provider key or ticket in the URL."""
+    protocol_header = websocket.headers.get("sec-websocket-protocol", "")
+    ticket_prefix = "tradesight-ticket."
+    ticket = next(
+        (
+            part.strip()[len(ticket_prefix):]
+            for part in protocol_header.split(",")
+            if part.strip().startswith(ticket_prefix)
+        ),
+        "",
+    )
+    if not ticket or len(ticket) < 20 or len(ticket) > 128:
+        await websocket.close(code=4401, reason="Missing or invalid feed session ticket")
+        return
     session = claim_v2_relay_session(ticket)
     if session is None:
         await websocket.close(code=4401, reason="Feed session expired or already used")
@@ -316,7 +329,7 @@ async def shared_stream(websocket: WebSocket, ticket: str = Query(..., min_lengt
             await websocket.send_json(payload)
 
     try:
-        await websocket.accept()
+        await websocket.accept(subprotocol="tradesight-relay")
         accepted = True
         # This is a downstream application relay, not a second SiftingIO
         # connection. Omit max_conn so the provider's one-connection limit is
