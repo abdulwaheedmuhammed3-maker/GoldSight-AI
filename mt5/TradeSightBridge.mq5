@@ -607,7 +607,7 @@ void ExecuteOpenCommand(string json,string commandId)
    // Commands from the current TradeSight API always include this setting.
    // Default to the three-position hard ceiling only for pre-update queued commands.
    if(serverMaxOpenPositions<=0) serverMaxOpenPositions=3;
-   serverMaxOpenPositions=MathMin(3,serverMaxOpenPositions);
+   serverMaxOpenPositions=(int)MathMin(3,serverMaxOpenPositions);
    double targets[];
    int targetCount=JsonNumberArray(json,"take_profits",targets);
 
@@ -634,7 +634,7 @@ void ExecuteOpenCommand(string json,string commandId)
    if(MathAbs(entry-signalEntry)/point>MathMax(1,MaxEntryDeviationPoints))
    { RejectCommand(commandId,"Exness price moved too far from the signal entry. Wait for a fresh setup."); return; }
 
-   int allowedOpenPositions=MathMin(serverMaxOpenPositions,MathMin(3,MathMax(1,MaxOpenPositions)));
+   int allowedOpenPositions=(int)MathMin(serverMaxOpenPositions,MathMin(3,MathMax(1,MaxOpenPositions)));
    if(PositionsTotal()>=allowedOpenPositions)
    {
       RejectCommand(commandId,"The MT5 account has reached the TradeSight maximum open-position setting ("+(string)allowedOpenPositions+").");
