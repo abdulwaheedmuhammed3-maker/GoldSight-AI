@@ -61,10 +61,10 @@ export default function BrokerAutoTradeRuntime({ authToken, signal, symbol, time
 
   useEffect(() => {
     if (!authToken || !settings?.execution_enabled || !settings.auto_trade_enabled || !settings.terminal_ready) return;
-    const side = String(signal.side || signal.status || "").toUpperCase();
+    const side = String(liveSignal.side || liveSignal.status || "").toUpperCase();
     const entry = Number(liveSignal.entry);
     const stopLoss = Number(liveSignal.stop_loss);
-    const targets = Array.isArray(liveSignal.take_profits) ? signal.take_profits.map(Number).filter(value => Number.isFinite(value) && value > 0) : [];
+    const targets = Array.isArray(liveSignal.take_profits) ? liveSignal.take_profits.map(Number).filter(value => Number.isFinite(value) && value > 0) : [];
     const signalTime = Date.parse(liveSignal.signal_time || "");
     const age = Date.now() - signalTime;
     if (!["BUY", "SELL"].includes(side) || !Number.isFinite(entry) || entry <= 0 ||
@@ -73,7 +73,7 @@ export default function BrokerAutoTradeRuntime({ authToken, signal, symbol, time
 
     const cleanSymbol = String(symbol || "").toUpperCase();
     if (!cleanSymbol) return;
-    const key = ("v1-auto:" + [cleanSymbol, timeframe || liveSignal.timeframe || "", side, signal.signal_time].join(":"))
+    const key = ("v1-auto:" + [cleanSymbol, timeframe || liveSignal.timeframe || "", side, liveSignal.signal_time].join(":"))
       .replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 120);
     if (attempted.current.has(key)) return;
     attempted.current.add(key);
@@ -87,12 +87,12 @@ export default function BrokerAutoTradeRuntime({ authToken, signal, symbol, time
         body: JSON.stringify({
           symbol: cleanSymbol,
           side,
-          timeframe: timeframe || signal.timeframe || "",
+          timeframe: timeframe || liveSignal.timeframe || "",
           entry,
           stop_loss: stopLoss,
           take_profits: targets.slice(0, 4),
           confidence: liveSignal.confidence ?? 0,
-          setup_id: signal.signal_time || key,
+          setup_id: liveSignal.signal_time || key,
           idempotency_key: key,
           automatic: true,
         }),
@@ -120,8 +120,8 @@ export default function BrokerAutoTradeRuntime({ authToken, signal, symbol, time
     });
     return () => { cancelled = true; };
   }, [authToken, settings?.execution_enabled, settings?.auto_trade_enabled, settings?.terminal_ready,
-      signal.status, signal.side, signal.entry, signal.stop_loss, signal.take_profits?.join(","), signal.signal_time,
-      signal.signal_fresh, signal.confidence, signal.timeframe, symbol, timeframe]);
+      liveSignal.status, liveSignal.side, liveSignal.entry, liveSignal.stop_loss, liveSignal.take_profits?.join(","), liveSignal.signal_time,
+      liveSignal.signal_fresh, liveSignal.confidence, liveSignal.timeframe, symbol, timeframe]);
 
   if (!message || !settings?.auto_trade_enabled) return null;
   return <span className="live-auto-trade-status" role="status" aria-live="polite">{message}</span>;
