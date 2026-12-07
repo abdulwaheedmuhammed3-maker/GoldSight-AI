@@ -81,11 +81,13 @@ string PositionRecordsJson()
       out+="\"time\":"+(string)PositionGetInteger(POSITION_TIME)+",";
 
       out+="\"trade_targets\":[";
+      bool firstTarget=true;
       for(int target=1;target<=targetCount;target++)
       {
          string targetKey="TS_TP"+(string)target+"_"+(string)ticket;
          if(!GlobalVariableCheck(targetKey)) continue;
-         if(target>1) out+=",";
+         if(!firstTarget) out+=",";
+         firstTarget=false;
          out+=DoubleToString(GlobalVariableGet(targetKey),8);
       }
       out+="],\"reached_targets\":[";
@@ -435,6 +437,56 @@ bool HasCommandInHistory(string tag)
    return false;
 }
 
+// Recover the original broker fill when MT5 submitted an order but the
+// previous HTTP acknowledgement was lost. Never submit the same order again.
+bool RecoverExecutedCommand(string commandId,string tag,string requestedSymbol,string requestedSide)
+{
+   if(!HistorySelect(TimeCurrent()-86400*30,TimeCurrent())) return false;
+   for(int i=HistoryDealsTotal()-1;i>=0;i--)
+   {
+      ulong deal=HistoryDealGetTicket(i);
+      if(deal==0) continue;
+      if(StringFind(HistoryDealGetString(deal,DEAL_COMMENT),tag)!=0) continue;
+      if((ENUM_DEAL_ENTRY)HistoryDealGetInteger(deal,DEAL_ENTRY)!=DEAL_ENTRY_IN) continue;
+
+      ENUM_DEAL_TYPE dealType=(ENUM_DEAL_TYPE)HistoryDealGetInteger(deal,DEAL_TYPE);
+      string side=(dealType==DEAL_TYPE_BUY ? "BUY" : dealType==DEAL_TYPE_SELL ? "SELL" : "");
+      if(side!=requestedSide) continue;
+
+      string symbol=HistoryDealGetString(deal,DEAL_SYMBOL);
+      if(symbol!=requestedSymbol) continue;
+
+      ulong orderTicket=(ulong)HistoryDealGetInteger(deal,DEAL_ORDER);
+      ulong positionId=(ulong)HistoryDealGetInteger(deal,DEAL_POSITION_ID);
+      ulong positionTicket=positionId;
+      for(int p=0;p<PositionsTotal();p++)
+      {
+         ulong currentTicket=PositionGetTicket(p);
+         if(currentTicket==0) continue;
+         if((ulong)PositionGetInteger(POSITION_IDENTIFIER)==positionId)
+         {
+            positionTicket=currentTicket;
+            break;
+         }
+      }
+
+      int digits=(int)SymbolInfoInteger(symbol,SYMBOL_DIGITS);
+      string recovered="{\"status\":\"FILLED\"";
+      recovered+=",\"broker_order_ticket\":\""+(string)orderTicket+"\"";
+      recovered+=",\"broker_deal_ticket\":\""+(string)deal+"\"";
+      recovered+=",\"position_ticket\":\""+(string)positionTicket+"\"";
+      recovered+=",\"symbol\":\""+JsonEscape(symbol)+"\"";
+      recovered+=",\"side\":\""+side+"\"";
+      recovered+=",\"volume\":"+DoubleToString(HistoryDealGetDouble(deal,DEAL_VOLUME),8);
+      recovered+=",\"fill_price\":"+DoubleToString(HistoryDealGetDouble(deal,DEAL_PRICE),digits);
+      recovered+=",\"retcode\":\"RECOVERED\"";
+      recovered+=",\"retcode_text\":\"Recovered the original Exness fill from MT5 deal history.\"}";
+      ReportCommandResult(commandId,recovered);
+      return true;
+   }
+   return false;
+}
+
 void ReportCommandResult(string commandId,string resultJson)
 {
    string responseBody="";
@@ -595,7 +647,8 @@ void ExecuteOpenCommand(string json,string commandId)
    string tag=CommandComment(commandId);
    if(HasCommandInHistory(tag))
    {
-      RejectCommand(commandId,"This command was already submitted to Exness. Duplicate execution was blocked.");
+      if(!RecoverExecutedCommand(commandId,tag,symbol,side))
+         RejectCommand(commandId,"This command already exists in MT5 history but no matching opening fill could be recovered. Duplicate execution was blocked.");
       return;
    }
 
