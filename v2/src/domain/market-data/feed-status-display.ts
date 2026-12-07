@@ -44,11 +44,13 @@ export function getFeedStatusLabel(input: FeedStatusDisplayInput): FeedStatusLab
   }
 
   if (backendReservedSingleConnection(input.detail)) return "REST ONLY";
+  // A fresh validated WebSocket quote is stronger evidence than a stale
+  // adapter status callback. Never promote snapshots through this path.
+  if (displayFreshness === "LIVE") return "LIVE";
   if (input.feedStatus === "CONNECTING") return "CONNECTING";
   if (input.feedStatus === "DISCONNECTED" && input.requiresKey && !input.hasKey) {
     return "KEY REQUIRED";
   }
-  if (displayFreshness === "LIVE") return "LIVE";
   if (displayFreshness === "STALE") return "STALE";
   if (input.feedStatus === "CONNECTED") return "CONNECTED";
   return "OFFLINE";

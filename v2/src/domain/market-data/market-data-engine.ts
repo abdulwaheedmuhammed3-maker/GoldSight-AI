@@ -204,6 +204,15 @@ export class MarketDataEngine {
     const accepted = this.quotes.ingest(quote);
     if (!accepted) return;
 
+    // A newly accepted real tick proves this instrument is live even if the
+    // adapter's separate CONNECTED callback was delayed or missed.
+    if (!isSnapshotQuote(quote)) {
+      this.feedStates.set(quote.instrumentId, {
+        status: "CONNECTED",
+        detail: "Fresh validated market tick received.",
+      });
+    }
+
     // Provider snapshots populate the canonical price store only. Keep them
     // out of tick observers, signal evaluation, outcome monitoring and candles.
     if (isSnapshotQuote(quote)) {
