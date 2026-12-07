@@ -72,3 +72,76 @@ def test_live_execution_switches_require_explicit_environment_opt_in(monkeypatch
 
     assert execution_server_enabled() is True
     assert live_trading_server_enabled() is True
+
+
+
+def test_close_request_remains_available_when_new_entries_are_disabled(monkeypatch):
+    from datetime import datetime, timezone
+    from unittest.mock import patch
+    import uuid
+
+    from app import mt5_execution
+
+    device = {"device_id": "device-1"}
+    state = {
+        "execution_enabled": False,
+        "snapshot": {
+            "position_items": [{"ticket": "123456", "symbol": "XAUUSD"}],
+        },
+    }
+    command_id = uuid.uuid4()
+    returned = {
+        "command_id": command_id,
+        "action": "CLOSE",
+        "payload": {"action": "CLOSE", "ticket": "123456", "symbol": "XAUUSD"},
+        "status": "PENDING",
+        "result": None,
+        "created_at": datetime.now(timezone.utc),
+    }
+
+    with (
+        patch.object(mt5_execution, "_authorized_device", return_value=device),
+        patch.object(mt5_execution, "database_configured", return_value=True),
+        patch.object(mt5_execution, "execution_server_enabled", return_value=True),
+        patch.object(mt5_execution, "_device_state", return_value=state),
+        patch.object(mt5_execution, "_terminal_ready"),
+        patch.object(mt5_execution.psycopg, "connect") as connect,
+    ):
+        conn = connect.return_value.__enter__.return_value
+        conn.execute.return_value.fetchone.return_value = returned
+
+        result = mt5_execution.queue_close_order(
+            "paired-token",
+            "123456",
+            "XAUUSD",
+            "close-order-123",
+        )
+
+    assert result["accepted"] is True
+    assert result["action"] == "CLOSE"
+    assert result["status"] == "PENDING"
+
+
+def test_real_account_requires_both_server_and_terminal_live_gates(monkeypatch):
+    from datetime import datetime, timezone
+
+    from app.mt5_execution import _terminal_ready
+
+    state = {
+        "last_seen_at": datetime.now(timezone.utc),
+        "revoked_at": None,
+        "snapshot": {
+            "connected": True,
+            "broker": "Exness",
+            "server": "Exness-MT5Real",
+            "account_type": "REAL",
+            "order_execution_enabled": True,
+            "allow_live_trading": True,
+        },
+    }
+    monkeypatch.delenv("MT5_ALLOW_LIVE_TRADING", raising=False)
+    with pytest.raises(PermissionError, match="disabled by the TradeSight server"):
+        _terminal_ready(state)
+
+    monkeypatch.setenv("MT5_ALLOW_LIVE_TRADING", "true")
+    _terminal_ready(state)
