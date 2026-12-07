@@ -1535,3 +1535,37 @@ html[data-theme="light"] .market-session-banner>span:not(.market-session-banner-
   .compact-summary-nigeria { grid-template-columns: minmax(0, 1fr) 76px; }
   .compact-summary-nigeria-brand strong { font-size: 10px; }
 }
+
+
+/* TradeSight live Exness broker execution */
+.broker-connection-panel { display:grid; gap:14px; }
+.bridge-execution-settings { display:grid; gap:12px; padding:14px; border:1px solid var(--line, #253142); border-radius:14px; background:rgba(128,145,168,.055); }
+.bridge-section-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.bridge-good { color:#27c58f !important; }
+.bridge-bad, .bridge-error { color:#e56f7d !important; }
+.bridge-waiting { color:#cba45c !important; }
+.bridge-settings-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.bridge-settings-grid > div { display:grid; gap:7px; min-width:0; }
+.bridge-settings-grid > div > span, .bridge-summary > div > span, .bridge-record-grid > span { color:var(--muted, #8795a8); font-size:10px; letter-spacing:.04em; }
+.bridge-settings-grid select { width:100%; min-width:0; border:1px solid var(--line, #253142); border-radius:9px; padding:9px; background:var(--paper, #111923); color:var(--ink, #eef3fa); }
+.bridge-primary, .bridge-secondary { min-height:40px; border-radius:10px; padding:9px 13px; font-weight:750; cursor:pointer; }
+.bridge-primary { border:1px solid #2eb98e; color:#06251c; background:#36d4a2; }
+.bridge-secondary { border:1px solid var(--line, #253142); color:var(--ink, #eef3fa); background:var(--paper, #111923); }
+.bridge-secondary.danger { border-color:rgba(229,111,125,.45); color:#e56f7d; }
+.bridge-primary:disabled, .bridge-secondary:disabled { opacity:.48; cursor:not-allowed; }
+.bridge-safety-note { display:grid; gap:4px; padding:10px 12px; border-radius:10px; background:rgba(128,145,168,.07); color:var(--muted, #8795a8); font-size:11px; }
+.bridge-safety-note b { color:var(--ink, #eef3fa); }
+.bridge-live-chart { display:grid; grid-template-columns:100px minmax(0,1fr); align-items:center; gap:12px; min-height:40px; margin-top:10px; color:#36c99a; }
+.bridge-live-chart svg { width:100px; height:32px; overflow:visible; }
+.bridge-live-chart span { color:var(--muted, #8795a8); font-size:10px; }
+.bridge-target-progress { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:10px 0; }
+.bridge-target-progress span { overflow:hidden; padding:7px 5px; border:1px solid var(--line, #253142); border-radius:8px; color:var(--muted, #8795a8); font-size:10px; text-align:center; text-overflow:ellipsis; white-space:nowrap; }
+.bridge-target-progress span.hit { border-color:rgba(39,197,143,.4); color:#27c58f; background:rgba(39,197,143,.08); }
+.bridge-record { min-width:0; }
+.bridge-connection-panel .bridge-execution-settings .muted { margin:0; }
+.signal-action-message { overflow-wrap:anywhere; }
+@media(max-width:540px) {
+  .bridge-settings-grid { grid-template-columns:1fr; }
+  .bridge-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .bridge-record-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
