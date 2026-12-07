@@ -87,70 +87,99 @@ export default function NotificationSettingsPanel() {
     }
   };
 
+  const [expanded, setExpanded] = useState(false);
+
   const permissionLabel = permission === "granted"
-    ? "DEVICE PERMISSION ON"
+    ? "DEVICE ON"
     : permission === "denied"
-      ? "DEVICE PERMISSION OFF"
+      ? "DEVICE OFF"
       : permission === "unsupported"
         ? "NOT SUPPORTED"
-        : "PERMISSION NOT CHECKED";
+        : "PERMISSION UNKNOWN";
+  const collapsedSummary = (preferences.setups ? "Trading alerts ON" : "Trading alerts OFF") +
+    " · " + permissionLabel;
 
   return (
-    <section className="surface notification-settings-panel" aria-label="Notification preferences">
-      <div className="notification-settings-heading">
-        <div>
-          <span className="card-kicker">ALERT DELIVERY</span>
-          <h2>Notifications</h2>
-          <p>Choose which trading events TradeSight can notify you about on this device.</p>
-        </div>
-        <span className={"notification-device-state" + (permission === "granted" ? " is-enabled" : "")}>
-          {permissionLabel}
+    <section
+      className={"surface notification-settings-panel" + (expanded ? " is-expanded" : " is-collapsed")}
+      aria-label="Notification preferences"
+    >
+      <button
+        type="button"
+        className="notification-settings-summary"
+        aria-expanded={expanded}
+        aria-controls="notification-settings-content"
+        onClick={() => setExpanded((current) => !current)}
+      >
+        <span className="notification-settings-summary-copy">
+          <strong>Notifications</strong>
+          <small>{collapsedSummary}</small>
         </span>
-      </div>
+        <span className="notification-settings-chevron" aria-hidden="true">
+          {expanded ? "−" : "+"}
+        </span>
+      </button>
 
-      <div className="notification-settings-group">
-        <span className="notification-group-label">TRADING ALERTS</span>
-        <div className="notification-preference-row">
+      <div
+        id="notification-settings-content"
+        className="notification-settings-content"
+        hidden={!expanded}
+      >
+        <div className="notification-settings-heading">
           <div>
-            <strong>Setup detected + activated</strong>
-            <small>Entry triggered, TP1, TP2, TP3, TP4 and Stop Loss events.</small>
+            <span className="card-kicker">ALERT DELIVERY</span>
+            <h2>Notification preferences</h2>
+            <p>Choose which trading events TradeSight can notify you about on this device.</p>
           </div>
+          <span className={"notification-device-state" + (permission === "granted" ? " is-enabled" : "")}>
+            {permissionLabel}
+          </span>
+        </div>
+
+        <div className="notification-settings-group">
+          <span className="notification-group-label">TRADING ALERTS</span>
+          <div className="notification-preference-row">
+            <div>
+              <strong>Setup detected + activated</strong>
+              <small>Entry triggered, TP1, TP2, TP3, TP4 and Stop Loss events.</small>
+            </div>
+            <button
+              type="button"
+              className={"notification-preference-toggle" + (preferences.setups ? " selected" : "")}
+              aria-pressed={preferences.setups}
+              onClick={toggleSetupApproval}
+            >
+              {preferences.setups ? "Approved" : "Off"}
+            </button>
+          </div>
+        </div>
+
+        <p className="notification-settings-note">
+          Every category starts OFF. Device permission is separate from these approvals. Alerts are recorded in Signal History even when notifications are turned off.
+        </p>
+
+        <div className="notification-settings-actions">
           <button
             type="button"
-            className={"notification-preference-toggle" + (preferences.setups ? " selected" : "")}
-            aria-pressed={preferences.setups}
-            onClick={toggleSetupApproval}
+            className="primary-btn"
+            onClick={() => void enableDeviceNotifications()}
+            disabled={permissionBusy || permission === "granted"}
           >
-            {preferences.setups ? "Approved" : "Off"}
+            {permissionBusy ? "Enabling…" : permission === "granted" ? "Device notifications enabled" : "Enable device notifications"}
+          </button>
+          <button
+            type="button"
+            className="secondary-btn"
+            onClick={() => void sendTest()}
+            disabled={permission !== "granted" || testBusy}
+          >
+            {testBusy ? "Sending test…" : "Send test notification"}
           </button>
         </div>
+
+        {message ? <p className="notification-settings-message" role="status">{message}</p> : null}
+        {error ? <p className="notification-settings-error" role="alert">{error}</p> : null}
       </div>
-
-      <p className="notification-settings-note">
-        Every category starts OFF. Device permission is separate from these approvals. Alerts are recorded in Signal History even when notifications are turned off.
-      </p>
-
-      <div className="notification-settings-actions">
-        <button
-          type="button"
-          className="primary-btn"
-          onClick={() => void enableDeviceNotifications()}
-          disabled={permissionBusy || permission === "granted"}
-        >
-          {permissionBusy ? "Enabling…" : permission === "granted" ? "Device notifications enabled" : "Enable device notifications"}
-        </button>
-        <button
-          type="button"
-          className="secondary-btn"
-          onClick={() => void sendTest()}
-          disabled={permission !== "granted" || testBusy}
-        >
-          {testBusy ? "Sending test…" : "Send test notification"}
-        </button>
-      </div>
-
-      {message ? <p className="notification-settings-message" role="status">{message}</p> : null}
-      {error ? <p className="notification-settings-error" role="alert">{error}</p> : null}
     </section>
   );
 }

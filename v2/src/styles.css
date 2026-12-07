@@ -1877,8 +1877,57 @@ body,
 /* Compact V1-style notification approvals and device-permission controls. */
 .notification-settings-panel {
   display: grid;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.notification-settings-summary {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: inherit;
+  color: var(--ink);
+  background: transparent;
+  text-align: left;
+}
+.notification-settings-summary-copy {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+.notification-settings-summary-copy strong {
+  color: var(--ink);
+  font: 800 12px Manrope,sans-serif;
+}
+.notification-settings-summary-copy small {
+  color: var(--muted);
+  font-size: 8px;
+  line-height: 1.35;
+}
+.notification-settings-chevron {
+  display: grid;
+  flex: 0 0 auto;
+  width: 27px;
+  height: 27px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--muted);
+  font: 700 16px Manrope,sans-serif;
+}
+.notification-settings-content {
+  display: grid;
   gap: 10px;
-  padding: 14px;
+  padding: 0 14px 14px;
+}
+.notification-settings-content[hidden] { display: none; }
+.notification-settings-panel.is-expanded .notification-settings-summary {
+  padding-bottom: 10px;
 }
 .notification-settings-heading {
   display: flex;
@@ -2021,17 +2070,21 @@ body,
 .notification-settings-message { color: #2b9b7b; }
 .notification-settings-error { color: #ce6473; }
 @media (max-width: 600px) {
-  .notification-settings-panel { gap: 9px; padding: 12px; }
-  .notification-settings-heading { flex-direction: column; gap: 5px; }
+  .notification-settings-summary { padding: 11px 12px; }
+  .notification-settings-content { gap: 8px; padding: 0 12px 12px; }
+  .notification-settings-heading { flex-direction: row; align-items: center; gap: 8px; }
+  .notification-settings-heading p { max-width: 260px; }
   .notification-settings-actions {
     display: grid;
-    grid-template-columns: minmax(0,1fr);
+    grid-template-columns: repeat(2,minmax(0,1fr));
     gap: 7px;
   }
   .notification-settings-actions > button {
     width: 100%;
-    min-height: 42px;
-    height: 42px;
+    min-height: 38px;
+    height: 38px;
+    padding: 7px 8px;
+    font-size: 8px;
     flex: none;
   }
 }

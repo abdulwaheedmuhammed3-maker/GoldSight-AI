@@ -90,6 +90,14 @@ _provider_pending_unsubscribe: set[str] = set()
 _provider_initial_ticks_pending: set[str] = set()
 _last_tick_ms_by_symbol: dict[str, int] = {}
 
+# Retry only rejected symbols on the existing shared socket. A failed pair must
+# not force a reconnect of healthy instruments that share the provider session.
+SUBSCRIPTION_RETRY_BASE_SECONDS = 5.0
+SUBSCRIPTION_RETRY_MAX_SECONDS = 300.0
+_subscription_retry_counts: dict[str, int] = {}
+_subscription_retry_timers: dict[str, threading.Timer] = {}
+
+
 
 def _set_state(**values: Any) -> None:
     with _lock:
@@ -190,6 +198,128 @@ def _broadcast_relay_event(
             ",".join(str(item) for item in (event.get("symbols") or []))[:160],
             sum(1 for session in sessions if session.get("claimed")),
             enqueued_sessions,
+        )
+
+
+def _is_permanent_subscription_error(code: str) -> bool:
+    normalized = str(code or "").strip().lower().replace("-", "_").replace(" ", "_")
+    permanent_codes = {
+        "max_connections", "max_subs", "max_subscriptions", "subscription_limit",
+        "max_subscriptions_exceeded", "invalid_symbol", "unsupported_symbol",
+        "unknown_symbol", "invalid_product", "unsupported_product", "unauthorized",
+        "forbidden", "authentication_failed", "permission_denied", "not_authorized",
+    }
+    return (
+        normalized in permanent_codes
+        or normalized.startswith("invalid_")
+        or normalized.startswith("unsupported_")
+    )
+
+
+def _subscription_retry_after_seconds(message: dict[str, Any]) -> float:
+    raw = (
+        message.get("retry_after_seconds")
+        or message.get("retry_after")
+        or message.get("retryAfter")
+    )
+    if isinstance(raw, bool):
+        return 0.0
+    try:
+        seconds = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    if not math.isfinite(seconds) or seconds <= 0:
+        return 0.0
+    # A malformed provider response cannot schedule an unbounded timer.
+    return min(max(1.0, seconds), 3600.0)
+
+
+def _clear_subscription_retry(symbol: str) -> None:
+    with _lock:
+        timer = _subscription_retry_timers.pop(symbol, None)
+        _subscription_retry_counts.pop(symbol, None)
+    if timer is not None:
+        timer.cancel()
+
+
+def _clear_all_subscription_retries() -> None:
+    with _lock:
+        timers = list(_subscription_retry_timers.values())
+        _subscription_retry_timers.clear()
+        _subscription_retry_counts.clear()
+    for timer in timers:
+        timer.cancel()
+
+
+def _retry_rejected_subscription(symbol: str, socket: websocket.WebSocketApp) -> None:
+    with _lock:
+        _subscription_retry_timers.pop(symbol, None)
+        if (
+            _stop_event.is_set()
+            or _ws is not socket
+            or not bool(_state.get("authenticated"))
+        ):
+            return
+        desired = set(_desired_stream_symbols())
+        if symbol not in desired:
+            _subscription_retry_counts.pop(symbol, None)
+            return
+        if (
+            symbol in _provider_subscribed_symbols
+            or symbol in _provider_pending_symbols
+            or symbol in _provider_pending_unsubscribe
+        ):
+            return
+
+    LOGGER.warning(
+        "SIFTING_DIAGNOSTIC symbol_subscription_retry symbol=%s action=resubscribe",
+        symbol,
+    )
+    # The diff function includes only currently missing symbols. Healthy
+    # subscriptions remain untouched and are not sent again.
+    _send_provider_subscription_diff(socket)
+
+
+def _schedule_symbol_subscription_retries(
+    socket: websocket.WebSocketApp,
+    symbols: list[str],
+    retry_after_seconds: float = 0.0,
+) -> None:
+    for symbol in dict.fromkeys(str(item).strip().upper() for item in symbols):
+        if symbol not in RELAY_SUPPORTED_SYMBOLS:
+            continue
+        with _lock:
+            if (
+                _stop_event.is_set()
+                or _ws is not socket
+                or not bool(_state.get("authenticated"))
+                or symbol not in set(_desired_stream_symbols())
+                or symbol in _provider_subscribed_symbols
+                or symbol in _provider_pending_symbols
+                or symbol in _provider_pending_unsubscribe
+                or symbol in _subscription_retry_timers
+            ):
+                continue
+
+            attempt = _subscription_retry_counts.get(symbol, 0) + 1
+            _subscription_retry_counts[symbol] = attempt
+            exponential_delay = min(
+                SUBSCRIPTION_RETRY_BASE_SECONDS * (2 ** min(attempt - 1, 6)),
+                SUBSCRIPTION_RETRY_MAX_SECONDS,
+            )
+            delay = max(exponential_delay, retry_after_seconds)
+            timer = threading.Timer(
+                delay,
+                _retry_rejected_subscription,
+                args=(symbol, socket),
+            )
+            timer.daemon = True
+            _subscription_retry_timers[symbol] = timer
+            timer.start()
+
+        LOGGER.warning(
+            "SIFTING_DIAGNOSTIC symbol_subscription_retry_scheduled symbol=%s attempt=%s delay_seconds=%.1f",
+            symbol, attempt, delay,
         )
 
 
@@ -751,6 +881,7 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
                     _provider_pending_unsubscribe.clear()
                     _provider_initial_ticks_pending.clear()
             if not already_authenticated:
+                _clear_all_subscription_retries()
                 _set_state(
                     authenticated=True,
                     status="AUTHENTICATED",
@@ -788,6 +919,8 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             with _lock:
                 _provider_subscribed_symbols.update(symbols)
                 _provider_pending_symbols.difference_update(symbols)
+            for symbol in symbols:
+                _clear_subscription_retry(symbol)
             if SYMBOL in symbols:
                 _set_state(subscribed=True, status="SUBSCRIBED")
             LOGGER.warning(
@@ -850,10 +983,25 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             "detail": f"SiftingIO {code}: {detail}",
         }, symbols=affected if affected else None)
         if code == "max_connections":
+            _clear_all_subscription_retries()
             try:
                 ws.close(status=1000, reason="max connections")
             except Exception:
                 LOGGER.exception("Could not close provider stream after max_connections rejection")
+        elif not _is_permanent_subscription_error(code):
+            # Retry only the rejected pair(s), respecting provider Retry-After
+            # when supplied. Do not restart the shared socket or interrupt
+            # unaffected symbol subscriptions.
+            _schedule_symbol_subscription_retries(
+                ws,
+                rejected_symbols,
+                _subscription_retry_after_seconds(message),
+            )
+        else:
+            LOGGER.warning(
+                "SIFTING_DIAGNOSTIC symbol_subscription_retry_skipped code=%s symbols=%s reason=permanent_provider_rejection",
+                code, ",".join(rejected_symbols)[:160],
+            )
         return
     if frame != "tick":
         return
@@ -1015,6 +1163,7 @@ def _on_close(ws: websocket.WebSocketApp, close_status_code: Any, close_msg: Any
         last_provider_frame_type, app_pings_sent, app_pongs_received,
         last_app_ping_at, last_app_pong_at, control_pings, control_pongs,
     )
+    _clear_all_subscription_retries()
     with _lock:
         _provider_subscribed_symbols.clear()
         _provider_pending_symbols.clear()
@@ -1112,6 +1261,7 @@ def start_xau_stream() -> None:
 def stop_xau_stream() -> None:
     global _thread, _ws, _active_persist_thread
     _stop_event.set()
+    _clear_all_subscription_retries()
     with _lock:
         app = _ws
         thread = _thread

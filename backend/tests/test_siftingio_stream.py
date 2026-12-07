@@ -486,3 +486,114 @@ def test_symbol_selected_again_during_unsubscribe_is_resubscribed_after_ack(monk
     assert sent[-1] == {"op": "subscribe", "product": "fx", "symbols": ["EURUSD"]}
     assert stream._provider_pending_symbols == {"EURUSD"}
     assert stream._provider_pending_unsubscribe == set()
+
+
+def test_transient_symbol_rejection_retries_only_failed_pair_without_restarting_shared_socket(monkeypatch):
+    import json
+    import threading
+
+    scheduled = []
+    sent = []
+
+    class FakeTimer:
+        def __init__(self, interval, function, args=None, kwargs=None):
+            self.interval = interval
+            self.function = function
+            self.args = args or ()
+            self.kwargs = kwargs or {}
+            self.daemon = False
+            self.cancelled = False
+            scheduled.append(self)
+
+        def start(self):
+            return None
+
+        def cancel(self):
+            self.cancelled = True
+
+        def fire(self):
+            if not self.cancelled:
+                self.function(*self.args, **self.kwargs)
+
+    class FakeWS:
+        def send(self, payload):
+            sent.append(json.loads(payload))
+
+    ws = FakeWS()
+    monkeypatch.setattr(stream, "_ws", ws)
+    monkeypatch.setattr(stream, "_state", {"authenticated": True, "subscribed": True})
+    monkeypatch.setattr(stream, "_stop_event", threading.Event())
+    monkeypatch.setattr(stream, "_internal_xau_required", False)
+    monkeypatch.setattr(stream, "_desired_stream_symbols", lambda: ["EURUSD", "GBPUSD"])
+    monkeypatch.setattr(stream, "_relay_sessions", {})
+    monkeypatch.setattr(stream, "_provider_subscribed_symbols", {"GBPUSD"})
+    monkeypatch.setattr(stream, "_provider_pending_symbols", set())
+    monkeypatch.setattr(stream, "_provider_pending_unsubscribe", set())
+    monkeypatch.setattr(stream, "_provider_initial_ticks_pending", set())
+    monkeypatch.setattr(stream, "_subscription_retry_counts", {})
+    monkeypatch.setattr(stream, "_subscription_retry_timers", {})
+    monkeypatch.setattr(stream.threading, "Timer", FakeTimer)
+
+    stream._on_message(
+        ws,
+        '{"f":"error","code":"subscription_temporarily_unavailable",'
+        '"message":"Pair subscription is temporarily unavailable",'
+        '"product":"fx","symbols":["EURUSD"]}',
+    )
+
+    assert len(scheduled) == 1
+    assert scheduled[0].interval == stream.SUBSCRIPTION_RETRY_BASE_SECONDS
+    assert "GBPUSD" in stream._provider_subscribed_symbols
+    assert sent == []
+
+    scheduled[0].fire()
+
+    assert sent == [{"op": "subscribe", "product": "fx", "symbols": ["EURUSD"]}]
+    assert stream._provider_pending_symbols == {"EURUSD"}
+    assert stream._provider_subscribed_symbols == {"GBPUSD"}
+
+
+def test_permanent_symbol_rejection_is_not_retried(monkeypatch):
+    import threading
+
+    scheduled = []
+
+    class FakeTimer:
+        def __init__(self, interval, function, args=None, kwargs=None):
+            scheduled.append((interval, function, args, kwargs))
+            self.daemon = False
+
+        def start(self):
+            return None
+
+        def cancel(self):
+            return None
+
+    class FakeWS:
+        def send(self, payload):
+            raise AssertionError("A permanent provider rejection must not trigger a resubscribe.")
+
+    ws = FakeWS()
+    monkeypatch.setattr(stream, "_ws", ws)
+    monkeypatch.setattr(stream, "_state", {"authenticated": True})
+    monkeypatch.setattr(stream, "_stop_event", threading.Event())
+    monkeypatch.setattr(stream, "_internal_xau_required", False)
+    monkeypatch.setattr(stream, "_desired_stream_symbols", lambda: ["EURUSD"])
+    monkeypatch.setattr(stream, "_relay_sessions", {})
+    monkeypatch.setattr(stream, "_provider_subscribed_symbols", set())
+    monkeypatch.setattr(stream, "_provider_pending_symbols", {"EURUSD"})
+    monkeypatch.setattr(stream, "_provider_pending_unsubscribe", set())
+    monkeypatch.setattr(stream, "_provider_initial_ticks_pending", {"EURUSD"})
+    monkeypatch.setattr(stream, "_subscription_retry_counts", {})
+    monkeypatch.setattr(stream, "_subscription_retry_timers", {})
+    monkeypatch.setattr(stream.threading, "Timer", FakeTimer)
+
+    stream._on_message(
+        ws,
+        '{"f":"error","code":"invalid_symbol","message":"Symbol is not supported",'
+        '"product":"fx","symbols":["EURUSD"]}',
+    )
+
+    assert scheduled == []
+    assert stream._subscription_retry_counts == {}
+
