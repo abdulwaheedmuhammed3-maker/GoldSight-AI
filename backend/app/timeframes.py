@@ -90,8 +90,6 @@ def aggregate_aligned_timeframe(
                 stamp = int(candle["time"])
                 dt = datetime.fromtimestamp(stamp, timezone.utc)
                 start = datetime(dt.year, dt.month, 1, tzinfo=timezone.utc)
-                days = monthrange(dt.year, dt.month)[1]
-                end = start.replace(day=1)
                 if dt.month == 12:
                     end = datetime(dt.year + 1, 1, 1, tzinfo=timezone.utc)
                 else:
