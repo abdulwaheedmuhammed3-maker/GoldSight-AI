@@ -25,6 +25,7 @@ interface SiftingFrame {
   max_subs?: number;
   max_conn?: number;
   active_conn?: number;
+  initial?: boolean;
 }
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "https://goldsight-ai-api.onrender.com").replace(/\/$/, "");
@@ -718,7 +719,8 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
 
           if (message.f === "tick") {
             const symbol = String(message.s ?? "").toUpperCase();
-            const transport = consumeSiftingIoInitialSnapshot(symbol, this.pendingInitialSnapshots)
+            const pendingInitial = consumeSiftingIoInitialSnapshot(symbol, this.pendingInitialSnapshots);
+            const transport = message.initial === true || pendingInitial
               ? "WEBSOCKET_SNAPSHOT"
               : "WEBSOCKET";
             const quote = normalizeSiftingIoTick(message, Date.now(), symbol, transport);
@@ -792,7 +794,8 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     this.callbacks.set(instrumentId, listeners);
 
     if (this.streamSymbols.has(instrumentId)) {
-      callbacks.onStatus("CONNECTING", "Connecting selected pair to SiftingIO WebSocket.");
+      this.pendingInitialSnapshots.add(instrumentId);
+      callbacks.onStatus("CONNECTING", "Connecting selected pair through the shared backend SiftingIO stream.");
       if (this.socket && this.socket.readyState === WebSocket.OPEN && this.authenticated) {
         this.sendSubscriptions();
       } else if (!this.socket) {
