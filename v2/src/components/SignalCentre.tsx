@@ -24,6 +24,7 @@ import {
 } from "../domain/market-data/instrument-price-format";
 import type { SignalScannerSnapshot } from "../domain/signals/signal-scanner";
 import TradeSetupChart from "./TradeSetupChart";
+import { queueManualMt5Signal } from "../domain/trades/broker-execution";
 import { useCanonicalQuote, useCandles } from "../hooks/use-market-data";
 import {
   getNativeMarketMonitorStatus,
@@ -137,6 +138,7 @@ export default function SignalCentre() {
   const [scannerSnapshot, setScannerSnapshot] = useState<SignalScannerSnapshot>(() => signalScanner.getSnapshot());
   const [demoAccountSnapshot, setDemoAccountSnapshot] = useState(() => demoTradingEngine.getSnapshot());
   const [tradeActionMessage, setTradeActionMessage] = useState<string | null>(null);
+  const [brokerTradeBusySignalId, setBrokerTradeBusySignalId] = useState<string | null>(null);
   const [notificationPermission, setNotificationPermission] = useState<"unknown" | "granted" | "denied" | "unsupported">("unknown");
   const [nativeMonitor, setNativeMonitor] = useState<MarketMonitorStatus>({
     running: false,
@@ -490,6 +492,21 @@ export default function SignalCentre() {
                       }}
                     >Take This Trade</button>
                   )}
+                  <button
+                    type="button"
+                    className="secondary-btn signal-take-trade"
+                    disabled={brokerTradeBusySignalId === signal.id}
+                    onClick={() => {
+                      setBrokerTradeBusySignalId(signal.id);
+                      setTradeActionMessage(null);
+                      void queueManualMt5Signal(signal)
+                        .then(message => setTradeActionMessage(message))
+                        .catch((error: unknown) => setTradeActionMessage(
+                          error instanceof Error ? error.message : "MT5 order request failed.",
+                        ))
+                        .finally(() => setBrokerTradeBusySignalId(null));
+                    }}
+                  >{brokerTradeBusySignalId === signal.id ? "Queueing…" : "Execute on MT5"}</button>
                   {selected && selectedActiveSetupId === signal.id ? (
                     <TradeSetupChart
                       key={signal.id}
