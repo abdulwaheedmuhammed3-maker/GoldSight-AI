@@ -147,7 +147,7 @@ void OnInit()
    ReportSnapshot();
 }
 void OnDeinit(const int reason) { EventKillTimer(); Comment(""); }
-void OnTimer() { ReportSnapshot(); ProcessNextCommand(); }
+void OnTimer() { ReportSnapshot(); ProcessNextCommand(); ManagePartialExits(); }
 void OnTick() { ManagePartialExits(); }
 
 void ReportSnapshot()
