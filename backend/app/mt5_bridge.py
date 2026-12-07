@@ -74,8 +74,11 @@ def pair_device(admin_key: str, device_name: str) -> dict[str, Any]:
         "device_name": name,
         "device_token": token,
         "token_storage": "Only a SHA-256 hash is stored by the server. Copy this token now; it cannot be retrieved later.",
-        "read_only": True,
-        "order_execution_enabled": False,
+        "read_only": not bool((row["last_snapshot"] or {}).get("order_execution_enabled")),
+        "order_execution_enabled": bool((row["last_snapshot"] or {}).get("order_execution_enabled")),
+        "execution_enabled": bool(row.get("execution_enabled", False)),
+        "auto_trade_enabled": bool(row.get("auto_trade_enabled", False)),
+        "risk_percent": float(row.get("risk_percent", 0.5)),
     }
 
 
@@ -117,8 +120,14 @@ def _safe_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("connected must be boolean.")
 
     account_type = text_field("account_type", 16).upper()
-    if account_type != "DEMO":
-        raise ValueError("TradeSight MT5 bridge is demo-only; attach it to an MT5 demo account.")
+    if account_type not in {"DEMO", "REAL"}:
+        raise ValueError("MT5 account type must be DEMO or REAL.")
+    live_enabled = os.getenv("MT5_ALLOW_LIVE_TRADING", "").strip().lower() in {"1", "true", "yes", "on"}
+    if account_type == "REAL" and not live_enabled:
+        raise ValueError("Live MT5 accounts are disabled by the TradeSight server.")
+    order_execution_enabled = payload.get("order_execution_enabled", False)
+    if not isinstance(order_execution_enabled, bool):
+        raise ValueError("order_execution_enabled must be boolean.")
 
     snapshot: dict[str, Any] = {
         "account_type": account_type,
@@ -132,6 +141,7 @@ def _safe_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
         "connected": connected,
         "open_positions": positions,
         "received_at": datetime.now(timezone.utc).isoformat(),
+        "order_execution_enabled": order_execution_enabled,
     }
     # Financial figures are accepted only when explicitly sent by the terminal.
     for key in ("balance", "equity", "free_margin"):
@@ -229,7 +239,8 @@ def device_status(token: str) -> dict[str, Any]:
         raise PermissionError("Unknown, revoked or invalid bridge token.")
     with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
         row = conn.execute(
-            """SELECT device_name, created_at, last_seen_at, last_snapshot
+            """SELECT device_name, created_at, last_seen_at, last_snapshot,
+                      execution_enabled, auto_trade_enabled, risk_percent
                FROM tradesight_mt5_devices
                WHERE device_id=%s AND revoked_at IS NULL""",
             (device["device_id"],),
