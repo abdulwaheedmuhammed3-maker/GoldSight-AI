@@ -27,8 +27,8 @@ const SetupPerformance = lazy(() => import('./SetupPerformance'))
 type OverlayPlugin = {
   checkPermission(): Promise<{ granted: boolean }>
   requestPermission(): Promise<void>
-  start(options: { symbol: string; price: string; signal: string }): Promise<void>
-  update(options: { symbol: string; price: string; signal: string }): Promise<void>
+  start(options: { balance: string; equity: string; activePnl: string; activePnlValue: string; openTrades: string }): Promise<void>
+  update(options: { balance: string; equity: string; activePnl: string; activePnlValue: string; openTrades: string }): Promise<void>
   stop(): Promise<void>
 }
 const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
@@ -1112,8 +1112,8 @@ export default function App() {
   const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
   const [showAllHistory, setShowAllHistory] = useState(false)
   const [historyFilter, setHistoryFilter] = useState<'ALL'|'ACTIVE'|'VOID'|'SL_HIT'|'TP_HIT'>('ALL')
-  const [overlayEnabled, setOverlayEnabled] = useState(false)
-  const [overlayStatus, setOverlayStatus] = useState('Floating panel is off')
+  const [overlayEnabled, setOverlayEnabled] = useState(() => readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) === true)
+  const [overlayStatus, setOverlayStatus] = useState(() => readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) ? 'Floating panel is active' : 'Floating panel is off')
   const [pushEnabled, setPushEnabled] = useState(false)
   const fcmTokenRef = useRef<string | null>(null)
   const [pushPreferences, setPushPreferences] = useState<{ news: { nigeria: boolean; africa: boolean; usa: boolean; uk: boolean; global: boolean; economic: boolean; football: boolean }; setups: boolean; stocks: boolean; tech_news: boolean; web_development: boolean; ai_news: boolean; remote_jobs: boolean }>(() => {
@@ -2454,6 +2454,25 @@ export default function App() {
       : 'Balance + floating P/L'
   const demoPnlText = (value: number | null) =>
     value == null ? '—' : `${demoPnlApproximate ? '≈' : ''}₦${fmt(value, 2)}`
+  const demoEquityValue = typeof demoAccount?.equity === 'number' && Number.isFinite(demoAccount.equity)
+    ? demoAccount.equity
+    : demoPnlSummary.equity
+  const demoEquityText = demoPnlText(demoEquityValue)
+  const overlayBalanceText = `₦${fmt(Number(demoAccount?.balance ?? 300000), 2)}`
+  const overlayEquityText = demoEquityValue == null ? '—' : demoEquityText
+  const overlayActivePnlText = demoPnlText(demoPnlSummary.floatingPnl)
+  const overlayOpenTrades = demoOpenTrades.slice(0, 3).map((trade: any) => {
+    const mark = demoMarkByTradeId.get(String(trade.id))
+    const pnl = typeof mark?.pnl === 'number' && Number.isFinite(mark.pnl) ? mark.pnl : null
+    return {
+      symbol: String(trade.symbol || 'Unknown').toUpperCase(),
+      side: String(trade.side || '').toUpperCase(),
+      volume: trade.lot_size ?? trade.volume ?? null,
+      pnlText: pnl == null ? '—' : demoPnlText(pnl),
+      pnlValue: pnl,
+    }
+  })
+  const overlayOpenTradesJson = JSON.stringify(overlayOpenTrades)
   const mt5AccountSnapshot = mt5BridgeStatus?.snapshot || null
   const mt5ActivePnlValue = mt5AccountSnapshot && Array.isArray(mt5AccountSnapshot.position_items)
     ? mt5AccountSnapshot.position_items.reduce((sum: number, position: any) =>
@@ -2849,11 +2868,13 @@ export default function App() {
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || !overlayEnabled) return
     void TradeSightOverlay.update({
-      symbol,
-      price: data?.price == null ? 'Price unavailable' : fmt(data.price, priceDigitsFor(symbol)),
-      signal: data?.signal?.status || 'NO SETUP',
+      balance: overlayBalanceText,
+      equity: overlayEquityText,
+      activePnl: overlayActivePnlText,
+      activePnlValue: demoPnlSummary.floatingPnl == null ? '' : String(demoPnlSummary.floatingPnl),
+      openTrades: overlayOpenTradesJson,
     }).catch(error => setOverlayStatus(error instanceof Error ? error.message : 'Could not update floating panel.'))
-  }, [overlayEnabled, symbol, data?.price, data?.signal?.status])
+  }, [overlayEnabled, overlayBalanceText, overlayEquityText, overlayActivePnlText, demoPnlSummary.floatingPnl, overlayOpenTradesJson])
 
   const toggleFloatingOverlay = async () => {
     if (!Capacitor.isNativePlatform()) {
@@ -2864,6 +2885,7 @@ export default function App() {
       if (overlayEnabled) {
         await TradeSightOverlay.stop()
         setOverlayEnabled(false)
+        writeAppCache('tradesight-floating-panel-enabled-v1', false)
         setOverlayStatus('Floating panel stopped.')
         return
       }
@@ -2874,12 +2896,15 @@ export default function App() {
         return
       }
       await TradeSightOverlay.start({
-        symbol,
-        price: data?.price == null ? 'Price unavailable' : fmt(data.price, priceDigitsFor(symbol)),
-        signal: data?.signal?.status || 'NO SETUP',
+        balance: overlayBalanceText,
+        equity: overlayEquityText,
+        activePnl: overlayActivePnlText,
+        activePnlValue: demoPnlSummary.floatingPnl == null ? '' : String(demoPnlSummary.floatingPnl),
+        openTrades: overlayOpenTradesJson,
       })
       setOverlayEnabled(true)
-      setOverlayStatus('Floating panel is active. Drag it to move; tap × to close.')
+      writeAppCache('tradesight-floating-panel-enabled-v1', true)
+      setOverlayStatus('Trading Account panel is active. Drag its header to reposition it.')
     } catch (error) {
       setOverlayStatus(error instanceof Error ? error.message : 'Could not start floating panel.')
     }
@@ -3530,6 +3555,10 @@ export default function App() {
         <span className="compact-summary-account">
           <span className="compact-summary-account-label">AVAILABLE BALANCE</span>
           <strong className="compact-summary-account-value">₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong>
+          <span className="compact-summary-account-equity">
+            <span>EQUITY</span>
+            <strong>{demoEquityText}</strong>
+          </span>
           <span className="compact-summary-account-active">
             <span>ACTIVE P/L</span>
             <strong className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</strong>
@@ -3823,6 +3852,10 @@ export default function App() {
         <span className="compact-summary-account mt5-summary-account">
           <span className="compact-summary-account-label">AVAILABLE BALANCE</span>
           <strong className="compact-summary-account-value">{mt5SummaryMoney(mt5AccountSnapshot?.balance)}</strong>
+          <span className="compact-summary-account-equity">
+            <span>EQUITY</span>
+            <strong>{mt5SummaryMoney(mt5AccountSnapshot?.equity)}</strong>
+          </span>
           <span className="compact-summary-account-active">
             <span>ACTIVE P/L</span>
             <strong className={mt5ActivePnlValue == null ? '' : mt5ActivePnlValue >= 0 ? 'bridge-good' : 'bridge-bad'}>{mt5SummaryMoney(mt5ActivePnlValue)}</strong>
