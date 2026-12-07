@@ -138,3 +138,42 @@ describe("V2 shared SiftingIO backend relay", () => {
     expect(socket?.readyState).toBe(MockRelayWebSocket.CLOSED);
   });
 });
+
+
+describe("V2 SiftingIO rate-limit fallback", () => {
+  it("does not fan out REST snapshots when a selected stream session is rate limited", async () => {
+    const fetchCalls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      fetchCalls.push(url);
+      if (url.endsWith("/api/v1/direct-feed/siftingio/stream-session")) {
+        return new Response(JSON.stringify({ detail: "Too many requests." }), {
+          status: 429,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ data: [], errors: {} }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }));
+
+    const statuses: string[] = [];
+    const adapter = new SiftingIoAdapter("device-key-for-test", ["EURUSD"]);
+    const connection = adapter.connect("EURUSD", {
+      onQuote: () => undefined,
+      onStatus: (status) => statuses.push(status),
+    });
+
+    await vi.waitFor(() => {
+      expect(fetchCalls.some((url) => url.endsWith("/stream-session"))).toBe(true);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(statuses).toContain("ERROR");
+    expect(fetchCalls.some((url) => url.includes("/snapshot/forex"))).toBe(false);
+    expect(MockRelayWebSocket.latest).toBeNull();
+
+    connection.close();
+  });
+});
