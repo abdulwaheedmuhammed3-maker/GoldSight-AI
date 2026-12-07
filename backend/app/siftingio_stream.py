@@ -86,6 +86,7 @@ _relay_sessions: dict[str, dict[str, Any]] = {}
 _internal_xau_required = False
 _provider_subscribed_symbols: set[str] = set()
 _provider_pending_symbols: set[str] = set()
+_provider_initial_ticks_pending: set[str] = set()
 _last_tick_ms_by_symbol: dict[str, int] = {}
 
 
@@ -187,6 +188,8 @@ def _send_provider_subscription_diff(ws: websocket.WebSocketApp | None = None) -
         removed = [symbol for symbol in known if symbol not in desired]
         _provider_pending_symbols.update(added)
         _provider_pending_symbols.difference_update(removed)
+        _provider_initial_ticks_pending.update(added)
+        _provider_initial_ticks_pending.difference_update(removed)
     try:
         for product, symbols in _group_symbols(removed).items():
             if symbols:
@@ -334,7 +337,9 @@ def _valid_tick(message: dict[str, Any], now_ms: int | None = None) -> dict[str,
             _reject_tick("future_provider_timestamp")
             return None
         with _lock:
-            previous_ms = _last_tick_ms_by_symbol.get(symbol, 0)
+            previous_ms = _last_tick_ms_by_symbol.get(
+                symbol, _last_tick_ms if symbol == SYMBOL else 0,
+            )
             if stamp_ms <= previous_ms:
                 _reject_tick("duplicate_or_out_of_order_timestamp")
                 return None
@@ -783,6 +788,9 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
     if tick is None:
         return
     symbol = tick["symbol"]
+    with _lock:
+        initial_frame = symbol in _provider_initial_ticks_pending
+        _provider_initial_ticks_pending.discard(symbol)
     frame_payload = {
         "f": "tick",
         "s": symbol,
@@ -790,6 +798,7 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
         "b": str(tick["bid"]),
         "a": str(tick["ask"]),
         "t": int(tick["timestamp_ms"]),
+        "initial": initial_frame,
     }
     with _lock:
         market_ticks = dict(_state.get("market_ticks") or {})
