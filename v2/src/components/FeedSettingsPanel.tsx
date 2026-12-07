@@ -38,6 +38,7 @@ const COMMODITY_FEED_SYMBOLS = COMMODITY_SYMBOLS.map((symbol) => ({
 const FEED_SYMBOLS = [...FOREX_FEED_SYMBOLS, ...COMMODITY_FEED_SYMBOLS] as const;
 
 type FeedSymbol = (typeof FEED_SYMBOLS)[number]["symbol"];
+type FeedStatusSymbol = FeedSymbol | "BTCUSD";
 const initialSelectedSymbols = (): FeedSymbol[] =>
   readSelectedSiftingIoSymbols().filter((symbol): symbol is FeedSymbol =>
     FEED_SYMBOLS.some((item) => item.symbol === symbol),
@@ -51,15 +52,69 @@ function formatPrice(price: number, instrumentId: string): string {
   return formatInstrumentPrice(price, instrumentId);
 }
 
-function FeedInstrumentStatus({ symbol }: { symbol: FeedSymbol }) {
+function FeedInstrumentStatus({
+  symbol,
+  hasSiftingIoKey,
+}: {
+  symbol: FeedStatusSymbol;
+  hasSiftingIoKey: boolean;
+}) {
   const state = useInstrumentMarketState(symbol);
   const quote = state.quote.quote;
+  const isSnapshot = quote?.transport === "REST_SNAPSHOT" || quote?.transport === "WEBSOCKET_SNAPSHOT";
+  const requiresKey = symbol !== "BTCUSD";
+
+  const statusLabel = state.feedStatus === "ERROR"
+    ? "ERROR"
+    : state.feedStatus === "CONNECTING"
+      ? "CONNECTING"
+      : state.feedStatus === "DISCONNECTED" && requiresKey && !hasSiftingIoKey
+        ? "KEY REQUIRED"
+        : isSnapshot
+          ? "SNAPSHOT"
+          : state.quote.freshness === "LIVE"
+            ? "LIVE"
+            : state.quote.freshness === "STALE"
+              ? "STALE"
+              : state.feedStatus === "CONNECTED"
+                ? "CONNECTED"
+                : "OFFLINE";
+
+  const statusClass = statusLabel === "LIVE" || statusLabel === "CONNECTED"
+    ? "feed-connected"
+    : statusLabel === "CONNECTING"
+      ? "feed-connecting"
+      : statusLabel === "SNAPSHOT"
+        ? "feed-snapshot"
+        : statusLabel === "KEY REQUIRED"
+          ? "feed-key-required"
+          : statusLabel === "STALE"
+            ? "feed-stale"
+            : statusLabel === "ERROR"
+              ? "feed-error"
+              : "feed-disconnected";
+
+  const detail = state.detail ||
+    (isSnapshot
+      ? "Reference snapshot only; not used for signal or TP/SL monitoring."
+      : state.feedStatus === "CONNECTED"
+        ? quote?.provider ?? "Provider connected; waiting for its first quote."
+        : statusLabel === "KEY REQUIRED"
+          ? "Add your SiftingIO API key below, then connect the selected instruments."
+          : symbol === "BTCUSD"
+            ? "Public Binance feed."
+            : hasSiftingIoKey
+              ? "Feed is not connected yet. Reconnect the selected feeds below."
+              : "SiftingIO key required for Forex and commodity prices.");
+
   return (
     <div className="feed-status-row">
       <div>
         <strong>{symbol}</strong>
         <span>{quote ? formatPrice(quote.price, symbol) : "—"}</span>
+        <small>{detail}</small>
       </div>
+      <span className={"feed-state " + statusClass}>{statusLabel}</span>
     </div>
   );
 }
@@ -201,7 +256,7 @@ export default function FeedSettingsPanel() {
         <div>
           <span className="card-kicker">DIRECT MARKET FEEDS</span>
           <h2>Forex and commodities connections</h2>
-          <p>Choose the Forex pairs and commodities you want TradeSight to watch. Instruments are displayed by their trading symbols.</p>
+          <p>BTCUSD connects through Binance automatically. Forex and commodities require your SiftingIO key and up to five selected subscriptions.</p>
         </div>
         <span className="chart-state">{secureStorageAvailable ? "SECURE DEVICE KEY" : "SESSION KEY"}</span>
       </div>
@@ -287,14 +342,23 @@ export default function FeedSettingsPanel() {
       {message ? <div className="feed-message" role="status">{message}</div> : null}
 
       <div className="feed-connected-list">
+        <div className="feed-connected-heading">
+          <strong>Live feed status</strong>
+          <span>Prices and connection state</span>
+        </div>
         {FEED_SYMBOLS
           .filter(({ symbol }) => selectedSymbols.includes(symbol) || symbol === "XAUUSD")
           .map(({ symbol }) => (
             <FeedInstrumentStatus
               key={symbol}
               symbol={symbol}
+              hasSiftingIoKey={hasSavedCredential || Boolean(apiKey.trim()) || appliedSymbols.length > 0}
             />
           ))}
+        <FeedInstrumentStatus
+          symbol="BTCUSD"
+          hasSiftingIoKey={true}
+        />
       </div>
 
       <details className="feed-security-details"><summary>Credential security details</summary>
