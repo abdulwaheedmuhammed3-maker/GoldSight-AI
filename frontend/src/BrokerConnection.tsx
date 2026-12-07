@@ -61,9 +61,9 @@ type LiveSignal = {
   entry?: number | null
   stop_loss?: number | null
   take_profits?: number[]
-  timeframe?: string
-  signal_time?: string
-  confidence?: number
+  timeframe?: string | null
+  signal_time?: string | null
+  confidence?: number | null
   signal_fresh?: boolean
 }
 type PricePoint = { sampled_at: string; price_current: number; profit: number; swap: number }
@@ -126,7 +126,6 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [showToken, setShowToken] = useState(false)
-  const [lastChecked, setLastChecked] = useState<Date | null>(null)
   const [history, setHistory] = useState<Record<string, PricePoint[]>>({})
   const [pendingAction, setPendingAction] = useState(false)
 
@@ -154,7 +153,6 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
     const refreshed = { ...result, client_checked_at: new Date().toISOString() }
     setStatus(refreshed)
     writeDataCache('goldsight-mt5-bridge-snapshot-v1', refreshed)
-    setLastChecked(new Date())
     return refreshed
   }
 
@@ -187,7 +185,7 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
   }
 
   const disconnect = () => {
-    setStatus(null); setSettings(null); setToken(''); setError(''); setMessage(''); setLastChecked(null)
+    setStatus(null); setSettings(null); setToken(''); setError(''); setMessage('')
     onDisconnect?.()
     try { window.localStorage.removeItem('goldsight-mt5-bridge-snapshot-v1') } catch {}
   }
@@ -212,10 +210,6 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
       const latest = readDataCache<BridgeStatus | null>('goldsight-mt5-bridge-snapshot-v1', null)
       if (!latest) return
       setStatus(current => JSON.stringify(current) === JSON.stringify(latest) ? current : latest)
-      if (latest.client_checked_at) {
-        const checked = new Date(latest.client_checked_at)
-        if (!Number.isNaN(checked.getTime())) setLastChecked(checked)
-      }
     }
     const timer = window.setInterval(sync, 3000)
     return () => window.clearInterval(timer)
