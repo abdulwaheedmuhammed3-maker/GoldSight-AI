@@ -2608,7 +2608,7 @@ export default function App() {
     ? data
     : allTf[timeframe]?.symbol === symbol
       ? allTf[timeframe]
-      : data?.symbol === symbol ? data : null
+      : null
   const marketState = marketDisplayState(current, marketSessions[symbol])
   const marketClosed = marketState === 'MARKET_CLOSED'
   const quoteAgeNow = useQuoteAgeClock()
