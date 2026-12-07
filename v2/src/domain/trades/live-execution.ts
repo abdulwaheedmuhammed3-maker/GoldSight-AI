@@ -9,6 +9,7 @@ export interface LiveBrokerPosition {
   price_current?: number;
   stop_loss?: number;
   take_profit?: number;
+  trade_targets?: number[];
   profit?: number;
   swap?: number;
   time?: number;
