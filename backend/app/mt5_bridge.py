@@ -74,8 +74,8 @@ def pair_device(admin_key: str, device_name: str) -> dict[str, Any]:
         "device_name": name,
         "device_token": token,
         "token_storage": "Only a SHA-256 hash is stored by the server. Copy this token now; it cannot be retrieved later.",
-        "read_only": True,
-        "order_execution_enabled": False,
+        "read_only": not bool((row["last_snapshot"] or {}).get("order_execution_enabled")),
+        "order_execution_enabled": bool((row["last_snapshot"] or {}).get("order_execution_enabled")),
     }
 
 
@@ -117,8 +117,22 @@ def _safe_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("connected must be boolean.")
 
     account_type = text_field("account_type", 16).upper()
-    if account_type != "DEMO":
-        raise ValueError("TradeSight MT5 bridge is demo-only; attach it to an MT5 demo account.")
+    if account_type not in {"DEMO", "REAL"}:
+        raise ValueError("MT5 account type must be DEMO or REAL.")
+    allow_live_trading = payload.get("allow_live_trading", False)
+    if not isinstance(allow_live_trading, bool):
+        raise ValueError("allow_live_trading must be boolean.")
+    live_server_enabled = os.getenv("MT5_ALLOW_LIVE_TRADING", "").strip().lower() in {"1", "true", "yes", "on"}
+    if account_type == "REAL":
+        if not live_server_enabled or not allow_live_trading:
+            raise ValueError("Real-account telemetry and execution require explicit server and terminal live-trading approval.")
+        broker = text_field("broker").lower()
+        server = text_field("server").lower()
+        if "exness" not in broker and "exness" not in server:
+            raise ValueError("Real-account execution is restricted to an Exness MT5 terminal.")
+    order_execution_enabled = payload.get("order_execution_enabled", False)
+    if not isinstance(order_execution_enabled, bool):
+        raise ValueError("order_execution_enabled must be boolean.")
 
     snapshot: dict[str, Any] = {
         "account_type": account_type,
@@ -132,6 +146,8 @@ def _safe_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
         "connected": connected,
         "open_positions": positions,
         "received_at": datetime.now(timezone.utc).isoformat(),
+        "order_execution_enabled": order_execution_enabled,
+        "allow_live_trading": allow_live_trading,
     }
     # Financial figures are accepted only when explicitly sent by the terminal.
     for key in ("balance", "equity", "free_margin"):
@@ -193,7 +209,22 @@ def record_heartbeat(token: str, payload: dict[str, Any]) -> dict[str, Any]:
         conn.commit()
         if result.rowcount != 1:
             raise PermissionError("Unknown, revoked or invalid bridge token.")
-    return {"status": "received", "device_id": device["device_id"], "read_only": True}
+    # Persist broker-side mark samples separately from the latest compact
+    # heartbeat so V1 and V2 can plot actual MT5 price/P&L movement.
+    try:
+        from app.mt5_execution import record_position_samples
+        record_position_samples(device["device_id"], snapshot)
+    except Exception:
+        # A chart-sample write must never cause a successfully received broker
+        # heartbeat to be rejected. The failure remains visible in API logs.
+        import logging
+        logging.getLogger("tradesight.mt5_execution").exception("MT5 position sample persistence failed")
+    return {
+        "status": "received",
+        "device_id": device["device_id"],
+        "read_only": not order_execution_enabled,
+        "order_execution_enabled": order_execution_enabled,
+    }
 
 
 def list_devices() -> list[dict[str, Any]]:
