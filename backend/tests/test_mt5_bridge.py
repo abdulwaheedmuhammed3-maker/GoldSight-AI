@@ -121,7 +121,7 @@ def test_snapshot_rejects_unsupported_account_types(account_type):
     else:
         payload["account_type"] = account_type
 
-    with pytest.raises(ValueError, match="demo-only"):
+    with pytest.raises(ValueError, match="DEMO or REAL"):
         _safe_snapshot(payload)
 
 
