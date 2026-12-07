@@ -146,3 +146,38 @@ def test_real_account_requires_both_server_and_terminal_live_gates(monkeypatch):
 
     monkeypatch.setenv("MT5_ALLOW_LIVE_TRADING", "true")
     _terminal_ready(state)
+
+def test_position_samples_use_psycopg_cursor_executemany(monkeypatch):
+    from unittest.mock import patch
+
+    from app import mt5_execution
+
+    snapshot = {
+        "position_items": [{
+            "ticket": "123456",
+            "symbol": "XAUUSDm",
+            "type": "BUY",
+            "price_current": 2320.25,
+            "profit": 12.5,
+            "swap": -0.5,
+        }],
+    }
+
+    with (
+        patch.object(mt5_execution, "database_configured", return_value=True),
+        patch.object(mt5_execution, "_database_url", return_value="postgresql://test:test@localhost/test"),
+        patch.object(mt5_execution.psycopg, "connect") as connect,
+    ):
+        connection = connect.return_value.__enter__.return_value
+        cursor = connection.cursor.return_value.__enter__.return_value
+
+        mt5_execution.record_position_samples("device-1", snapshot)
+
+    cursor.executemany.assert_called_once()
+    query, rows = cursor.executemany.call_args.args
+    assert "INSERT INTO tradesight_mt5_position_samples" in query
+    assert len(rows) == 1
+    assert rows[0][:4] == ("device-1", "123456", "XAUUSDM", "BUY")
+    assert rows[0][5:] == (2320.25, 12.5, -0.5)
+    connection.execute.assert_called_once()
+    connection.commit.assert_called_once()
