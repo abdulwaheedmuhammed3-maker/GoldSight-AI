@@ -237,8 +237,8 @@ def record_heartbeat(token: str, payload: dict[str, Any]) -> dict[str, Any]:
     return {
         "status": "received",
         "device_id": device["device_id"],
-        "read_only": not order_execution_enabled,
-        "order_execution_enabled": order_execution_enabled,
+        "read_only": not snapshot["order_execution_enabled"],
+        "order_execution_enabled": snapshot["order_execution_enabled"],
     }
 
 
