@@ -20,6 +20,7 @@ from threading import BoundedSemaphore, Lock
 from time import monotonic
 
 from .supply_demand import detect_supply_demand_zones
+from .timeframes import aggregate_aligned_timeframe
 
 TIMEFRAME_SECONDS = {
     "1m": 60, "5m": 300, "15m": 900, "30m": 1800, "45m": 2700,
@@ -1344,6 +1345,35 @@ def biquote_market(symbol: str, timeframe: str, limit: int = 240) -> dict[str, A
     """Fetch real BiQuote OHLC bars for XAUUSD or USDNGN; never fill missing bars."""
     if symbol not in {"XAUUSD", "USDNGN"}:
         raise MarketUnavailable("BiQuote market adapter supports XAUUSD and USDNGN only.")
+
+    # These chart intervals are built from real supported BiQuote bars. Never
+    # split a larger candle into smaller candles or invent missing price action.
+    aggregate_sources = {"30m": ("15m", 2), "2h": ("1h", 2), "1M": ("1d", 1)}
+    if timeframe in aggregate_sources:
+        source_timeframe, source_factor = aggregate_sources[timeframe]
+        source_data = biquote_market(
+            symbol, source_timeframe,
+            limit=min(500, max(45, limit * source_factor + 8)),
+        )
+        candles = aggregate_aligned_timeframe(
+            source_data.get("candles", []),
+            source_timeframe,
+            timeframe,
+            limit=limit,
+        )
+        minimum = 2 if timeframe == "1M" else 40
+        if len(candles) < minimum:
+            raise MarketUnavailable(
+                f"BiQuote has only {len(candles)} complete {timeframe} candles "
+                f"aggregated from real {source_timeframe} history; at least {minimum} are required."
+            )
+        return {
+            **source_data,
+            "candles": candles,
+            "timeframe": timeframe,
+            "provider": f"BiQuote real {source_timeframe} candles aggregated to {timeframe}",
+            "source_timeframe": source_timeframe,
+        }
 
     # BiQuote's rolling OHLC store supports daily history up to 500 bars.
     # Use real daily candles to build completed UTC weeks instead of trying to
