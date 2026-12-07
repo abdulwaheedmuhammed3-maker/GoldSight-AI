@@ -389,8 +389,8 @@ def claim_next_command(token: str) -> dict[str, Any]:
                        (status='CLAIMED' AND claimed_at < NOW() - INTERVAL '20 seconds'))
                   AND created_at > NOW() - INTERVAL '90 seconds'
                 ORDER BY created_at ASC
-                FOR UPDATE SKIP LOCKED
                 LIMIT 1
+                FOR UPDATE SKIP LOCKED
             )
             UPDATE tradesight_mt5_order_commands c
             SET status='CLAIMED', claimed_at=%s, attempts=attempts+1
