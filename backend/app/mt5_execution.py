@@ -344,8 +344,8 @@ def queue_close_order(token: str, ticket: str, symbol: str, idempotency_key: str
     with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
         state = _device_state(conn, device["device_id"])
         _terminal_ready(state)
-        if not state["execution_enabled"]:
-            raise PermissionError("Broker execution is OFF in TradeSight Settings.")
+        # Closing/reducing an existing position remains available when new entries
+        # are disabled in TradeSight. The terminal and server gates still apply.
         found = any(
             str(item.get("ticket")) == clean_ticket and str(item.get("symbol", "")).upper() == clean_symbol
             for item in state["snapshot"].get("position_items", [])
@@ -367,17 +367,11 @@ def claim_next_command(token: str) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
         state = _device_state(conn, device["device_id"])
-        try:
-            _terminal_ready(state)
-        except PermissionError:
-            return {"status": "empty"}
-        if not state["execution_enabled"]:
-            return {"status": "empty"}
         conn.execute("""
             UPDATE tradesight_mt5_order_commands
             SET status='EXPIRED', completed_at=NOW(),
                 result='{"status":"EXPIRED","reason":"Command expired before MT5 claimed it."}'::jsonb
-            WHERE device_id=%s AND status='PENDING'
+            WHERE device_id=%s AND status IN ('PENDING','CLAIMED')
               AND created_at < NOW() - INTERVAL '90 seconds'
         """, (device["device_id"],))
         row = conn.execute("""
@@ -388,6 +382,7 @@ def claim_next_command(token: str) -> dict[str, Any]:
                   AND (status='PENDING' OR
                        (status='CLAIMED' AND claimed_at < NOW() - INTERVAL '20 seconds'))
                   AND created_at > NOW() - INTERVAL '90 seconds'
+                  AND (%s OR action='CLOSE')
                 ORDER BY created_at ASC
                 LIMIT 1
                 FOR UPDATE SKIP LOCKED
@@ -397,7 +392,13 @@ def claim_next_command(token: str) -> dict[str, Any]:
             FROM candidate
             WHERE c.command_id=candidate.command_id
             RETURNING c.command_id, c.action, c.payload, c.attempts
-        """, (device["device_id"], now)).fetchone()
+        """, (device["device_id"], bool(state["execution_enabled"]), now)).fetchone()
+        try:
+            _terminal_ready(state)
+        except PermissionError:
+            # Don't hand a command to a terminal that cannot actually trade.
+            conn.rollback()
+            return {"status": "empty"}
         conn.commit()
     if not row:
         return {"status": "empty"}
