@@ -201,7 +201,7 @@ export async function submitLiveOrder(input: {
   automatic?: boolean;
 }): Promise<LiveOrderCommand> {
   if (!hasLiveBrokerToken()) throw new Error("Connect Exness MT5 first.");
-  if (!state.settings?.terminal_ready) throw new Error("The Exness MT5 terminal is not ready to close positions.");
+  if (!state.settings?.server_execution_available || !state.settings?.terminal_ready) throw new Error("The Exness MT5 terminal is not ready to close positions.");
   const response = await fetch(API + "/api/v1/mt5-bridge/orders", {
     method: "POST",
     headers: authHeaders(true),
