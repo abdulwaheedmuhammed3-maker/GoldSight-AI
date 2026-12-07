@@ -1,3 +1,5 @@
+import http.client
+
 from app.fundamentals import _classify, _clean_summary, _infer_african_country, _parse_date
 
 
@@ -276,6 +278,48 @@ def test_africa_feed_health_reports_live_empty_offline_and_recent_headlines(monk
     assert ghana["empty_feed_count"] == 1
     assert ghana["offline_feed_count"] == 1
     assert ghana["recent_headline_count"] == 1
+
+def test_feed_health_treats_incomplete_rss_body_as_one_offline_source(monkeypatch):
+    from app import fundamentals
+
+    class IncompleteResponse(_FakeResponse):
+        def read(self, limit):
+            raise http.client.IncompleteRead(b"<rss>", 100)
+
+    monkeypatch.setattr(
+        fundamentals.urllib.request,
+        "urlopen",
+        lambda *args, **kwargs: IncompleteResponse(b""),
+    )
+
+    items, status = fundamentals._fetch_feed(
+        "Unstable RSS source", "https://example.com/rss", "africa", "GH"
+    )
+
+    assert items == []
+    assert status["status"] == "OFFLINE"
+    assert status["count"] == 0
+    assert "IncompleteRead" in status["error"]
+
+
+def test_trade_context_falls_back_to_technical_when_news_fetch_raises(monkeypatch):
+    from app import fundamentals
+
+    def fail_news_fetch(**kwargs):
+        raise http.client.IncompleteRead(b"", 128)
+
+    monkeypatch.setattr(fundamentals, "get_fundamental_news", fail_news_fetch)
+
+    result = fundamentals.classify_trade_context(
+        "XAUUSD",
+        {"status": "SELL", "signal_time": "2026-10-29T12:15:00+00:00"},
+    )
+
+    assert result["trade_type"] == "TECHNICAL TRADE"
+    assert result["news_context"] is None
+    assert result["news_context_status"] == "UNAVAILABLE"
+    assert "does not confirm that no relevant event occurred" in result["news_context_note"]
+
 
 def test_feed_health_marks_valid_empty_feed_as_empty(monkeypatch):
     import xml.etree.ElementTree as ET
