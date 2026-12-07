@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { analyzeTradingSignal, SIGNAL_TIMEFRAMES } from "../domain/signals/signal-engine";
 import type { TradingSignal, SignalTimeframe } from "../domain/signals/signal-engine";
 import { isSnapshotQuote } from "../domain/market-data/types";
