@@ -39,6 +39,7 @@ public class TradeSightOverlayService extends Service {
 
   private WindowManager wm;
   private View panel;
+  private View bubble;
   private TextView balanceValueView;
   private TextView equityValueView;
   private TextView pnlValueView;
@@ -52,6 +53,7 @@ public class TradeSightOverlayService extends Service {
   private String activePnlValue = "";
   private String openTradesJson = "[]";
   private boolean panelEnabled;
+  private boolean bubbleMode;
 
   private int dp(float value) {
     return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
@@ -87,6 +89,7 @@ public class TradeSightOverlayService extends Service {
     activePnlValue = saved.getString("activePnlValue", "");
     openTradesJson = saved.getString("openTrades", "[]");
     panelEnabled = saved.getBoolean("enabled", false);
+    bubbleMode = saved.getBoolean("bubble_mode", false);
   }
 
   private void saveState() {
@@ -97,6 +100,7 @@ public class TradeSightOverlayService extends Service {
       .putString("activePnlValue", activePnlValue)
       .putString("openTrades", openTradesJson)
       .putBoolean("enabled", panelEnabled)
+      .putBoolean("bubble_mode", bubbleMode)
       .apply();
   }
 
@@ -211,7 +215,8 @@ public class TradeSightOverlayService extends Service {
   @Override public int onStartCommand(Intent intent, int flags, int startId) {
     if (intent == null) {
       if (panelEnabled) {
-        showPanel();
+        if (bubbleMode) showBubble();
+        else showPanel();
         refreshNotification();
       } else {
         stopSelf(startId);
@@ -231,13 +236,14 @@ public class TradeSightOverlayService extends Service {
     if (ACTION_START.equals(intent.getAction())) {
       panelEnabled = true;
       saveState();
-      showPanel();
+      if (bubbleMode) showBubble();
+      else showPanel();
     } else if (ACTION_UPDATE.equals(intent.getAction())) {
-      // The app only sends updates while its saved floating-panel setting is enabled.
-      // Treat an update as a restore request after Android has restarted the service.
+      // Updates also restore the chosen expanded/bubble presentation after a service restart.
       panelEnabled = true;
       saveState();
-      showPanel();
+      if (bubbleMode) showBubble();
+      else showPanel();
     }
 
     refreshNotification();
@@ -349,10 +355,22 @@ public class TradeSightOverlayService extends Service {
   }
 
   private void showPanel() {
+    bubbleMode = false;
+    saveState();
+    if (bubble != null) {
+      try { wm.removeView(bubble); } catch (Exception ignored) {}
+      bubble = null;
+    }
     if (panel != null) {
       render();
       return;
     }
+
+    balanceValueView = null;
+    equityValueView = null;
+    pnlValueView = null;
+    tradeCountView = null;
+    tradesContainer = null;
 
     LinearLayout card = new LinearLayout(this);
     card.setOrientation(LinearLayout.VERTICAL);
@@ -366,8 +384,21 @@ public class TradeSightOverlayService extends Service {
     TextView brand = text("TRADING ACCOUNT", 11, MINT, true);
     brand.setLetterSpacing(0.1f);
     header.addView(brand, new LinearLayout.LayoutParams(
-      0, dp(23), 1
+      0, dp(28), 1
     ));
+
+    TextView minimize = text("−", 21, WHITE, false);
+    minimize.setGravity(Gravity.CENTER);
+    minimize.setBackground(rounded(Color.rgb(24, 59, 47), Color.rgb(55, 103, 81), 9));
+    minimize.setContentDescription("Minimize floating panel to bubble");
+    minimize.setClickable(true);
+    minimize.setFocusable(true);
+    header.addView(minimize, new LinearLayout.LayoutParams(dp(30), dp(28)));
+    minimize.setOnClickListener(v -> {
+      bubbleMode = true;
+      saveState();
+      showBubble();
+    });
     card.addView(header);
 
     addSeparator(card, 4, 4);
@@ -395,14 +426,19 @@ public class TradeSightOverlayService extends Service {
       : WindowManager.LayoutParams.TYPE_PHONE;
     int availableWidth = getResources().getDisplayMetrics().widthPixels - dp(24);
     int panelWidth = Math.min(dp(270), Math.max(dp(200), availableWidth));
-    params = new WindowManager.LayoutParams(
-      panelWidth, WindowManager.LayoutParams.WRAP_CONTENT, type,
-      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-      PixelFormat.TRANSLUCENT
-    );
-    params.gravity = Gravity.TOP | Gravity.END;
-    params.x = dp(10);
-    params.y = dp(138);
+    if (params == null) {
+      params = new WindowManager.LayoutParams(
+        panelWidth, WindowManager.LayoutParams.WRAP_CONTENT, type,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT
+      );
+      params.gravity = Gravity.TOP | Gravity.END;
+      params.x = dp(10);
+      params.y = dp(138);
+    } else {
+      params.width = panelWidth;
+      params.height = WindowManager.LayoutParams.WRAP_CONTENT;
+    }
 
     // Drag only from the header, leaving the compact account rows easy to read.
     brand.setOnTouchListener(new View.OnTouchListener() {
@@ -437,7 +473,97 @@ public class TradeSightOverlayService extends Service {
     }
   }
 
+  private void showBubble() {
+    if (panel != null) {
+      try { wm.removeView(panel); } catch (Exception ignored) {}
+      panel = null;
+    }
+    balanceValueView = null;
+    equityValueView = null;
+    pnlValueView = null;
+    tradeCountView = null;
+    tradesContainer = null;
+
+    if (bubble != null) {
+      Double numeric = parseNumber(activePnlValue);
+      int bubbleColor = numeric == null || numeric >= 0
+        ? Color.rgb(17, 66, 50) : Color.rgb(82, 34, 45);
+      bubble.setBackground(rounded(bubbleColor, Color.rgb(77, 154, 116), 28));
+      return;
+    }
+
+    TextView chip = text("TS", 13, MINT, true);
+    chip.setGravity(Gravity.CENTER);
+    chip.setBackground(rounded(Color.rgb(17, 66, 50), Color.rgb(77, 154, 116), 28));
+    chip.setElevation(dp(9));
+    chip.setContentDescription("Trading Account bubble. Tap to expand.");
+    bubble = chip;
+
+    int type = Build.VERSION.SDK_INT >= 26
+      ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+      : WindowManager.LayoutParams.TYPE_PHONE;
+    if (params == null) {
+      params = new WindowManager.LayoutParams(
+        dp(50), dp(50), type,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT
+      );
+      params.gravity = Gravity.TOP | Gravity.END;
+      params.x = dp(10);
+      params.y = dp(138);
+    } else {
+      params.width = dp(50);
+      params.height = dp(50);
+    }
+
+    chip.setOnTouchListener(new View.OnTouchListener() {
+      int startX, startY;
+      float touchX, touchY;
+      boolean dragged;
+
+      public boolean onTouch(View view, MotionEvent event) {
+        if (event.getAction() == MotionEvent.ACTION_DOWN) {
+          startX = params.x;
+          startY = params.y;
+          touchX = event.getRawX();
+          touchY = event.getRawY();
+          dragged = false;
+          return true;
+        }
+        if (event.getAction() == MotionEvent.ACTION_MOVE) {
+          int dx = (int) (touchX - event.getRawX());
+          int dy = (int) (event.getRawY() - touchY);
+          if (Math.abs(dx) > dp(5) || Math.abs(dy) > dp(5)) dragged = true;
+          if (dragged) {
+            params.x = startX + dx;
+            params.y = startY + dy;
+            try { wm.updateViewLayout(bubble, params); } catch (Exception ignored) {}
+          }
+          return true;
+        }
+        if (event.getAction() == MotionEvent.ACTION_UP) {
+          if (!dragged) showPanel();
+          return true;
+        }
+        return event.getAction() == MotionEvent.ACTION_CANCEL;
+      }
+    });
+
+    try {
+      wm.addView(bubble, params);
+    } catch (Exception e) {
+      bubble = null;
+      panelEnabled = false;
+      saveState();
+      stopSelf();
+    }
+  }
+
   @Override public void onDestroy() {
+    if (bubble != null) {
+      try { wm.removeView(bubble); } catch (Exception ignored) {}
+      bubble = null;
+    }
     if (panel != null) {
       try { wm.removeView(panel); } catch (Exception ignored) {}
       panel = null;
