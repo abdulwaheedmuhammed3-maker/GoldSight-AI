@@ -8,7 +8,6 @@ import { createChart, CandlestickSeries, type IChartApi, type CandlestickData, t
 import CurrencyConverter from './CurrencyConverter'
 import BrokerBridge from './BrokerBridge'
 import BrokerConnection from './BrokerConnection'
-import BrokerExecutionSettings from './BrokerExecutionSettings'
 import BrokerAutoTradeRuntime from './BrokerAutoTradeRuntime'
 import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
@@ -3983,7 +3982,7 @@ export default function App() {
     </section></CollapsibleSection>
 
     <CollapsibleSection
-      title="MT5 connection"
+      title="MT5 Connection & Auto Trading"
       visible={activeTab === 'trade'}
       summary={
         <span className="compact-summary-account mt5-summary-account">
@@ -4003,31 +4002,32 @@ export default function App() {
       <div className="tab-hero connect-hero"><p className="eyebrow">MT5 TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
       <BrokerConnection authToken={mt5BridgeToken} signal={signalForUi} symbol={symbol} timeframe={signalForUiTimeframe || timeframe} onAuthenticated={handleMt5Authenticated} onDisconnect={handleMt5Disconnect} />
     </section></CollapsibleSection>
-    <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}>{activeTab === 'trade' && <Suspense fallback={<p className="muted">Loading backtest and validation tools…</p>}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></Suspense>}</div></CollapsibleSection>
-    <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
-    <section className="panel settings-panel profile-account-panel" style={{display: activeTab === 'settings' ? 'block' : 'none'}}>
-      <div className="profile-account-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile & preferences</h2><p className="muted">Manage your details, workspace and alerts in one place.</p></div></div>
-      <BrokerExecutionSettings authToken={mt5BridgeToken} />
-      <div className="settings-group profile-settings-group">
-        <div className="profile-compact-heading"><div><span>Demo trade execution</span><p className="muted">{demoAccount?.auto_trade ? 'Auto Trade is ON. Eligible validated setups can open automatically.' : 'Auto Trade is OFF. You must approve each setup with Take This Trade.'}</p></div>
+    <CollapsibleSection title="TradeSight Demo Auto Trading" visible={activeTab === 'trade'}>
+      <section className="settings-group profile-settings-group" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+        <div className="profile-compact-heading">
+          <div><span>Internal demo execution</span><p className="muted">{demoAccount?.auto_trade ? 'Demo Auto Trade is ON. Eligible validated setups can open automatically in the TradeSight simulated account.' : 'Demo Auto Trade is OFF. Setups wait for your approval with Take This Trade.'}</p></div>
           <button type="button" className={demoAccount?.auto_trade ? 'refresh selected' : 'refresh'} aria-pressed={Boolean(demoAccount?.auto_trade)} disabled={demoBusy || !demoAccount} onClick={async () => {
             setDemoBusy(true)
             try {
               const enabled = !Boolean(demoAccount?.auto_trade)
               const response = await demoApiFetch(API + '/api/v1/demo/automation?enabled=' + String(enabled), { method: 'POST' })
               const json = await response.json()
-              if (!response.ok) throw new Error(json.detail || 'Could not update Auto Trade setting.')
-              if (json.auto_trade !== enabled) {
-                throw new Error('The server did not confirm the Auto Trade change. Your previous setting remains active.')
-              }
+              if (!response.ok) throw new Error(json.detail || 'Could not update demo Auto Trade setting.')
+              if (json.auto_trade !== enabled) throw new Error('The server did not confirm the demo Auto Trade change. Your previous setting remains active.')
               acceptDemoAccountSnapshot(json)
-              setDemoStatus(enabled ? 'Auto Trade is ON and saved to your demo account.' : 'Auto Trade is OFF and saved. Manual approval is required.')
+              setDemoStatus(enabled ? 'Demo Auto Trade is ON and saved.' : 'Demo Auto Trade is OFF. Manual approval is required.')
             } catch (error) {
-              setDemoStatus(error instanceof Error ? error.message : 'Could not update Auto Trade setting.')
+              setDemoStatus(error instanceof Error ? error.message : 'Could not update demo Auto Trade setting.')
             } finally { setDemoBusy(false) }
-          }}>{demoBusy ? 'Saving…' : demoAccount?.auto_trade ? 'Turn OFF' : 'Turn ON'}</button>
+          }}>{demoBusy ? 'Saving…' : demoAccount?.auto_trade ? 'Turn OFF Demo Auto Trade' : 'Turn ON Demo Auto Trade'}</button>
         </div>
-      </div>
+        <p className="muted" role="status" aria-live="polite">{demoStatus || (demoAccount ? 'This control affects only the internal TradeSight demo account. It never sends orders to Exness MT5.' : 'Create your TradeSight demo account before enabling demo auto trading.')}</p>
+      </section>
+    </CollapsibleSection>
+    <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}>{activeTab === 'trade' && <Suspense fallback={<p className="muted">Loading backtest and validation tools…</p>}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></Suspense>}</div></CollapsibleSection>
+    <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
+    <section className="panel settings-panel profile-account-panel" style={{display: activeTab === 'settings' ? 'block' : 'none'}}>
+      <div className="profile-account-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile & preferences</h2><p className="muted">Manage your details, workspace and alerts in one place.</p></div></div>
             <div className="settings-group profile-settings-group profile-settings-compact">
         <div className="profile-compact-heading">
           <div><span>Profile details</span><p className="muted">Your public TradeSight identity</p></div>
