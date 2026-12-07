@@ -161,3 +161,48 @@ def test_snapshot_rejects_real_account_from_non_exness_broker():
 
     with pytest.raises(ValueError, match="Exness"):
         _safe_snapshot(payload)
+
+
+@pytest.mark.parametrize("execution_enabled", [False, True])
+def test_record_heartbeat_returns_validated_execution_state(
+    monkeypatch, execution_enabled
+):
+    from unittest.mock import patch
+
+    from app import mt5_bridge
+
+    payload = base_payload()
+    payload.update({
+        "order_execution_enabled": execution_enabled,
+        "position_items": [],
+        "recent_closed_trades": [],
+    })
+
+    monkeypatch.setattr(
+        mt5_bridge,
+        "_device_for_token",
+        lambda token: {"device_id": "device-1", "device_name": "Exness MT5"},
+    )
+    monkeypatch.setattr(
+        mt5_bridge,
+        "_database_url",
+        lambda: "postgresql://test:test@localhost/test",
+    )
+
+    with (
+        patch.object(mt5_bridge.psycopg, "connect") as connect,
+        patch("app.mt5_execution.record_position_samples") as record_samples,
+    ):
+        connection = connect.return_value.__enter__.return_value
+        connection.execute.return_value.rowcount = 1
+
+        result = mt5_bridge.record_heartbeat("paired-token", payload)
+
+    assert result == {
+        "status": "received",
+        "device_id": "device-1",
+        "read_only": not execution_enabled,
+        "order_execution_enabled": execution_enabled,
+    }
+    record_samples.assert_called_once()
+    connection.commit.assert_called_once()
