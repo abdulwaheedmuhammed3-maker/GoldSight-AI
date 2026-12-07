@@ -86,6 +86,7 @@ _relay_sessions: dict[str, dict[str, Any]] = {}
 _internal_xau_required = False
 _provider_subscribed_symbols: set[str] = set()
 _provider_pending_symbols: set[str] = set()
+_provider_pending_unsubscribe: set[str] = set()
 _provider_initial_ticks_pending: set[str] = set()
 _last_tick_ms_by_symbol: dict[str, int] = {}
 
@@ -186,10 +187,17 @@ def _send_provider_subscription_diff(ws: websocket.WebSocketApp | None = None) -
     desired = set(_desired_stream_symbols())
     with _lock:
         known = _provider_subscribed_symbols | _provider_pending_symbols
-        added = [symbol for symbol in _desired_stream_symbols() if symbol not in known]
-        removed = [symbol for symbol in known if symbol not in desired]
+        added = [
+            symbol for symbol in _desired_stream_symbols()
+            if symbol not in known and symbol not in _provider_pending_unsubscribe
+        ]
+        removed = [
+            symbol for symbol in known
+            if symbol not in desired and symbol not in _provider_pending_unsubscribe
+        ]
         _provider_pending_symbols.update(added)
         _provider_pending_symbols.difference_update(removed)
+        _provider_pending_unsubscribe.update(removed)
         _provider_initial_ticks_pending.update(added)
         _provider_initial_ticks_pending.difference_update(removed)
     try:
@@ -260,7 +268,10 @@ def create_v2_relay_session(
             )
         ticket = secrets.token_urlsafe(32)
         relay_queue: asyncio.Queue = asyncio.Queue(maxsize=256)
-        subscribed_now = [symbol for symbol in normalized if symbol in _provider_subscribed_symbols]
+        subscribed_now = [
+            symbol for symbol in normalized
+            if symbol in _provider_subscribed_symbols and symbol not in _provider_pending_unsubscribe
+        ]
         cached_ticks = dict(_state.get("market_ticks") or {})
         now_ms = int(time.time() * 1000)
         _relay_sessions[ticket] = {
@@ -723,6 +734,7 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
                 if not already_authenticated:
                     _provider_subscribed_symbols.clear()
                     _provider_pending_symbols.clear()
+                    _provider_pending_unsubscribe.clear()
                     _provider_initial_ticks_pending.clear()
             if not already_authenticated:
                 _set_state(
@@ -782,6 +794,8 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             with _lock:
                 _provider_subscribed_symbols.difference_update(symbols)
                 _provider_pending_symbols.difference_update(symbols)
+                _provider_pending_unsubscribe.difference_update(symbols)
+            _send_provider_subscription_diff(ws)
             return
         return
     if frame == "pong":
@@ -806,6 +820,7 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             rejected_symbols = affected or _desired_stream_symbols()
             _provider_pending_symbols.difference_update(rejected_symbols)
             _provider_subscribed_symbols.difference_update(rejected_symbols)
+            _provider_pending_unsubscribe.difference_update(rejected_symbols)
             _provider_initial_ticks_pending.difference_update(rejected_symbols)
         _set_state(
             authenticated=False if code == "max_connections" else bool(_state.get("authenticated")),
@@ -981,6 +996,7 @@ def _on_close(ws: websocket.WebSocketApp, close_status_code: Any, close_msg: Any
     with _lock:
         _provider_subscribed_symbols.clear()
         _provider_pending_symbols.clear()
+        _provider_pending_unsubscribe.clear()
         _provider_initial_ticks_pending.clear()
     _broadcast_relay_event({
         "f": "status",
@@ -1081,6 +1097,7 @@ def stop_xau_stream() -> None:
         _thread = None
         _provider_subscribed_symbols.clear()
         _provider_pending_symbols.clear()
+        _provider_pending_unsubscribe.clear()
         _provider_initial_ticks_pending.clear()
     if app is not None:
         try:
