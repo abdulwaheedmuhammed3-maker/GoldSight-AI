@@ -39,6 +39,7 @@ export interface LiveExecutionSettings {
   execution_enabled: boolean;
   auto_trade_enabled: boolean;
   risk_percent: number;
+  max_open_positions: number;
   account_type?: string;
   broker?: string;
   terminal_connected: boolean;
@@ -170,7 +171,7 @@ export async function refreshLiveBroker(): Promise<LiveBrokerState> {
 }
 
 export async function saveLiveExecutionSettings(
-  changes: Partial<Pick<LiveExecutionSettings, "execution_enabled" | "auto_trade_enabled" | "risk_percent">>,
+  changes: Partial<Pick<LiveExecutionSettings, "execution_enabled" | "auto_trade_enabled" | "risk_percent" | "max_open_positions">>,
 ): Promise<LiveExecutionSettings> {
   if (!hasLiveBrokerToken() || !state.settings) throw new Error("Connect Exness MT5 before changing execution settings.");
   const current = state.settings;
@@ -181,6 +182,7 @@ export async function saveLiveExecutionSettings(
       execution_enabled: changes.execution_enabled ?? current.execution_enabled,
       auto_trade_enabled: changes.auto_trade_enabled ?? current.auto_trade_enabled,
       risk_percent: changes.risk_percent ?? current.risk_percent,
+      max_open_positions: changes.max_open_positions ?? current.max_open_positions,
     }),
   });
   const settings = await parseResponse(response) as LiveExecutionSettings;
