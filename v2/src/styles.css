@@ -1976,6 +1976,7 @@ body,
 }
 .notification-settings-actions > button {
   display: inline-flex;
+  box-sizing: border-box;
   flex: 0 0 auto;
   align-items: center;
   justify-content: center;
