@@ -5,6 +5,8 @@ import FeedSettingsPanel from "./components/FeedSettingsPanel";
 import BackupRestorePanel from "./components/BackupRestorePanel";
 import NotificationSettingsPanel from "./components/NotificationSettingsPanel";
 import DemoExecutionSettings from "./components/DemoExecutionSettings";
+import BrokerExecutionSettings from "./components/BrokerExecutionSettings";
+import { startLiveBrokerPolling } from "./domain/trades/live-execution";
 import SignalCentre from "./components/SignalCentre";
 import HomeSignalPreview from "./components/HomeSignalPreview";
 import PortfolioDashboard from "./components/PortfolioDashboard";
@@ -159,6 +161,8 @@ export default function App() {
     readSavedValue("tradesight-v2-chart-timeframe-v1", SUPPORTED_CHART_TIMEFRAMES, "15m"),
   );
 
+  useEffect(() => startLiveBrokerPolling(), []);
+
   useEffect(() => {
     try {
       window.localStorage.setItem("tradesight-v2-theme-v1", theme);
@@ -311,6 +315,7 @@ export default function App() {
           {activePage === "settings" ? (
             <>
               <DemoExecutionSettings />
+              <BrokerExecutionSettings />
               <NotificationSettingsPanel />
               <FeedSettingsPanel />
               <BackupRestorePanel />
