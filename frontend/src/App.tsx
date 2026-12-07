@@ -27,8 +27,8 @@ const SetupPerformance = lazy(() => import('./SetupPerformance'))
 type OverlayPlugin = {
   checkPermission(): Promise<{ granted: boolean }>
   requestPermission(): Promise<void>
-  start(options: { symbol: string; price: string; signal: string }): Promise<void>
-  update(options: { symbol: string; price: string; signal: string }): Promise<void>
+  start(options: { balance: string; equity: string; activePnl: string; activePnlValue: string; openTrades: string }): Promise<void>
+  update(options: { balance: string; equity: string; activePnl: string; activePnlValue: string; openTrades: string }): Promise<void>
   stop(): Promise<void>
 }
 const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
@@ -1112,8 +1112,8 @@ export default function App() {
   const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
   const [showAllHistory, setShowAllHistory] = useState(false)
   const [historyFilter, setHistoryFilter] = useState<'ALL'|'ACTIVE'|'VOID'|'SL_HIT'|'TP_HIT'>('ALL')
-  const [overlayEnabled, setOverlayEnabled] = useState(false)
-  const [overlayStatus, setOverlayStatus] = useState('Floating panel is off')
+  const [overlayEnabled, setOverlayEnabled] = useState(() => Capacitor.isNativePlatform() && readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) === true)
+  const [overlayStatus, setOverlayStatus] = useState(() => Capacitor.isNativePlatform() && readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) ? 'Floating panel is active' : 'Floating panel is off')
   const [pushEnabled, setPushEnabled] = useState(false)
   const fcmTokenRef = useRef<string | null>(null)
   const [pushPreferences, setPushPreferences] = useState<{ news: { nigeria: boolean; africa: boolean; usa: boolean; uk: boolean; global: boolean; economic: boolean; football: boolean }; setups: boolean; stocks: boolean; tech_news: boolean; web_development: boolean; ai_news: boolean; remote_jobs: boolean }>(() => {
@@ -2220,7 +2220,7 @@ export default function App() {
     let requestInFlight = false
     let interval: number | undefined
     const loadDemo = async () => {
-      if (cancelled || requestInFlight || document.visibilityState === 'hidden') return
+      if (cancelled || requestInFlight || (document.visibilityState === 'hidden' && !overlayEnabled)) return
       requestInFlight = true
       const refreshVersionAtStart = demoAccountRefreshVersionRef.current
       try {
@@ -2248,7 +2248,7 @@ export default function App() {
       }
     }
     const startPolling = () => {
-      if (cancelled || document.visibilityState === 'hidden' || interval !== undefined) return
+      if (cancelled || (document.visibilityState === 'hidden' && !overlayEnabled) || interval !== undefined) return
       void loadDemo()
       interval = window.setInterval(() => { void loadDemo() }, 15000)
     }
@@ -2256,7 +2256,7 @@ export default function App() {
       if (interval !== undefined) { window.clearInterval(interval); interval = undefined }
     }
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') stopPolling()
+      if (document.visibilityState === 'hidden' && !overlayEnabled) stopPolling()
       else startPolling()
     }
     startPolling()
@@ -2266,7 +2266,7 @@ export default function App() {
       stopPolling()
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [])
+  }, [overlayEnabled])
 
   const saveDemoRisk = async (riskPct: number): Promise<number> => {
     const response = await demoApiFetch(API + '/api/v1/demo/risk?risk_pct=' + encodeURIComponent(riskPct), { method: 'POST' })
@@ -2352,14 +2352,14 @@ export default function App() {
   const demoOpenTrades = (demoAccount?.trades || []).filter((trade: any) => trade.status === 'OPEN')
   const demoOpenSymbolKey = [...new Set(demoOpenTrades.map((trade: any) => String(trade.symbol || '').toUpperCase()).filter(Boolean))].sort().join('|')
   useEffect(() => {
-    if (activeTab !== 'trade' || !demoOpenSymbolKey) return
+    if ((activeTab !== 'trade' && !overlayEnabled) || !demoOpenSymbolKey) return
     const symbols = demoOpenSymbolKey.split('|') as Symbol[]
     let cancelled = false
     let inFlight = false
     let timer: number | undefined
 
     const refreshOpenDemoQuotes = async () => {
-      if (cancelled || inFlight || document.visibilityState !== 'visible') return
+      if (cancelled || inFlight || (document.visibilityState !== 'visible' && !overlayEnabled)) return
       inFlight = true
       try {
         await Promise.all(symbols.map(async marketSymbol => {
@@ -2392,16 +2392,17 @@ export default function App() {
       }
     }
     const start = () => {
-      if (cancelled || document.visibilityState !== 'visible' || timer !== undefined) return
+      if (cancelled || (document.visibilityState !== 'visible' && !overlayEnabled) || timer !== undefined) return
       void refreshOpenDemoQuotes()
-      timer = window.setInterval(() => { void refreshOpenDemoQuotes() }, 2_000)
+      const refreshInterval = document.visibilityState === 'visible' ? 2_000 : 5_000
+      timer = window.setInterval(() => { void refreshOpenDemoQuotes() }, refreshInterval)
     }
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') start()
-      else stop()
+      stop()
+      if (document.visibilityState === 'visible' || overlayEnabled) start()
     }
     const onResume = () => {
-      if (document.visibilityState === 'visible') void refreshOpenDemoQuotes()
+      if (document.visibilityState === 'visible' || overlayEnabled) void refreshOpenDemoQuotes()
     }
 
     window.addEventListener('online', onResume)
@@ -2417,7 +2418,7 @@ export default function App() {
       window.removeEventListener('offline', stop)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [activeTab, demoOpenSymbolKey, rememberSharedProviderQuote])
+  }, [activeTab, demoOpenSymbolKey, rememberSharedProviderQuote, overlayEnabled])
 
   const demoMarks = demoOpenTrades.map((trade: any) => {
     const liveMark = calculateDemoPositionMark(trade, demoMarkPrices[trade.symbol] || null)
@@ -2454,6 +2455,25 @@ export default function App() {
       : 'Balance + floating P/L'
   const demoPnlText = (value: number | null) =>
     value == null ? '—' : `${demoPnlApproximate ? '≈' : ''}₦${fmt(value, 2)}`
+  const demoEquityValue = typeof demoAccount?.equity === 'number' && Number.isFinite(demoAccount.equity)
+    ? demoAccount.equity
+    : demoPnlSummary.equity
+  const demoEquityText = demoPnlText(demoEquityValue)
+  const overlayBalanceText = `₦${fmt(Number(demoAccount?.balance ?? 300000), 2)}`
+  const overlayEquityText = demoEquityValue == null ? '—' : demoEquityText
+  const overlayActivePnlText = demoPnlText(demoPnlSummary.floatingPnl)
+  const overlayOpenTrades = demoOpenTrades.slice(0, 3).map((trade: any) => {
+    const mark = demoMarkByTradeId.get(String(trade.id))
+    const pnl = typeof mark?.pnl === 'number' && Number.isFinite(mark.pnl) ? mark.pnl : null
+    return {
+      symbol: String(trade.symbol || 'Unknown').toUpperCase(),
+      side: String(trade.side || '').toUpperCase(),
+      volume: trade.lot_size ?? trade.volume ?? null,
+      pnlText: pnl == null ? '—' : demoPnlText(pnl),
+      pnlValue: pnl,
+    }
+  })
+  const overlayOpenTradesJson = JSON.stringify(overlayOpenTrades)
   const mt5AccountSnapshot = mt5BridgeStatus?.snapshot || null
   const mt5ActivePnlValue = mt5AccountSnapshot && Array.isArray(mt5AccountSnapshot.position_items)
     ? mt5AccountSnapshot.position_items.reduce((sum: number, position: any) =>
@@ -2849,11 +2869,13 @@ export default function App() {
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || !overlayEnabled) return
     void TradeSightOverlay.update({
-      symbol,
-      price: data?.price == null ? 'Price unavailable' : fmt(data.price, priceDigitsFor(symbol)),
-      signal: data?.signal?.status || 'NO SETUP',
+      balance: overlayBalanceText,
+      equity: overlayEquityText,
+      activePnl: overlayActivePnlText,
+      activePnlValue: demoPnlSummary.floatingPnl == null ? '' : String(demoPnlSummary.floatingPnl),
+      openTrades: overlayOpenTradesJson,
     }).catch(error => setOverlayStatus(error instanceof Error ? error.message : 'Could not update floating panel.'))
-  }, [overlayEnabled, symbol, data?.price, data?.signal?.status])
+  }, [overlayEnabled, overlayBalanceText, overlayEquityText, overlayActivePnlText, demoPnlSummary.floatingPnl, overlayOpenTradesJson])
 
   const toggleFloatingOverlay = async () => {
     if (!Capacitor.isNativePlatform()) {
@@ -2864,8 +2886,17 @@ export default function App() {
       if (overlayEnabled) {
         await TradeSightOverlay.stop()
         setOverlayEnabled(false)
+        writeAppCache('tradesight-floating-panel-enabled-v1', false)
         setOverlayStatus('Floating panel stopped.')
         return
+      }
+      const notificationPermission = await PushNotifications.checkPermissions()
+      if (notificationPermission.receive !== 'granted') {
+        const requested = await PushNotifications.requestPermissions()
+        if (requested.receive !== 'granted') {
+          setOverlayStatus('Allow TradeSight notifications so the Trading Account spotlight can stay in your notification panel.')
+          return
+        }
       }
       const permission = await TradeSightOverlay.checkPermission()
       if (!permission.granted) {
@@ -2874,12 +2905,15 @@ export default function App() {
         return
       }
       await TradeSightOverlay.start({
-        symbol,
-        price: data?.price == null ? 'Price unavailable' : fmt(data.price, priceDigitsFor(symbol)),
-        signal: data?.signal?.status || 'NO SETUP',
+        balance: overlayBalanceText,
+        equity: overlayEquityText,
+        activePnl: overlayActivePnlText,
+        activePnlValue: demoPnlSummary.floatingPnl == null ? '' : String(demoPnlSummary.floatingPnl),
+        openTrades: overlayOpenTradesJson,
       })
       setOverlayEnabled(true)
-      setOverlayStatus('Floating panel is active. Drag it to move; tap × to close.')
+      writeAppCache('tradesight-floating-panel-enabled-v1', true)
+      setOverlayStatus('Trading Account panel is active. Drag its header to reposition it.')
     } catch (error) {
       setOverlayStatus(error instanceof Error ? error.message : 'Could not start floating panel.')
     }
@@ -3530,6 +3564,10 @@ export default function App() {
         <span className="compact-summary-account">
           <span className="compact-summary-account-label">AVAILABLE BALANCE</span>
           <strong className="compact-summary-account-value">₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong>
+          <span className="compact-summary-account-equity">
+            <span>EQUITY</span>
+            <strong>{demoEquityText}</strong>
+          </span>
           <span className="compact-summary-account-active">
             <span>ACTIVE P/L</span>
             <strong className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</strong>
@@ -3823,6 +3861,10 @@ export default function App() {
         <span className="compact-summary-account mt5-summary-account">
           <span className="compact-summary-account-label">AVAILABLE BALANCE</span>
           <strong className="compact-summary-account-value">{mt5SummaryMoney(mt5AccountSnapshot?.balance)}</strong>
+          <span className="compact-summary-account-equity">
+            <span>EQUITY</span>
+            <strong>{mt5SummaryMoney(mt5AccountSnapshot?.equity)}</strong>
+          </span>
           <span className="compact-summary-account-active">
             <span>ACTIVE P/L</span>
             <strong className={mt5ActivePnlValue == null ? '' : mt5ActivePnlValue >= 0 ? 'bridge-good' : 'bridge-bad'}>{mt5SummaryMoney(mt5ActivePnlValue)}</strong>
