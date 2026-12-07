@@ -19,6 +19,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import org.json.JSONArray;
@@ -492,11 +493,14 @@ public class TradeSightOverlayService extends Service {
       return;
     }
 
-    TextView chip = text("TS", 13, MINT, true);
-    chip.setGravity(Gravity.CENTER);
+    // Use the real TradeSight brand mark, not text initials. prepare-android.py
+    // generates this transparent launcher foreground from tradesight-app-icon-512.png.
+    ImageView chip = new ImageView(this);
+    chip.setImageResource(R.mipmap.ic_launcher_foreground);
+    chip.setScaleType(ImageView.ScaleType.FIT_CENTER);
     chip.setBackground(rounded(Color.rgb(17, 66, 50), Color.rgb(77, 154, 116), 28));
     chip.setElevation(dp(9));
-    chip.setContentDescription("Trading Account bubble. Tap to expand.");
+    chip.setContentDescription("TradeSight trading account bubble. Tap to expand.");
     bubble = chip;
 
     int type = Build.VERSION.SDK_INT >= 26
