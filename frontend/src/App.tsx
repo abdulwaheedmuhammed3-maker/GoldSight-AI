@@ -1183,6 +1183,7 @@ export default function App() {
     writeAppCache('goldsight-demo-account-snapshot-v1', account);
   };
   const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
+  const [demoAutoTradeMessage, setDemoAutoTradeMessage] = useState('')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
   const [demoBusy, setDemoBusy] = useState(false)
   const marketRequestId = useRef(0)
@@ -2339,6 +2340,27 @@ export default function App() {
     acceptDemoAccountSnapshot(json)
     setDemoStatus('Maximum open demo trades saved at ' + savedLimit + '.')
     return savedLimit
+  }
+
+  const toggleDemoAutoTrade = async () => {
+    if (!demoAccount || demoBusy) return
+    const enabled = !Boolean(demoAccount.auto_trade)
+    setDemoBusy(true)
+    setDemoAutoTradeMessage('')
+    try {
+      const response = await demoApiFetch(API + '/api/v1/demo/automation?enabled=' + String(enabled), { method: 'POST' })
+      const json = await response.json()
+      if (!response.ok) throw new Error(json.detail || 'Could not update demo Auto Trade setting.')
+      if (json.auto_trade !== enabled) throw new Error('The server did not confirm the demo Auto Trade change. Your previous setting remains active.')
+      acceptDemoAccountSnapshot(json)
+      setDemoAutoTradeMessage(enabled
+        ? 'Demo Auto Trading enabled. Validated setups can open in the simulated account.'
+        : 'Demo Auto Trading disabled. Setups now wait for manual approval.')
+    } catch (error) {
+      setDemoAutoTradeMessage(error instanceof Error ? error.message : 'Could not update demo Auto Trade setting.')
+    } finally {
+      setDemoBusy(false)
+    }
   }
 
   const resetDemo = async () => {
@@ -3904,28 +3926,6 @@ export default function App() {
     </section></CollapsibleSection>
 
 
-    <CollapsibleSection title="TradeSight Demo Auto Trading" visible={activeTab === 'trade'}>
-      <section className="settings-group profile-settings-group" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-        <div className="profile-compact-heading">
-          <div><span>Internal demo execution</span><p className="muted">{demoAccount?.auto_trade ? 'Demo Auto Trade is ON. Eligible validated setups can open automatically in the TradeSight simulated account.' : 'Demo Auto Trade is OFF. Setups wait for your approval with Take This Trade.'}</p></div>
-          <button type="button" className={demoAccount?.auto_trade ? 'refresh selected' : 'refresh'} aria-pressed={Boolean(demoAccount?.auto_trade)} disabled={demoBusy || !demoAccount} onClick={async () => {
-            setDemoBusy(true)
-            try {
-              const enabled = !Boolean(demoAccount?.auto_trade)
-              const response = await demoApiFetch(API + '/api/v1/demo/automation?enabled=' + String(enabled), { method: 'POST' })
-              const json = await response.json()
-              if (!response.ok) throw new Error(json.detail || 'Could not update demo Auto Trade setting.')
-              if (json.auto_trade !== enabled) throw new Error('The server did not confirm the demo Auto Trade change. Your previous setting remains active.')
-              acceptDemoAccountSnapshot(json)
-              setDemoStatus(enabled ? 'Demo Auto Trade is ON and saved.' : 'Demo Auto Trade is OFF. Manual approval is required.')
-            } catch (error) {
-              setDemoStatus(error instanceof Error ? error.message : 'Could not update demo Auto Trade setting.')
-            } finally { setDemoBusy(false) }
-          }}>{demoBusy ? 'Saving…' : demoAccount?.auto_trade ? 'Turn OFF Demo Auto Trade' : 'Turn ON Demo Auto Trade'}</button>
-        </div>
-        <p className="muted" role="status" aria-live="polite">{demoStatus || (demoAccount ? 'This control affects only the internal TradeSight demo account. It never sends live broker orders.' : 'Create your TradeSight demo account before enabling demo auto trading.')}</p>
-      </section>
-    </CollapsibleSection>
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
     <section className="panel settings-panel profile-account-panel" style={{display: activeTab === 'settings' ? 'block' : 'none'}}>
       <div className="profile-account-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile & preferences</h2><p className="muted">Manage your details, workspace and alerts in one place.</p></div></div>
@@ -3956,7 +3956,7 @@ export default function App() {
 
       <div className="profile-settings-divider"></div>
       <div className="profile-account-subsection"><p className="eyebrow">WORKSPACE</p></div>
-            <WorkspaceManager demoRiskPct={Number(demoAccount?.risk_per_trade_pct ?? 1)} maxOpenTrades={Number(demoAccount?.max_open_trades ?? 3)} onSaveDemoRisk={saveDemoRisk} onSaveMaxOpenTrades={saveDemoMaxOpenTrades} />
+            <WorkspaceManager demoRiskPct={Number(demoAccount?.risk_per_trade_pct ?? 1)} maxOpenTrades={Number(demoAccount?.max_open_trades ?? 3)} demoAutoTradeEnabled={Boolean(demoAccount?.auto_trade)} demoAutoTradeBusy={demoBusy} demoAutoTradeCanToggle={Boolean(demoAccount)} demoAutoTradeMessage={demoAutoTradeMessage} onToggleDemoAutoTrade={toggleDemoAutoTrade} onSaveDemoRisk={saveDemoRisk} onSaveMaxOpenTrades={saveDemoMaxOpenTrades} />
       <div className="settings-group"><span>Appearance</span><div className="settings-actions"><button type="button" className={themePreference === 'system' ? 'selected' : ''} aria-pressed={themePreference === 'system'} onClick={() => setThemePreference('system')}>🖥️ System</button><button type="button" className={themePreference === 'light' ? 'selected' : ''} aria-pressed={themePreference === 'light'} onClick={() => setThemePreference('light')}>☀️ Light mode</button><button type="button" className={themePreference === 'dark' ? 'selected' : ''} aria-pressed={themePreference === 'dark'} onClick={() => setThemePreference('dark')}>🌙 Dark mode</button></div><p className="muted">{themePreference === 'system' ? 'Follows your phone’s system appearance and updates automatically.' : 'Your theme choice is saved on this device and applied across every tab.'}</p></div>
       <div className="settings-group"><span>Default market</span><div className="settings-actions"><button className={symbol === 'XAUUSD' ? 'selected' : ''} onClick={() => switchMarket('XAUUSD')}>Gold · XAUUSD</button><button className={symbol === 'BTCUSD' ? 'selected' : ''} onClick={() => switchMarket('BTCUSD')}>Bitcoin · BTCUSD</button><button className={symbol === 'EURUSD' ? 'selected' : ''} onClick={() => switchMarket('EURUSD')}>EUR/USD</button><button className={symbol === 'GBPUSD' ? 'selected' : ''} onClick={() => switchMarket('GBPUSD')}>GBP/USD</button><button className={symbol === 'EURGBP' ? 'selected' : ''} onClick={() => switchMarket('EURGBP')}>EUR/GBP</button><button className={symbol === 'USDNGN' ? 'selected' : ''} onClick={() => switchMarket('USDNGN')}>USD/NGN</button></div></div>
       <div className="settings-group"><span>Analysis timeframe</span><div className="settings-actions">{(['5m','15m','1h','4h'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{formatTimeframeLabel(tf)}</button>)}</div></div>
