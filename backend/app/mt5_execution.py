@@ -367,6 +367,10 @@ def claim_next_command(token: str) -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
         state = _device_state(conn, device["device_id"])
+        try:
+            _terminal_ready(state)
+        except PermissionError:
+            return {"status": "empty"}
         conn.execute("""
             UPDATE tradesight_mt5_order_commands
             SET status='EXPIRED', completed_at=NOW(),
@@ -393,12 +397,6 @@ def claim_next_command(token: str) -> dict[str, Any]:
             WHERE c.command_id=candidate.command_id
             RETURNING c.command_id, c.action, c.payload, c.attempts
         """, (device["device_id"], bool(state["execution_enabled"]), now)).fetchone()
-        try:
-            _terminal_ready(state)
-        except PermissionError:
-            # Don't hand a command to a terminal that cannot actually trade.
-            conn.rollback()
-            return {"status": "empty"}
         conn.commit()
     if not row:
         return {"status": "empty"}
