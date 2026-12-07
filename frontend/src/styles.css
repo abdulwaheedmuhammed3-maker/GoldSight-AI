@@ -1429,12 +1429,25 @@ html[data-theme="light"] .market-session-banner>span:not(.market-session-banner-
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+.compact-summary-account-equity,
 .compact-summary-account-active {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 2px;
+}
+.compact-summary-account-equity > span {
+  display: block;
+  color: #a6cfc0;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.15px;
+}
+.compact-summary-account-equity strong {
+  color: #d7f6e8;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 .compact-summary-account-active strong {
   color: #e9fff5;
