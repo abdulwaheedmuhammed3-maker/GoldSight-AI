@@ -4,8 +4,6 @@ import MarketChartPanel from "./components/MarketChartPanel";
 import FeedSettingsPanel from "./components/FeedSettingsPanel";
 import BackupRestorePanel from "./components/BackupRestorePanel";
 import NotificationSettingsPanel from "./components/NotificationSettingsPanel";
-import DemoExecutionSettings from "./components/DemoExecutionSettings";
-import BrokerExecutionSettings from "./components/BrokerExecutionSettings";
 import LiveAutoTradeRuntime from "./components/LiveAutoTradeRuntime";
 import { startLiveBrokerPolling } from "./domain/trades/live-execution";
 import SignalCentre from "./components/SignalCentre";
@@ -102,8 +100,8 @@ const pageDescriptions: Record<string, string> = {
   overview: "Market prices, active setups and one focused trading workspace.",
   markets: "Track your selected instruments, plus Gold and Bitcoin, without losing the last accepted quote.",
   signals: "Multi-timeframe analysis, validated setups, setup history and TP/SL outcome monitoring.",
-  portfolio: "Manage the demo account and review automatically recorded demo-trade performance and history.",
-  settings: "Manage demo execution, notification preferences, market-data feeds and local backups.",
+  portfolio: "Manage external MT5 execution, internal Demo Auto Trading and trade performance separately.",
+  settings: "Manage notification preferences, market-data feeds and local backups.",
 };
 
 function MarketGrid({ items = instruments }: { items?: (typeof instruments)[number][] }) {
@@ -316,8 +314,6 @@ export default function App() {
           {activePage === "portfolio" ? <PortfolioDashboard /> : null}
           {activePage === "settings" ? (
             <>
-              <DemoExecutionSettings />
-              <BrokerExecutionSettings />
               <NotificationSettingsPanel />
               <FeedSettingsPanel />
               <BackupRestorePanel />
