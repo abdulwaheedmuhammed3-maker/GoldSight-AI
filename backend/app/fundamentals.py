@@ -8,6 +8,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+import http.client
 import re
 import time
 from threading import Lock
@@ -362,7 +363,10 @@ def _fetch_feed(name: str, url: str, kind: str, country: str) -> tuple[list[dict
             "latest_published_at": max(published_dates) if published_dates else None,
             "error": None,
         }
-    except (OSError, TimeoutError, ET.ParseError, urllib.error.URLError, ValueError) as exc:
+    except (http.client.HTTPException, OSError, TimeoutError, ET.ParseError, urllib.error.URLError, ValueError) as exc:
+        # Publishers sometimes terminate chunked RSS responses mid-body. Treat
+        # that as an unavailable source instead of letting IncompleteRead escape
+        # the feed pool and break market analysis requests that add news context.
         return [], {"source": name, "kind": kind, "country": country, "status": "OFFLINE", "count": 0, "error": str(exc)[:180]}
 
 
@@ -543,7 +547,16 @@ def classify_trade_context(symbol: str, signal: dict, window_minutes: int = 30) 
             "news_context_note": "No usable signal timestamp; news association could not be checked.",
         }
 
-    feed = get_fundamental_news(limit=100)
+    try:
+        feed = get_fundamental_news(limit=100)
+    except Exception:
+        # News is optional enrichment. A publisher or parser failure must never
+        # turn an otherwise valid technical market request into HTTP 500.
+        return {
+            "trade_type": "TECHNICAL TRADE", "news_context": None,
+            "news_context_status": "UNAVAILABLE",
+            "news_context_note": "News feed unavailable; this does not confirm that no relevant event occurred.",
+        }
     if feed.get("status") != "LIVE" or not feed.get("items"):
         return {
             "trade_type": "TECHNICAL TRADE", "news_context": None,
