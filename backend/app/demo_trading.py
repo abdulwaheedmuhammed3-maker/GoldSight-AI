@@ -19,6 +19,7 @@ DEFAULT_RISK_PCT = RISK_FRACTION * 100
 MIN_RISK_PCT = 0.25
 MAX_RISK_PCT = 5.0
 MAX_OPEN_TRADES = 3
+MIN_OPEN_TRADES = 1
 MAX_MARGIN_UTILIZATION = 0.50
 
 # XAUUSD and BTCUSD retain the user's selected fixed demo volumes.
@@ -350,6 +351,28 @@ def validate_demo_risk_pct(value: Any) -> float:
     return risk_pct
 
 
+def validate_demo_max_open_trades(value: Any) -> int:
+    """Validate the account-wide maximum number of simultaneous demo positions."""
+    if isinstance(value, bool):
+        raise ValueError("Maximum open demo trades must be a whole number from 1 to 3.")
+    try:
+        limit = int(value)
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Maximum open demo trades must be a whole number from 1 to 3.") from exc
+    if not math.isfinite(numeric) or numeric != limit or not MIN_OPEN_TRADES <= limit <= MAX_OPEN_TRADES:
+        raise ValueError(f"Maximum open demo trades must be between {MIN_OPEN_TRADES} and {MAX_OPEN_TRADES}.")
+    return limit
+
+
+def _demo_open_trade_limit(account: dict[str, Any]) -> int:
+    """Read the persisted account limit, safely falling back for legacy rows."""
+    try:
+        return validate_demo_max_open_trades(account.get("max_open_trades", MAX_OPEN_TRADES))
+    except ValueError:
+        return MAX_OPEN_TRADES
+
+
 def demo_sizing_preview(
     *, symbol: str, side: str, entry: float, stop_loss: float,
     balance: float, used_margin: float = 0.0,
@@ -476,6 +499,7 @@ def initialize_demo_store() -> None:
           )
         """)
         conn.execute("ALTER TABLE goldsight_demo_account ADD COLUMN IF NOT EXISTS risk_per_trade_pct DOUBLE PRECISION NOT NULL DEFAULT 1.0")
+        conn.execute("ALTER TABLE goldsight_demo_account ADD COLUMN IF NOT EXISTS max_open_trades INTEGER NOT NULL DEFAULT 3")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS signal_candle_time BIGINT NOT NULL DEFAULT 0")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS target_levels TEXT NOT NULL DEFAULT '[]'")
         conn.execute("ALTER TABLE goldsight_demo_trades ADD COLUMN IF NOT EXISTS tp1_done BOOLEAN NOT NULL DEFAULT FALSE")
