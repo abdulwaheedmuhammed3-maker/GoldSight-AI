@@ -779,8 +779,8 @@ void ManagePartialExits()
       if(!SymbolInfoTick(symbol,tick)) continue;
       double currentPrice=(type==POSITION_TYPE_BUY ? tick.bid : tick.ask);
 
-      // TP1/TP2/TP3 close half of the remaining volume. The final target
-      // remains attached to the broker position as its server-side take profit.
+      // Each target before the final target closes half of the remaining volume.
+      // The final target remains attached as the broker-side take profit.
       for(int target=1;target<targetCount;target++)
       {
          string targetKey="TS_TP"+(string)target+"_"+(string)ticket;
