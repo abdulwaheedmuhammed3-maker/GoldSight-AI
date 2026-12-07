@@ -1,8 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { readDataCache, writeDataCache } from './dataCache'
 
 const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
 
+type Position = {
+  ticket?: string; symbol?: string; type?: string; volume?: number
+  price_open?: number; price_current?: number; stop_loss?: number
+  take_profit?: number; profit?: number; swap?: number; time?: number
+  reached_targets?: number[]
+}
 type Snapshot = {
   account_type?: string
   broker?: string
@@ -18,11 +24,7 @@ type Snapshot = {
   equity?: number
   free_margin?: number
   received_at?: string
-  position_items?: Array<{
-    ticket?: string; symbol?: string; type?: string; volume?: number
-    price_open?: number; price_current?: number; stop_loss?: number
-    take_profit?: number; profit?: number; swap?: number; time?: number
-  }>
+  position_items?: Position[]
   recent_closed_trades?: Array<{
     ticket?: string; symbol?: string; type?: string; volume?: number
     price?: number; profit?: number; swap?: number; commission?: number; time?: number
@@ -40,6 +42,38 @@ type BridgeStatus = {
   cached?: boolean
   client_checked_at?: string
 }
+type ExecutionSettings = {
+  server_execution_available: boolean
+  live_trading_available: boolean
+  execution_enabled: boolean
+  auto_trade_enabled: boolean
+  risk_percent: number
+  account_type?: string
+  broker?: string
+  terminal_connected: boolean
+  order_execution_enabled_in_terminal: boolean
+  terminal_ready: boolean
+  readiness_message?: string | null
+}
+type LiveSignal = {
+  status?: string
+  side?: string
+  entry?: number | null
+  stop_loss?: number | null
+  take_profits?: number[]
+  timeframe?: string
+  signal_time?: string
+  confidence?: number
+}
+type PricePoint = { sampled_at: string; price_current: number; profit: number; swap: number }
+type BrokerConnectionProps = {
+  authToken?: string
+  signal?: LiveSignal
+  symbol?: string
+  timeframe?: string
+  onAuthenticated?: (token: string, status: BridgeStatus) => void
+  onDisconnect?: () => void
+}
 
 function money(value?: number, currency?: string) {
   if (value == null || !Number.isFinite(value)) return '—'
@@ -49,7 +83,6 @@ function tradeTime(value?: number) {
   if (!value || !Number.isFinite(value)) return '—'
   return new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value * 1000))
 }
-
 function dateLabel(value?: string | null) {
   if (!value) return 'No heartbeat received yet'
   const date = new Date(value)
@@ -57,23 +90,79 @@ function dateLabel(value?: string | null) {
     timeZone: 'Africa/Lagos', dateStyle: 'medium', timeStyle: 'short',
   }).format(date) + ' WAT'
 }
-
-type BrokerConnectionProps = {
-  authToken?: string
-  onAuthenticated?: (token: string, status: BridgeStatus) => void
-  onDisconnect?: () => void
+function sparkline(points: PricePoint[]) {
+  if (points.length < 2) return ''
+  const values = points.map(point => point.price_current)
+  const low = Math.min(...values), high = Math.max(...values)
+  const range = high - low || 1
+  return values.map((value, index) => {
+    const x = 2 + index * 96 / Math.max(1, values.length - 1)
+    const y = 27 - (value - low) * 23 / range
+    return (index ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1)
+  }).join(' ')
+}
+async function parseResponse(response: Response) {
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.detail || result.message || 'TradeSight request failed.')
+  return result
+}
+async function fetchSettings(token: string): Promise<ExecutionSettings> {
+  const response = await fetch(API + '/api/v1/mt5-bridge/execution-settings', {
+    headers: { Authorization: 'Bearer ' + token },
+    cache: 'no-store',
+  })
+  return parseResponse(response)
 }
 
-export default function BrokerConnection({ authToken = '', onAuthenticated, onDisconnect }: BrokerConnectionProps) {
+export default function BrokerConnection({ authToken = '', signal, symbol = '', timeframe = '', onAuthenticated, onDisconnect }: BrokerConnectionProps) {
   const [token, setToken] = useState(authToken)
   const [status, setStatus] = useState<BridgeStatus | null>(() => {
-    const saved = readDataCache<BridgeStatus | null>('goldsight-mt5-bridge-snapshot-v1',null)
-    return saved ? { ...saved, status:'CACHED', cached:true } : null
+    const saved = readDataCache<BridgeStatus | null>('goldsight-mt5-bridge-snapshot-v1', null)
+    return saved ? { ...saved, status: 'CACHED', cached: true } : null
   })
+  const [settings, setSettings] = useState<ExecutionSettings | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [message, setMessage] = useState('')
   const [showToken, setShowToken] = useState(false)
   const [lastChecked, setLastChecked] = useState<Date | null>(null)
+  const [history, setHistory] = useState<Record<string, PricePoint[]>>({})
+  const [pendingAction, setPendingAction] = useState(false)
+
+  const snapshot = status?.snapshot
+  const heartbeatTime = status?.last_seen_at || snapshot?.received_at || null
+  const recent = !status?.cached && heartbeatTime ? Date.now() - new Date(heartbeatTime).getTime() < 90000 : false
+  const positions = snapshot?.position_items || []
+  const signalSide = String(signal?.status || signal?.side || '').toUpperCase()
+  const signalTargets = Array.isArray(signal?.take_profits) ? signal!.take_profits!.map(Number) : []
+  const signalReady = ['BUY', 'SELL'].includes(signalSide) &&
+    Number.isFinite(signal?.entry) && Number(signal?.entry) > 0 &&
+    Number.isFinite(signal?.stop_loss) && Number(signal?.stop_loss) > 0 &&
+    signalTargets.length >= 3 && signalTargets.slice(0, 4).every(value => Number.isFinite(value) && value > 0)
+  const activePnl = positions.reduce((sum, item) => sum + (item.profit || 0) + (item.swap || 0), 0)
+  const liveToken = authToken || token
+  const riskOptions = useMemo(() => [0.1, 0.25, 0.5, 0.75, 1], [])
+
+  const refreshStatus = async (clean = liveToken) => {
+    if (!clean) return
+    const response = await fetch(API + '/api/v1/mt5-bridge/status', {
+      headers: { Authorization: 'Bearer ' + clean },
+      cache: 'no-store',
+    })
+    const result = await parseResponse(response) as BridgeStatus
+    const refreshed = { ...result, client_checked_at: new Date().toISOString() }
+    setStatus(refreshed)
+    writeDataCache('goldsight-mt5-bridge-snapshot-v1', refreshed)
+    setLastChecked(new Date())
+    return refreshed
+  }
+
+  const refreshSettings = async (clean = liveToken) => {
+    if (!clean) return
+    const refreshed = await fetchSettings(clean)
+    setSettings(refreshed)
+    return refreshed
+  }
 
   const connect = async () => {
     const clean = token.trim()
@@ -83,32 +172,36 @@ export default function BrokerConnection({ authToken = '', onAuthenticated, onDi
     }
     setBusy(true); setError('')
     try {
-      const response = await fetch(API + '/api/v1/mt5-bridge/status', {
-        headers: { Authorization: 'Bearer ' + clean },
-      })
-      const result = await response.json()
-      if (!response.ok) throw new Error(result.detail || 'Could not verify this bridge token.')
-      const refreshed = { ...(result as BridgeStatus), client_checked_at: new Date().toISOString() }
-      setStatus(refreshed)
-      writeDataCache('goldsight-mt5-bridge-snapshot-v1',refreshed)
-      setLastChecked(new Date())
-      onAuthenticated?.(clean, refreshed)
+      const refreshed = await refreshStatus(clean)
+      const execution = await refreshSettings(clean)
+      setToken(clean)
+      onAuthenticated?.(clean, refreshed!)
+      setMessage(execution?.terminal_ready
+        ? 'Exness MT5 terminal linked. Live execution remains separately armed in TradeSight Settings.'
+        : 'Terminal linked. ' + (execution?.readiness_message || 'Complete the terminal setup before enabling orders.'))
     } catch (err) {
       if (!status) setStatus(null)
-      setError(err instanceof Error ? err.message : 'Connection check failed. Try again. Saved bridge data is retained.')
+      setError(err instanceof Error ? err.message : 'Connection check failed. Saved bridge data is retained.')
     } finally { setBusy(false) }
   }
 
   const disconnect = () => {
-    setStatus(null); setToken(''); setError(''); setLastChecked(null)
+    setStatus(null); setSettings(null); setToken(''); setError(''); setMessage(''); setLastChecked(null)
     onDisconnect?.()
     try { window.localStorage.removeItem('goldsight-mt5-bridge-snapshot-v1') } catch {}
   }
+
   useEffect(() => {
     if (authToken && authToken !== token) setToken(authToken)
   }, [authToken, token])
 
-  // The app shell owns API polling; this panel mirrors its successful snapshot updates.
+  useEffect(() => {
+    if (!authToken) return
+    let active = true
+    void fetchSettings(authToken).then(value => { if (active) setSettings(value) }).catch(() => undefined)
+    return () => { active = false }
+  }, [authToken])
+
   useEffect(() => {
     const sync = () => {
       const latest = readDataCache<BridgeStatus | null>('goldsight-mt5-bridge-snapshot-v1', null)
@@ -119,84 +212,251 @@ export default function BrokerConnection({ authToken = '', onAuthenticated, onDi
         if (!Number.isNaN(checked.getTime())) setLastChecked(checked)
       }
     }
-    const timer = window.setInterval(sync, 5000)
+    const timer = window.setInterval(sync, 3000)
     return () => window.clearInterval(timer)
   }, [])
-  const snapshot = status?.snapshot
-  const heartbeatTime = status?.last_seen_at || snapshot?.received_at || null
-  const recent = !status?.cached && heartbeatTime ? Date.now() - new Date(heartbeatTime).getTime() < 90000 : false
+
+  useEffect(() => {
+    const clean = liveToken
+    if (!clean || !positions.length) {
+      setHistory({})
+      return
+    }
+    let active = true
+    const loadHistory = async () => {
+      const entries = await Promise.all(positions.map(async position => {
+        const ticket = String(position.ticket || '')
+        if (!ticket) return [ticket, []] as const
+        try {
+          const response = await fetch(API + '/api/v1/mt5-bridge/positions/' + encodeURIComponent(ticket) + '/history?limit=300', {
+            headers: { Authorization: 'Bearer ' + clean }, cache: 'no-store',
+          })
+          const result = await parseResponse(response)
+          return [ticket, Array.isArray(result.points) ? result.points as PricePoint[] : []] as const
+        } catch { return [ticket, []] as const }
+      }))
+      if (active) setHistory(Object.fromEntries(entries.filter(([ticket]) => ticket)))
+    }
+    void loadHistory()
+    const timer = window.setInterval(() => { void loadHistory() }, 10000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [liveToken, positions.map(position => position.ticket).join(',')])
+
+  const saveSettings = async (next: Partial<ExecutionSettings>) => {
+    if (!liveToken || !settings) return
+    setBusy(true); setError(''); setMessage('')
+    try {
+      const response = await fetch(API + '/api/v1/mt5-bridge/execution-settings', {
+        method: 'PUT',
+        headers: { Authorization: 'Bearer ' + liveToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          execution_enabled: next.execution_enabled ?? settings.execution_enabled,
+          auto_trade_enabled: next.auto_trade_enabled ?? settings.auto_trade_enabled,
+          risk_percent: next.risk_percent ?? settings.risk_percent,
+        }),
+      })
+      const updated = await parseResponse(response) as ExecutionSettings
+      setSettings(updated)
+      setMessage('Broker execution settings saved.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update broker execution settings.')
+    } finally { setBusy(false) }
+  }
+
+  const waitForCommand = async (commandId: string, actionLabel: string) => {
+    setPendingAction(true)
+    setMessage(actionLabel + ' queued. Waiting for Exness MT5 confirmation…')
+    try {
+      for (let attempt = 0; attempt < 30; attempt++) {
+        await new Promise(resolve => window.setTimeout(resolve, 2000))
+        const response = await fetch(API + '/api/v1/mt5-bridge/orders?limit=30', {
+          headers: { Authorization: 'Bearer ' + liveToken }, cache: 'no-store',
+        })
+        const result = await parseResponse(response)
+        const command = (result.orders || []).find((item: any) => item.command_id === commandId)
+        if (!command) continue
+        if (command.status === 'FILLED') {
+          setMessage(actionLabel + ' confirmed by Exness MT5. Broker ticket: ' + (command.result?.broker_order_ticket || 'confirmed'))
+          await refreshStatus()
+          return
+        }
+        if (command.status === 'REJECTED' || command.status === 'EXPIRED') {
+          setMessage(actionLabel + ' not executed: ' + (command.result?.reason || command.status))
+          return
+        }
+      }
+      setMessage(actionLabel + ' is still awaiting MT5 confirmation. Keep the Exness terminal running; no fill is assumed.')
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'The order status could not be refreshed.')
+    } finally { setPendingAction(false) }
+  }
+
+  const takeLiveTrade = async () => {
+    if (!liveToken || !signalReady || !settings?.execution_enabled || pendingAction) return
+    const cleanSymbol = String(symbol || '').toUpperCase()
+    const keyBase = [cleanSymbol, timeframe || signal?.timeframe || '', signalSide, signal?.signal_time || signal?.entry || ''].join(':')
+    const idempotencyKey = ('v1:' + keyBase).replace(/[^A-Za-z0-9._:-]/g, '').slice(0, 120)
+    setPendingAction(true); setMessage('')
+    try {
+      const response = await fetch(API + '/api/v1/mt5-bridge/orders', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + liveToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: cleanSymbol,
+          side: signalSide,
+          timeframe: String(timeframe || signal?.timeframe || ''),
+          entry: Number(signal?.entry),
+          stop_loss: Number(signal?.stop_loss),
+          take_profits: signalTargets.slice(0, 4),
+          confidence: signal?.confidence ?? 0,
+          setup_id: signal?.signal_time || keyBase,
+          idempotency_key: idempotencyKey,
+          automatic: false,
+        }),
+      })
+      const queued = await parseResponse(response)
+      setPendingAction(false)
+      await waitForCommand(String(queued.command_id), 'Live trade')
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Trade request could not be submitted.')
+      setPendingAction(false)
+    }
+  }
+
+  const closePosition = async (position: Position) => {
+    if (!liveToken || !settings?.execution_enabled || !position.ticket || !position.symbol || pendingAction) return
+    setPendingAction(true); setMessage('')
+    try {
+      const response = await fetch(API + '/api/v1/mt5-bridge/positions/' + encodeURIComponent(String(position.ticket)) + '/close', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + liveToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbol: position.symbol,
+          idempotency_key: ('close:' + position.ticket + ':' + Date.now()).slice(0, 120),
+        }),
+      })
+      const queued = await parseResponse(response)
+      setPendingAction(false)
+      await waitForCommand(String(queued.command_id), 'Close request')
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Close request could not be submitted.')
+      setPendingAction(false)
+    }
+  }
+
+  const executionPanel = settings ? <div className="bridge-execution-settings">
+    <div className="bridge-section-heading"><strong>Exness trade execution</strong><span className={settings.server_execution_available && settings.terminal_ready ? 'bridge-good' : 'bridge-waiting'}>{settings.server_execution_available && settings.terminal_ready ? 'READY TO ARM' : 'NOT ARMED'}</span></div>
+    <p className="muted">Orders are sent from TradeSight to the paired Exness MT5 terminal. Broker fills—not signal prices—determine your actual position and P/L.</p>
+    {!settings.server_execution_available ? <p className="bridge-error">Live order routing is disabled on the TradeSight server. The app cannot switch this on by itself.</p> : null}
+    {settings.readiness_message ? <p className="muted">{settings.readiness_message}</p> : null}
+    <div className="bridge-settings-grid">
+      <div><span>Risk per trade</span>
+        <select aria-label="Risk per live trade" value={settings.risk_percent} disabled={busy || !settings.server_execution_available} onChange={event => void saveSettings({ risk_percent: Number(event.target.value) })}>
+          {riskOptions.map(value => <option key={value} value={value}>{value}%</option>)}
+        </select>
+      </div>
+      <div><span>Broker execution</span>
+        <button type="button" className={settings.execution_enabled ? 'refresh selected' : 'refresh'} disabled={busy || !settings.server_execution_available || (!settings.execution_enabled && !settings.terminal_ready)} aria-pressed={settings.execution_enabled} onClick={() => void saveSettings({ execution_enabled: !settings.execution_enabled, auto_trade_enabled: settings.execution_enabled ? false : settings.auto_trade_enabled })}>
+          {settings.execution_enabled ? 'Turn OFF' : 'Turn ON'}
+        </button>
+      </div>
+      <div><span>Automatic live trading</span>
+        <button type="button" className={settings.auto_trade_enabled ? 'refresh selected' : 'refresh'} disabled={busy || !settings.execution_enabled || !settings.terminal_ready} aria-pressed={settings.auto_trade_enabled} onClick={() => void saveSettings({ auto_trade_enabled: !settings.auto_trade_enabled })}>
+          {settings.auto_trade_enabled ? 'Turn OFF' : 'Turn ON'}
+        </button>
+      </div>
+    </div>
+    {settings.account_type === 'REAL' && !settings.live_trading_available ? <p className="bridge-error">Real-account order execution is still locked by the server. Account monitoring remains available.</p> : null}
+    {signalReady && !settings.auto_trade_enabled ? <button type="button" className="bridge-primary" disabled={!settings.execution_enabled || !settings.terminal_ready || pendingAction} onClick={() => void takeLiveTrade()}>{pendingAction ? 'Processing…' : 'Take Live Trade · ' + cleanSymbolLabel(symbol, signalSide)}</button> : null}
+    {settings.auto_trade_enabled ? <p className="muted">Auto Trade is ON. New eligible setups can be submitted automatically once the signal scanner is connected to the broker execution service.</p> : null}
+  </div> : null
 
   return <section className="panel broker-connection-panel">
     <div className="panel-head">
-      <div><p className="eyebrow">MT5 COMPANION</p><h2>Broker connection</h2><p className="muted">Read-only terminal monitoring. No trade execution.</p></div>
-      <span className={status ? (recent && snapshot?.connected ? 'bridge-state online' : 'bridge-state waiting') : 'bridge-state offline'}>{status?.cached ? 'LAST SAVED · OFFLINE' : status ? (recent && snapshot?.connected ? 'CONNECTED' : 'PAIRED') : 'NOT PAIRED'}</span>
+      <div><p className="eyebrow">EXNESS MT5 · LIVE POSITIONS</p><h2>Broker connection</h2><p className="muted">Monitor real broker positions and manage orders from TradeSight.</p></div>
+      <span className={status ? (recent && snapshot?.connected ? 'bridge-state online' : 'bridge-state waiting') : 'bridge-state offline'}>{status?.cached ? 'LAST SAVED' : status ? (recent && snapshot?.connected ? 'CONNECTED' : 'PAIRED') : 'NOT PAIRED'}</span>
     </div>
 
-    {!status ? <>
+    {!status || status.cached ? <>
       <div className="bridge-explainer">
-        <b>Connect your Windows MT5 terminal</b>
-        <p>Pair the terminal through the secure backend administrator process, then paste its one-time device token here. The token stays in this screen's memory and is not saved to browser storage.</p>
+        <b>Connect your Exness MT5 terminal</b>
+        <p>Pair the terminal through the secure backend process, then paste its one-time TradeSight device token. The token is kept in memory only; broker passwords are never requested.</p>
       </div>
-      <label className="bridge-token-label" htmlFor="bridge-device-token">Device token</label>
+      <label className="bridge-token-label" htmlFor="bridge-device-token">TradeSight device token</label>
       <div className="bridge-token-row">
         <input id="bridge-device-token" type={showToken ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={token} onChange={event => setToken(event.target.value)} placeholder="Paste your paired MT5 device token" />
         <button type="button" onClick={() => setShowToken(value => !value)}>{showToken ? 'Hide' : 'Show'}</button>
       </div>
-      <button type="button" className="bridge-primary" disabled={busy || !token.trim()} onClick={() => void connect()}>{busy ? 'Checking token…' : 'Connect terminal'}</button>
+      <button type="button" className="bridge-primary" disabled={busy || !token.trim()} onClick={() => void connect()}>{busy ? 'Checking terminal…' : 'Connect Exness MT5'}</button>
       {error && <p className="bridge-error" role="alert">{error}</p>}
+      {status?.cached && <p className="muted">The saved snapshot is for reference only. Re-enter your device token to reconnect and manage positions.</p>}
       <ol className="bridge-steps">
-        <li>Configure <code>MT5_BRIDGE_ADMIN_KEY</code> on the backend and ensure persistent PostgreSQL is available.</li>
-        <li>Use the administrator pairing command in <code>mt5/README.md</code> to create a device token.</li>
-        <li>Paste the token here, then enable remote telemetry in the MT5 Expert Advisor inputs.</li>
+        <li>Configure the TradeSight MT5 bridge administrator key and persistent PostgreSQL on the backend.</li>
+        <li>Generate a paired device token and attach the TradeSightBridge Expert Advisor to your Exness MT5 terminal.</li>
+        <li>Enable remote telemetry in the EA. Keep order execution disabled until the risk and account checks are configured.</li>
       </ol>
     </> : <>
       <div className="bridge-summary">
-        <div><span>MT5 TERMINAL</span><strong>{snapshot?.terminal || '—'} {snapshot?.terminal_build ? '· ' + snapshot.terminal_build : ''}</strong></div>
-        <div><span>TERMINAL CONNECTION</span><strong className={snapshot?.connected ? 'bridge-good' : 'bridge-bad'}>{snapshot ? (snapshot.connected ? 'Connected' : 'Disconnected') : 'No heartbeat yet'}</strong></div>
+        <div><span>BROKER</span><strong>{snapshot?.broker || '—'}</strong></div>
+        <div><span>ACCOUNT TYPE</span><strong>{snapshot?.account_type || '—'}</strong></div>
         <div><span>OPEN POSITIONS</span><strong>{snapshot?.open_positions ?? '—'}</strong></div>
-        <div><span>ACTIVE P/L</span><strong className={(snapshot?.position_items || []).reduce((sum, item) => sum + (item.profit || 0) + (item.swap || 0), 0) >= 0 ? 'bridge-good' : 'bridge-bad'}>{money((snapshot?.position_items || []).reduce((sum, item) => sum + (item.profit || 0) + (item.swap || 0), 0), snapshot?.account_currency)}</strong></div>
-        {snapshot?.balance != null && <div><span>AVAILABLE BALANCE</span><strong>{money(snapshot.balance, snapshot.account_currency)}</strong></div>}
-        {snapshot?.equity != null && <div><span>EQUITY</span><strong>{snapshot.account_currency || ''} {snapshot.equity.toLocaleString()}</strong></div>}
+        <div><span>FLOATING P/L</span><strong className={activePnl >= 0 ? 'bridge-good' : 'bridge-bad'}>{money(activePnl, snapshot?.account_currency)}</strong></div>
+        {snapshot?.balance != null && <div><span>BALANCE</span><strong>{money(snapshot.balance, snapshot.account_currency)}</strong></div>}
+        {snapshot?.equity != null && <div><span>EQUITY</span><strong>{money(snapshot.equity, snapshot.account_currency)}</strong></div>}
       </div>
-      <details className="bridge-detail-section bridge-collapsible">
-        <summary><span>Open positions ({snapshot?.position_items?.length || 0})</span><span className="bridge-collapse-indicator" aria-hidden="true" /></summary>
-        {!snapshot?.position_items?.length ? <p className="muted">No position details received yet. Enable remote telemetry in the MT5 EA and wait for its next heartbeat.</p> :
-          <div className="bridge-record-list">{snapshot.position_items.map((position, index) => <article className="bridge-record" key={position.ticket || index}>
-            <div className="bridge-record-head"><strong>{position.symbol || 'Unknown symbol'} · {position.type || '—'}</strong><span>{position.volume ?? '—'} lots</span></div>
-            <div className="bridge-record-grid">
-              <span>Entry <b>{position.price_open ?? '—'}</b></span><span>Current <b>{position.price_current ?? '—'}</b></span>
-              <span>Stop loss <b>{position.stop_loss || 'Not set'}</b></span><span>Take profit <b>{position.take_profit || 'Not set'}</b></span>
-              <span>Floating P/L <b className={(position.profit || 0) + (position.swap || 0) >= 0 ? 'bridge-good' : 'bridge-bad'}>{money((position.profit || 0) + (position.swap || 0), snapshot.account_currency)}</b></span>
-              <span>Opened <b>{tradeTime(position.time)}</b></span>
-            </div>
-          </article>)}</div>}
-      </details>
+
+      {executionPanel}
+
+      <div className="bridge-detail-section">
+        <div className="bridge-section-heading"><strong>Open Exness positions ({positions.length})</strong><span>Broker-confirmed</span></div>
+        {!positions.length ? <p className="muted">No open positions are currently reported by Exness MT5.</p> :
+          <div className="bridge-record-list">{positions.map((position, index) => {
+            const points = history[String(position.ticket || '')] || []
+            const pnl = (position.profit || 0) + (position.swap || 0)
+            const targetHits = new Set(position.reached_targets || [])
+            return <article className="bridge-record" key={position.ticket || index}>
+              <div className="bridge-record-head"><strong>{position.symbol || 'Unknown symbol'} · {position.type || '—'}</strong><span>{position.volume ?? '—'} lots</span></div>
+              <div className="bridge-record-grid">
+                <span>Entry <b>{position.price_open ?? '—'}</b></span><span>Current <b>{position.price_current ?? '—'}</b></span>
+                <span>Stop loss <b>{position.stop_loss || 'Not set'}</b></span><span>Final target <b>{position.take_profit || 'Not set'}</b></span>
+                <span>Floating P/L <b className={pnl >= 0 ? 'bridge-good' : 'bridge-bad'}>{money(pnl, snapshot?.account_currency)}</b></span>
+                <span>Opened <b>{tradeTime(position.time)}</b></span>
+              </div>
+              <div className="bridge-live-chart">
+                <svg viewBox="0 0 100 30" role="img" aria-label={(position.symbol || 'Position') + ' live price movement'}>
+                  <path d={sparkline(points)} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <span>{points.length ? points.length + ' broker price samples · 5-second updates' : 'Collecting broker price history…'}</span>
+              </div>
+              <div className="bridge-target-progress">{[1, 2, 3].map(target => <span key={target} className={targetHits.has(target) ? 'hit' : ''}>TP{target}{targetHits.has(target) ? ' ✓' : ''}</span>)}</div>
+              {settings?.execution_enabled ? <button type="button" className="bridge-secondary danger" disabled={pendingAction || !position.ticket} onClick={() => void closePosition(position)}>{pendingAction ? 'Processing…' : 'Close position'}</button> : null}
+            </article>
+          })}</div>}
+      </div>
+
       <details className="bridge-detail-section bridge-collapsible">
         <summary><span>Recent closing deals ({snapshot?.recent_closed_trades?.length || 0})</span><span className="bridge-collapse-indicator" aria-hidden="true" /></summary>
-        {!snapshot?.recent_closed_trades?.length ? <p className="muted">No closing-deal history received yet. The EA sends up to 50 closing deals from the configured history window. Partial closes can appear as separate deals; these are not reconstructed full trades.</p> :
+        {!snapshot?.recent_closed_trades?.length ? <p className="muted">No closing-deal history received yet.</p> :
           <div className="bridge-record-list">{snapshot.recent_closed_trades.map((trade, index) => <article className="bridge-record" key={trade.ticket || index}>
             <div className="bridge-record-head"><strong>{trade.symbol || 'Unknown symbol'} · {trade.type || '—'}</strong><span>{trade.volume ?? '—'} lots</span></div>
             <div className="bridge-record-grid">
               <span>Close price <b>{trade.price ?? '—'}</b></span>
-              <span>Net result <b className={(trade.profit || 0) + (trade.swap || 0) + (trade.commission || 0) >= 0 ? 'bridge-good' : 'bridge-bad'}>{money((trade.profit || 0) + (trade.swap || 0) + (trade.commission || 0), snapshot.account_currency)}</b></span>
+              <span>Net result <b className={(trade.profit || 0) + (trade.swap || 0) + (trade.commission || 0) >= 0 ? 'bridge-good' : 'bridge-bad'}>{money((trade.profit || 0) + (trade.swap || 0) + (trade.commission || 0), snapshot?.account_currency)}</b></span>
               <span>Closed <b>{tradeTime(trade.time)}</b></span>
             </div>
           </article>)}</div>}
       </details>
-      <p className="bridge-last-seen">Last heartbeat: {dateLabel(heartbeatTime)}<br />Status checked: {lastChecked ? dateLabel(lastChecked.toISOString()) : '—'} · Auto-refresh every 30 seconds</p>
-      {status.cached && <>
-        <p className="muted">Re-enter the device token to refresh this saved status. For security, the token is kept only in memory and is never saved.</p>
-        <label className="bridge-token-label" htmlFor="bridge-device-token">Device token</label>
-        <div className="bridge-token-row">
-          <input id="bridge-device-token" type={showToken ? 'text' : 'password'} autoComplete="off" spellCheck={false} value={token} onChange={event => { setToken(event.target.value); setError('') }} placeholder="Paste your paired MT5 device token" />
-          <button type="button" onClick={() => setShowToken(value => !value)}>{showToken ? 'Hide' : 'Show'}</button>
-        </div>
-      </>}
-      <button type="button" className="bridge-secondary" onClick={() => void connect()} disabled={busy || token.trim().length < 40}>{busy ? 'Refreshing…' : 'Refresh connection status'}</button>
-      {error && <p className="bridge-error" role="alert">{error}</p>}
+      <p className="bridge-last-seen">Last terminal update: {dateLabel(heartbeatTime)} · App refresh every 5 seconds</p>
+      <button type="button" className="bridge-secondary" onClick={() => { void refreshStatus().then(() => refreshSettings()) }} disabled={busy}>{busy ? 'Refreshing…' : 'Refresh Exness status'}</button>
       <button type="button" className="bridge-secondary danger" onClick={disconnect}>Disconnect this screen</button>
-      <p className="score-note">Disconnecting removes the token from this screen only. To revoke the terminal's access, use the administrator revoke command in the MT5 README.</p>
+      <p className="score-note">Disconnecting removes this screen's token only. It does not close broker positions or revoke the terminal.</p>
     </>}
-    <div className="bridge-safety-note"><b>Safety status</b><span>Read-only telemetry · No broker password collected · Remote orders disabled</span></div>
+    {message && <p className="signal-action-message" role="status">{message}</p>}
+    {error && <p className="bridge-error" role="alert">{error}</p>}
+    <div className="bridge-safety-note"><b>Execution safety</b><span>Broker fills are confirmed by Exness MT5 · no passwords stored · execution defaults OFF</span></div>
   </section>
+}
+
+function cleanSymbolLabel(symbol: string, side: string) {
+  return (symbol ? symbol.toUpperCase() : 'SETUP') + ' ' + side
 }
