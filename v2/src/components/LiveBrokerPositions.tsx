@@ -111,7 +111,7 @@ export default function LiveBrokerPositions() {
                   <span>{points.length ? points.length + " broker price samples" : "Waiting for chart samples…"}</span>
                 </div>
                 <div className="live-broker-targets">
-                  {[1, 2, 3].map((target) => <span key={target} className={hitTargets.has(target) ? "hit" : ""}>TP{target}{hitTargets.has(target) ? " ✓" : ""}</span>)}
+                  {[1, 2, 3].map((target) => <span key={target} className={hitTargets.has(target) ? "hit" : ""}>TP{target} {position.trade_targets?.[target - 1] ?? "—"}{hitTargets.has(target) ? " ✓" : ""}</span>)}
                 </div>
                 <footer>
                   <div><small>FLOATING P/L</small><strong className={pnl >= 0 ? "is-positive" : "is-negative"}>
