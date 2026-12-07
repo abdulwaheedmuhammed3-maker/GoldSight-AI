@@ -1381,7 +1381,7 @@ export default function App() {
       // Once the slower candle batch arrives, settle the quote refresh before merging prices.
       const refreshedQuote = await quoteRefresh
       if (requestId !== marketRequestId.current) return false
-      const next = { ...(batch.timeframes || {}) } as Partial<Record<TF, Market>>
+      const next = { ...(batch.timeframes || {}) } as Record<TF, Market>
       // A missing interval must not take every other chart offline. Keep any saved
       // timeframe snapshot and let the selected chart independently request its
       // own candles from the history endpoint.
@@ -1514,7 +1514,7 @@ export default function App() {
       }
       marketMemoryRef.current = { ...marketMemoryRef.current, [symbol]: next }
       void saveMarketSnapshots<Market>(symbol, next)
-      setAllTf(next as Record<TF, Market>)
+      setAllTf(next)
       const activeTimeframe = timeframeRef.current
       setData(next[activeTimeframe] || next['15m'] || null)
       setUpdatedAt((next[activeTimeframe] || next['15m'])?.updated_at || null)
@@ -1655,10 +1655,10 @@ export default function App() {
           symbol,
           status: 'OFFLINE',
           quote_status: 'OFFLINE',
-          price: sharedProviderQuotes[symbol]?.price ?? null,
-          bid: sharedProviderQuotes[symbol]?.bid ?? null,
-          ask: sharedProviderQuotes[symbol]?.ask ?? null,
-          spread: sharedProviderQuotes[symbol]?.spread ?? null,
+          price: null,
+          bid: null,
+          ask: null,
+          spread: null,
           updated_at: null,
           timeframe,
           candles: [],
@@ -1713,7 +1713,7 @@ export default function App() {
       stop()
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [activeTab, symbol, timeframe, sharedProviderQuotes])
+  }, [activeTab, symbol, timeframe])
 
   useEffect(() => {
     // Market Watch is a shared data source, not a Home-tab-only widget.
@@ -3025,7 +3025,7 @@ export default function App() {
       })
       setOverlayEnabled(true)
       writeAppCache('tradesight-floating-panel-enabled-v1', true)
-      setOverlayStatus('Trading Account panel is active. Drag its header to reposition it.')
+      setOverlayStatus('Trading Account panel is active. Use the − button to minimize it to a bubble.')
     } catch (error) {
       setOverlayStatus(error instanceof Error ? error.message : 'Could not start floating panel.')
     }
