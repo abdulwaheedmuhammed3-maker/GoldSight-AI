@@ -29,7 +29,7 @@ The free tier is intended for individual internal, non-commercial use. It does n
 
 The commodity picker includes a broker-name cross-reference:
 
-| TradeSight / SiftingIO reference | Exness MT5 symbol | Instrument |
+| TradeSight / SiftingIO reference | Exness CFD symbol | Instrument |
 |---|---|---|
 | XAGUSD | XAGUSD | Silver |
 | XPTUSD | XPTUSD | Platinum |
@@ -43,7 +43,7 @@ The commodity picker includes a broker-name cross-reference:
 | UKOUSD | UKOIL | Brent crude oil |
 | NATGAS | XNGUSD | Natural gas |
 
-These are not broker execution feeds. SiftingIO publishes aggregated spot/reference prices; the underlying series, contract terms, trading hours and prices can differ from Exness CFDs. Keep the SiftingIO reference price and MT5 execution price distinct in decisions and journals.
+These are not broker execution feeds. SiftingIO publishes aggregated spot/reference prices; the underlying series, contract terms, trading hours and prices can differ from Exness CFDs. Treat SiftingIO reference prices as distinct from broker CFD execution prices.
 
 ## Price matching and price basis
 
