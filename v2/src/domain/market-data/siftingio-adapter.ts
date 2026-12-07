@@ -352,6 +352,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
   private stopped = true;
   private authenticated = false;
   private relaySessionOpening = false;
+  private relayBlockedDetail: string | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -505,7 +506,11 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
             if (!quote) continue;
             receivedSymbols.add(symbol);
             for (const listener of this.callbacks.get(symbol) ?? []) listener.onQuote(quote);
-            this.notify(symbol, "CONNECTED", "REST midpoint snapshot · refreshes every 6 minutes.");
+            this.notify(
+              symbol,
+              this.relayBlockedDetail ? "ERROR" : "CONNECTED",
+              this.relayBlockedDetail ?? "REST midpoint snapshot · refreshes every 6 minutes.",
+            );
           }
           const providerErrors = payload && typeof payload === "object" &&
             (payload as { errors?: unknown }).errors &&
@@ -562,7 +567,11 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           const quote = normalizeSiftingIoTopOfBookQuote(payload as SiftingFrame, Date.now(), symbol);
           if (!quote) throw new Error("SiftingIO returned a stale or invalid " + symbol + " quote.");
           for (const listener of this.callbacks.get(symbol) ?? []) listener.onQuote(quote);
-          this.notify(symbol, "CONNECTED", "REST midpoint snapshot · refreshes every 6 minutes.");
+          this.notify(
+            symbol,
+            this.relayBlockedDetail ? "ERROR" : "CONNECTED",
+            this.relayBlockedDetail ?? "REST midpoint snapshot · refreshes every 6 minutes.",
+          );
         } catch (error) {
           if (controller.signal.aborted) return;
           this.applyRestRateLimit(error);
@@ -612,6 +621,9 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       });
       if (!response.ok) {
         const error = await siftingIoResponseError(response, "backend stream session");
+        if (error instanceof SiftingIoHttpError && [401, 403, 422].includes(error.status)) {
+          this.relayBlockedDetail = error.message;
+        }
         this.notifyStreamSymbols("ERROR", error.message);
         void this.pollRestSnapshots();
         if (!(error instanceof SiftingIoHttpError) || ![401, 403, 422].includes(error.status)) {
@@ -627,6 +639,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       if (typeof ticket !== "string" || ticket.length < 20) {
         throw new Error("TradeSight backend returned an invalid SiftingIO relay ticket.");
       }
+      this.relayBlockedDetail = null;
       if (this.stopped || this.activeStreamSymbols().length === 0) return;
 
       const url = new URL(API_BASE + "/api/v1/direct-feed/siftingio/stream");
@@ -665,6 +678,11 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
 
           if (message.f === "status") {
             const status = message.status;
+            if (status === "ERROR" || status === "DISCONNECTED") {
+              this.relayBlockedDetail = message.detail || "Backend SiftingIO stream is unavailable.";
+            } else if (status === "CONNECTED") {
+              this.relayBlockedDetail = null;
+            }
             if (status === "CONNECTING" || status === "CONNECTED" ||
                 status === "DISCONNECTED" || status === "ERROR") {
               const affected = Array.isArray(message.symbols)
@@ -718,6 +736,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           }
 
           if (message.f === "tick") {
+            this.relayBlockedDetail = null;
             const symbol = String(message.s ?? "").toUpperCase();
             const pendingInitial = consumeSiftingIoInitialSnapshot(symbol, this.pendingInitialSnapshots);
             const transport = message.initial === true || pendingInitial
