@@ -55,6 +55,7 @@ public final class MarketMonitorService extends Service {
     private static final String PREF_WORKER_STATUS = "worker_status";
     private static final String CREDENTIAL_PREFS = "tradesight_secure_credentials";
     private static final String CREDENTIAL_KEY = "siftingio_api_key";
+    private static final String CREDENTIAL_MT5_KEY = "mt5_bridge_token";
     private static final String KEY_ALIAS = "com.tradesight.mobile.siftingio.aes";
 
     private PowerManager.WakeLock wakeLock;
@@ -388,6 +389,30 @@ public final class MarketMonitorService extends Service {
         }
     }
 
+    private String readMt5BridgeToken() {
+        try {
+            String encoded = getSharedPreferences(CREDENTIAL_PREFS, MODE_PRIVATE)
+                .getString(CREDENTIAL_MT5_KEY, null);
+            if (encoded == null || encoded.isEmpty()) return null;
+            byte[] encrypted = Base64.decode(encoded, Base64.NO_WRAP);
+            if (encrypted.length <= 12) return null;
+            byte[] iv = new byte[12];
+            byte[] ciphertext = new byte[encrypted.length - iv.length];
+            System.arraycopy(encrypted, 0, iv, 0, iv.length);
+            System.arraycopy(encrypted, iv.length, ciphertext, 0, ciphertext.length);
+
+            KeyStore keyStore = KeyStore.getInstance("AndroidKeyStore");
+            keyStore.load(null);
+            java.security.Key key = keyStore.getKey(KEY_ALIAS, null);
+            if (!(key instanceof SecretKey)) return null;
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, (SecretKey) key, new GCMParameterSpec(128, iv));
+            return new String(cipher.doFinal(ciphertext), StandardCharsets.UTF_8);
+        } catch (Exception error) {
+            return null;
+        }
+    }
+
     private void notifyTradeEvent(String title, String body, String eventId) {
         if (title == null || title.trim().isEmpty()) return;
         String safeTitle = title.trim().substring(0, Math.min(110, title.trim().length()));
@@ -454,6 +479,11 @@ public final class MarketMonitorService extends Service {
         @JavascriptInterface
         public String getSiftingIoKey() {
             return service.readSiftingIoKey();
+        }
+
+        @JavascriptInterface
+        public String getMt5BridgeToken() {
+            return service.readMt5BridgeToken();
         }
 
         @JavascriptInterface
