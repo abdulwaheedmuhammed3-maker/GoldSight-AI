@@ -627,23 +627,11 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           this.maxSubscriptions = Number.isSafeInteger(message.max_subs) && Number(message.max_subs) >= 0
             ? Number(message.max_subs)
             : null;
-          const maxConnections = Number.isSafeInteger(message.max_conn) && Number(message.max_conn) >= 0
-            ? Number(message.max_conn)
-            : null;
-          const activeConnections = Number.isSafeInteger(message.active_conn) && Number(message.active_conn) >= 0
-            ? Number(message.active_conn)
-            : null;
-          const finalConnectionSlot =
-            maxConnections !== null &&
-            (maxConnections === 1 || (activeConnections !== null && activeConnections >= maxConnections));
-          if (finalConnectionSlot) {
-            this.notifyStreamSymbols(
-              "CONNECTING",
-              "This connection would use the final SiftingIO WebSocket slot. TradeSight reserves one slot for the backend XAUUSD signal feed; this client is switching to REST snapshots.",
-            );
-            socket.close(1000, "TradeSight backend stream reserved");
-            return;
-          }
+          // This is the user's own API key and this socket has already been
+          // authenticated by SiftingIO. max_conn: 1 describes the account's
+          // allowance; it does not mean the accepted socket must be closed.
+          // If another client already owns the slot, SiftingIO rejects auth
+          // with max_connections instead of acknowledging this connection.
           this.sendSubscriptions();
           return;
         }
