@@ -360,6 +360,7 @@ export default function FeedSettingsPanel() {
             <FeedInstrumentStatus
               key={symbol}
               symbol={symbol}
+              isSelected={selectedSymbols.includes(symbol)}
               hasSiftingIoKey={hasSavedCredential || Boolean(apiKey.trim()) || appliedSymbols.length > 0}
             />
           ))}
