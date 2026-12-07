@@ -64,6 +64,7 @@ type LiveSignal = {
   timeframe?: string
   signal_time?: string
   confidence?: number
+  signal_fresh?: boolean
 }
 type PricePoint = { sampled_at: string; price_current: number; profit: number; swap: number }
 type BrokerConnectionProps = {
@@ -326,7 +327,7 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
   }
 
   useEffect(() => {
-    if (!settings?.execution_enabled || !settings.auto_trade_enabled || !settings.terminal_ready || !signalReady) return
+    if (!settings?.execution_enabled || !settings.auto_trade_enabled || !settings.terminal_ready || !signalReady || pendingAction) return
     const signalTimestamp = Date.parse(signal?.signal_time || '')
     const age = Date.now() - signalTimestamp
     if (!Number.isFinite(signalTimestamp) || age < -5000 || age > 60000 || signal?.signal_fresh === false) return
@@ -335,7 +336,7 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
     if (autoAttempted.current.has(key)) return
     autoAttempted.current.add(key)
     void takeLiveTrade(true)
-  }, [settings?.execution_enabled, settings?.auto_trade_enabled, settings?.terminal_ready, signalReady, signal?.signal_time, signal?.signal_fresh, signalSide, symbol, timeframe])
+  }, [settings?.execution_enabled, settings?.auto_trade_enabled, settings?.terminal_ready, signalReady, signal?.signal_time, signal?.signal_fresh, signalSide, symbol, timeframe, pendingAction, takeLiveTrade])
 
   const closePosition = async (position: Position) => {
     if (!liveToken || !settings?.execution_enabled || !position.ticket || !position.symbol || pendingAction) return
