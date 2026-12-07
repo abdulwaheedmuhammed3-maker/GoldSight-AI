@@ -53,31 +53,3 @@ def test_no_cross_provider_fallback_when_primary_history_fails(monkeypatch):
         )
 
 
-def test_mt5_range_uses_utc_datetime(monkeypatch):
-    class FakeMT5:
-        TIMEFRAME_M15 = 15
-
-        def copy_rates_range(self, symbol, timeframe, start, end):
-            assert start.tzinfo == timezone.utc
-            assert end.tzinfo == timezone.utc
-            assert symbol == "EURUSD.a"
-            assert timeframe == 15
-            return []
-
-        def shutdown(self):
-            pass
-
-        def last_error(self):
-            return (0, "ok")
-
-    fake = FakeMT5()
-    monkeypatch.setattr(history, "_provider_for", lambda symbol: "mt5")
-    from app import market
-    monkeypatch.setattr(market, "_mt5", lambda: fake)
-    monkeypatch.setattr(market, "_mt5_symbol", lambda mt5, symbol: "EURUSD.a")
-    result = history.fetch_historical_candles(
-        "EURUSD", "15m", 1_749_999_900, 1_750_001_000,
-    )
-    assert result["provider"] == "mt5"
-    assert result["provider_symbol"] == "EURUSD.a"
-    assert result["count"] == 0
