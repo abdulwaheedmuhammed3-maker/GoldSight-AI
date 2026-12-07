@@ -689,6 +689,13 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
                 ? message.symbols.map((item) => String(item).toUpperCase()).filter((item) => this.activeStreamSymbols().includes(item))
                 : this.activeStreamSymbols();
               for (const symbol of affected) {
+                if (status === "CONNECTED") {
+                  this.subscribed.add(this.subscriptionKey(symbol));
+                  this.relayBlockedDetail = null;
+                } else if (status === "ERROR" || status === "DISCONNECTED") {
+                  this.subscribed.delete(this.subscriptionKey(symbol));
+                  this.pendingInitialSnapshots.delete(symbol);
+                }
                 this.notify(symbol, status, message.detail || "Backend SiftingIO stream status changed.");
               }
               if (status === "ERROR" || status === "DISCONNECTED") void this.pollRestSnapshots();
