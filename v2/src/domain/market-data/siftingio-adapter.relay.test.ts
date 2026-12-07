@@ -38,7 +38,7 @@ class MockRelayWebSocket {
 
   close(code = 1000, reason = ""): void {
     this.readyState = MockRelayWebSocket.CLOSED;
-    this.onclose?.(new CloseEvent("close", { code, reason, wasClean: true }));
+    this.onclose?.({ type: "close", code, reason, wasClean: true } as CloseEvent);
   }
 }
 
