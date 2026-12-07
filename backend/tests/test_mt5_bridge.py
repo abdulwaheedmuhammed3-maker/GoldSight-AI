@@ -126,7 +126,7 @@ def test_snapshot_requires_account_type_text():
     payload = base_payload()
     payload.pop("account_type")
 
-    with pytest.raises(ValueError, match="account_type must be text"):
+    with pytest.raises(ValueError, match="DEMO or REAL"):
         _safe_snapshot(payload)
 
 
