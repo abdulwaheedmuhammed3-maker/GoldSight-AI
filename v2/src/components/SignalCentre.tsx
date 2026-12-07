@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { analyzeTradingSignal, SIGNAL_TIMEFRAMES } from "../domain/signals/signal-engine";
 import type { TradingSignal, SignalTimeframe } from "../domain/signals/signal-engine";
 import { isSnapshotQuote } from "../domain/market-data/types";
@@ -146,7 +146,7 @@ export default function SignalCentre() {
   const [liveTradeMessage, setLiveTradeMessage] = useState<string | null>(null);
   const [liveTradeBusyId, setLiveTradeBusyId] = useState<string | null>(null);
   const liveBrokerState = useSyncExternalStore(subscribeLiveBroker, getLiveBrokerState, getLiveBrokerState);
-  const autoLiveAttempted = useRef(new Set<string>());
+
   const [notificationPermission, setNotificationPermission] = useState<"unknown" | "granted" | "denied" | "unsupported">("unknown");
   const [nativeMonitor, setNativeMonitor] = useState<MarketMonitorStatus>({
     running: false,
@@ -351,44 +351,6 @@ export default function SignalCentre() {
 
   useEffect(() => outcomeMonitor.subscribe(setOutcomeSnapshot), []);
   useEffect(() => signalScanner.subscribe(setScannerSnapshot), []);
-
-  useEffect(() => {
-    const settings = liveBrokerState.settings;
-    if (!settings?.execution_enabled || !settings.auto_trade_enabled || !settings.terminal_ready) return;
-    for (const setup of activeSetups) {
-      const signal = setup.signal;
-      if (setup.triggeredAtMs == null || autoLiveAttempted.current.has(signal.id)) continue;
-      if (clock - setup.triggeredAtMs > 60_000 || !isMarketSessionOpen(signal.instrumentId, clock)) continue;
-      const quote = quoteStore.getSnapshot(signal.instrumentId);
-      if (!quote.quote || quote.freshness === "STALE" || isSnapshotQuote(quote.quote)) continue;
-      autoLiveAttempted.current.add(signal.id);
-      setLiveTradeBusyId(signal.id);
-      setLiveTradeMessage("Auto Trade submitted " + signal.instrumentId + " " + signal.side + " for broker confirmation…");
-      void submitLiveOrder({
-        symbol: signal.instrumentId,
-        side: signal.side,
-        timeframe: signal.timeframe,
-        entry: signal.entry,
-        stop_loss: signal.stopLoss,
-        take_profits: [signal.takeProfits.tp1, signal.takeProfits.tp2, signal.takeProfits.tp3, signal.takeProfits.tp4],
-        confidence: signal.confidence,
-        setup_id: signal.id,
-        idempotency_key: ("v2-auto:" + signal.id).replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 120),
-        automatic: true,
-      }).then(async (command) => {
-        const result = await waitForLiveCommand(command.command_id);
-        if (result?.status === "FILLED") {
-          setLiveTradeMessage("Auto Trade confirmed by Exness MT5 · " + signal.instrumentId + " " + signal.side);
-        } else if (result?.status === "REJECTED" || result?.status === "EXPIRED") {
-          setLiveTradeMessage("Auto Trade was not executed: " + (result.result?.reason || result.status));
-        } else {
-          setLiveTradeMessage("Auto Trade is waiting for Exness MT5 confirmation. No fill is assumed.");
-        }
-      }).catch((error: unknown) => {
-        setLiveTradeMessage(error instanceof Error ? error.message : "Automatic broker order was rejected.");
-      }).finally(() => setLiveTradeBusyId(null));
-    }
-  }, [liveBrokerState.settings?.execution_enabled, liveBrokerState.settings?.auto_trade_enabled, liveBrokerState.settings?.terminal_ready, activeSetups, clock]);
 
   useEffect(() => {
     let active = true;
