@@ -1752,7 +1752,10 @@ def mt5_queue_order(
 @app.get("/api/v1/mt5-bridge/orders/next")
 def mt5_claim_next_order(authorization: str | None = Header(default=None, alias="Authorization")):
     try:
-        return {"status": "idle", "command": claim_next_command(_mt5_execution_token(authorization))}
+        command = claim_next_command(_mt5_execution_token(authorization))
+        if command is None:
+            return {"status": "idle"}
+        return {"status": "command", **command.get("payload", {}), "command_id": command["command_id"], "action": command["action"]}
     except PermissionError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
     except RuntimeError as exc:
