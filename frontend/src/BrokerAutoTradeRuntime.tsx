@@ -20,13 +20,14 @@ type ExecutionSettings = {
 };
 type Props = {
   authToken: string;
-  signal: LiveSignal;
+  signal: unknown;
   symbol: string;
   timeframe: string;
 };
 
 /** App-level runtime: live Auto Trade remains active while the user changes tabs. */
 export default function BrokerAutoTradeRuntime({ authToken, signal, symbol, timeframe }: Props) {
+  const liveSignal = signal as LiveSignal;
   const [settings, setSettings] = useState<ExecutionSettings | null>(null);
   const [message, setMessage] = useState("");
   const attempted = useRef(new Set<string>());
@@ -61,18 +62,18 @@ export default function BrokerAutoTradeRuntime({ authToken, signal, symbol, time
   useEffect(() => {
     if (!authToken || !settings?.execution_enabled || !settings.auto_trade_enabled || !settings.terminal_ready) return;
     const side = String(signal.side || signal.status || "").toUpperCase();
-    const entry = Number(signal.entry);
-    const stopLoss = Number(signal.stop_loss);
-    const targets = Array.isArray(signal.take_profits) ? signal.take_profits.map(Number).filter(value => Number.isFinite(value) && value > 0) : [];
-    const signalTime = Date.parse(signal.signal_time || "");
+    const entry = Number(liveSignal.entry);
+    const stopLoss = Number(liveSignal.stop_loss);
+    const targets = Array.isArray(liveSignal.take_profits) ? signal.take_profits.map(Number).filter(value => Number.isFinite(value) && value > 0) : [];
+    const signalTime = Date.parse(liveSignal.signal_time || "");
     const age = Date.now() - signalTime;
     if (!["BUY", "SELL"].includes(side) || !Number.isFinite(entry) || entry <= 0 ||
         !Number.isFinite(stopLoss) || stopLoss <= 0 || targets.length < 3 ||
-        signal.signal_fresh !== true || !Number.isFinite(signalTime) || age < -5000 || age > 60_000) return;
+        liveSignal.signal_fresh !== true || !Number.isFinite(signalTime) || age < -5000 || age > 60_000) return;
 
     const cleanSymbol = String(symbol || "").toUpperCase();
     if (!cleanSymbol) return;
-    const key = ("v1-auto:" + [cleanSymbol, timeframe || signal.timeframe || "", side, signal.signal_time].join(":"))
+    const key = ("v1-auto:" + [cleanSymbol, timeframe || liveSignal.timeframe || "", side, signal.signal_time].join(":"))
       .replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 120);
     if (attempted.current.has(key)) return;
     attempted.current.add(key);
@@ -90,7 +91,7 @@ export default function BrokerAutoTradeRuntime({ authToken, signal, symbol, time
           entry,
           stop_loss: stopLoss,
           take_profits: targets.slice(0, 4),
-          confidence: signal.confidence ?? 0,
+          confidence: liveSignal.confidence ?? 0,
           setup_id: signal.signal_time || key,
           idempotency_key: key,
           automatic: true,
