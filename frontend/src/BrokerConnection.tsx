@@ -343,7 +343,7 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
   }, [settings?.execution_enabled, settings?.auto_trade_enabled, settings?.terminal_ready, signalReady, signal?.signal_time, signal?.signal_fresh, signalSide, symbol, timeframe, pendingAction, takeLiveTrade])
 
   const closePosition = async (position: Position) => {
-    if (!liveToken || !settings?.execution_enabled || !position.ticket || !position.symbol || pendingAction) return
+    if (!liveToken || !settings?.terminal_ready || !position.ticket || !position.symbol || pendingAction) return
     setPendingAction(true); setMessage('')
     try {
       const response = await fetch(API + '/api/v1/mt5-bridge/positions/' + encodeURIComponent(String(position.ticket)) + '/close', {
@@ -448,7 +448,7 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
                 <span>{points.length ? points.length + ' broker price samples · 5-second updates' : 'Collecting broker price history…'}</span>
               </div>
               <div className="bridge-target-progress">{[1, 2, 3].map(target => <span key={target} className={targetHits.has(target) ? 'hit' : ''}>TP{target} {position.trade_targets?.[target - 1] ?? '—'}{targetHits.has(target) ? ' ✓' : ''}</span>)}</div>
-              {settings?.execution_enabled ? <button type="button" className="bridge-secondary danger" disabled={pendingAction || !position.ticket} onClick={() => void closePosition(position)}>{pendingAction ? 'Processing…' : 'Close position'}</button> : null}
+              {settings?.terminal_ready ? <button type="button" className="bridge-secondary danger" disabled={pendingAction || !position.ticket} onClick={() => void closePosition(position)}>{pendingAction ? 'Processing…' : 'Close position'}</button> : null}
             </article>
           })}</div>}
       </div>
