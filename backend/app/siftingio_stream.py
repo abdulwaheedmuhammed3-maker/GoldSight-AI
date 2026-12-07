@@ -760,6 +760,11 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
         product = str(message.get("product") or "")
         if not affected and product in {"com", "fx"}:
             affected = [symbol for symbol in _desired_stream_symbols() if _product_for_symbol(symbol) == product]
+        with _lock:
+            rejected_symbols = affected or _desired_stream_symbols()
+            _provider_pending_symbols.difference_update(rejected_symbols)
+            _provider_subscribed_symbols.difference_update(rejected_symbols)
+            _provider_initial_ticks_pending.difference_update(rejected_symbols)
         _set_state(
             authenticated=False if code == "max_connections" else bool(_state.get("authenticated")),
             subscribed=False if code == "max_connections" else bool(_state.get("subscribed")),
@@ -934,6 +939,7 @@ def _on_close(ws: websocket.WebSocketApp, close_status_code: Any, close_msg: Any
     with _lock:
         _provider_subscribed_symbols.clear()
         _provider_pending_symbols.clear()
+        _provider_initial_ticks_pending.clear()
     _broadcast_relay_event({
         "f": "status",
         "status": "DISCONNECTED",
