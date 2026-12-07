@@ -779,10 +779,15 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
               const symbol = String(rawSymbol).toUpperCase();
               this.subscribed.delete(this.subscriptionKey(symbol));
               this.pendingInitialSnapshots.delete(symbol);
-              if (!/rate.?limit|quota|too many requests/i.test(detail)) {
-                this.restFallbackSymbols.add(symbol);
-              }
-              this.notify(symbol, "ERROR", detail + " REST snapshot fallback remains available.");
+              const rateLimited = /rate.?limit|quota|too many requests/i.test(detail);
+              if (!rateLimited) this.restFallbackSymbols.add(symbol);
+              this.notify(
+                symbol,
+                "ERROR",
+                detail + (rateLimited
+                  ? " Waiting for the provider cooldown; REST fallback is paused."
+                  : " REST snapshot fallback remains available."),
+              );
             }
             void this.pollRestSnapshots();
             return;
