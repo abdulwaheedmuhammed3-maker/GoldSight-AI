@@ -371,7 +371,10 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
   private readonly restRequestSymbols = new Set<string>();
   private restPollRequested = false;
   private restBackoffUntilMs = 0;
+  private restRateLimitDelayMs = 6 * 60_000;
+  private relayRateLimitDelayMs = 60_000;
   private retryDelayMs = 1_000;
+  private readonly restFallbackSymbols = new Set<string>();
   private maxSubscriptions: number | null = null;
   private readonly callbacks = new Map<string, Set<FeedCallbacks>>();
   private readonly subscribed = new Set<string>();
@@ -428,6 +431,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     const plan = buildSiftingIoSubscriptionPlan(this.activeStreamSymbols(), this.maxSubscriptions);
 
     for (const symbol of plan.rejectedSymbols) {
+      this.restFallbackSymbols.add(symbol);
       this.notify(symbol, "ERROR", "WebSocket limit reached. Falling back to SiftingIO REST snapshots.");
       this.subscribed.delete(this.subscriptionKey(symbol));
     }
@@ -454,16 +458,28 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
 
   private applyRestRateLimit(error: unknown): boolean {
     if (!(error instanceof SiftingIoHttpError) || error.status !== 429) return false;
-    this.restBackoffUntilMs = Math.max(
-      this.restBackoffUntilMs,
-      Date.now() + Math.max(60_000, error.retryAfterMs),
-    );
+    const monthlyQuotaExhausted = /monthly rest quota exhausted/i.test(error.message);
+    // Monthly exhaustion is not a burst limit: avoid probing the same dead
+    // quota every minute. Recheck at most daily when the provider gives no reset time.
+    const delayMs = monthlyQuotaExhausted
+      ? 24 * 60 * 60_000
+      : Math.max(6 * 60_000, error.retryAfterMs, this.restRateLimitDelayMs);
+    this.restBackoffUntilMs = Math.max(this.restBackoffUntilMs, Date.now() + delayMs);
+    if (!monthlyQuotaExhausted) {
+      this.restRateLimitDelayMs = Math.min(delayMs * 2, 6 * 60 * 60_000);
+    }
     return true;
   }
 
   private async pollRestSnapshots(): Promise<void> {
     if (this.stopped) return;
-    const restSymbols = this.activeSymbols().filter((symbol) => !this.isStreamingSymbol(symbol));
+    // Selected stream-priority symbols must not generate REST traffic merely
+    // because their WebSocket is connecting or reconnecting. REST is reserved
+    // for unselected active symbols and symbols explicitly rejected upstream.
+    const restSymbols = this.activeSymbols().filter((symbol) =>
+      !this.isStreamingSymbol(symbol) &&
+      (!this.streamSymbols.has(symbol) || this.restFallbackSymbols.has(symbol)),
+    );
     if (restSymbols.length === 0) return;
     if (Date.now() < this.restBackoffUntilMs) return;
 
@@ -634,15 +650,18 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
         if (error instanceof SiftingIoHttpError && [401, 403, 422].includes(error.status)) {
           this.relayBlockedDetail = error.message;
         }
-        const retryAfterMs = error instanceof SiftingIoHttpError && error.status === 429
-          ? error.retryAfterMs
+        const rateLimited = error instanceof SiftingIoHttpError && error.status === 429;
+        const retryAfterMs = rateLimited
+          ? Math.max(error.retryAfterMs, this.relayRateLimitDelayMs)
           : 0;
+        if (rateLimited) {
+          this.relayRateLimitDelayMs = Math.min(retryAfterMs * 2, 15 * 60_000);
+        }
         const detail = retryAfterMs > 0
-          ? error.message + " Retrying after the server cooldown (" +
+          ? error.message + " Retrying after the rate-limit cooldown (" +
             Math.ceil(retryAfterMs / 1_000) + "s)."
           : error.message;
         this.notifyStreamSymbols("ERROR", detail);
-        void this.pollRestSnapshots();
         if (!(error instanceof SiftingIoHttpError) || ![401, 403, 422].includes(error.status)) {
           this.scheduleReconnect(retryAfterMs);
         }
@@ -712,6 +731,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
               for (const symbol of affected) {
                 if (status === "CONNECTED") {
                   this.subscribed.add(this.subscriptionKey(symbol));
+                  this.restFallbackSymbols.delete(symbol);
                   this.relayBlockedDetail = null;
                 } else if (status === "ERROR" || status === "DISCONNECTED") {
                   this.subscribed.delete(this.subscriptionKey(symbol));
@@ -727,6 +747,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           if (message.f === "ack" && message.op === "auth") {
             this.authenticated = true;
             this.retryDelayMs = 1_000;
+            this.relayRateLimitDelayMs = 60_000;
             this.maxSubscriptions = Number.isSafeInteger(message.max_subs) && Number(message.max_subs) >= 0
               ? Number(message.max_subs)
               : null;
@@ -740,6 +761,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
             for (const rawSymbol of message.symbols) {
               const symbol = String(rawSymbol).toUpperCase();
               this.subscribed.add(this.subscriptionKey(symbol));
+              this.restFallbackSymbols.delete(symbol);
               this.notify(symbol, "CONNECTED", "Backend relay · shared SiftingIO tick stream.");
             }
             return;
@@ -757,6 +779,9 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
               const symbol = String(rawSymbol).toUpperCase();
               this.subscribed.delete(this.subscriptionKey(symbol));
               this.pendingInitialSnapshots.delete(symbol);
+              if (!/rate.?limit|quota|too many requests/i.test(detail)) {
+                this.restFallbackSymbols.add(symbol);
+              }
               this.notify(symbol, "ERROR", detail + " REST snapshot fallback remains available.");
             }
             void this.pollRestSnapshots();
@@ -775,6 +800,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
             const previousTime = this.lastTickTime.get(symbol) ?? 0;
             if (quote.sourceTimeMs <= previousTime) return;
             this.lastTickTime.set(symbol, quote.sourceTimeMs);
+            this.restFallbackSymbols.delete(symbol);
             for (const listener of this.callbacks.get(symbol) ?? []) listener.onQuote(quote);
           }
         } catch {
@@ -808,7 +834,6 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     } catch (error) {
       const detail = describeSiftingIoRequestError(error, "backend relay");
       this.notifyStreamSymbols("ERROR", detail);
-      void this.pollRestSnapshots();
       this.scheduleReconnect();
     } finally {
       this.relaySessionOpening = false;
@@ -861,6 +886,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
 
         const stillNeeded = this.callbacks.has(instrumentId);
         const key = this.subscriptionKey(instrumentId);
+        if (!stillNeeded) this.restFallbackSymbols.delete(instrumentId);
         if (!stillNeeded && this.subscribed.has(key) && this.socket?.readyState === WebSocket.OPEN) {
           this.socket.send(JSON.stringify({
             op: "unsubscribe",
@@ -881,6 +907,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           this.restRequest = null;
           this.restRequestSymbols.clear();
           this.restPollRequested = false;
+          this.restFallbackSymbols.clear();
           if (this.connectTimer !== null) clearTimeout(this.connectTimer);
           this.connectTimer = null;
           this.clearPing();
