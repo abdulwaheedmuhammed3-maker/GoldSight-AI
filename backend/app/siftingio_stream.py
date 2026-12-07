@@ -1,10 +1,14 @@
 """SiftingIO live XAUUSD WebSocket feed and UTC-aligned candle aggregator."""
 from __future__ import annotations
 
+import asyncio
+import hmac
 import json
 import logging
 import math
 import os
+import queue
+import secrets
 import threading
 import time
 from datetime import datetime, timezone
@@ -68,11 +72,219 @@ _state.update({"connection_count": 0, "provider_tier": None, "max_connections": 
 _candles: dict[str, list[dict[str, Any]]] = {timeframe: [] for timeframe in TIMEFRAME_SECONDS}
 _active_candles: dict[str, dict[str, Any]] = {}
 
+# One backend-owned provider socket fans validated ticks out to all V2 clients.
+# Device keys are compared to SIFTING_API_KEY but are never retained or logged.
+RELAY_SUPPORTED_SYMBOLS = frozenset({
+    "XAUUSD", "XAGUSD", "XPTUSD", "XPDUSD", "XALUSD", "XCUUSD",
+    "XNIUSD", "XPBUSD", "XZNUSD", "WTIUSD", "UKOUSD", "NATGAS",
+    "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF",
+    "NZDUSD", "EURGBP",
+})
+RELAY_MAX_SUBSCRIPTIONS = 5
+RELAY_TICKET_TTL_SECONDS = 60
+_relay_sessions: dict[str, dict[str, Any]] = {}
+_internal_xau_required = False
+_provider_subscribed_symbols: set[str] = set()
+_provider_pending_symbols: set[str] = set()
+_last_tick_ms_by_symbol: dict[str, int] = {}
+
 
 def _set_state(**values: Any) -> None:
     with _lock:
         _state.update(values)
         _state["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+
+
+
+
+def _clean_relay_sessions_locked() -> None:
+    now_ms = int(time.time() * 1000)
+    expired = [
+        token for token, session in _relay_sessions.items()
+        if not session.get("claimed") and int(session.get("expires_at_ms", 0)) <= now_ms
+    ]
+    for token in expired:
+        _relay_sessions.pop(token, None)
+
+
+def _desired_stream_symbols() -> list[str]:
+    with _lock:
+        _clean_relay_sessions_locked()
+        desired: list[str] = []
+        if _internal_xau_required:
+            desired.append(SYMBOL)
+        for session in _relay_sessions.values():
+            for symbol in session["symbols"]:
+                if symbol not in desired:
+                    desired.append(symbol)
+        return desired
+
+
+def _product_for_symbol(symbol: str) -> str:
+    return "fx" if symbol in {
+        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
+    } else "com"
+
+
+def _group_symbols(symbols: list[str]) -> dict[str, list[str]]:
+    grouped: dict[str, list[str]] = {"com": [], "fx": []}
+    for symbol in symbols:
+        product = _product_for_symbol(symbol)
+        if symbol not in grouped[product]:
+            grouped[product].append(symbol)
+    return grouped
+
+
+def _queue_relay_event(queue_ref: asyncio.Queue, event: dict[str, Any]) -> None:
+    try:
+        queue_ref.put_nowait(event)
+    except asyncio.QueueFull:
+        try:
+            queue_ref.get_nowait()
+        except asyncio.QueueEmpty:
+            pass
+        try:
+            queue_ref.put_nowait(event)
+        except asyncio.QueueFull:
+            pass
+
+
+def _broadcast_relay_event(
+    event: dict[str, Any],
+    *,
+    symbol: str | None = None,
+    symbols: list[str] | None = None,
+) -> None:
+    with _lock:
+        _clean_relay_sessions_locked()
+        sessions = list(_relay_sessions.values())
+    allowed = set(symbols or [])
+    for session in sessions:
+        if symbol is not None and symbol not in session["symbols"]:
+            continue
+        if symbols is not None and not allowed.intersection(session["symbols"]):
+            continue
+        loop = session.get("loop")
+        queue_ref = session.get("queue")
+        if loop is None or queue_ref is None or loop.is_closed():
+            continue
+        try:
+            loop.call_soon_threadsafe(_queue_relay_event, queue_ref, dict(event))
+        except RuntimeError:
+            continue
+
+
+def _send_provider_subscription_diff(ws: websocket.WebSocketApp | None = None) -> None:
+    global _provider_subscribed_symbols, _provider_pending_symbols
+    socket = ws or _ws
+    if socket is None or not bool(_state.get("authenticated")):
+        return
+    desired = set(_desired_stream_symbols())
+    with _lock:
+        known = _provider_subscribed_symbols | _provider_pending_symbols
+        added = [symbol for symbol in _desired_stream_symbols() if symbol not in known]
+        removed = [symbol for symbol in known if symbol not in desired]
+        _provider_pending_symbols.update(added)
+        _provider_pending_symbols.difference_update(removed)
+    try:
+        for product, symbols in _group_symbols(removed).items():
+            if symbols:
+                socket.send(json.dumps({"op": "unsubscribe", "product": product, "symbols": symbols}))
+        for product, symbols in _group_symbols(added).items():
+            if symbols:
+                socket.send(json.dumps({"op": "subscribe", "product": product, "symbols": symbols}))
+    except Exception:
+        with _lock:
+            _provider_pending_symbols.difference_update(added)
+        LOGGER.exception("SiftingIO relay could not update upstream subscriptions")
+
+
+def set_internal_xau_required(required: bool) -> None:
+    """Reserve XAUUSD on the shared socket only while the backend scanner needs it."""
+    global _internal_xau_required
+    with _lock:
+        changed = _internal_xau_required != bool(required)
+        _internal_xau_required = bool(required)
+    if changed:
+        _send_provider_subscription_diff()
+
+
+def create_v2_relay_session(
+    api_key: str,
+    symbols: list[str],
+    loop: asyncio.AbstractEventLoop,
+) -> str:
+    """Issue a short-lived ticket only when the device key matches the backend key."""
+    configured_key = os.getenv("SIFTING_API_KEY", "").strip()
+    supplied_key = api_key.strip()
+    if not configured_key:
+        raise RuntimeError("The backend SIFTING_API_KEY is not configured.")
+    if not supplied_key or not hmac.compare_digest(supplied_key, configured_key):
+        raise PermissionError(
+            "The SiftingIO key on this device does not match the backend's configured key. "
+            "Use the same permitted key in TradeSight Settings and Render's SIFTING_API_KEY."
+        )
+
+    normalized: list[str] = []
+    for raw_symbol in symbols:
+        symbol = str(raw_symbol).strip().upper()
+        if symbol not in RELAY_SUPPORTED_SYMBOLS:
+            raise ValueError(f"Unsupported SiftingIO symbol: {symbol or 'empty'}.")
+        if symbol not in normalized:
+            normalized.append(symbol)
+    if not normalized:
+        raise ValueError("Select at least one SiftingIO instrument before connecting.")
+    if len(normalized) > RELAY_MAX_SUBSCRIPTIONS:
+        raise ValueError(f"SiftingIO allows no more than {RELAY_MAX_SUBSCRIPTIONS} selected subscriptions.")
+
+    with _lock:
+        _clean_relay_sessions_locked()
+        union = [SYMBOL] if _internal_xau_required else []
+        for session in _relay_sessions.values():
+            for symbol in session["symbols"]:
+                if symbol not in union:
+                    union.append(symbol)
+        for symbol in normalized:
+            if symbol not in union:
+                union.append(symbol)
+        if len(union) > RELAY_MAX_SUBSCRIPTIONS:
+            raise ValueError(
+                "The shared SiftingIO key has a five-symbol subscription limit. "
+                "The backend Gold stream already uses one slot, so include XAUUSD in the five selected instruments."
+            )
+        ticket = secrets.token_urlsafe(32)
+        _relay_sessions[ticket] = {
+            "symbols": normalized,
+            "queue": asyncio.Queue(maxsize=256),
+            "loop": loop,
+            "claimed": False,
+            "expires_at_ms": int(time.time() * 1000) + RELAY_TICKET_TTL_SECONDS * 1000,
+        }
+
+    # The single upstream socket is created only by this backend service.
+    start_xau_stream()
+    _send_provider_subscription_diff()
+    return ticket
+
+
+def claim_v2_relay_session(ticket: str) -> dict[str, Any] | None:
+    with _lock:
+        _clean_relay_sessions_locked()
+        session = _relay_sessions.get(ticket)
+        if session is None or session.get("claimed"):
+            return None
+        session["claimed"] = True
+        return {
+            "symbols": list(session["symbols"]),
+            "queue": session["queue"],
+        }
+
+
+def release_v2_relay_session(ticket: str) -> None:
+    with _lock:
+        _relay_sessions.pop(ticket, None)
+    _send_provider_subscription_diff()
 
 
 def _reject_tick(reason: str) -> None:
