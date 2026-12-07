@@ -70,7 +70,6 @@ def aggregate_aligned_timeframe(
     Missing source candles are omitted rather than filled with synthetic prices.
     """
     from datetime import datetime, timezone
-    from calendar import monthrange
 
     source_seconds = {
         "1m": 60, "5m": 300, "15m": 900, "30m": 1800,
