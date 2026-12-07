@@ -57,7 +57,7 @@ def test_tick_feed_telemetry_tracks_arrival_and_provider_gaps(monkeypatch):
     monkeypatch.setattr(stream, "_state", {"rejected_ticks": 0, "ticks_received": 0, "validation_rejections_by_reason": {}, "max_arrival_gap_seconds": 0.0, "max_provider_timestamp_gap_seconds": 0.0, "provider_timestamp_gap_events": 0})
     times = iter([10.0, 25.0])
     monkeypatch.setattr(stream.time, "monotonic", lambda: next(times))
-    monkeypatch.setattr(stream, "_valid_tick", lambda message: {"timestamp_ms": message["t"], "timestamp": "2026-11-10T00:00:00+00:00", "age_seconds": 0.0, "symbol": "XAUUSD", "price": 4050.0})
+    monkeypatch.setattr(stream, "_valid_tick", lambda message: {"timestamp_ms": message["t"], "timestamp": "2026-11-10T00:00:00+00:00", "age_seconds": 0.0, "symbol": "XAUUSD", "price": 4050.0, "bid": 4049.9, "ask": 4050.1})
     monkeypatch.setattr(stream, "_record_tick_as_candles", lambda tick: None)
     class FakeWS: pass
     stream._on_message(FakeWS(), '{"f":"tick","s":"XAUUSD","t":1000000}')
@@ -263,6 +263,8 @@ def test_first_siftingio_tick_logs_frame_and_validated_tick(monkeypatch, caplog)
         "age_seconds": 0.2,
         "symbol": "XAUUSD",
         "price": 4050.0,
+        "bid": 4049.9,
+        "ask": 4050.1,
     })
     monkeypatch.setattr(stream, "_record_tick_as_candles", lambda tick: None)
 
