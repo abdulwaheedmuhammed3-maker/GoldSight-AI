@@ -7,6 +7,7 @@ import {
 } from "../domain/trades/demo-portfolio";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
 import DemoAccountPanel from "./DemoAccountPanel";
+import LiveBrokerPositions from "./LiveBrokerPositions";
 import { formatInstrumentPrice } from "../domain/market-data/instrument-price-format";
 
 function formatNgn(value: number): string {
@@ -84,6 +85,7 @@ export default function PortfolioDashboard() {
 
   return (
     <div className="portfolio-dashboard">
+      <LiveBrokerPositions />
       <DemoAccountPanel />
 
       <section className="portfolio-intro surface">
