@@ -323,12 +323,6 @@ async def shared_stream(websocket: WebSocket, ticket: str = Query(..., min_lengt
             "f": "ack", "op": "auth", "tier": "backend-relay",
             "max_subs": len(symbols), "relay": True,
         })
-        products: dict[str, list[str]] = {"com": [], "fx": []}
-        for symbol in symbols:
-            products["fx" if symbol in FOREX_SYMBOLS else "com"].append(symbol)
-        for product, product_symbols in products.items():
-            if product_symbols:
-                await send({"f": "ack", "op": "subscribe", "product": product, "symbols": product_symbols})
         await send({
             "f": "status", "status": "CONNECTING", "symbols": symbols,
             "detail": "Using the backend-owned SiftingIO connection.",
@@ -355,17 +349,21 @@ async def shared_stream(websocket: WebSocket, ticket: str = Query(..., min_lengt
                 if frame.get("op") == "ping":
                     await send({"f": "pong", "relay": True})
                 elif frame.get("op") in {"subscribe", "unsubscribe"}:
-                    product = frame.get("product")
+                    # The relay client may request only symbols in its short-lived
+                    # ticket. The provider ACK is forwarded by the single upstream
+                    # socket; do not claim LIVE merely because this relay accepted it.
                     requested = frame.get("symbols")
-                    accepted = [
-                        str(item).upper() for item in requested
-                        if isinstance(item, str) and str(item).upper() in symbols
-                    ] if isinstance(requested, list) else []
-                    if accepted:
-                        await send({
-                            "f": "ack", "op": frame["op"], "product": product,
-                            "symbols": accepted,
-                        })
+                    if isinstance(requested, list):
+                        invalid = [
+                            str(item).upper() for item in requested
+                            if not isinstance(item, str) or str(item).upper() not in symbols
+                        ]
+                        if invalid:
+                            await send({
+                                "f": "status", "status": "ERROR",
+                                "symbols": invalid,
+                                "detail": "Requested symbols are not included in this backend relay session.",
+                            })
 
         event_task = asyncio.create_task(send_provider_events())
         receive_task = asyncio.create_task(receive_client_frames())
