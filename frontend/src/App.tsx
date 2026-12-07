@@ -1182,7 +1182,7 @@ export default function App() {
     setDemoAccount(account);
     writeAppCache('goldsight-demo-account-snapshot-v1', account);
   };
-  const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
+  const [, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [demoAutoTradeMessage, setDemoAutoTradeMessage] = useState('')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
   const [demoBusy, setDemoBusy] = useState(false)
