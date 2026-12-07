@@ -68,7 +68,7 @@ _state: dict[str, Any] = {
 _last_tick_ms = 0
 _last_arrival_monotonic: float | None = None
 _last_provider_tick_ms: int | None = None
-_state.update({"connection_count": 0, "provider_tier": None, "max_connections": None, "active_connections": None, "max_subscriptions": None, "last_connected_at": None, "last_disconnected_at": None, "last_arrival_gap_seconds": None, "max_arrival_gap_seconds": 0.0, "last_provider_timestamp_gap_seconds": None, "max_provider_timestamp_gap_seconds": 0.0, "provider_timestamp_gap_events": 0, "validation_rejections_by_reason": {}, "partial_candles_discarded": 0, "recovered_active_candles": 0, "active_candles_not_signal_eligible": 0, "control_ping_frames_received": 0, "control_pong_frames_received": 0, "last_control_ping_at": None, "last_control_pong_at": None, "application_pings_sent": 0, "last_application_ping_at": None, "application_pongs_received": 0, "last_application_pong_at": None, "last_provider_frame_at": None, "last_provider_frame_type": None, "tick_frames_received": 0, "first_tick_frame_at": None, "first_valid_tick_at": None})
+_state.update({"connection_count": 0, "provider_tier": None, "max_connections": None, "active_connections": None, "max_subscriptions": None, "last_connected_at": None, "last_disconnected_at": None, "last_arrival_gap_seconds": None, "max_arrival_gap_seconds": 0.0, "last_provider_timestamp_gap_seconds": None, "max_provider_timestamp_gap_seconds": 0.0, "provider_timestamp_gap_events": 0, "validation_rejections_by_reason": {}, "partial_candles_discarded": 0, "recovered_active_candles": 0, "active_candles_not_signal_eligible": 0, "control_ping_frames_received": 0, "control_pong_frames_received": 0, "last_control_ping_at": None, "last_control_pong_at": None, "application_pings_sent": 0, "last_application_ping_at": None, "application_pongs_received": 0, "last_application_pong_at": None, "last_provider_frame_at": None, "last_provider_frame_type": None, "tick_frames_received": 0, "first_tick_frame_at": None, "first_valid_tick_at": None, "market_ticks": {}})
 _candles: dict[str, list[dict[str, Any]]] = {timeframe: [] for timeframe in TIMEFRAME_SECONDS}
 _active_candles: dict[str, dict[str, Any]] = {}
 
@@ -337,9 +337,7 @@ def _valid_tick(message: dict[str, Any], now_ms: int | None = None) -> dict[str,
             _reject_tick("future_provider_timestamp")
             return None
         with _lock:
-            previous_ms = _last_tick_ms_by_symbol.get(
-                symbol, _last_tick_ms if symbol == SYMBOL else 0,
-            )
+            previous_ms = _last_tick_ms if symbol == SYMBOL else _last_tick_ms_by_symbol.get(symbol, 0)
             if stamp_ms <= previous_ms:
                 _reject_tick("duplicate_or_out_of_order_timestamp")
                 return None
@@ -677,6 +675,7 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
                 already_authenticated = bool(_state.get("authenticated"))
                 _provider_subscribed_symbols.clear()
                 _provider_pending_symbols.clear()
+                _provider_initial_ticks_pending.clear()
             if not already_authenticated:
                 _set_state(
                     authenticated=True,
