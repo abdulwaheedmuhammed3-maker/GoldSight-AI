@@ -233,7 +233,11 @@ public class TradeSightOverlayService extends Service {
       saveState();
       showPanel();
     } else if (ACTION_UPDATE.equals(intent.getAction())) {
-      if (panelEnabled) showPanel();
+      // The app only sends updates while its saved floating-panel setting is enabled.
+      // Treat an update as a restore request after Android has restarted the service.
+      panelEnabled = true;
+      saveState();
+      showPanel();
     }
 
     refreshNotification();
@@ -390,7 +394,7 @@ public class TradeSightOverlayService extends Service {
       ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
       : WindowManager.LayoutParams.TYPE_PHONE;
     int availableWidth = getResources().getDisplayMetrics().widthPixels - dp(24);
-    int panelWidth = Math.min(dp(286), Math.max(dp(238), availableWidth));
+    int panelWidth = Math.min(dp(270), Math.max(dp(200), availableWidth));
     params = new WindowManager.LayoutParams(
       panelWidth, WindowManager.LayoutParams.WRAP_CONTENT, type,
       WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
