@@ -165,6 +165,8 @@ def _broadcast_relay_event(
         sessions = list(_relay_sessions.values())
     allowed = set(symbols or [])
     for session in sessions:
+        if not session.get("claimed"):
+            continue
         if symbol is not None and symbol not in session["symbols"]:
             continue
         if symbols is not None and not allowed.intersection(session["symbols"]):
