@@ -299,9 +299,12 @@ def _reject_tick(reason: str) -> None:
 
 
 def _valid_tick(message: dict[str, Any], now_ms: int | None = None) -> dict[str, Any] | None:
-    """Validate SiftingIO tick frame; reject stale, future, malformed and replayed ticks."""
+    """Validate a fresh SiftingIO tick for any subscribed Forex or commodity symbol."""
     global _last_tick_ms
-    if message.get("f") != "tick" or str(message.get("s", "")).upper() != SYMBOL:
+    if message.get("f") != "tick":
+        return None
+    symbol = str(message.get("s") or "").upper()
+    if symbol not in _desired_stream_symbols():
         return None
     try:
         stamp = message.get("t")
@@ -331,24 +334,26 @@ def _valid_tick(message: dict[str, Any], now_ms: int | None = None) -> dict[str,
             _reject_tick("future_provider_timestamp")
             return None
         with _lock:
-            if stamp_ms <= _last_tick_ms:
+            previous_ms = _last_tick_ms_by_symbol.get(symbol, 0)
+            if stamp_ms <= previous_ms:
                 _reject_tick("duplicate_or_out_of_order_timestamp")
                 return None
-            _last_tick_ms = stamp_ms
+            _last_tick_ms_by_symbol[symbol] = stamp_ms
+            if symbol == SYMBOL:
+                _last_tick_ms = stamp_ms
         return {
-            "symbol": SYMBOL,
+            "symbol": symbol,
             "price": values[0],
             "bid": values[1],
             "ask": values[2],
             "timestamp_ms": stamp_ms,
             "timestamp": datetime.fromtimestamp(stamp_ms / 1000, timezone.utc).isoformat(),
             "age_seconds": max(0.0, round(age_seconds, 3)),
-            "source": "SiftingIO WebSocket com tick",
+            "source": f"SiftingIO WebSocket {_product_for_symbol(symbol)} tick",
         }
     except (TypeError, ValueError, OverflowError):
         _reject_tick("malformed_tick")
         return None
-
 
 def _new_active_candle(
     timeframe: str, bucket: int, price: float, tick_ms: int, *,
