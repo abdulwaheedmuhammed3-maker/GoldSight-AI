@@ -607,7 +607,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           "Content-Type": "application/json",
         },
         cache: "no-store",
-        body: JSON.stringify({ symbols: this.activeStreamSymbols() }),
+        body: JSON.stringify({ symbols: [...this.streamSymbols] }),
       });
       if (!response.ok) {
         const error = await siftingIoResponseError(response, "backend stream session");
