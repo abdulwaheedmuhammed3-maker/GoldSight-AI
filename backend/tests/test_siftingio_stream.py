@@ -1,3 +1,5 @@
+import pytest
+
 from app import siftingio_stream as stream
 
 
@@ -68,6 +70,11 @@ def test_tick_feed_telemetry_tracks_arrival_and_provider_gaps(monkeypatch):
 
 
 def test_websocket_waits_for_auth_ack_before_subscribing(monkeypatch):
+    monkeypatch.setattr(stream, "_internal_xau_required", True)
+    monkeypatch.setattr(stream, "_relay_sessions", {})
+    monkeypatch.setattr(stream, "_provider_subscribed_symbols", set())
+    monkeypatch.setattr(stream, "_provider_pending_symbols", set())
+    monkeypatch.setattr(stream, "_provider_initial_ticks_pending", set())
     sent = []
     started_threads = []
     state = {}
@@ -283,3 +290,113 @@ def test_first_tick_validation_rejection_is_logged(monkeypatch, caplog):
     assert state["rejected_ticks"] == 2
     assert "SIFTING_DIAGNOSTIC first_tick_rejected reason=stale_provider_timestamp" in caplog.text
     assert caplog.text.count("first_tick_rejected") == 1
+
+
+
+def test_valid_siftingio_forex_tick_is_normalized(monkeypatch):
+    monkeypatch.setattr(stream, "_last_tick_ms_by_symbol", {})
+    tick = stream._valid_tick({
+        "f": "tick", "s": "EURUSD", "p": "1.08425",
+        "b": "1.08420", "a": "1.08430", "t": 1_800_000_000_000,
+    }, now_ms=1_800_000_000_000)
+    assert tick is not None
+    assert tick["symbol"] == "EURUSD"
+    assert tick["price"] == 1.08425
+    assert tick["source"].endswith("fx tick")
+
+
+def test_backend_one_connection_subscribes_gold_and_fx_after_auth_ack(monkeypatch):
+    import json
+
+    state = {}
+    sent = []
+    monkeypatch.setattr(stream, "_state", state)
+    monkeypatch.setattr(stream, "_internal_xau_required", True)
+    monkeypatch.setattr(stream, "_relay_sessions", {
+        "session": {
+            "symbols": ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "EURGBP"],
+            "expires_at_ms": 9_999_999_999_999,
+            "claimed": True,
+        },
+    })
+    monkeypatch.setattr(stream, "_provider_subscribed_symbols", set())
+    monkeypatch.setattr(stream, "_provider_pending_symbols", set())
+    monkeypatch.setattr(stream, "_provider_initial_ticks_pending", set())
+    started_threads = []
+
+    class FakeWS:
+        def send(self, message):
+            sent.append(json.loads(message))
+
+    class FakeThread:
+        def __init__(self, *args, **kwargs):
+            started_threads.append(kwargs)
+        def start(self):
+            return None
+
+    monkeypatch.setattr(stream.threading, "Thread", FakeThread)
+    ws = FakeWS()
+    stream._on_open(ws)
+    stream._on_message(
+        ws,
+        '{"f":"ack","op":"auth","tier":"free","max_conn":1,"max_subs":5,"active_conn":1}',
+    )
+
+    assert sent[:2] == [
+        {"op": "subscribe", "product": "com", "symbols": ["XAUUSD"]},
+        {"op": "subscribe", "product": "fx", "symbols": ["EURUSD", "GBPUSD", "USDJPY", "EURGBP"]},
+    ]
+    assert sent[2] == {"op": "ping"}
+    assert state["authenticated"] is True
+    assert state["max_connections"] == 1
+    assert state["active_connections"] == 1
+    assert len(started_threads) == 1
+
+
+def test_relay_session_requires_same_backend_key_and_never_stores_it(monkeypatch):
+    import asyncio
+
+    monkeypatch.setenv("SIFTING_API_KEY", "configured-server-key")
+    monkeypatch.setattr(stream, "_internal_xau_required", False)
+    monkeypatch.setattr(stream, "_relay_sessions", {})
+    monkeypatch.setattr(stream, "start_xau_stream", lambda: None)
+    monkeypatch.setattr(stream, "_send_provider_subscription_diff", lambda: None)
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(PermissionError):
+            stream.create_v2_relay_session("different-device-key", ["EURUSD"], loop)
+        ticket = stream.create_v2_relay_session("configured-server-key", ["EURUSD"], loop)
+        session = stream.claim_v2_relay_session(ticket)
+        assert session is not None
+        assert session["symbols"] == ["EURUSD"]
+        assert "configured-server-key" not in repr(stream._relay_sessions)
+        stream.release_v2_relay_session(ticket)
+        assert ticket not in stream._relay_sessions
+    finally:
+        loop.close()
+
+
+def test_relay_session_applies_one_shared_five_symbol_limit(monkeypatch):
+    import asyncio
+
+    monkeypatch.setenv("SIFTING_API_KEY", "configured-server-key")
+    monkeypatch.setattr(stream, "_internal_xau_required", True)
+    monkeypatch.setattr(stream, "_relay_sessions", {})
+    monkeypatch.setattr(stream, "start_xau_stream", lambda: None)
+    monkeypatch.setattr(stream, "_send_provider_subscription_diff", lambda: None)
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(ValueError, match="five-symbol subscription limit"):
+            stream.create_v2_relay_session(
+                "configured-server-key",
+                ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "EURGBP"],
+                loop,
+            )
+        ticket = stream.create_v2_relay_session(
+            "configured-server-key",
+            ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD"],
+            loop,
+        )
+        stream.release_v2_relay_session(ticket)
+    finally:
+        loop.close()
