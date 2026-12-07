@@ -186,6 +186,21 @@ def _safe_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
                     if not math.isfinite(value) or abs(value) > 1e15:
                         raise ValueError(f"{key}.{field} is outside the accepted range.")
                     item[field] = value
+            for field, max_len in (("trade_targets", 4), ("reached_targets", 4)):
+                if field in record:
+                    values = record[field]
+                    if not isinstance(values, list) or len(values) > max_len:
+                        raise ValueError(f"{key}.{field} must be a list of at most {max_len} items.")
+                    clean_values: list[float | int] = []
+                    for value in values:
+                        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+                            raise ValueError(f"{key}.{field} items must be finite numbers.")
+                        if field == "trade_targets" and float(value) <= 0:
+                            raise ValueError(f"{key}.{field} prices must be positive.")
+                        if field == "reached_targets" and (int(value) != value or not 1 <= int(value) <= 4):
+                            raise ValueError(f"{key}.{field} must contain target numbers 1 through 4.")
+                        clean_values.append(int(value) if field == "reached_targets" else float(value))
+                    item[field] = clean_values
             clean.append(item)
         return clean
 
