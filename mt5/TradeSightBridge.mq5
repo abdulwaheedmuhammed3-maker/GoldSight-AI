@@ -21,11 +21,11 @@ input int MaxClosedTradeRecords = 50;
 // The server has a separate MT5_EXECUTION_ENABLED switch; both must be ON.
 input bool EnableOrderExecution = false;
 input bool AllowLiveTrading = false;
-input double MaxRiskPercent = 0.5;
+input double MaxRiskPercent = 1.0;
 input int MaxOpenPositions = 3;
 input int MaxSpreadPoints = 250;
 input int MaxDeviationPoints = 30;
-input int MaxEntryDeviationPoints = 500;
+input int MaxEntryDeviationPoints = 100;
 input int CommandPollSeconds = 2;
 input string SymbolAliasXAUUSD = "XAUUSD";
 input string SymbolAliasBTCUSD = "BTCUSD";
@@ -61,19 +61,51 @@ string PositionRecordsJson()
       if(!first) out+=",";
       first=false;
       long type=PositionGetInteger(POSITION_TYPE);
+      double currentPrice=PositionGetDouble(POSITION_PRICE_CURRENT);
+      int targetCount=0;
+      string countKey="TS_COUNT_"+(string)ticket;
+      if(GlobalVariableCheck(countKey)) targetCount=(int)GlobalVariableGet(countKey);
+      targetCount=MathMax(0,MathMin(4,targetCount));
+
       out+="{";
       out+="\"ticket\":\""+(string)ticket+"\",";
       out+="\"symbol\":\""+JsonEscape(PositionGetString(POSITION_SYMBOL))+"\",";
       out+="\"type\":\""+(type==POSITION_TYPE_BUY ? "BUY" : "SELL")+"\",";
-      out+="\"volume\":"+DoubleToString(PositionGetDouble(POSITION_VOLUME),2)+",";
+      out+="\"volume\":"+DoubleToString(PositionGetDouble(POSITION_VOLUME),8)+",";
       out+="\"price_open\":"+DoubleToString(PositionGetDouble(POSITION_PRICE_OPEN),8)+",";
-      out+="\"price_current\":"+DoubleToString(PositionGetDouble(POSITION_PRICE_CURRENT),8)+",";
+      out+="\"price_current\":"+DoubleToString(currentPrice,8)+",";
       out+="\"stop_loss\":"+DoubleToString(PositionGetDouble(POSITION_SL),8)+",";
       out+="\"take_profit\":"+DoubleToString(PositionGetDouble(POSITION_TP),8)+",";
       out+="\"profit\":"+DoubleToString(PositionGetDouble(POSITION_PROFIT),2)+",";
       out+="\"swap\":"+DoubleToString(PositionGetDouble(POSITION_SWAP),2)+",";
-      out+="\"time\":"+(string)PositionGetInteger(POSITION_TIME);
-      out+="}";
+      out+="\"time\":"+(string)PositionGetInteger(POSITION_TIME)+",";
+
+      out+="\"trade_targets\":[";
+      for(int target=1;target<=targetCount;target++)
+      {
+         string targetKey="TS_TP"+(string)target+"_"+(string)ticket;
+         if(!GlobalVariableCheck(targetKey)) continue;
+         if(target>1) out+=",";
+         out+=DoubleToString(GlobalVariableGet(targetKey),8);
+      }
+      out+="],\"reached_targets\":[";
+      bool firstReached=true;
+      for(int target=1;target<=targetCount;target++)
+      {
+         string targetKey="TS_TP"+(string)target+"_"+(string)ticket;
+         string hitKey="TS_TP"+(string)target+"_HIT_"+(string)ticket;
+         if(!GlobalVariableCheck(targetKey)) continue;
+         double level=GlobalVariableGet(targetKey);
+         bool crossed=(type==POSITION_TYPE_BUY ? currentPrice>=level : currentPrice<=level);
+         bool recorded=GlobalVariableCheck(hitKey) && GlobalVariableGet(hitKey)>=1.0;
+         if(crossed || recorded)
+         {
+            if(!firstReached) out+=",";
+            firstReached=false;
+            out+=(string)target;
+         }
+      }
+      out+="]}";
    }
    return out+"]";
 }
@@ -671,36 +703,57 @@ void ManagePartialExits()
       string comment=PositionGetString(POSITION_COMMENT);
       if(StringFind(comment,"TS:")!=0) continue;
 
-      string targetKey="TS_TP3_"+(string)ticket;
-      string doneKey="TS_TP3_DONE_"+(string)ticket;
-      if(!GlobalVariableCheck(targetKey) || !GlobalVariableCheck(doneKey)) continue;
-      if(GlobalVariableGet(doneKey)>=1.0) continue;
+      string countKey="TS_COUNT_"+(string)ticket;
+      if(!GlobalVariableCheck(countKey)) continue;
+      int targetCount=MathMax(0,MathMin(4,(int)GlobalVariableGet(countKey)));
+      if(targetCount<2) continue;
 
-      double target=GlobalVariableGet(targetKey);
       string symbol=PositionGetString(POSITION_SYMBOL);
       long type=PositionGetInteger(POSITION_TYPE);
       MqlTick tick;
       if(!SymbolInfoTick(symbol,tick)) continue;
-      bool reached=(type==POSITION_TYPE_BUY ? tick.bid>=target : tick.ask<=target);
-      if(!reached) continue;
+      double currentPrice=(type==POSITION_TYPE_BUY ? tick.bid : tick.ask);
 
-      double volume=PositionGetDouble(POSITION_VOLUME);
-      double minimum=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN);
-      double step=SymbolInfoDouble(symbol,SYMBOL_VOLUME_STEP);
-      if(step<=0 || volume<=0) continue;
-      double closeVolume=MathFloor((volume*0.5)/step+1e-8)*step;
-      closeVolume=NormalizeDouble(closeVolume,8);
-      if(closeVolume<minimum || volume-closeVolume<minimum) closeVolume=volume;
-
-      g_trade.SetDeviationInPoints((ulong)MathMax(0,MaxDeviationPoints));
-      bool closed=(closeVolume>=volume-1e-8)
-         ? g_trade.PositionClose(ticket,(ulong)MathMax(0,MaxDeviationPoints))
-         : g_trade.PositionClosePartial(ticket,closeVolume,(ulong)MathMax(0,MaxDeviationPoints));
-      uint retcode=g_trade.ResultRetcode();
-      if(closed && (retcode==TRADE_RETCODE_DONE || retcode==TRADE_RETCODE_DONE_PARTIAL))
+      // TP1/TP2/TP3 close half of the remaining volume. The final target
+      // remains attached to the broker position as its server-side take profit.
+      for(int target=1;target<targetCount;target++)
       {
-         GlobalVariableSet(doneKey,1.0);
-         Print("TradeSight partial exit executed at TP3. Ticket=",ticket," volume=",closeVolume);
+         string targetKey="TS_TP"+(string)target+"_"+(string)ticket;
+         string doneKey="TS_TP"+(string)target+"_DONE_"+(string)ticket;
+         string hitKey="TS_TP"+(string)target+"_HIT_"+(string)ticket;
+         if(!GlobalVariableCheck(targetKey)) continue;
+
+         double level=GlobalVariableGet(targetKey);
+         bool reached=(type==POSITION_TYPE_BUY ? currentPrice>=level : currentPrice<=level);
+         if(!reached) continue;
+         GlobalVariableSet(hitKey,1.0);
+         if(GlobalVariableCheck(doneKey) && GlobalVariableGet(doneKey)>=1.0) continue;
+
+         if(!PositionSelectByTicket(ticket)) break;
+         double volume=PositionGetDouble(POSITION_VOLUME);
+         double minimum=SymbolInfoDouble(symbol,SYMBOL_VOLUME_MIN);
+         double step=SymbolInfoDouble(symbol,SYMBOL_VOLUME_STEP);
+         if(step<=0 || volume<=minimum) continue;
+
+         double closeVolume=MathFloor((volume*0.5)/step+1e-8)*step;
+         closeVolume=NormalizeDouble(closeVolume,VolumePrecision(step));
+         if(closeVolume<minimum || volume-closeVolume<minimum) continue;
+
+         g_trade.SetDeviationInPoints((ulong)MathMax(0,MaxDeviationPoints));
+         bool closed=false;
+         if((ENUM_ACCOUNT_MARGIN_MODE)AccountInfoInteger(ACCOUNT_MARGIN_MODE)==ACCOUNT_MARGIN_MODE_RETAIL_HEDGING)
+            closed=g_trade.PositionClosePartial(ticket,closeVolume,(ulong)MathMax(0,MaxDeviationPoints));
+         else if(type==POSITION_TYPE_BUY)
+            closed=g_trade.Sell(closeVolume,symbol,0.0,0.0,0.0,"TS partial TP"+(string)target);
+         else
+            closed=g_trade.Buy(closeVolume,symbol,0.0,0.0,0.0,"TS partial TP"+(string)target);
+
+         uint retcode=g_trade.ResultRetcode();
+         if(closed && (retcode==TRADE_RETCODE_DONE || retcode==TRADE_RETCODE_DONE_PARTIAL))
+         {
+            GlobalVariableSet(doneKey,1.0);
+            Print("TradeSight partial exit confirmed at TP",target,". Position=",ticket," volume=",closeVolume);
+         }
       }
    }
 }
