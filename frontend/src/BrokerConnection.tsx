@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { readDataCache, writeDataCache } from './dataCache'
 
-const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
+const API = 'https://goldsight-ai-api.onrender.com'
 
 type Position = {
   ticket?: string; symbol?: string; type?: string; volume?: number
