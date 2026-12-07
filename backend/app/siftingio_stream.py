@@ -116,6 +116,8 @@ def _desired_stream_symbols() -> list[str]:
         if _internal_xau_required:
             desired.append(SYMBOL)
         for session in _relay_sessions.values():
+            if not session.get("claimed"):
+                continue
             for symbol in session["symbols"]:
                 if symbol not in desired:
                     desired.append(symbol)
@@ -294,9 +296,8 @@ def create_v2_relay_session(
                 "initial": True,
             })
 
-    # The single upstream socket is created only by this backend service.
-    start_xau_stream()
-    _send_provider_subscription_diff()
+    # The ticket reserves capacity but does not start or extend an upstream
+    # subscription until the browser claims it over the relay WebSocket.
     return ticket
 
 
@@ -307,10 +308,16 @@ def claim_v2_relay_session(ticket: str) -> dict[str, Any] | None:
         if session is None or session.get("claimed"):
             return None
         session["claimed"] = True
-        return {
+        result = {
             "symbols": list(session["symbols"]),
             "queue": session["queue"],
         }
+
+    # The WebSocket is now actually in use; only now does it affect upstream
+    # subscriptions or the one-connection provider allowance.
+    start_xau_stream()
+    _send_provider_subscription_diff()
+    return result
 
 
 def release_v2_relay_session(ticket: str) -> None:
