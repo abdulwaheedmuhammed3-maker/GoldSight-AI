@@ -1,3 +1,8 @@
+import io
+import json
+import urllib.error
+from email.message import Message
+
 import pytest
 
 from fastapi import HTTPException
@@ -139,6 +144,73 @@ def test_proxy_requires_user_supplied_api_key():
         "/api/v1/direct-feed/siftingio/quote/commodities/XAUUSD",
     )
     assert response.status_code == 422
+
+
+def test_proxy_preserves_burst_rate_limit_code_and_retry_after(monkeypatch):
+    headers = Message()
+    headers["Retry-After"] = "17"
+    headers["X-RateLimit-Limit"] = "60"
+    headers["X-RateLimit-Remaining"] = "0"
+    error = urllib.error.HTTPError(
+        "https://api.sifting.io/v1/snapshot/forex",
+        429,
+        "Too Many Requests",
+        headers,
+        io.BytesIO(json.dumps({
+            "error": "rate_limit_exceeded",
+            "message": "Burst limit exhausted",
+            "retry_after": 17,
+        }).encode()),
+    )
+
+    def raise_provider_error(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(proxy.urllib.request, "urlopen", raise_provider_error)
+
+    with pytest.raises(HTTPException) as raised:
+        proxy._provider_json("/v1/snapshot/forex", "sft_test_key")
+
+    assert raised.value.status_code == 429
+    assert "REST rate limit reached" in raised.value.detail
+    assert "17 seconds" in raised.value.detail
+    assert raised.value.headers["Retry-After"] == "17"
+    assert raised.value.headers["X-RateLimit-Remaining"] == "0"
+
+
+def test_proxy_distinguishes_exhausted_monthly_quota_from_burst_rate_limit(monkeypatch):
+    headers = Message()
+    headers["Retry-After"] = "86400"
+    headers["X-Quota-Limit"] = "10000"
+    headers["X-Quota-Used"] = "10000"
+    headers["X-Quota-Remaining"] = "0"
+    error = urllib.error.HTTPError(
+        "https://api.sifting.io/v1/last/quote/commodities/XAUUSD",
+        429,
+        "Too Many Requests",
+        headers,
+        io.BytesIO(json.dumps({
+            "error": "monthly_quota_exceeded",
+            "message": "Monthly REST allowance exhausted",
+            "quota": 10000,
+            "used": 10000,
+            "retry_after": 86400,
+        }).encode()),
+    )
+
+    def raise_provider_error(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(proxy.urllib.request, "urlopen", raise_provider_error)
+
+    with pytest.raises(HTTPException) as raised:
+        proxy._provider_json("/v1/last/quote/commodities/XAUUSD", "sft_test_key")
+
+    assert raised.value.status_code == 429
+    assert "monthly REST quota exhausted" in raised.value.detail
+    assert "10000/10000" in raised.value.detail
+    assert raised.value.headers["Retry-After"] == "86400"
+    assert raised.value.headers["X-Quota-Remaining"] == "0"
 
 
 def test_provider_quote_validation_rejects_crossed_or_wrong_symbol_quotes():

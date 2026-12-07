@@ -29,7 +29,29 @@ interface SiftingFrame {
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "https://goldsight-ai-api.onrender.com").replace(/\/$/, "");
 
-async function siftingIoResponseError(response: Response, operation: string): Promise<Error> {
+export class SiftingIoHttpError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfterMs: number,
+  ) {
+    super(message);
+    this.name = "SiftingIoHttpError";
+  }
+}
+
+export function parseSiftingIoRetryAfter(
+  header: string | null,
+  nowMs = Date.now(),
+): number {
+  if (!header) return 0;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds) && seconds > 0) return Math.ceil(seconds * 1_000);
+  const retryAt = Date.parse(header);
+  return Number.isFinite(retryAt) ? Math.max(0, retryAt - nowMs) : 0;
+}
+
+export async function siftingIoResponseError(response: Response, operation: string): Promise<Error> {
   let detail = "";
   try {
     const payload: unknown = await response.json();
@@ -42,9 +64,14 @@ async function siftingIoResponseError(response: Response, operation: string): Pr
   } catch {
     // Keep the HTTP status even when the proxy/provider response is not JSON.
   }
-  return new Error(
-    operation + " returned HTTP " + response.status + (detail ? ": " + detail : "."),
-  );
+  const message = operation + " returned HTTP " + response.status + (detail ? ": " + detail : ".");
+  if (response.status === 429) {
+    // Never immediately retry an exhausted quota. When the provider omits
+    // Retry-After, use a conservative one-minute cooldown.
+    const retryAfterMs = Math.max(60_000, parseSiftingIoRetryAfter(response.headers.get("Retry-After")));
+    return new SiftingIoHttpError(message, response.status, retryAfterMs);
+  }
+  return new SiftingIoHttpError(message, response.status, 0);
 }
 
 
@@ -328,6 +355,9 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private restPollTimer: ReturnType<typeof setInterval> | null = null;
   private restRequest: AbortController | null = null;
+  private readonly restRequestSymbols = new Set<string>();
+  private restPollRequested = false;
+  private restBackoffUntilMs = 0;
   private retryDelayMs = 1_000;
   private maxSubscriptions: number | null = null;
   private readonly callbacks = new Map<string, Set<FeedCallbacks>>();
@@ -409,13 +439,34 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     this.restPollTimer = setInterval(() => void this.pollRestSnapshots(), 6 * 60_000);
   }
 
+  private applyRestRateLimit(error: unknown): boolean {
+    if (!(error instanceof SiftingIoHttpError) || error.status !== 429) return false;
+    this.restBackoffUntilMs = Math.max(
+      this.restBackoffUntilMs,
+      Date.now() + Math.max(60_000, error.retryAfterMs),
+    );
+    return true;
+  }
+
   private async pollRestSnapshots(): Promise<void> {
-    if (this.stopped || this.restRequest) return;
+    if (this.stopped) return;
     const restSymbols = this.activeSymbols().filter((symbol) => !this.isStreamingSymbol(symbol));
     if (restSymbols.length === 0) return;
+    if (Date.now() < this.restBackoffUntilMs) return;
+
+    if (this.restRequest) {
+      // A close/error callback can request fallback while an earlier snapshot
+      // is still in flight. Queue only symbols not already covered by it.
+      if (restSymbols.some((symbol) => !this.restRequestSymbols.has(symbol))) {
+        this.restPollRequested = true;
+      }
+      return;
+    }
 
     const controller = new AbortController();
     this.restRequest = controller;
+    this.restRequestSymbols.clear();
+    for (const symbol of restSymbols) this.restRequestSymbols.add(symbol);
     // A hung REST request must not lock the shared fallback forever.
     const requestTimeout = setTimeout(() => controller.abort(), 12_000);
     try {
@@ -474,11 +525,15 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
         } catch (error) {
           if (controller.signal.aborted) return;
           const detail = describeSiftingIoRequestError(error, "Forex snapshot");
+          const rateLimited = this.applyRestRateLimit(error);
           // A failed fallback request may finish after the WebSocket has
           // already acknowledged a subscription. Do not overwrite its LIVE state.
           for (const symbol of fxSymbols) {
             if (!this.isStreamingSymbol(symbol)) this.notify(symbol, "ERROR", detail);
           }
+          // The account-wide REST allowance is shared by FX and commodities.
+          // Do not make a second commodity request after the batch was rate-limited.
+          if (rateLimited) return;
         }
       }
 
@@ -508,6 +563,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           this.notify(symbol, "CONNECTED", "REST midpoint snapshot · refreshes every 6 minutes.");
         } catch (error) {
           if (controller.signal.aborted) return;
+          this.applyRestRateLimit(error);
           // Do not let a late REST failure overwrite an acknowledged live stream.
           if (!this.isStreamingSymbol(symbol)) {
             this.notify(
@@ -516,11 +572,20 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
               describeSiftingIoRequestError(error, symbol + " commodity quote"),
             );
           }
+          if (error instanceof SiftingIoHttpError && error.status === 429) return;
         }
       }
     } finally {
       clearTimeout(requestTimeout);
-      if (this.restRequest === controller) this.restRequest = null;
+      if (this.restRequest === controller) {
+        this.restRequest = null;
+        this.restRequestSymbols.clear();
+      }
+      const pollQueued = this.restPollRequested;
+      this.restPollRequested = false;
+      if (pollQueued && !this.stopped && Date.now() >= this.restBackoffUntilMs) {
+        void Promise.resolve().then(() => this.pollRestSnapshots());
+      }
     }
   }
 
@@ -573,7 +638,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
             (maxConnections === 1 || (activeConnections !== null && activeConnections >= maxConnections));
           if (finalConnectionSlot) {
             this.notifyStreamSymbols(
-              "DISCONNECTED",
+              "CONNECTING",
               "This connection would use the final SiftingIO WebSocket slot. TradeSight reserves one slot for the backend XAUUSD signal feed; this client is switching to REST snapshots.",
             );
             socket.close(1000, "TradeSight backend stream reserved");
@@ -595,7 +660,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
         if (message.f === "error") {
           if (String(message.code ?? "").toLowerCase() === "max_connections") {
             this.notifyStreamSymbols(
-              "DISCONNECTED",
+              "CONNECTING",
               "SiftingIO's concurrent-connection limit is occupied. This client is switching to REST snapshots and pausing WebSocket retries so the backend can use the available slot.",
             );
             void this.pollRestSnapshots();
@@ -663,7 +728,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       const connectionLimitReached = /max[_ -]?connections/i.test(closeReason);
       if (yieldedToBackend || connectionLimitReached) {
         this.notifyStreamSymbols(
-          "DISCONNECTED",
+          "CONNECTING",
           yieldedToBackend
             ? "This one-connection SiftingIO tier is reserved for TradeSight's backend XAUUSD signal feed. REST snapshots remain active in this client."
             : "SiftingIO's connection slot is already occupied. REST snapshots remain active; WebSocket retries are paused to avoid competing with the backend feed.",
@@ -735,6 +800,8 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           this.restPollTimer = null;
           this.restRequest?.abort();
           this.restRequest = null;
+          this.restRequestSymbols.clear();
+          this.restPollRequested = false;
           if (this.connectTimer !== null) clearTimeout(this.connectTimer);
           this.connectTimer = null;
           this.clearPing();

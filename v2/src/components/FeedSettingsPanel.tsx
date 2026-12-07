@@ -234,8 +234,8 @@ export default function FeedSettingsPanel() {
         FEED_SYMBOLS.find((item) => item.symbol === symbol)?.market === "commodities",
       ).length;
       setMessage(
-        "Feed connections started for " + streamingFx + " Forex and " + streamingCommodities +
-        " commodity selections." + credentialNote,
+        "Feed preferences applied for " + streamingFx + " Forex and " + streamingCommodities +
+        " commodity selections. Stream and REST snapshot status is shown below." + credentialNote,
       );
     } catch {
       setMessage("Could not start the selected market feeds. Check your key and try again.");
