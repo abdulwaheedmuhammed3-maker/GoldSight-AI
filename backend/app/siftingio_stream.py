@@ -25,7 +25,7 @@ SYMBOL = "XAUUSD"
 def _stream_url_for_key(key: str) -> str:
     """Build the provider URL without allowing reserved key characters to alter its query."""
     return f"{STREAM_URL}?{urlencode({'key': key})}"
-APPLICATION_PING_INTERVAL_SECONDS = 20.0
+APPLICATION_PING_INTERVAL_SECONDS = 60.0
 STARTUP_STAGGER_SECONDS = 15.0
 MAX_CONNECTION_RETRY_SECONDS = 60.0
 STALE_AFTER_SECONDS = 30.0
@@ -164,6 +164,7 @@ def _broadcast_relay_event(
         _clean_relay_sessions_locked()
         sessions = list(_relay_sessions.values())
     allowed = set(symbols or [])
+    enqueued_sessions = 0
     for session in sessions:
         if not session.get("claimed"):
             continue
@@ -177,8 +178,19 @@ def _broadcast_relay_event(
             continue
         try:
             loop.call_soon_threadsafe(_queue_relay_event, queue_ref, dict(event))
+            enqueued_sessions += 1
         except RuntimeError:
             continue
+
+    # Log only control/status fan-out, never the high-frequency tick stream.
+    if event.get("f") == "status" and event.get("status") in {"CONNECTED", "ERROR", "DISCONNECTED"}:
+        LOGGER.warning(
+            "SIFTING_DIAGNOSTIC relay_status_fanout status=%s symbols=%s claimed_sessions=%s enqueued_sessions=%s",
+            str(event.get("status")),
+            ",".join(str(item) for item in (event.get("symbols") or []))[:160],
+            sum(1 for session in sessions if session.get("claimed")),
+            enqueued_sessions,
+        )
 
 
 def _send_provider_subscription_diff(ws: websocket.WebSocketApp | None = None) -> None:
@@ -876,8 +888,16 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
     }
     with _lock:
         market_ticks = dict(_state.get("market_ticks") or {})
+        first_valid_tick_for_symbol = symbol not in market_ticks
         market_ticks[symbol] = tick
         _state["market_ticks"] = market_ticks
+    if first_valid_tick_for_symbol:
+        LOGGER.warning(
+            "SIFTING_DIAGNOSTIC first_valid_symbol_tick_received symbol=%s tick_age_seconds=%.3f provider_timestamp=%s",
+            symbol,
+            float(tick["age_seconds"]),
+            str(tick["timestamp"])[:40],
+        )
     _broadcast_relay_event(frame_payload, symbol=symbol)
 
     if symbol != SYMBOL:
