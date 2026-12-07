@@ -17,7 +17,7 @@ export type CommoditySymbol = (typeof COMMODITY_SYMBOLS)[number];
 
 export interface CommodityInstrumentDetails {
   readonly label: string;
-  /** Exness MT5 CFD symbol; SiftingIO reference symbol can differ. */
+  /** Exness CFD symbol; SiftingIO reference symbol can differ. */
   readonly exnessSymbol: string;
   readonly category: "PRECIOUS METALS" | "INDUSTRIAL METALS" | "ENERGY";
   readonly accent: "gold" | "silver" | "violet" | "coral" | "blue" | "mint";
