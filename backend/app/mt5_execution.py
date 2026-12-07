@@ -350,15 +350,39 @@ def queue_open_order(token: str, payload: dict[str, Any], *, automatic: bool = F
     if not database_configured():
         raise RuntimeError("Persistent MT5 execution requires DATABASE_URL.")
     with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        state = _device_state(conn, device["device_id"])
+        # Lock the paired-device row so simultaneous manual/automatic submissions
+        # cannot both consume the same final account position slot.
+        state = _device_state(conn, device["device_id"], for_update=True)
         _terminal_ready(state)
         if not state["execution_enabled"]:
             raise PermissionError("Turn on Broker execution in TradeSight Settings first.")
         if automatic and not state["auto_trade_enabled"]:
             raise PermissionError("Broker Auto Trade is OFF; manual approval is required.")
+        # Count every broker position, including positions opened manually in MT5,
+        # plus unconfirmed OPEN commands whose terminal fills are still pending.
+        snapshot = state["snapshot"]
+        position_items = snapshot.get("position_items", [])
+        snapshot_open_count = max(
+            int(snapshot.get("open_positions", 0) or 0),
+            len(position_items) if isinstance(position_items, list) else 0,
+        )
+        max_open_positions = validate_mt5_max_open_positions(
+            state.get("max_open_positions", _MAX_OPEN_POSITIONS)
+        )
+        pending_count_row = conn.execute("""
+            SELECT COUNT(*) AS n
+            FROM tradesight_mt5_order_commands
+            WHERE device_id=%s AND action='OPEN' AND status IN ('PENDING','CLAIMED')
+        """, (device["device_id"],)).fetchone()
+        pending_open_count = int((pending_count_row or {}).get("n") or 0)
+        if snapshot_open_count + pending_open_count >= max_open_positions:
+            raise PermissionError(
+                f"Maximum open positions reached ({snapshot_open_count + pending_open_count}/{max_open_positions}). "
+                "Close a broker position or increase the limit in Exness MT5 execution settings."
+            )
         # Do not queue duplicates while this symbol is already open or has an
         # unresolved OPEN command. The terminal independently enforces this.
-        for position in state["snapshot"].get("position_items", []):
+        for position in position_items if isinstance(position_items, list) else []:
             if str(position.get("symbol") or "").upper() == order["symbol"]:
                 raise PermissionError("A broker position is already open for this symbol.")
         duplicate = conn.execute("""
@@ -369,10 +393,11 @@ def queue_open_order(token: str, payload: dict[str, Any], *, automatic: bool = F
         """, (device["device_id"], order["symbol"])).fetchone()
         if duplicate:
             raise PermissionError("An order for this symbol is already awaiting MT5 confirmation.")
-        settings_risk = float(state["risk_percent"])
+        settings_risk = validate_mt5_risk_percent(state["risk_percent"])
         command_payload = {
             **order,
             "risk_percent": settings_risk,
+            "max_open_positions": max_open_positions,
             "action": "OPEN",
             "automatic": bool(automatic),
         }
