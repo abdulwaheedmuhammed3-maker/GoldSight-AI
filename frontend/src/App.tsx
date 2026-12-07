@@ -8,6 +8,7 @@ import { createChart, CandlestickSeries, type IChartApi, type CandlestickData, t
 import CurrencyConverter from './CurrencyConverter'
 import BrokerBridge from './BrokerBridge'
 import BrokerConnection from './BrokerConnection'
+import BrokerExecutionSettings from './BrokerExecutionSettings'
 import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
@@ -3991,6 +3992,7 @@ export default function App() {
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
     <section className="panel settings-panel profile-account-panel" style={{display: activeTab === 'settings' ? 'block' : 'none'}}>
       <div className="profile-account-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile & preferences</h2><p className="muted">Manage your details, workspace and alerts in one place.</p></div></div>
+      <BrokerExecutionSettings authToken={mt5BridgeToken} />
       <div className="settings-group profile-settings-group">
         <div className="profile-compact-heading"><div><span>Demo trade execution</span><p className="muted">{demoAccount?.auto_trade ? 'Auto Trade is ON. Eligible validated setups can open automatically.' : 'Auto Trade is OFF. You must approve each setup with Take This Trade.'}</p></div>
           <button type="button" className={demoAccount?.auto_trade ? 'refresh selected' : 'refresh'} aria-pressed={Boolean(demoAccount?.auto_trade)} disabled={demoBusy || !demoAccount} onClick={async () => {
