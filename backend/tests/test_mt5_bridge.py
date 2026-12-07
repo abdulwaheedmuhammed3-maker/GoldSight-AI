@@ -113,8 +113,8 @@ def test_pair_device_rejects_non_text_device_name_before_database_access(monkeyp
 
 
 
-@pytest.mark.parametrize("account_type", ["REAL", "CONTEST", "", None])
-def test_snapshot_rejects_non_demo_accounts(account_type):
+@pytest.mark.parametrize("account_type", ["CONTEST", "", None])
+def test_snapshot_rejects_unsupported_account_types(account_type):
     payload = base_payload()
     if account_type is None:
         payload.pop("account_type")
@@ -122,4 +122,37 @@ def test_snapshot_rejects_non_demo_accounts(account_type):
         payload["account_type"] = account_type
 
     with pytest.raises(ValueError, match="demo-only"):
+        _safe_snapshot(payload)
+
+
+
+def test_snapshot_accepts_real_exness_account_for_telemetry_without_arming_orders(monkeypatch):
+    from app.mt5_bridge import _safe_snapshot
+
+    monkeypatch.delenv("MT5_ALLOW_LIVE_TRADING", raising=False)
+    payload = base_payload()
+    payload.update({
+        "account_type": "REAL",
+        "broker": "Exness",
+        "server": "Exness-MT5Real",
+        "allow_live_trading": False,
+        "order_execution_enabled": False,
+    })
+
+    snapshot = _safe_snapshot(payload)
+
+    assert snapshot["account_type"] == "REAL"
+    assert snapshot["allow_live_trading"] is False
+    assert snapshot["order_execution_enabled"] is False
+
+
+def test_snapshot_rejects_real_account_from_non_exness_broker():
+    payload = base_payload()
+    payload.update({
+        "account_type": "REAL",
+        "broker": "Other Broker",
+        "server": "Other-Real",
+    })
+
+    with pytest.raises(ValueError, match="Exness"):
         _safe_snapshot(payload)
