@@ -165,6 +165,34 @@ def _terminal_ready(state: dict[str, Any], *, require_real: bool = False) -> Non
         raise PermissionError("Only Exness DEMO or explicitly approved REAL accounts can execute orders.")
 
 
+def validate_mt5_risk_percent(value: Any) -> float:
+    """Validate the saved per-trade risk, with a strict five-percent hard ceiling."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("Risk percent must be numeric.")
+    risk = float(value)
+    if not math.isfinite(risk) or not _MIN_RISK_PERCENT <= risk <= _MAX_RISK_PERCENT:
+        raise ValueError(f"Risk per trade must be between {_MIN_RISK_PERCENT:g}% and {_MAX_RISK_PERCENT:g}%.")
+    configured_cap = float(os.getenv("MT5_MAX_RISK_PERCENT", str(_MAX_RISK_PERCENT)))
+    server_cap = min(_MAX_RISK_PERCENT, max(_MIN_RISK_PERCENT, configured_cap))
+    if risk > server_cap:
+        raise ValueError(f"TradeSight server risk cap is {server_cap:g}%.")
+    return risk
+
+
+def validate_mt5_max_open_positions(value: Any) -> int:
+    """Validate the terminal-wide concurrent position cap."""
+    if isinstance(value, bool):
+        raise ValueError("Maximum open positions must be a whole number from 1 to 3.")
+    try:
+        limit = int(value)
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Maximum open positions must be a whole number from 1 to 3.") from exc
+    if not math.isfinite(numeric) or numeric != limit or not _MIN_OPEN_POSITIONS <= limit <= _MAX_OPEN_POSITIONS:
+        raise ValueError(f"Maximum open positions must be between {_MIN_OPEN_POSITIONS} and {_MAX_OPEN_POSITIONS}.")
+    return limit
+
+
 def get_execution_settings(token: str) -> dict[str, Any]:
     device = _authorized_device(token)
     if not database_configured():
@@ -186,6 +214,7 @@ def get_execution_settings(token: str) -> dict[str, Any]:
         "execution_enabled": bool(state["execution_enabled"]),
         "auto_trade_enabled": bool(state["auto_trade_enabled"]),
         "risk_percent": float(state["risk_percent"]),
+        "max_open_positions": validate_mt5_max_open_positions(state.get("max_open_positions", _MAX_OPEN_POSITIONS)),
         "account_type": snapshot.get("account_type"),
         "broker": snapshot.get("broker"),
         "server": snapshot.get("server"),
@@ -203,15 +232,15 @@ def update_execution_settings(
     execution_enabled: bool,
     auto_trade_enabled: bool,
     risk_percent: float,
+    max_open_positions: int | None = None,
 ) -> dict[str, Any]:
     if not isinstance(execution_enabled, bool) or not isinstance(auto_trade_enabled, bool):
         raise ValueError("Execution settings must be boolean.")
-    if isinstance(risk_percent, bool) or not isinstance(risk_percent, (int, float)):
-        raise ValueError("Risk percent must be numeric.")
-    risk = float(risk_percent)
-    maximum = min(2.0, float(os.getenv("MT5_MAX_RISK_PERCENT", "1.0")))
-    if not math.isfinite(risk) or not 0.1 <= risk <= maximum:
-        raise ValueError(f"Risk per trade must be between 0.1% and {maximum:g}%.")
+    risk = validate_mt5_risk_percent(risk_percent)
+    requested_max_positions = (
+        validate_mt5_max_open_positions(max_open_positions)
+        if max_open_positions is not None else None
+    )
     if auto_trade_enabled and not execution_enabled:
         raise ValueError("Broker Auto Trade cannot be enabled while Broker execution is OFF.")
     if execution_enabled and not execution_server_enabled():
@@ -220,19 +249,24 @@ def update_execution_settings(
     if not database_configured():
         raise RuntimeError("Persistent MT5 execution requires DATABASE_URL.")
     with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        state = _device_state(conn, device["device_id"])
+        state = _device_state(conn, device["device_id"], for_update=True)
         if execution_enabled:
             _terminal_ready(state)
+        saved_max_positions = (
+            requested_max_positions if requested_max_positions is not None
+            else validate_mt5_max_open_positions(state.get("max_open_positions", _MAX_OPEN_POSITIONS))
+        )
         conn.execute("""
             INSERT INTO tradesight_mt5_execution_settings
-                (device_id, execution_enabled, auto_trade_enabled, risk_percent, updated_at)
-            VALUES (%s,%s,%s,%s,NOW())
+                (device_id, execution_enabled, auto_trade_enabled, risk_percent, max_open_positions, updated_at)
+            VALUES (%s,%s,%s,%s,%s,NOW())
             ON CONFLICT (device_id) DO UPDATE SET
                 execution_enabled=EXCLUDED.execution_enabled,
                 auto_trade_enabled=EXCLUDED.auto_trade_enabled,
                 risk_percent=EXCLUDED.risk_percent,
+                max_open_positions=EXCLUDED.max_open_positions,
                 updated_at=NOW()
-        """, (device["device_id"], execution_enabled, auto_trade_enabled, risk))
+        """, (device["device_id"], execution_enabled, auto_trade_enabled, risk, saved_max_positions))
         conn.commit()
     return get_execution_settings(token)
 
