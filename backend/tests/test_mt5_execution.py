@@ -102,6 +102,7 @@ def test_close_request_remains_available_when_new_entries_are_disabled(monkeypat
     with (
         patch.object(mt5_execution, "_authorized_device", return_value=device),
         patch.object(mt5_execution, "database_configured", return_value=True),
+        patch.object(mt5_execution, "_database_url", return_value="postgresql://test:test@localhost/test"),
         patch.object(mt5_execution, "execution_server_enabled", return_value=True),
         patch.object(mt5_execution, "_device_state", return_value=state),
         patch.object(mt5_execution, "_terminal_ready"),
