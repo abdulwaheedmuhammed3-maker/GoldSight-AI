@@ -47,7 +47,7 @@ class V2StreamSessionRequest(BaseModel):
 
 def _validated_api_key(value: str) -> str:
     key = value.strip()
-    if not key or len(key) > 512 or "\r" in key or "\n" in key:
+    if not key or len(key) > 512 or "\r" in key or "\n" in key or not key.isascii():
         raise HTTPException(status_code=401, detail="A valid SiftingIO API key is required.")
     return key
 
