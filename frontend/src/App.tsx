@@ -8,6 +8,8 @@ import { createChart, CandlestickSeries, type IChartApi, type CandlestickData, t
 import CurrencyConverter from './CurrencyConverter'
 import BrokerBridge from './BrokerBridge'
 import BrokerConnection from './BrokerConnection'
+import BrokerExecutionSettings from './BrokerExecutionSettings'
+import BrokerAutoTradeRuntime from './BrokerAutoTradeRuntime'
 import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
@@ -1300,7 +1302,7 @@ export default function App() {
         inFlight = false
       }
     }
-    const timer = window.setInterval(() => { void refreshMt5Status() }, 30000)
+    const timer = window.setInterval(() => { void refreshMt5Status() }, 5000)
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') void refreshMt5Status()
     }
@@ -3276,6 +3278,7 @@ export default function App() {
     ? value.toLocaleString('en-US', { maximumFractionDigits: digits })
     : '—'
   return <main className={`shell ${activeTab === 'home' ? 'is-home-screen' : ''}`}>
+    <BrokerAutoTradeRuntime authToken={mt5BridgeToken} signal={signalForUi} symbol={symbol} timeframe={signalForUiTimeframe || timeframe} />
     {showLaunchScreen && <div className="tradesight-launch-screen" role="status" aria-label="Launching TradeSight"><img src="/tradesight-splash.png" alt="TradeSight — Markets Beyond Borders" /><span className="tradesight-launch-spinner" /><span className="tradesight-launch-label">Loading TradeSight...</span></div>}
     {selectedSetup && <TradeSetupChart setup={selectedSetup} theme={theme} onClose={() => setSelectedSetup(null)} />}
     <header className="topbar"><a className="brand" href="#"><span className="brand-mark"><img src="/tradesight-header-logo.png" alt="TradeSight — Markets Beyond Borders" /></span><span>TradeSight<small>REAL-TIME MARKET INTELLIGENCE</small></span></a><div className="topbar-actions"><div className={`status ${pageActive ? 'is-live' : 'is-offline'}`}><span className="dot" />{pageActive ? 'APP ACTIVE' : 'IN BACKGROUND'} <span className="divider">|</span> <span>{pageActive ? 'Market updates enabled' : 'Updates paused in background'}</span></div></div></header>
@@ -3985,12 +3988,13 @@ export default function App() {
       }
     ><section className="connect-dashboard" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="tab-hero connect-hero"><p className="eyebrow">MT5 TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
-      <BrokerConnection authToken={mt5BridgeToken} onAuthenticated={handleMt5Authenticated} onDisconnect={handleMt5Disconnect} />
+      <BrokerConnection authToken={mt5BridgeToken} signal={signalForUi} symbol={symbol} timeframe={signalForUiTimeframe || timeframe} onAuthenticated={handleMt5Authenticated} onDisconnect={handleMt5Disconnect} />
     </section></CollapsibleSection>
     <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}>{activeTab === 'trade' && <Suspense fallback={<p className="muted">Loading backtest and validation tools…</p>}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></Suspense>}</div></CollapsibleSection>
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
     <section className="panel settings-panel profile-account-panel" style={{display: activeTab === 'settings' ? 'block' : 'none'}}>
       <div className="profile-account-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile & preferences</h2><p className="muted">Manage your details, workspace and alerts in one place.</p></div></div>
+      <BrokerExecutionSettings authToken={mt5BridgeToken} />
       <div className="settings-group profile-settings-group">
         <div className="profile-compact-heading"><div><span>Demo trade execution</span><p className="muted">{demoAccount?.auto_trade ? 'Auto Trade is ON. Eligible validated setups can open automatically.' : 'Auto Trade is OFF. You must approve each setup with Take This Trade.'}</p></div>
           <button type="button" className={demoAccount?.auto_trade ? 'refresh selected' : 'refresh'} aria-pressed={Boolean(demoAccount?.auto_trade)} disabled={demoBusy || !demoAccount} onClick={async () => {

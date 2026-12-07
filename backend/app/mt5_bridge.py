@@ -117,8 +117,22 @@ def _safe_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("connected must be boolean.")
 
     account_type = text_field("account_type", 16).upper()
-    if account_type != "DEMO":
-        raise ValueError("TradeSight MT5 bridge is demo-only; attach it to an MT5 demo account.")
+    if account_type not in {"DEMO", "REAL"}:
+        raise ValueError("MT5 account type must be DEMO or REAL.")
+    allow_live_trading = payload.get("allow_live_trading", False)
+    if not isinstance(allow_live_trading, bool):
+        raise ValueError("allow_live_trading must be boolean.")
+    if account_type == "REAL":
+        # Read-only telemetry is allowed on an authenticated Exness account.
+        # The separate execution queue still requires both server and EA live
+        # trading gates in _terminal_ready().
+        broker = text_field("broker").lower()
+        server = text_field("server").lower()
+        if "exness" not in broker and "exness" not in server:
+            raise ValueError("Real-account telemetry is restricted to an Exness MT5 terminal.")
+    order_execution_enabled = payload.get("order_execution_enabled", False)
+    if not isinstance(order_execution_enabled, bool):
+        raise ValueError("order_execution_enabled must be boolean.")
 
     snapshot: dict[str, Any] = {
         "account_type": account_type,
@@ -132,6 +146,8 @@ def _safe_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
         "connected": connected,
         "open_positions": positions,
         "received_at": datetime.now(timezone.utc).isoformat(),
+        "order_execution_enabled": order_execution_enabled,
+        "allow_live_trading": allow_live_trading,
     }
     # Financial figures are accepted only when explicitly sent by the terminal.
     for key in ("balance", "equity", "free_margin"):
@@ -170,6 +186,21 @@ def _safe_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
                     if not math.isfinite(value) or abs(value) > 1e15:
                         raise ValueError(f"{key}.{field} is outside the accepted range.")
                     item[field] = value
+            for field, max_len in (("trade_targets", 4), ("reached_targets", 4)):
+                if field in record:
+                    values = record[field]
+                    if not isinstance(values, list) or len(values) > max_len:
+                        raise ValueError(f"{key}.{field} must be a list of at most {max_len} items.")
+                    clean_values: list[float | int] = []
+                    for value in values:
+                        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
+                            raise ValueError(f"{key}.{field} items must be finite numbers.")
+                        if field == "trade_targets" and float(value) <= 0:
+                            raise ValueError(f"{key}.{field} prices must be positive.")
+                        if field == "reached_targets" and (int(value) != value or not 1 <= int(value) <= 4):
+                            raise ValueError(f"{key}.{field} must contain target numbers 1 through 4.")
+                        clean_values.append(int(value) if field == "reached_targets" else float(value))
+                    item[field] = clean_values
             clean.append(item)
         return clean
 
@@ -193,7 +224,22 @@ def record_heartbeat(token: str, payload: dict[str, Any]) -> dict[str, Any]:
         conn.commit()
         if result.rowcount != 1:
             raise PermissionError("Unknown, revoked or invalid bridge token.")
-    return {"status": "received", "device_id": device["device_id"], "read_only": True}
+    # Persist broker-side mark samples separately from the latest compact
+    # heartbeat so V1 and V2 can plot actual MT5 price/P&L movement.
+    try:
+        from app.mt5_execution import record_position_samples
+        record_position_samples(device["device_id"], snapshot)
+    except Exception:
+        # A chart-sample write must never cause a successfully received broker
+        # heartbeat to be rejected. The failure remains visible in API logs.
+        import logging
+        logging.getLogger("tradesight.mt5_execution").exception("MT5 position sample persistence failed")
+    return {
+        "status": "received",
+        "device_id": device["device_id"],
+        "read_only": not order_execution_enabled,
+        "order_execution_enabled": order_execution_enabled,
+    }
 
 
 def list_devices() -> list[dict[str, Any]]:
@@ -243,6 +289,6 @@ def device_status(token: str) -> dict[str, Any]:
         "created_at": row["created_at"],
         "last_seen_at": row["last_seen_at"],
         "snapshot": row["last_snapshot"],
-        "read_only": True,
-        "order_execution_enabled": False,
+        "read_only": not bool((row["last_snapshot"] or {}).get("order_execution_enabled")),
+        "order_execution_enabled": bool((row["last_snapshot"] or {}).get("order_execution_enabled")),
     }
