@@ -182,7 +182,7 @@ public class TradeSightOverlayService extends Service {
     builder
       .setSmallIcon(android.R.drawable.ic_menu_info_details)
       .setContentTitle("Trading Account")
-      .setContentText("Balance " + balance + " · Equity " + equity + " · Active P/L " + activePnl)
+      .setContentText("Balance " + balance + " · Equity " + equity + " · Active P/L " + activePnl + " · Open trades " + tradeCount())
       .setStyle(new Notification.BigTextStyle().bigText(notificationText()))
       .setContentIntent(contentIntent)
       .setOnlyAlertOnce(true)
