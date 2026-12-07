@@ -147,9 +147,9 @@ export default function WorkspaceManager({ demoRiskPct, maxOpenTrades, onSaveDem
   return <section className="panel workspace-panel" aria-labelledby="workspace-title">
     <div className="workspace-heading">
       <div className="workspace-heading-copy">
-        <p className="eyebrow">PERSONAL ENVIRONMENTS</p>
-        <h2 id="workspace-title">Workspaces</h2>
-        <p className="muted">Keep each trading profile organised on this device.</p>
+        <p className="eyebrow">DEMO ACCOUNT CONTROLS</p>
+        <h2 id="workspace-title">Risk, exposure & workspaces</h2>
+        <p className="muted">Set your demo risk per trade and maximum simultaneous positions, then organise your trading profiles.</p>
       </div>
       <span className="workspace-count">{workspaces.length} {workspaces.length === 1 ? 'WORKSPACE' : 'WORKSPACES'}</span>
     </div>
