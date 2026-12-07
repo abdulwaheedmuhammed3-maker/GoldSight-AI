@@ -373,7 +373,11 @@ async def shared_stream(websocket: WebSocket, ticket: str = Query(..., min_lengt
         )
         for task in pending:
             task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
         for task in done:
+            if task.cancelled():
+                continue
             exception = task.exception()
             if exception:
                 raise exception
