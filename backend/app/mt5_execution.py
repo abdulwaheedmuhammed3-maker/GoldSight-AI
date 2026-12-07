@@ -423,7 +423,7 @@ def report_command_result(token: str, command_id: str, result: dict[str, Any]) -
     if status not in {"FILLED", "REJECTED"}:
         raise ValueError("MT5 command status must be FILLED or REJECTED.")
     safe: dict[str, Any] = {"status": status}
-    for key in ("reason", "symbol", "side", "broker_order_ticket", "broker_deal_ticket", "retcode", "retcode_text"):
+    for key in ("reason", "symbol", "side", "broker_order_ticket", "broker_deal_ticket", "position_ticket", "retcode", "retcode_text"):
         value = result.get(key)
         if value is not None:
             safe[key] = str(value)[:240]
