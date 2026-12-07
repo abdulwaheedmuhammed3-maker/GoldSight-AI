@@ -1306,6 +1306,23 @@ def demo_risk(risk_pct: float = Query(..., ge=0.25, le=5.0), x_demo_write_token:
         raise HTTPException(status_code=503, detail=f"Could not update demo risk: {exc}") from exc
 
 
+@app.post("/api/v1/demo/max-open-trades")
+def demo_max_open_trades(
+    max_open_trades: int = Query(..., ge=1, le=3),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+):
+    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    """Update the account-wide demo concurrent position cap; no broker orders are sent."""
+    from app.demo_trading import set_demo_max_open_trades
+    try:
+        return set_demo_max_open_trades(max_open_trades)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Could not update demo open-trade limit: {exc}") from exc
+
+
 @app.post("/api/v1/demo/automation")
 def demo_automation(enabled: bool = Query(...), x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
     _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
