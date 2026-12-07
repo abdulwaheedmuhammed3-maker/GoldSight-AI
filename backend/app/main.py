@@ -1747,6 +1747,7 @@ def mt5_update_execution_settings(
             execution_enabled=payload.get("execution_enabled"),
             auto_trade_enabled=payload.get("auto_trade_enabled"),
             risk_percent=payload.get("risk_percent"),
+            max_open_positions=payload.get("max_open_positions"),
         )
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc

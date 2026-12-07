@@ -28,6 +28,10 @@ _HEARTBEAT_MAX_AGE = timedelta(seconds=90)
 _COMMAND_TTL = timedelta(seconds=90)
 _COMMAND_LEASE = timedelta(seconds=20)
 _DEFAULT_RISK_PERCENT = 0.5
+_MIN_RISK_PERCENT = 0.1
+_MAX_RISK_PERCENT = 5.0
+_MIN_OPEN_POSITIONS = 1
+_MAX_OPEN_POSITIONS = 3
 
 
 def _enabled(name: str) -> bool:
@@ -54,9 +58,11 @@ def initialize_execution_store() -> None:
                 execution_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 auto_trade_enabled BOOLEAN NOT NULL DEFAULT FALSE,
                 risk_percent DOUBLE PRECISION NOT NULL DEFAULT 0.5,
+                max_open_positions INTEGER NOT NULL DEFAULT 3,
                 updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
             )
         """)
+        conn.execute("ALTER TABLE tradesight_mt5_execution_settings ADD COLUMN IF NOT EXISTS max_open_positions INTEGER NOT NULL DEFAULT 3")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS tradesight_mt5_order_commands (
                 command_id UUID PRIMARY KEY,
@@ -110,17 +116,22 @@ def _authorized_device(token: str) -> dict[str, Any]:
     return device
 
 
-def _device_state(conn: psycopg.Connection, device_id: str) -> dict[str, Any]:
+def _device_state(
+    conn: psycopg.Connection, device_id: str, *, for_update: bool = False
+) -> dict[str, Any]:
     row = conn.execute("""
         SELECT d.device_name, d.last_seen_at, d.last_snapshot, d.revoked_at,
                COALESCE(s.execution_enabled, FALSE) AS execution_enabled,
                COALESCE(s.auto_trade_enabled, FALSE) AS auto_trade_enabled,
                COALESCE(s.risk_percent, %s) AS risk_percent,
+               COALESCE(s.max_open_positions, %s) AS max_open_positions,
                s.updated_at AS settings_updated_at
         FROM tradesight_mt5_devices d
         LEFT JOIN tradesight_mt5_execution_settings s ON s.device_id=d.device_id
         WHERE d.device_id=%s
-    """, (_DEFAULT_RISK_PERCENT, device_id)).fetchone()
+    """ + (" FOR UPDATE OF d" if for_update else ""),
+        (_DEFAULT_RISK_PERCENT, _MAX_OPEN_POSITIONS, device_id),
+    ).fetchone()
     if not row or row["revoked_at"] is not None:
         raise PermissionError("This MT5 terminal has been revoked.")
     snapshot = row["last_snapshot"] if isinstance(row["last_snapshot"], dict) else {}
@@ -154,6 +165,34 @@ def _terminal_ready(state: dict[str, Any], *, require_real: bool = False) -> Non
         raise PermissionError("Only Exness DEMO or explicitly approved REAL accounts can execute orders.")
 
 
+def validate_mt5_risk_percent(value: Any) -> float:
+    """Validate the saved per-trade risk, with a strict five-percent hard ceiling."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("Risk percent must be numeric.")
+    risk = float(value)
+    if not math.isfinite(risk) or not _MIN_RISK_PERCENT <= risk <= _MAX_RISK_PERCENT:
+        raise ValueError(f"Risk per trade must be between {_MIN_RISK_PERCENT:g}% and {_MAX_RISK_PERCENT:g}%.")
+    configured_cap = float(os.getenv("MT5_MAX_RISK_PERCENT", str(_MAX_RISK_PERCENT)))
+    server_cap = min(_MAX_RISK_PERCENT, max(_MIN_RISK_PERCENT, configured_cap))
+    if risk > server_cap:
+        raise ValueError(f"TradeSight server risk cap is {server_cap:g}%.")
+    return risk
+
+
+def validate_mt5_max_open_positions(value: Any) -> int:
+    """Validate the terminal-wide concurrent position cap."""
+    if isinstance(value, bool):
+        raise ValueError("Maximum open positions must be a whole number from 1 to 3.")
+    try:
+        limit = int(value)
+        numeric = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Maximum open positions must be a whole number from 1 to 3.") from exc
+    if not math.isfinite(numeric) or numeric != limit or not _MIN_OPEN_POSITIONS <= limit <= _MAX_OPEN_POSITIONS:
+        raise ValueError(f"Maximum open positions must be between {_MIN_OPEN_POSITIONS} and {_MAX_OPEN_POSITIONS}.")
+    return limit
+
+
 def get_execution_settings(token: str) -> dict[str, Any]:
     device = _authorized_device(token)
     if not database_configured():
@@ -175,6 +214,7 @@ def get_execution_settings(token: str) -> dict[str, Any]:
         "execution_enabled": bool(state["execution_enabled"]),
         "auto_trade_enabled": bool(state["auto_trade_enabled"]),
         "risk_percent": float(state["risk_percent"]),
+        "max_open_positions": validate_mt5_max_open_positions(state.get("max_open_positions", _MAX_OPEN_POSITIONS)),
         "account_type": snapshot.get("account_type"),
         "broker": snapshot.get("broker"),
         "server": snapshot.get("server"),
@@ -192,15 +232,15 @@ def update_execution_settings(
     execution_enabled: bool,
     auto_trade_enabled: bool,
     risk_percent: float,
+    max_open_positions: int | None = None,
 ) -> dict[str, Any]:
     if not isinstance(execution_enabled, bool) or not isinstance(auto_trade_enabled, bool):
         raise ValueError("Execution settings must be boolean.")
-    if isinstance(risk_percent, bool) or not isinstance(risk_percent, (int, float)):
-        raise ValueError("Risk percent must be numeric.")
-    risk = float(risk_percent)
-    maximum = min(2.0, float(os.getenv("MT5_MAX_RISK_PERCENT", "1.0")))
-    if not math.isfinite(risk) or not 0.1 <= risk <= maximum:
-        raise ValueError(f"Risk per trade must be between 0.1% and {maximum:g}%.")
+    risk = validate_mt5_risk_percent(risk_percent)
+    requested_max_positions = (
+        validate_mt5_max_open_positions(max_open_positions)
+        if max_open_positions is not None else None
+    )
     if auto_trade_enabled and not execution_enabled:
         raise ValueError("Broker Auto Trade cannot be enabled while Broker execution is OFF.")
     if execution_enabled and not execution_server_enabled():
@@ -209,19 +249,24 @@ def update_execution_settings(
     if not database_configured():
         raise RuntimeError("Persistent MT5 execution requires DATABASE_URL.")
     with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        state = _device_state(conn, device["device_id"])
+        state = _device_state(conn, device["device_id"], for_update=True)
         if execution_enabled:
             _terminal_ready(state)
+        saved_max_positions = (
+            requested_max_positions if requested_max_positions is not None
+            else validate_mt5_max_open_positions(state.get("max_open_positions", _MAX_OPEN_POSITIONS))
+        )
         conn.execute("""
             INSERT INTO tradesight_mt5_execution_settings
-                (device_id, execution_enabled, auto_trade_enabled, risk_percent, updated_at)
-            VALUES (%s,%s,%s,%s,NOW())
+                (device_id, execution_enabled, auto_trade_enabled, risk_percent, max_open_positions, updated_at)
+            VALUES (%s,%s,%s,%s,%s,NOW())
             ON CONFLICT (device_id) DO UPDATE SET
                 execution_enabled=EXCLUDED.execution_enabled,
                 auto_trade_enabled=EXCLUDED.auto_trade_enabled,
                 risk_percent=EXCLUDED.risk_percent,
+                max_open_positions=EXCLUDED.max_open_positions,
                 updated_at=NOW()
-        """, (device["device_id"], execution_enabled, auto_trade_enabled, risk))
+        """, (device["device_id"], execution_enabled, auto_trade_enabled, risk, saved_max_positions))
         conn.commit()
     return get_execution_settings(token)
 
@@ -305,15 +350,39 @@ def queue_open_order(token: str, payload: dict[str, Any], *, automatic: bool = F
     if not database_configured():
         raise RuntimeError("Persistent MT5 execution requires DATABASE_URL.")
     with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        state = _device_state(conn, device["device_id"])
+        # Lock the paired-device row so simultaneous manual/automatic submissions
+        # cannot both consume the same final account position slot.
+        state = _device_state(conn, device["device_id"], for_update=True)
         _terminal_ready(state)
         if not state["execution_enabled"]:
             raise PermissionError("Turn on Broker execution in TradeSight Settings first.")
         if automatic and not state["auto_trade_enabled"]:
             raise PermissionError("Broker Auto Trade is OFF; manual approval is required.")
+        # Count every broker position, including positions opened manually in MT5,
+        # plus unconfirmed OPEN commands whose terminal fills are still pending.
+        snapshot = state["snapshot"]
+        position_items = snapshot.get("position_items", [])
+        snapshot_open_count = max(
+            int(snapshot.get("open_positions", 0) or 0),
+            len(position_items) if isinstance(position_items, list) else 0,
+        )
+        max_open_positions = validate_mt5_max_open_positions(
+            state.get("max_open_positions", _MAX_OPEN_POSITIONS)
+        )
+        pending_count_row = conn.execute("""
+            SELECT COUNT(*) AS n
+            FROM tradesight_mt5_order_commands
+            WHERE device_id=%s AND action='OPEN' AND status IN ('PENDING','CLAIMED')
+        """, (device["device_id"],)).fetchone()
+        pending_open_count = int((pending_count_row or {}).get("n") or 0)
+        if snapshot_open_count + pending_open_count >= max_open_positions:
+            raise PermissionError(
+                f"Maximum open positions reached ({snapshot_open_count + pending_open_count}/{max_open_positions}). "
+                "Close a broker position or increase the limit in Exness MT5 execution settings."
+            )
         # Do not queue duplicates while this symbol is already open or has an
         # unresolved OPEN command. The terminal independently enforces this.
-        for position in state["snapshot"].get("position_items", []):
+        for position in position_items if isinstance(position_items, list) else []:
             if str(position.get("symbol") or "").upper() == order["symbol"]:
                 raise PermissionError("A broker position is already open for this symbol.")
         duplicate = conn.execute("""
@@ -324,10 +393,11 @@ def queue_open_order(token: str, payload: dict[str, Any], *, automatic: bool = F
         """, (device["device_id"], order["symbol"])).fetchone()
         if duplicate:
             raise PermissionError("An order for this symbol is already awaiting MT5 confirmation.")
-        settings_risk = float(state["risk_percent"])
+        settings_risk = validate_mt5_risk_percent(state["risk_percent"])
         command_payload = {
             **order,
             "risk_percent": settings_risk,
+            "max_open_positions": max_open_positions,
             "action": "OPEN",
             "automatic": bool(automatic),
         }

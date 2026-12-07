@@ -7,6 +7,7 @@ type Settings = {
   execution_enabled: boolean;
   auto_trade_enabled: boolean;
   risk_percent: number;
+  max_open_positions: number;
   account_type?: string;
   terminal_ready: boolean;
   readiness_message?: string | null;
@@ -59,6 +60,7 @@ export default function BrokerExecutionSettings({ authToken = "" }: { authToken?
           execution_enabled: changes.execution_enabled ?? settings.execution_enabled,
           auto_trade_enabled: changes.auto_trade_enabled ?? settings.auto_trade_enabled,
           risk_percent: changes.risk_percent ?? settings.risk_percent,
+          max_open_positions: changes.max_open_positions ?? settings.max_open_positions,
         }),
       });
       const result = await response.json();
@@ -73,19 +75,26 @@ export default function BrokerExecutionSettings({ authToken = "" }: { authToken?
 
   return (
     <section className="settings-group live-execution-settings">
-      <span>Exness live trading</span>
+      <span>Exness MT5 execution controls</span>
       {!authToken ? (
         <p className="muted">Connect your paired Exness MT5 terminal under Trade → MT5 Connection. These controls become available after the device is paired.</p>
       ) : !settings ? (
         <p className="muted">Loading broker execution settings…</p>
       ) : (
         <>
-          <p className="muted">Manage real broker execution separately from the simulated demo account. Orders remain OFF until all terminal and server checks pass.</p>
+          <p className="muted">These limits govern orders TradeSight sends through your paired Exness MT5 terminal (Exness Demo or Real, subject to the separate live-account safety lock). Risk is calculated by MT5 from account equity and the setup stop-loss. Orders remain OFF until all terminal and server checks pass.</p>
           <div className="live-execution-settings-grid">
             <label>Risk per trade
               <select value={settings.risk_percent} disabled={busy || !settings.server_execution_available} onChange={event => void update({ risk_percent: Number(event.target.value) })}>
-                {[0.1, 0.25, 0.5, 0.75, 1].map(value => <option key={value} value={value}>{value}%</option>)}
+                {[0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5].map(value => <option key={value} value={value}>{value}%</option>)}
               </select>
+              <small className="muted">Maximum 5% of MT5 account equity per order.</small>
+            </label>
+            <label>Maximum open positions
+              <select value={settings.max_open_positions} disabled={busy || !settings.server_execution_available} onChange={event => void update({ max_open_positions: Number(event.target.value) })}>
+                {[1, 2, 3].map(value => <option key={value} value={value}>{value} {value === 1 ? "position" : "positions"}</option>)}
+              </select>
+              <small className="muted">Account-wide cap, including positions opened manually in MT5.</small>
             </label>
             <div><span>Broker execution</span>
               <button type="button" className={settings.execution_enabled ? "refresh selected" : "refresh"} disabled={busy || !settings.server_execution_available || (!settings.execution_enabled && !settings.terminal_ready)} aria-pressed={settings.execution_enabled} onClick={() => void update({ execution_enabled: !settings.execution_enabled, auto_trade_enabled: settings.execution_enabled ? false : settings.auto_trade_enabled })}>

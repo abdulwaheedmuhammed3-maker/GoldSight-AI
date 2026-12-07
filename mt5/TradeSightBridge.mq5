@@ -5,7 +5,7 @@
 
 #include <Trade/Trade.mqh>
 
-#property version   "1.30"
+#property version   "1.31"
 #property description "TradeSight authenticated terminal telemetry and optional risk-checked order execution."
 
 input bool EnableAccountSnapshot = false;
@@ -21,7 +21,7 @@ input int MaxClosedTradeRecords = 50;
 // The server has a separate MT5_EXECUTION_ENABLED switch; both must be ON.
 input bool EnableOrderExecution = false;
 input bool AllowLiveTrading = false;
-input double MaxRiskPercent = 1.0;
+input double MaxRiskPercent = 5.0;
 input int MaxOpenPositions = 3;
 input int MaxSpreadPoints = 250;
 input int MaxDeviationPoints = 30;
@@ -526,7 +526,7 @@ double CalculateRiskVolume(string symbol,string side,double entry,double stopLos
    reason="";
    double equity=AccountInfoDouble(ACCOUNT_EQUITY);
    double freeMargin=AccountInfoDouble(ACCOUNT_MARGIN_FREE);
-   if(equity<=0 || freeMargin<=0 || riskPercent<=0 || riskPercent>MaxRiskPercent || riskPercent>2.0)
+   if(equity<=0 || freeMargin<=0 || riskPercent<=0 || riskPercent>MaxRiskPercent || riskPercent>5.0)
    {
       reason="Invalid equity, free margin or configured risk percentage.";
       return 0.0;
@@ -603,6 +603,11 @@ void ExecuteOpenCommand(string json,string commandId)
    double signalEntry=JsonNumberValue(json,"entry");
    double stopLoss=JsonNumberValue(json,"stop_loss");
    double riskPercent=JsonNumberValue(json,"risk_percent");
+   int serverMaxOpenPositions=(int)JsonNumberValue(json,"max_open_positions");
+   // Commands from the current TradeSight API always include this setting.
+   // Default to the three-position hard ceiling only for pre-update queued commands.
+   if(serverMaxOpenPositions<=0) serverMaxOpenPositions=3;
+   serverMaxOpenPositions=(int)MathMin(3,serverMaxOpenPositions);
    double targets[];
    int targetCount=JsonNumberArray(json,"take_profits",targets);
 
@@ -629,8 +634,12 @@ void ExecuteOpenCommand(string json,string commandId)
    if(MathAbs(entry-signalEntry)/point>MathMax(1,MaxEntryDeviationPoints))
    { RejectCommand(commandId,"Exness price moved too far from the signal entry. Wait for a fresh setup."); return; }
 
-   if(PositionsTotal()>=MathMin(3,MathMax(1,MaxOpenPositions)))
-   { RejectCommand(commandId,"The MT5 account has reached its three-position safety cap."); return; }
+   int allowedOpenPositions=(int)MathMin(serverMaxOpenPositions,MathMin(3,MathMax(1,MaxOpenPositions)));
+   if(PositionsTotal()>=allowedOpenPositions)
+   {
+      RejectCommand(commandId,"The MT5 account has reached the TradeSight maximum open-position setting ("+(string)allowedOpenPositions+").");
+      return;
+   }
    if(PositionSelect(symbol))
    { RejectCommand(commandId,"A position is already open for this Exness symbol."); return; }
 

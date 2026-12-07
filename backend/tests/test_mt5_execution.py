@@ -4,6 +4,8 @@ from app.mt5_execution import (
     _validate_open_payload,
     execution_server_enabled,
     live_trading_server_enabled,
+    validate_mt5_risk_percent,
+    validate_mt5_max_open_positions,
 )
 
 
@@ -58,6 +60,63 @@ def test_invalid_live_order_is_rejected(overrides):
         _validate_open_payload(valid_order(**overrides))
 
 
+def test_mt5_trade_risk_setting_allows_up_to_five_percent(monkeypatch):
+    monkeypatch.delenv("MT5_MAX_RISK_PERCENT", raising=False)
+    assert validate_mt5_risk_percent(0.5) == 0.5
+    assert validate_mt5_risk_percent(5.0) == 5.0
+    with pytest.raises(ValueError, match="between 0.1% and 5%"):
+        validate_mt5_risk_percent(5.01)
+
+    monkeypatch.setenv("MT5_MAX_RISK_PERCENT", "3")
+    with pytest.raises(ValueError, match="server risk cap is 3%"):
+        validate_mt5_risk_percent(4.0)
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3])
+def test_mt5_max_open_positions_accepts_only_one_to_three(limit):
+    assert validate_mt5_max_open_positions(limit) == limit
+
+
+@pytest.mark.parametrize("limit", [0, 4, 1.5, float("nan"), float("inf"), True, "invalid"])
+def test_mt5_max_open_positions_rejects_out_of_range_values(limit):
+    with pytest.raises(ValueError):
+        validate_mt5_max_open_positions(limit)
+
+
+def test_live_order_is_blocked_when_exness_account_is_at_saved_position_limit(monkeypatch):
+    from unittest.mock import patch
+    from app import mt5_execution
+
+    device = {"device_id": "device-1"}
+    state = {
+        "execution_enabled": True,
+        "auto_trade_enabled": False,
+        "risk_percent": 0.5,
+        "max_open_positions": 1,
+        "snapshot": {
+            "open_positions": 1,
+            "position_items": [{"ticket": "123456", "symbol": "EURUSD"}],
+        },
+    }
+    with (
+        patch.object(mt5_execution, "_authorized_device", return_value=device),
+        patch.object(mt5_execution, "database_configured", return_value=True),
+        patch.object(mt5_execution, "_database_url", return_value="postgresql://test:test@localhost/test"),
+        patch.object(mt5_execution, "execution_server_enabled", return_value=True),
+        patch.object(mt5_execution, "_device_state", return_value=state) as device_state,
+        patch.object(mt5_execution, "_terminal_ready"),
+        patch.object(mt5_execution.psycopg, "connect") as connect,
+    ):
+        conn = connect.return_value.__enter__.return_value
+        conn.execute.return_value.fetchone.return_value = {"n": 0}
+
+        with pytest.raises(PermissionError, match="Maximum open positions reached"):
+            mt5_execution.queue_open_order("paired-token", valid_order())
+
+    device_state.assert_called_once()
+    assert device_state.call_args.kwargs == {"for_update": True}
+
+
 def test_live_execution_switches_are_off_by_default(monkeypatch):
     monkeypatch.delenv("MT5_EXECUTION_ENABLED", raising=False)
     monkeypatch.delenv("MT5_ALLOW_LIVE_TRADING", raising=False)
@@ -73,6 +132,47 @@ def test_live_execution_switches_require_explicit_environment_opt_in(monkeypatch
     assert execution_server_enabled() is True
     assert live_trading_server_enabled() is True
 
+
+
+def test_open_command_uses_saved_mt5_risk_and_position_limits(monkeypatch):
+    from unittest.mock import patch
+    from app import mt5_execution
+
+    device = {"device_id": "device-1"}
+    state = {
+        "execution_enabled": True,
+        "auto_trade_enabled": False,
+        "risk_percent": 2.5,
+        "max_open_positions": 2,
+        "snapshot": {"open_positions": 0, "position_items": []},
+    }
+    queued = {
+        "command_id": "command-1",
+        "action": "OPEN",
+        "payload": {},
+        "status": "PENDING",
+        "result": None,
+        "created_at": None,
+    }
+    with (
+        patch.object(mt5_execution, "_authorized_device", return_value=device),
+        patch.object(mt5_execution, "database_configured", return_value=True),
+        patch.object(mt5_execution, "_database_url", return_value="postgresql://test:test@localhost/test"),
+        patch.object(mt5_execution, "execution_server_enabled", return_value=True),
+        patch.object(mt5_execution, "_device_state", return_value=state),
+        patch.object(mt5_execution, "_terminal_ready"),
+        patch.object(mt5_execution, "_enqueue", return_value=queued) as enqueue,
+        patch.object(mt5_execution.psycopg, "connect") as connect,
+    ):
+        conn = connect.return_value.__enter__.return_value
+        conn.execute.return_value.fetchone.side_effect = [{"n": 0}, None]
+
+        result = mt5_execution.queue_open_order("paired-token", valid_order())
+
+    assert result["accepted"] is True
+    command_payload = enqueue.call_args.args[4]
+    assert command_payload["risk_percent"] == 2.5
+    assert command_payload["max_open_positions"] == 2
 
 
 def test_close_request_remains_available_when_new_entries_are_disabled(monkeypatch):
