@@ -1687,7 +1687,7 @@ export default function App() {
       if (refreshTimer !== undefined) { window.clearInterval(refreshTimer); refreshTimer = undefined }
     }
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && !overlayEnabled) stopPolling()
+      if (document.visibilityState === 'hidden') stopPolling()
       else startPolling()
     }
     homeMarketsRefreshRef.current = refreshHomeMarkets
@@ -2256,7 +2256,7 @@ export default function App() {
       if (interval !== undefined) { window.clearInterval(interval); interval = undefined }
     }
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') stopPolling()
+      if (document.visibilityState === 'hidden' && !overlayEnabled) stopPolling()
       else startPolling()
     }
     startPolling()
