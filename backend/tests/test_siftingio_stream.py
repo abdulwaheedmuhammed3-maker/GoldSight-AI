@@ -169,7 +169,7 @@ def test_websocket_control_ping_and_pong_are_recorded(monkeypatch):
     assert state["last_control_pong_at"]
 
 
-def test_application_heartbeat_uses_twenty_second_json_ping(monkeypatch):
+def test_application_heartbeat_uses_sixty_second_json_ping(monkeypatch):
     state = {}
     monkeypatch.setattr(stream, "_state", state)
 
@@ -192,7 +192,7 @@ def test_application_heartbeat_uses_twenty_second_json_ping(monkeypatch):
 
     stream._send_application_pings(ws)
 
-    assert stop_event.intervals == [20.0, 20.0]
+    assert stop_event.intervals == [60.0, 60.0]
     assert ws.sent == ['{"op": "ping"}']
     assert state["application_pings_sent"] == 1
     assert state["last_application_ping_at"]
