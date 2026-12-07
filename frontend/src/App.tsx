@@ -2395,6 +2395,19 @@ export default function App() {
     return savedRiskPct
   }
 
+  const saveDemoMaxOpenTrades = async (maxOpenTrades: number): Promise<number> => {
+    const response = await demoApiFetch(API + '/api/v1/demo/max-open-trades?max_open_trades=' + encodeURIComponent(maxOpenTrades), { method: 'POST' })
+    const json = await response.json()
+    if (!response.ok) throw new Error(json.detail || 'Could not update maximum open demo trades.')
+    const savedLimit = Number(json.max_open_trades)
+    if (!Number.isInteger(savedLimit) || savedLimit !== maxOpenTrades || savedLimit < 1 || savedLimit > 3) {
+      throw new Error('The server did not confirm the requested open-trade limit. The previous setting was kept.')
+    }
+    acceptDemoAccountSnapshot(json)
+    setDemoStatus('Maximum open demo trades saved at ' + savedLimit + '.')
+    return savedLimit
+  }
+
   const resetDemo = async () => {
     if (!window.confirm('Reset the trading account to ₦300,000? This permanently deletes its simulated positions and history.')) return
     const resetToken = window.prompt('Enter the account reset token configured by the administrator:')
@@ -3715,7 +3728,7 @@ export default function App() {
         {demoRecorderStatus?.last_error && <p className="muted">Recorder warning: {demoRecorderStatus.last_error}</p>}
       </details>
 
-      <div className="panel-head demo-trades-head"><h2>Open Positions ({demoOpenTrades.length} / 3)</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
+      <div className="panel-head demo-trades-head"><h2>Open Positions ({demoOpenTrades.length} / {demoAccount?.max_open_trades ?? 3})</h2><button className="refresh" onClick={() => void resetDemo()} disabled={demoBusy}>{demoBusy ? 'Resetting…' : 'Reset account'}</button></div>
       {demoOpenTrades.length ? <div className="demo-trade-card-list">{demoOpenTrades.slice(0, 3).map((trade: any) => {
         const isOpen = trade.status === 'OPEN'
         let targetLevels: number[] = []
@@ -4042,7 +4055,7 @@ export default function App() {
 
       <div className="profile-settings-divider"></div>
       <div className="profile-account-subsection"><p className="eyebrow">WORKSPACE</p></div>
-            <WorkspaceManager demoRiskPct={Number(demoAccount?.risk_per_trade_pct ?? 1)} onSaveDemoRisk={saveDemoRisk} />
+            <WorkspaceManager demoRiskPct={Number(demoAccount?.risk_per_trade_pct ?? 1)} maxOpenTrades={Number(demoAccount?.max_open_trades ?? 3)} onSaveDemoRisk={saveDemoRisk} onSaveMaxOpenTrades={saveDemoMaxOpenTrades} />
       <div className="settings-group"><span>Appearance</span><div className="settings-actions"><button type="button" className={themePreference === 'system' ? 'selected' : ''} aria-pressed={themePreference === 'system'} onClick={() => setThemePreference('system')}>🖥️ System</button><button type="button" className={themePreference === 'light' ? 'selected' : ''} aria-pressed={themePreference === 'light'} onClick={() => setThemePreference('light')}>☀️ Light mode</button><button type="button" className={themePreference === 'dark' ? 'selected' : ''} aria-pressed={themePreference === 'dark'} onClick={() => setThemePreference('dark')}>🌙 Dark mode</button></div><p className="muted">{themePreference === 'system' ? 'Follows your phone’s system appearance and updates automatically.' : 'Your theme choice is saved on this device and applied across every tab.'}</p></div>
       <div className="settings-group"><span>Default market</span><div className="settings-actions"><button className={symbol === 'XAUUSD' ? 'selected' : ''} onClick={() => switchMarket('XAUUSD')}>Gold · XAUUSD</button><button className={symbol === 'BTCUSD' ? 'selected' : ''} onClick={() => switchMarket('BTCUSD')}>Bitcoin · BTCUSD</button><button className={symbol === 'EURUSD' ? 'selected' : ''} onClick={() => switchMarket('EURUSD')}>EUR/USD</button><button className={symbol === 'GBPUSD' ? 'selected' : ''} onClick={() => switchMarket('GBPUSD')}>GBP/USD</button><button className={symbol === 'EURGBP' ? 'selected' : ''} onClick={() => switchMarket('EURGBP')}>EUR/GBP</button><button className={symbol === 'USDNGN' ? 'selected' : ''} onClick={() => switchMarket('USDNGN')}>USD/NGN</button></div></div>
       <div className="settings-group"><span>Analysis timeframe</span><div className="settings-actions">{(['5m','15m','1h','4h'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{formatTimeframeLabel(tf)}</button>)}</div></div>
