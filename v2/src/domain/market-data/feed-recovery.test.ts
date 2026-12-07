@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FeedStatus } from "./feed-adapter";
 import type { CanonicalQuote, InstrumentQuoteState } from "./types";
-import { shouldRecoverFeed } from "./feed-recovery";
+import { shouldRecoverFeed, shouldRecoverSharedFeed } from "./feed-recovery";
 
 const now = 1_800_000_000_000;
 const liveQuote: CanonicalQuote = {
@@ -140,5 +140,101 @@ describe("market feed freshness recovery policy", () => {
 
   it("retries immediately after a definitive disconnect", () => {
     expect(needs("DISCONNECTED", quoteState({ connected: false }))).toBe(true);
+  });
+});
+
+
+describe("shared SiftingIO feed recovery", () => {
+  const groupPolicy = {
+    maxLiveQuoteAgeMs: 30_000,
+    noQuoteGraceMs: 30_000,
+    snapshotGraceMs: 45_000,
+  };
+
+  function candidate(
+    status: FeedStatus,
+    state: InstrumentQuoteState,
+  ) {
+    return { status, quoteState: state, policy: groupPolicy };
+  }
+
+  it("does not restart all selected symbols because one pair has an expired REST snapshot", () => {
+    const goldSnapshot: CanonicalQuote = {
+      ...snapshotQuote,
+      instrumentId: "XAUUSD",
+      provider: "SiftingIO Market Data",
+      providerSymbol: "XAUUSD",
+      sourceTimeMs: now - 20 * 60_000,
+      receivedTimeMs: now - 20 * 60_000,
+    };
+    const staleGold = quoteState({
+      instrumentId: "XAUUSD",
+      quote: goldSnapshot,
+      freshness: "STALE",
+      quoteAgeMs: 20 * 60_000,
+      activeProvider: "SiftingIO Market Data",
+    });
+    const freshFx = (symbol: string): InstrumentQuoteState => quoteState({
+      instrumentId: symbol,
+      quote: {
+        ...liveQuote,
+        instrumentId: symbol,
+        provider: "SiftingIO Market Data",
+        providerSymbol: symbol,
+      },
+      freshness: "LIVE",
+      quoteAgeMs: 500,
+      activeProvider: "SiftingIO Market Data",
+    });
+
+    expect(shouldRecoverSharedFeed([
+      candidate("CONNECTED", staleGold),
+      candidate("CONNECTED", freshFx("EURUSD")),
+      candidate("CONNECTED", freshFx("GBPUSD")),
+      candidate("CONNECTED", freshFx("USDJPY")),
+      candidate("CONNECTED", freshFx("EURGBP")),
+    ], now)).toBe(false);
+  });
+
+  it("restarts the shared socket only when every active selected symbol needs recovery", () => {
+    const expired = (symbol: string): InstrumentQuoteState => quoteState({
+      instrumentId: symbol,
+      quote: {
+        ...snapshotQuote,
+        instrumentId: symbol,
+        provider: "SiftingIO Market Data",
+        providerSymbol: symbol,
+        sourceTimeMs: now - 20 * 60_000,
+        receivedTimeMs: now - 20 * 60_000,
+      },
+      freshness: "STALE",
+      quoteAgeMs: 20 * 60_000,
+      activeProvider: "SiftingIO Market Data",
+    });
+    expect(shouldRecoverSharedFeed(
+      ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "EURGBP"]
+        .map((symbol) => candidate("CONNECTED", expired(symbol))),
+      now,
+    )).toBe(true);
+  });
+
+  it("does not override an adapter's own CONNECTING or retry cycle", () => {
+    const stale = quoteState({
+      quote: snapshotQuote,
+      freshness: "STALE",
+      quoteAgeMs: 20 * 60_000,
+      activeProvider: "SiftingIO Market Data",
+    });
+    expect(shouldRecoverSharedFeed([
+      candidate("CONNECTING", stale),
+      candidate("CONNECTED", stale),
+    ], now)).toBe(false);
+  });
+
+  it("does not force a retry for explicit errors during the periodic freshness watchdog", () => {
+    expect(shouldRecoverSharedFeed([
+      candidate("ERROR", quoteState({ connected: false })),
+      candidate("DISCONNECTED", quoteState({ connected: false })),
+    ], now, false)).toBe(false);
   });
 });
