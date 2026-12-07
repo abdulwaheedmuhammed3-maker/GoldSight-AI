@@ -307,7 +307,7 @@ def _valid_tick(message: dict[str, Any], now_ms: int | None = None) -> dict[str,
     if message.get("f") != "tick":
         return None
     symbol = str(message.get("s") or "").upper()
-    if symbol not in _desired_stream_symbols():
+    if symbol not in RELAY_SUPPORTED_SYMBOLS:
         return None
     try:
         stamp = message.get("t")
