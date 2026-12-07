@@ -117,7 +117,7 @@ export default function LiveBrokerPositions() {
                   <div><small>FLOATING P/L</small><strong className={pnl >= 0 ? "is-positive" : "is-negative"}>
                     {(state.snapshot?.account_currency || "") + " " + pnl.toFixed(2)}
                   </strong></div>
-                  {state.settings?.execution_enabled ? <button type="button" className="secondary-btn" disabled={busyTicket !== null} onClick={() => void close(position)}>
+                  {state.settings?.terminal_ready ? <button type="button" className="secondary-btn" disabled={busyTicket !== null} onClick={() => void close(position)}>
                     {busyTicket === ticket ? "Closing…" : "Close position"}
                   </button> : null}
                 </footer>
