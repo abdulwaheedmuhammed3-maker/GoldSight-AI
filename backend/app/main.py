@@ -44,6 +44,11 @@ from app.ngx_intelligence import get_ngx_intelligence
 from app.stock_intelligence import get_stock_intelligence, get_stock_fundamentals
 from app.stock_portfolio import initialize_portfolio_store, get_portfolio, deposit as stock_wallet_deposit, trade as stock_portfolio_trade
 from app.mt5_bridge import initialize_bridge_store, pair_device, record_heartbeat, list_devices, revoke_device
+from app.mt5_execution import (
+    initialize_execution_store, get_execution_settings, update_execution_settings,
+    create_open_command, create_close_command, claim_next_command,
+    complete_command, cancel_command, list_commands,
+)
 from app.siftingio_proxy import router as siftingio_direct_feed_router
 
 
@@ -932,6 +937,7 @@ async def start_setup_history_recorder():
 
     await run_stage("v1_clean_demo_history", initialize_v1_clean_demo_history, threaded=True)
     await run_stage("mt5_bridge_store", initialize_bridge_store, threaded=True)
+    await run_stage("mt5_execution_store", initialize_execution_store, threaded=True)
     await run_stage("stock_portfolio_store", initialize_portfolio_store, threaded=True)
     await run_stage("xau_candle_store", initialize_xau_candle_store, threaded=True)
     await run_stage("xau_candle_restore", _restore_xau_stream_candles_if_selected, threaded=True)
@@ -1691,6 +1697,129 @@ def mt5_bridge_revoke(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+def _mt5_execution_token(authorization: str | None) -> str:
+    return authorization[7:].strip() if authorization and authorization.lower().startswith("bearer ") else ""
+
+
+@app.get("/api/v1/mt5-bridge/execution-settings")
+def mt5_execution_settings(authorization: str | None = Header(default=None, alias="Authorization")):
+    try:
+        return get_execution_settings(_mt5_execution_token(authorization))
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.put("/api/v1/mt5-bridge/execution-settings")
+def mt5_update_execution_settings(
+    payload: dict = Body(...),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+):
+    try:
+        return update_execution_settings(
+            _mt5_execution_token(authorization),
+            execution_enabled=payload.get("execution_enabled"),
+            auto_trade_enabled=payload.get("auto_trade_enabled"),
+            risk_percent=payload.get("risk_percent"),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/mt5-bridge/orders")
+def mt5_queue_order(
+    payload: dict = Body(...),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+):
+    try:
+        source_app = payload.get("source_app", "")
+        return create_open_command(_mt5_execution_token(authorization), source_app, payload)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/mt5-bridge/orders/next")
+def mt5_claim_next_order(authorization: str | None = Header(default=None, alias="Authorization")):
+    try:
+        return {"status": "idle", "command": claim_next_command(_mt5_execution_token(authorization))}
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.get("/api/v1/mt5-bridge/orders")
+def mt5_list_orders(
+    limit: int = Query(20, ge=1, le=50),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+):
+    try:
+        return {"status": "ok", "orders": list_commands(_mt5_execution_token(authorization), limit)}
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/mt5-bridge/orders/{command_id}/result")
+def mt5_order_result(
+    command_id: str,
+    payload: dict = Body(...),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+):
+    try:
+        return complete_command(_mt5_execution_token(authorization), command_id, payload)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/mt5-bridge/orders/{command_id}/cancel")
+def mt5_cancel_order(
+    command_id: str,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+):
+    try:
+        return cancel_command(_mt5_execution_token(authorization), command_id)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@app.post("/api/v1/mt5-bridge/positions/{ticket}/close")
+def mt5_close_position(
+    ticket: str,
+    payload: dict = Body(...),
+    authorization: str | None = Header(default=None, alias="Authorization"),
+):
+    try:
+        return create_close_command(
+            _mt5_execution_token(authorization),
+            payload.get("source_app", ""),
+            ticket,
+            payload.get("symbol", ""),
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/api/v1/mt5/status")
