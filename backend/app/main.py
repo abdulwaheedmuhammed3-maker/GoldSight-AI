@@ -18,7 +18,7 @@ from app.multi_asset_cycle import ASSET_PROFILES as MCI_ASSET_PROFILES, calculat
 from app.liquidity_delivery import analyze_liquidity_delivery
 from app.market_data_manager import start_market_data_manager, stop_market_data_manager, get_tracked_quote, SYMBOLS
 from app.forming_setups import evaluate_forming_candidate, update_forming_lifecycle
-from app.siftingio_stream import start_xau_stream, stop_xau_stream, get_xau_stream_status, get_xau_stream_candles, restore_xau_stream_candles
+from app.siftingio_stream import start_xau_stream, stop_xau_stream, get_xau_stream_status, get_xau_stream_candles, restore_xau_stream_candles, set_internal_xau_required
 from app.xau_candle_store import initialize_xau_candle_store, xau_candle_store_status
 from app.xau_candle_integrity import audit_persisted_xau_candles
 from app.backtest import run_backtest
@@ -889,7 +889,9 @@ def _restore_xau_stream_candles_if_selected() -> None:
 def _start_xau_stream_if_selected() -> None:
     """Avoid a second SiftingIO socket when Gold is routed through OANDA or Exness."""
     import logging
-    if not _xau_siftingio_is_primary():
+    selected = _xau_siftingio_is_primary()
+    set_internal_xau_required(selected)
+    if not selected:
         logging.getLogger("goldsight.startup").info(
             "STARTUP_STAGE_SKIPPED stage=siftingio_xau_websocket reason=provider_not_selected"
         )
