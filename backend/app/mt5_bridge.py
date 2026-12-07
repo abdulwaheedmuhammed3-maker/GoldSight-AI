@@ -122,14 +122,14 @@ def _safe_snapshot(payload: dict[str, Any]) -> dict[str, Any]:
     allow_live_trading = payload.get("allow_live_trading", False)
     if not isinstance(allow_live_trading, bool):
         raise ValueError("allow_live_trading must be boolean.")
-    live_server_enabled = os.getenv("MT5_ALLOW_LIVE_TRADING", "").strip().lower() in {"1", "true", "yes", "on"}
     if account_type == "REAL":
-        if not live_server_enabled or not allow_live_trading:
-            raise ValueError("Real-account telemetry and execution require explicit server and terminal live-trading approval.")
+        # Read-only telemetry is allowed on an authenticated Exness account.
+        # The separate execution queue still requires both server and EA live
+        # trading gates in _terminal_ready().
         broker = text_field("broker").lower()
         server = text_field("server").lower()
         if "exness" not in broker and "exness" not in server:
-            raise ValueError("Real-account execution is restricted to an Exness MT5 terminal.")
+            raise ValueError("Real-account telemetry is restricted to an Exness MT5 terminal.")
     order_execution_enabled = payload.get("order_execution_enabled", False)
     if not isinstance(order_execution_enabled, bool):
         raise ValueError("order_execution_enabled must be boolean.")
