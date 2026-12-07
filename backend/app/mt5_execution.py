@@ -259,6 +259,12 @@ def _validate_open_payload(payload: dict[str, Any]) -> dict[str, Any]:
     idempotency_key = str(payload.get("idempotency_key") or "").strip()
     if not 8 <= len(idempotency_key) <= 128 or not re.fullmatch(r"[A-Za-z0-9._:-]+", idempotency_key):
         raise ValueError("A unique idempotency_key between 8 and 128 safe characters is required.")
+    confidence_raw = payload.get("confidence", 0.0)
+    if isinstance(confidence_raw, bool) or not isinstance(confidence_raw, (int, float)):
+        raise ValueError("confidence must be numeric.")
+    confidence = float(confidence_raw)
+    if not math.isfinite(confidence):
+        raise ValueError("confidence must be finite.")
     return {
         "symbol": symbol,
         "side": side,
@@ -267,7 +273,7 @@ def _validate_open_payload(payload: dict[str, Any]) -> dict[str, Any]:
         "stop_loss": stop_value,
         "take_profits": clean_targets,
         "setup_id": str(payload.get("setup_id") or "")[:128],
-        "confidence": max(0.0, min(100.0, float(payload.get("confidence") or 0.0))),
+        "confidence": max(0.0, min(100.0, confidence)),
         "idempotency_key": idempotency_key,
     }
 
@@ -375,7 +381,7 @@ def claim_next_command(token: str) -> dict[str, Any]:
             UPDATE tradesight_mt5_order_commands
             SET status='EXPIRED', completed_at=NOW(),
                 result='{"status":"EXPIRED","reason":"Command expired before MT5 claimed it."}'::jsonb
-            WHERE device_id=%s AND status IN ('PENDING','CLAIMED')
+            WHERE device_id=%s AND status='PENDING'
               AND created_at < NOW() - INTERVAL '90 seconds'
         """, (device["device_id"],))
         row = conn.execute("""
