@@ -316,7 +316,13 @@ def claim_v2_relay_session(ticket: str) -> dict[str, Any] | None:
 def release_v2_relay_session(ticket: str) -> None:
     with _lock:
         _relay_sessions.pop(ticket, None)
-    _send_provider_subscription_diff()
+        keep_stream = _internal_xau_required or bool(_relay_sessions)
+    if keep_stream:
+        _send_provider_subscription_diff()
+    else:
+        # Do not leave the provider's one-connection allowance occupied by
+        # an idle TradeSight socket after the final V2 client disconnects.
+        stop_xau_stream()
 
 
 def _reject_tick(reason: str) -> None:
@@ -1066,6 +1072,9 @@ def stop_xau_stream() -> None:
         thread = _thread
         _ws = None
         _thread = None
+        _provider_subscribed_symbols.clear()
+        _provider_pending_symbols.clear()
+        _provider_initial_ticks_pending.clear()
     if app is not None:
         try:
             app.close()
