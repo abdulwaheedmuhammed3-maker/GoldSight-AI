@@ -402,3 +402,43 @@ def test_relay_session_applies_one_shared_five_symbol_limit(monkeypatch):
         stream.release_v2_relay_session(ticket)
     finally:
         loop.close()
+
+
+def test_unclaimed_relay_ticket_does_not_reserve_upstream_symbols(monkeypatch):
+    monkeypatch.setattr(stream, "_internal_xau_required", False)
+    monkeypatch.setattr(stream, "_relay_sessions", {
+        "pending-ticket": {"symbols": ["EURUSD"], "claimed": False, "expires_at_ms": 9_999_999_999_999}
+    })
+    assert stream._desired_stream_symbols() == []
+
+
+def test_last_relay_disconnect_stops_idle_upstream_when_gold_does_not_need_it(monkeypatch):
+    stopped = []
+    monkeypatch.setattr(stream, "_internal_xau_required", False)
+    monkeypatch.setattr(stream, "_relay_sessions", {
+        "active": {"symbols": ["EURUSD"], "claimed": True, "expires_at_ms": 9_999_999_999_999}
+    })
+    monkeypatch.setattr(stream, "stop_xau_stream", lambda: stopped.append(True))
+    monkeypatch.setattr(stream, "_send_provider_subscription_diff", lambda: None)
+
+    stream.release_v2_relay_session("active")
+
+    assert "active" not in stream._relay_sessions
+    assert stopped == [True]
+
+
+def test_relay_disconnect_keeps_gold_upstream_when_backend_scanner_needs_it(monkeypatch):
+    stopped = []
+    diffs = []
+    monkeypatch.setattr(stream, "_internal_xau_required", True)
+    monkeypatch.setattr(stream, "_relay_sessions", {
+        "active": {"symbols": ["XAUUSD", "EURUSD"], "claimed": True, "expires_at_ms": 9_999_999_999_999}
+    })
+    monkeypatch.setattr(stream, "stop_xau_stream", lambda: stopped.append(True))
+    monkeypatch.setattr(stream, "_send_provider_subscription_diff", lambda: diffs.append(True))
+
+    stream.release_v2_relay_session("active")
+
+    assert "active" not in stream._relay_sessions
+    assert stopped == []
+    assert diffs == [True]
