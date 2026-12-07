@@ -1575,3 +1575,20 @@ html[data-theme="light"] .market-session-banner>span:not(.market-session-banner-
 .live-execution-settings-grid select { min-height:38px; width:100%; border:1px solid var(--line,#253142); border-radius:9px; padding:8px; color:var(--ink,#eef3fa); background:var(--paper,#111923); }
 .live-execution-settings .bridge-error { margin:6px 0 0; font-size:11px; }
 @media(max-width:540px) { .live-execution-settings-grid { grid-template-columns:1fr; } }
+
+
+/* Compact demo automation control, placed directly above the risk controls. */
+.workspace-auto-trading{padding:12px 0}
+.workspace-auto-trading-head{align-items:center}
+.workspace-auto-trading-head>div{min-width:0}
+.workspace-auto-trading-head small{display:block;max-width:100%}
+.workspace-auto-toggle{display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:0 0 auto;min-width:76px;min-height:34px;padding:5px 9px;border:1px solid var(--border,#34445a);border-radius:999px;background:var(--surface,#111b29);color:var(--muted,#a7b5c8);font-size:10px;font-weight:800;cursor:pointer}
+.workspace-auto-toggle.is-on{border-color:var(--trade-teal,#27c5bd);background:color-mix(in srgb,var(--trade-teal,#27c5bd) 12%,var(--surface,#111b29));color:var(--trade-teal,#42d9c0)}
+.workspace-auto-toggle:disabled{opacity:.55;cursor:not-allowed}
+.workspace-auto-toggle-track{position:relative;width:25px;height:14px;border-radius:99px;background:var(--border,#34445a);transition:background .16s ease}
+.workspace-auto-toggle-track i{position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:#fff;transition:transform .16s ease}
+.workspace-auto-toggle.is-on .workspace-auto-toggle-track{background:var(--trade-teal,#27c5bd)}
+.workspace-auto-toggle.is-on .workspace-auto-toggle-track i{transform:translateX(11px)}
+.workspace-auto-trading-note,.workspace-auto-trading-message{display:block;margin-top:7px;color:var(--muted,#95a4b8);font-size:10px;line-height:1.4}
+.workspace-auto-trading-message{color:var(--trade-teal,#42d9c0)}
+@media(max-width:380px){.workspace-auto-trading-head{gap:8px}.workspace-auto-trading-head small{font-size:10px}.workspace-auto-toggle{min-width:68px;padding:5px 7px}}
