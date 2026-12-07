@@ -126,11 +126,12 @@ async function checkApiReachability() {
   return parseResponse(response)
 }
 async function fetchSettings(token: string): Promise<ExecutionSettings> {
+  if (!token.trim()) throw new Error('A paired MT5 device token is required to load execution settings.')
   const response = await fetch(API + '/api/v1/mt5-bridge/execution-settings', {
     headers: { Authorization: 'Bearer ' + token },
     cache: 'no-store',
   })
-  return parseResponse(response)
+  return parseResponse(response) as Promise<ExecutionSettings>
 }
 
 export default function BrokerConnection({ authToken = '', signal, symbol = '', timeframe = '', onAuthenticated, onDisconnect }: BrokerConnectionProps) {
@@ -174,8 +175,8 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
     return refreshed
   }
 
-  const refreshSettings = async (clean = liveToken) => {
-    if (!clean) return
+  const refreshSettings = async (clean = liveToken): Promise<ExecutionSettings> => {
+    if (!clean) throw new Error('A paired MT5 device token is required to load execution settings.')
     const refreshed = await fetchSettings(clean)
     setSettings(refreshed)
     return refreshed
