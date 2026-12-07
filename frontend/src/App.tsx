@@ -1112,8 +1112,8 @@ export default function App() {
   const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
   const [showAllHistory, setShowAllHistory] = useState(false)
   const [historyFilter, setHistoryFilter] = useState<'ALL'|'ACTIVE'|'VOID'|'SL_HIT'|'TP_HIT'>('ALL')
-  const [overlayEnabled, setOverlayEnabled] = useState(() => readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) === true)
-  const [overlayStatus, setOverlayStatus] = useState(() => readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) ? 'Floating panel is active' : 'Floating panel is off')
+  const [overlayEnabled, setOverlayEnabled] = useState(() => Capacitor.isNativePlatform() && readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) === true)
+  const [overlayStatus, setOverlayStatus] = useState(() => Capacitor.isNativePlatform() && readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) ? 'Floating panel is active' : 'Floating panel is off')
   const [pushEnabled, setPushEnabled] = useState(false)
   const fcmTokenRef = useRef<string | null>(null)
   const [pushPreferences, setPushPreferences] = useState<{ news: { nigeria: boolean; africa: boolean; usa: boolean; uk: boolean; global: boolean; economic: boolean; football: boolean }; setups: boolean; stocks: boolean; tech_news: boolean; web_development: boolean; ai_news: boolean; remote_jobs: boolean }>(() => {
@@ -1687,7 +1687,7 @@ export default function App() {
       if (refreshTimer !== undefined) { window.clearInterval(refreshTimer); refreshTimer = undefined }
     }
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') stopPolling()
+      if (document.visibilityState === 'hidden' && !overlayEnabled) stopPolling()
       else startPolling()
     }
     homeMarketsRefreshRef.current = refreshHomeMarkets
@@ -2220,7 +2220,7 @@ export default function App() {
     let requestInFlight = false
     let interval: number | undefined
     const loadDemo = async () => {
-      if (cancelled || requestInFlight || document.visibilityState === 'hidden') return
+      if (cancelled || requestInFlight || (document.visibilityState === 'hidden' && !overlayEnabled)) return
       requestInFlight = true
       const refreshVersionAtStart = demoAccountRefreshVersionRef.current
       try {
@@ -2248,7 +2248,7 @@ export default function App() {
       }
     }
     const startPolling = () => {
-      if (cancelled || document.visibilityState === 'hidden' || interval !== undefined) return
+      if (cancelled || (document.visibilityState === 'hidden' && !overlayEnabled) || interval !== undefined) return
       void loadDemo()
       interval = window.setInterval(() => { void loadDemo() }, 15000)
     }
@@ -2266,7 +2266,7 @@ export default function App() {
       stopPolling()
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [])
+  }, [overlayEnabled])
 
   const saveDemoRisk = async (riskPct: number): Promise<number> => {
     const response = await demoApiFetch(API + '/api/v1/demo/risk?risk_pct=' + encodeURIComponent(riskPct), { method: 'POST' })
@@ -2352,14 +2352,14 @@ export default function App() {
   const demoOpenTrades = (demoAccount?.trades || []).filter((trade: any) => trade.status === 'OPEN')
   const demoOpenSymbolKey = [...new Set(demoOpenTrades.map((trade: any) => String(trade.symbol || '').toUpperCase()).filter(Boolean))].sort().join('|')
   useEffect(() => {
-    if (activeTab !== 'trade' || !demoOpenSymbolKey) return
+    if ((activeTab !== 'trade' && !overlayEnabled) || !demoOpenSymbolKey) return
     const symbols = demoOpenSymbolKey.split('|') as Symbol[]
     let cancelled = false
     let inFlight = false
     let timer: number | undefined
 
     const refreshOpenDemoQuotes = async () => {
-      if (cancelled || inFlight || document.visibilityState !== 'visible') return
+      if (cancelled || inFlight || (document.visibilityState !== 'visible' && !overlayEnabled)) return
       inFlight = true
       try {
         await Promise.all(symbols.map(async marketSymbol => {
@@ -2392,16 +2392,17 @@ export default function App() {
       }
     }
     const start = () => {
-      if (cancelled || document.visibilityState !== 'visible' || timer !== undefined) return
+      if (cancelled || (document.visibilityState !== 'visible' && !overlayEnabled) || timer !== undefined) return
       void refreshOpenDemoQuotes()
-      timer = window.setInterval(() => { void refreshOpenDemoQuotes() }, 2_000)
+      const refreshInterval = document.visibilityState === 'visible' ? 2_000 : 5_000
+      timer = window.setInterval(() => { void refreshOpenDemoQuotes() }, refreshInterval)
     }
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') start()
-      else stop()
+      stop()
+      if (document.visibilityState === 'visible' || overlayEnabled) start()
     }
     const onResume = () => {
-      if (document.visibilityState === 'visible') void refreshOpenDemoQuotes()
+      if (document.visibilityState === 'visible' || overlayEnabled) void refreshOpenDemoQuotes()
     }
 
     window.addEventListener('online', onResume)
@@ -2417,7 +2418,7 @@ export default function App() {
       window.removeEventListener('offline', stop)
       document.removeEventListener('visibilitychange', onVisibility)
     }
-  }, [activeTab, demoOpenSymbolKey, rememberSharedProviderQuote])
+  }, [activeTab, demoOpenSymbolKey, rememberSharedProviderQuote, overlayEnabled])
 
   const demoMarks = demoOpenTrades.map((trade: any) => {
     const liveMark = calculateDemoPositionMark(trade, demoMarkPrices[trade.symbol] || null)
