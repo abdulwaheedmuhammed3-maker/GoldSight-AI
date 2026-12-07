@@ -14,7 +14,7 @@ import {
 } from "./feed-preferences";
 import { readSiftingIoCredential } from "./secure-credentials";
 import { isMarketSessionOpen } from "./market-session";
-import { shouldRecoverFeed } from "./feed-recovery";
+import { shouldRecoverFeed, shouldRecoverSharedFeed } from "./feed-recovery";
 import { SIFTING_IO_INSTRUMENTS, type SiftingIoInstrument } from "./instrument-catalog";
 import { DemoTradingEngine } from "../trades/demo-trading";
 export { SIFTING_IO_INSTRUMENTS };
@@ -185,13 +185,25 @@ export function recoverMarketDataConnections(reason = "app resumed"): Promise<vo
     }
 
     const selectedSymbols = [...appliedSiftingIoSymbols];
-    if (selectedSymbols.some((symbol) => {
-      const state = marketEngine.getState(symbol);
-      const snapshotGrace = state.quote.quote?.transport === "REST_SNAPSHOT"
-        ? 6 * 60_000 + 30_000
-        : 45_000;
-      return feedNeedsRecovery(symbol, 30_000, 30_000, snapshotGrace, allowDisconnectedRetry);
-    })) {
+    const recoveryNow = Date.now();
+    const sharedFeedCandidates = selectedSymbols
+      .filter((symbol) => isMarketSessionOpen(symbol, recoveryNow))
+      .map((symbol) => {
+        const state = marketEngine.getState(symbol);
+        const snapshotGrace = state.quote.quote?.transport === "REST_SNAPSHOT"
+          ? 6 * 60_000 + 30_000
+          : 45_000;
+        return {
+          status: state.feedStatus,
+          quoteState: state.quote,
+          policy: {
+            maxLiveQuoteAgeMs: 30_000,
+            noQuoteGraceMs: 30_000,
+            snapshotGraceMs: snapshotGrace,
+          },
+        };
+      });
+    if (shouldRecoverSharedFeed(sharedFeedCandidates, recoveryNow, allowDisconnectedRetry)) {
       try {
         const savedKey = await readSiftingIoCredential();
         if (savedKey && selectedSymbols.length > 0) {
