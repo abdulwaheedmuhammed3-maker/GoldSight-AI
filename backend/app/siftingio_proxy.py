@@ -6,6 +6,7 @@ stored, returned, or written to logs.
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 import http.client
 import gzip
@@ -15,7 +16,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
+
+from app.siftingio_stream import (
+    claim_v2_relay_session,
+    create_v2_relay_session,
+    release_v2_relay_session,
+)
 
 router = APIRouter(prefix="/api/v1/direct-feed/siftingio", tags=["market-data"])
 
@@ -27,15 +35,19 @@ FOREX_SYMBOLS = frozenset({
     "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF",
     "NZDUSD", "EURGBP",
 })
-HISTORY_INTERVALS = frozenset({"5m", "15m", "30m", "1h", "1d", "1w"})
+HISTORY_INTERVALS = frozenset({"1m", "5m", "15m", "30m", "1h", "1d", "1w"})
 MAX_FX_BATCH = 8
 QUOTE_TIMEOUT_SECONDS = 8
 HISTORY_TIMEOUT_SECONDS = 12
 
 
+class V2StreamSessionRequest(BaseModel):
+    symbols: list[str] = Field(min_length=1, max_length=5)
+
+
 def _validated_api_key(value: str) -> str:
     key = value.strip()
-    if not key or len(key) > 512 or "\r" in key or "\n" in key:
+    if not key or len(key) > 512 or "\r" in key or "\n" in key or not key.isascii():
         raise HTTPException(status_code=401, detail="A valid SiftingIO API key is required.")
     return key
 
@@ -263,12 +275,147 @@ def commodity_quote(
     return _quote_for(normalized, "commodities", _validated_api_key(x_api_key))
 
 
+@router.post("/stream-session")
+async def create_stream_session(
+    payload: V2StreamSessionRequest,
+    x_api_key: str = Header(..., alias="X-API-Key"),
+):
+    """Create a short-lived ticket for the backend-owned shared SiftingIO stream."""
+    api_key = _validated_api_key(x_api_key)
+    try:
+        ticket = create_v2_relay_session(api_key, payload.symbols, asyncio.get_running_loop())
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "ticket": ticket,
+        "expires_in_seconds": 60,
+        "symbols": [str(symbol).strip().upper() for symbol in payload.symbols],
+        "transport": "BACKEND_RELAY",
+    }
+
+
+@router.websocket("/stream")
+async def shared_stream(websocket: WebSocket):
+    """Fan provider ticks out to one V2 client without exposing a provider key or ticket in the URL."""
+    protocol_header = websocket.headers.get("sec-websocket-protocol", "")
+    ticket_prefix = "tradesight-ticket."
+    ticket = next(
+        (
+            part.strip()[len(ticket_prefix):]
+            for part in protocol_header.split(",")
+            if part.strip().startswith(ticket_prefix)
+        ),
+        "",
+    )
+    if not ticket or len(ticket) < 20 or len(ticket) > 128:
+        await websocket.close(code=4401, reason="Missing or invalid feed session ticket")
+        return
+    session = claim_v2_relay_session(ticket)
+    if session is None:
+        await websocket.close(code=4401, reason="Feed session expired or already used")
+        return
+
+    symbols = session["symbols"]
+    queue_ref = session["queue"]
+    accepted = False
+    send_lock = asyncio.Lock()
+
+    async def send(payload: dict) -> None:
+        async with send_lock:
+            await websocket.send_json(payload)
+
+    try:
+        await websocket.accept(subprotocol="tradesight-relay")
+        accepted = True
+        # This is a downstream application relay, not a second SiftingIO
+        # connection. Omit max_conn so the provider's one-connection limit is
+        # never confused with the browser-to-backend socket.
+        await send({
+            "f": "ack", "op": "auth", "tier": "backend-relay",
+            "max_subs": len(symbols), "relay": True,
+        })
+        await send({
+            "f": "status", "status": "CONNECTING", "symbols": symbols,
+            "detail": "Using the backend-owned SiftingIO connection.",
+        })
+
+        async def send_provider_events() -> None:
+            while True:
+                try:
+                    event = await asyncio.wait_for(queue_ref.get(), timeout=15)
+                except asyncio.TimeoutError:
+                    await send({"f": "pong", "relay": True})
+                    continue
+                await send(event)
+
+        async def receive_client_frames() -> None:
+            while True:
+                raw = await websocket.receive_text()
+                try:
+                    frame = json.loads(raw)
+                except (TypeError, ValueError):
+                    continue
+                if not isinstance(frame, dict):
+                    continue
+                if frame.get("op") == "ping":
+                    await send({"f": "pong", "relay": True})
+                elif frame.get("op") in {"subscribe", "unsubscribe"}:
+                    # The relay client may request only symbols in its short-lived
+                    # ticket. The provider ACK is forwarded by the single upstream
+                    # socket; do not claim LIVE merely because this relay accepted it.
+                    requested = frame.get("symbols")
+                    if isinstance(requested, list):
+                        invalid = [
+                            str(item).upper() for item in requested
+                            if not isinstance(item, str) or str(item).upper() not in symbols
+                        ]
+                        if invalid:
+                            await send({
+                                "f": "status", "status": "ERROR",
+                                "symbols": invalid,
+                                "detail": "Requested symbols are not included in this backend relay session.",
+                            })
+
+        event_task = asyncio.create_task(send_provider_events())
+        receive_task = asyncio.create_task(receive_client_frames())
+        done, pending = await asyncio.wait(
+            {event_task, receive_task},
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        for task in done:
+            if task.cancelled():
+                continue
+            exception = task.exception()
+            if exception:
+                raise exception
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        # Socket closure and mobile network changes are expected; never log ticket material.
+        pass
+    finally:
+        release_v2_relay_session(ticket)
+        if accepted:
+            try:
+                await websocket.close()
+            except Exception:
+                pass
+
+
 @router.get("/history/{symbol}")
 def instrument_history(
     symbol: str,
     start: str = Query(..., min_length=10, max_length=40),
     end: str = Query(..., min_length=10, max_length=40),
-    interval: str = Query(..., pattern="^(5m|15m|30m|1h|1d|1w)$"),
+    interval: str = Query(..., pattern="^(1m|5m|15m|30m|1h|1d|1w)$"),
     limit: int = Query(240, ge=45, le=2000),
     cursor: str | None = Query(None, max_length=512),
     order: str | None = Query(None, pattern="^(asc|desc)$"),

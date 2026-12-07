@@ -1,10 +1,14 @@
 """SiftingIO live XAUUSD WebSocket feed and UTC-aligned candle aggregator."""
 from __future__ import annotations
 
+import asyncio
+import hmac
 import json
 import logging
 import math
 import os
+import queue
+import secrets
 import threading
 import time
 from datetime import datetime, timezone
@@ -64,15 +68,281 @@ _state: dict[str, Any] = {
 _last_tick_ms = 0
 _last_arrival_monotonic: float | None = None
 _last_provider_tick_ms: int | None = None
-_state.update({"connection_count": 0, "provider_tier": None, "max_connections": None, "active_connections": None, "max_subscriptions": None, "last_connected_at": None, "last_disconnected_at": None, "last_arrival_gap_seconds": None, "max_arrival_gap_seconds": 0.0, "last_provider_timestamp_gap_seconds": None, "max_provider_timestamp_gap_seconds": 0.0, "provider_timestamp_gap_events": 0, "validation_rejections_by_reason": {}, "partial_candles_discarded": 0, "recovered_active_candles": 0, "active_candles_not_signal_eligible": 0, "control_ping_frames_received": 0, "control_pong_frames_received": 0, "last_control_ping_at": None, "last_control_pong_at": None, "application_pings_sent": 0, "last_application_ping_at": None, "application_pongs_received": 0, "last_application_pong_at": None, "last_provider_frame_at": None, "last_provider_frame_type": None, "tick_frames_received": 0, "first_tick_frame_at": None, "first_valid_tick_at": None})
+_state.update({"connection_count": 0, "provider_tier": None, "max_connections": None, "active_connections": None, "max_subscriptions": None, "last_connected_at": None, "last_disconnected_at": None, "last_arrival_gap_seconds": None, "max_arrival_gap_seconds": 0.0, "last_provider_timestamp_gap_seconds": None, "max_provider_timestamp_gap_seconds": 0.0, "provider_timestamp_gap_events": 0, "validation_rejections_by_reason": {}, "partial_candles_discarded": 0, "recovered_active_candles": 0, "active_candles_not_signal_eligible": 0, "control_ping_frames_received": 0, "control_pong_frames_received": 0, "last_control_ping_at": None, "last_control_pong_at": None, "application_pings_sent": 0, "last_application_ping_at": None, "application_pongs_received": 0, "last_application_pong_at": None, "last_provider_frame_at": None, "last_provider_frame_type": None, "tick_frames_received": 0, "first_tick_frame_at": None, "first_valid_tick_at": None, "market_ticks": {}})
 _candles: dict[str, list[dict[str, Any]]] = {timeframe: [] for timeframe in TIMEFRAME_SECONDS}
 _active_candles: dict[str, dict[str, Any]] = {}
+
+# One backend-owned provider socket fans validated ticks out to all V2 clients.
+# Device keys are compared to SIFTING_API_KEY but are never retained or logged.
+RELAY_SUPPORTED_SYMBOLS = frozenset({
+    "XAUUSD", "XAGUSD", "XPTUSD", "XPDUSD", "XALUSD", "XCUUSD",
+    "XNIUSD", "XPBUSD", "XZNUSD", "WTIUSD", "UKOUSD", "NATGAS",
+    "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF",
+    "NZDUSD", "EURGBP",
+})
+RELAY_MAX_SUBSCRIPTIONS = 5
+RELAY_TICKET_TTL_SECONDS = 60
+_relay_sessions: dict[str, dict[str, Any]] = {}
+_internal_xau_required = False
+_provider_subscribed_symbols: set[str] = set()
+_provider_pending_symbols: set[str] = set()
+_provider_pending_unsubscribe: set[str] = set()
+_provider_initial_ticks_pending: set[str] = set()
+_last_tick_ms_by_symbol: dict[str, int] = {}
 
 
 def _set_state(**values: Any) -> None:
     with _lock:
         _state.update(values)
         _state["updated_at"] = datetime.now(timezone.utc).isoformat()
+
+
+
+
+
+def _clean_relay_sessions_locked() -> None:
+    now_ms = int(time.time() * 1000)
+    expired = [
+        token for token, session in _relay_sessions.items()
+        if not session.get("claimed") and int(session.get("expires_at_ms", 0)) <= now_ms
+    ]
+    for token in expired:
+        _relay_sessions.pop(token, None)
+
+
+def _desired_stream_symbols() -> list[str]:
+    with _lock:
+        _clean_relay_sessions_locked()
+        desired: list[str] = []
+        if _internal_xau_required:
+            desired.append(SYMBOL)
+        for session in _relay_sessions.values():
+            if not session.get("claimed"):
+                continue
+            for symbol in session["symbols"]:
+                if symbol not in desired:
+                    desired.append(symbol)
+        return desired
+
+
+def _product_for_symbol(symbol: str) -> str:
+    return "fx" if symbol in {
+        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
+    } else "com"
+
+
+def _group_symbols(symbols: list[str]) -> dict[str, list[str]]:
+    grouped: dict[str, list[str]] = {"com": [], "fx": []}
+    for symbol in symbols:
+        product = _product_for_symbol(symbol)
+        if symbol not in grouped[product]:
+            grouped[product].append(symbol)
+    return grouped
+
+
+def _queue_relay_event(queue_ref: asyncio.Queue, event: dict[str, Any]) -> None:
+    try:
+        queue_ref.put_nowait(event)
+    except asyncio.QueueFull:
+        try:
+            queue_ref.get_nowait()
+        except asyncio.QueueEmpty:
+            pass
+        try:
+            queue_ref.put_nowait(event)
+        except asyncio.QueueFull:
+            pass
+
+
+def _broadcast_relay_event(
+    event: dict[str, Any],
+    *,
+    symbol: str | None = None,
+    symbols: list[str] | None = None,
+) -> None:
+    with _lock:
+        _clean_relay_sessions_locked()
+        sessions = list(_relay_sessions.values())
+    allowed = set(symbols or [])
+    for session in sessions:
+        if not session.get("claimed"):
+            continue
+        if symbol is not None and symbol not in session["symbols"]:
+            continue
+        if symbols is not None and not allowed.intersection(session["symbols"]):
+            continue
+        loop = session.get("loop")
+        queue_ref = session.get("queue")
+        if loop is None or queue_ref is None or loop.is_closed():
+            continue
+        try:
+            loop.call_soon_threadsafe(_queue_relay_event, queue_ref, dict(event))
+        except RuntimeError:
+            continue
+
+
+def _send_provider_subscription_diff(ws: websocket.WebSocketApp | None = None) -> None:
+    global _provider_subscribed_symbols, _provider_pending_symbols
+    socket = ws or _ws
+    if socket is None or not bool(_state.get("authenticated")):
+        return
+    desired = set(_desired_stream_symbols())
+    with _lock:
+        known = _provider_subscribed_symbols | _provider_pending_symbols
+        added = [
+            symbol for symbol in _desired_stream_symbols()
+            if symbol not in known and symbol not in _provider_pending_unsubscribe
+        ]
+        removed = [
+            symbol for symbol in known
+            if symbol not in desired and symbol not in _provider_pending_unsubscribe
+        ]
+        _provider_pending_symbols.update(added)
+        _provider_pending_symbols.difference_update(removed)
+        _provider_pending_unsubscribe.update(removed)
+        _provider_initial_ticks_pending.update(added)
+        _provider_initial_ticks_pending.difference_update(removed)
+    try:
+        for product, symbols in _group_symbols(removed).items():
+            if symbols:
+                socket.send(json.dumps({"op": "unsubscribe", "product": product, "symbols": symbols}))
+        for product, symbols in _group_symbols(added).items():
+            if symbols:
+                socket.send(json.dumps({"op": "subscribe", "product": product, "symbols": symbols}))
+    except Exception:
+        with _lock:
+            _provider_pending_symbols.difference_update(added)
+        LOGGER.exception("SiftingIO relay could not update upstream subscriptions")
+
+
+def set_internal_xau_required(required: bool) -> None:
+    """Reserve XAUUSD on the shared socket only while the backend scanner needs it."""
+    global _internal_xau_required
+    with _lock:
+        changed = _internal_xau_required != bool(required)
+        _internal_xau_required = bool(required)
+    if changed:
+        _send_provider_subscription_diff()
+
+
+def create_v2_relay_session(
+    api_key: str,
+    symbols: list[str],
+    loop: asyncio.AbstractEventLoop,
+) -> str:
+    """Issue a short-lived ticket only when the device key matches the backend key."""
+    configured_key = os.getenv("SIFTING_API_KEY", "").strip()
+    supplied_key = api_key.strip()
+    if not configured_key:
+        raise RuntimeError("The backend SIFTING_API_KEY is not configured.")
+    if not supplied_key or not hmac.compare_digest(supplied_key, configured_key):
+        raise PermissionError(
+            "The SiftingIO key on this device does not match the backend's configured key. "
+            "Use the same permitted key in TradeSight Settings and Render's SIFTING_API_KEY."
+        )
+
+    normalized: list[str] = []
+    for raw_symbol in symbols:
+        symbol = str(raw_symbol).strip().upper()
+        if symbol not in RELAY_SUPPORTED_SYMBOLS:
+            raise ValueError(f"Unsupported SiftingIO symbol: {symbol or 'empty'}.")
+        if symbol not in normalized:
+            normalized.append(symbol)
+    if not normalized:
+        raise ValueError("Select at least one SiftingIO instrument before connecting.")
+    if len(normalized) > RELAY_MAX_SUBSCRIPTIONS:
+        raise ValueError(f"SiftingIO allows no more than {RELAY_MAX_SUBSCRIPTIONS} selected subscriptions.")
+
+    with _lock:
+        _clean_relay_sessions_locked()
+        union = [SYMBOL] if _internal_xau_required else []
+        for session in _relay_sessions.values():
+            for symbol in session["symbols"]:
+                if symbol not in union:
+                    union.append(symbol)
+        for symbol in normalized:
+            if symbol not in union:
+                union.append(symbol)
+        if len(union) > RELAY_MAX_SUBSCRIPTIONS:
+            raise ValueError(
+                "The shared SiftingIO key has a five-symbol subscription limit. "
+                "The backend Gold stream already uses one slot, so include XAUUSD in the five selected instruments."
+            )
+        ticket = secrets.token_urlsafe(32)
+        relay_queue: asyncio.Queue = asyncio.Queue(maxsize=256)
+        subscribed_now = [
+            symbol for symbol in normalized
+            if symbol in _provider_subscribed_symbols and symbol not in _provider_pending_unsubscribe
+        ]
+        cached_ticks = dict(_state.get("market_ticks") or {})
+        now_ms = int(time.time() * 1000)
+        _relay_sessions[ticket] = {
+            "symbols": normalized,
+            "queue": relay_queue,
+            "loop": loop,
+            "claimed": False,
+            "expires_at_ms": now_ms + RELAY_TICKET_TTL_SECONDS * 1000,
+        }
+        # A newly opened V2 client can immediately display the backend's
+        # last validated quote, but it remains explicitly tagged as a snapshot.
+        if subscribed_now:
+            relay_queue.put_nowait({
+                "f": "status",
+                "status": "CONNECTED",
+                "symbols": subscribed_now,
+                "detail": "The backend already has these SiftingIO subscriptions active.",
+            })
+        for symbol in subscribed_now:
+            tick = cached_ticks.get(symbol)
+            if not isinstance(tick, dict):
+                continue
+            age_seconds = (now_ms - int(tick.get("timestamp_ms", 0))) / 1000.0
+            if age_seconds < 0 or age_seconds > STALE_AFTER_SECONDS:
+                continue
+            relay_queue.put_nowait({
+                "f": "tick",
+                "s": symbol,
+                "p": str(tick["price"]),
+                "b": str(tick["bid"]),
+                "a": str(tick["ask"]),
+                "t": int(tick["timestamp_ms"]),
+                "initial": True,
+            })
+
+    # The ticket reserves capacity but does not start or extend an upstream
+    # subscription until the browser claims it over the relay WebSocket.
+    return ticket
+
+
+def claim_v2_relay_session(ticket: str) -> dict[str, Any] | None:
+    with _lock:
+        _clean_relay_sessions_locked()
+        session = _relay_sessions.get(ticket)
+        if session is None or session.get("claimed"):
+            return None
+        session["claimed"] = True
+        result = {
+            "symbols": list(session["symbols"]),
+            "queue": session["queue"],
+        }
+
+    # The WebSocket is now actually in use; only now does it affect upstream
+    # subscriptions or the one-connection provider allowance.
+    start_xau_stream()
+    _send_provider_subscription_diff()
+    return result
+
+
+def release_v2_relay_session(ticket: str) -> None:
+    with _lock:
+        _relay_sessions.pop(ticket, None)
+        keep_stream = _internal_xau_required or bool(_relay_sessions)
+    if keep_stream:
+        _send_provider_subscription_diff()
+    else:
+        # Do not leave the provider's one-connection allowance occupied by
+        # an idle TradeSight socket after the final V2 client disconnects.
+        stop_xau_stream()
 
 
 def _reject_tick(reason: str) -> None:
@@ -87,9 +357,12 @@ def _reject_tick(reason: str) -> None:
 
 
 def _valid_tick(message: dict[str, Any], now_ms: int | None = None) -> dict[str, Any] | None:
-    """Validate SiftingIO tick frame; reject stale, future, malformed and replayed ticks."""
+    """Validate a fresh SiftingIO tick for any subscribed Forex or commodity symbol."""
     global _last_tick_ms
-    if message.get("f") != "tick" or str(message.get("s", "")).upper() != SYMBOL:
+    if message.get("f") != "tick":
+        return None
+    symbol = str(message.get("s") or "").upper()
+    if symbol not in RELAY_SUPPORTED_SYMBOLS:
         return None
     try:
         stamp = message.get("t")
@@ -119,24 +392,31 @@ def _valid_tick(message: dict[str, Any], now_ms: int | None = None) -> dict[str,
             _reject_tick("future_provider_timestamp")
             return None
         with _lock:
-            if stamp_ms <= _last_tick_ms:
-                _reject_tick("duplicate_or_out_of_order_timestamp")
-                return None
-            _last_tick_ms = stamp_ms
+            if symbol == SYMBOL:
+                previous_ms = _last_tick_ms
+                if stamp_ms <= previous_ms:
+                    _reject_tick("duplicate_or_out_of_order_timestamp")
+                    return None
+                _last_tick_ms = stamp_ms
+            else:
+                previous_ms = _last_tick_ms_by_symbol.get(symbol, 0)
+                if stamp_ms <= previous_ms:
+                    _reject_tick("duplicate_or_out_of_order_timestamp")
+                    return None
+                _last_tick_ms_by_symbol[symbol] = stamp_ms
         return {
-            "symbol": SYMBOL,
+            "symbol": symbol,
             "price": values[0],
             "bid": values[1],
             "ask": values[2],
             "timestamp_ms": stamp_ms,
             "timestamp": datetime.fromtimestamp(stamp_ms / 1000, timezone.utc).isoformat(),
             "age_seconds": max(0.0, round(age_seconds, 3)),
-            "source": "SiftingIO WebSocket com tick",
+            "source": f"SiftingIO WebSocket {_product_for_symbol(symbol)} tick",
         }
     except (TypeError, ValueError, OverflowError):
         _reject_tick("malformed_tick")
         return None
-
 
 def _new_active_candle(
     timeframe: str, bucket: int, price: float, tick_ms: int, *,
@@ -429,6 +709,9 @@ def _on_open(ws: websocket.WebSocketApp) -> None:
         last_control_ping_at=None,
         last_control_pong_at=None,
     )
+    _broadcast_relay_event(
+        {"f": "status", "status": "CONNECTING", "detail": "Backend is connecting to the shared SiftingIO stream."}
+    )
 
 
 def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
@@ -436,6 +719,7 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
         message = json.loads(raw)
     except (TypeError, ValueError):
         _set_state(last_error="Received a non-JSON WebSocket frame.")
+        _broadcast_relay_event({"f": "status", "status": "ERROR", "detail": "SiftingIO returned a non-JSON frame."})
         return
     if not isinstance(message, dict):
         return
@@ -447,10 +731,13 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
     if frame == "ack":
         operation = message.get("op")
         if operation == "auth":
-            # A provider auth ACK is mandatory; never send a subscribe frame
-            # until the key and account tier have been accepted.
             with _lock:
                 already_authenticated = bool(_state.get("authenticated"))
+                if not already_authenticated:
+                    _provider_subscribed_symbols.clear()
+                    _provider_pending_symbols.clear()
+                    _provider_pending_unsubscribe.clear()
+                    _provider_initial_ticks_pending.clear()
             if not already_authenticated:
                 _set_state(
                     authenticated=True,
@@ -468,9 +755,9 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
                     message.get("max_conn"),
                     message.get("max_subs"),
                 )
-                ws.send(json.dumps({"op": "subscribe", "product": "com", "symbols": [SYMBOL]}))
-                # Send the first keepalive immediately; subsequent pings run on
-                # their own thread and remain independent of market tick traffic.
+                # max_conn=1 is expected: this backend is the single owner of
+                # the connection. The provider ACK is not a reason to close it.
+                _send_provider_subscription_diff(ws)
                 ws.send(json.dumps({"op": "ping"}))
                 _set_state(
                     application_pings_sent=1,
@@ -484,8 +771,34 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
                 ).start()
             return
         if operation == "subscribe":
-            _set_state(subscribed=True, status="SUBSCRIBED")
-            LOGGER.warning("SIFTING_DIAGNOSTIC subscription_acknowledged product=com symbol=%s", SYMBOL)
+            raw_symbols = message.get("symbols")
+            symbols = [str(item).upper() for item in raw_symbols] if isinstance(raw_symbols, list) else []
+            with _lock:
+                _provider_subscribed_symbols.update(symbols)
+                _provider_pending_symbols.difference_update(symbols)
+            if SYMBOL in symbols:
+                _set_state(subscribed=True, status="SUBSCRIBED")
+            LOGGER.warning(
+                "SIFTING_DIAGNOSTIC subscription_acknowledged product=%s symbols=%s",
+                str(message.get("product") or "unknown")[:12],
+                ",".join(symbols)[:160],
+            )
+            _broadcast_relay_event({
+                "f": "status",
+                "status": "CONNECTED",
+                "symbols": symbols,
+                "detail": "Backend SiftingIO subscription acknowledged; waiting for fresh ticks.",
+            }, symbols=symbols)
+            return
+        if operation == "unsubscribe":
+            raw_symbols = message.get("symbols")
+            symbols = [str(item).upper() for item in raw_symbols] if isinstance(raw_symbols, list) else []
+            with _lock:
+                _provider_subscribed_symbols.difference_update(symbols)
+                _provider_pending_symbols.difference_update(symbols)
+                _provider_pending_unsubscribe.difference_update(symbols)
+            _send_provider_subscription_diff(ws)
+            return
         return
     if frame == "pong":
         with _lock:
@@ -500,16 +813,39 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
     if frame == "error":
         code = str(message.get("code") or "provider_error")[:80]
         detail = str(message.get("message") or "Provider rejected the stream request.")[:240]
+        raw_symbols = message.get("symbols")
+        affected = [str(item).upper() for item in raw_symbols] if isinstance(raw_symbols, list) else []
+        product = str(message.get("product") or "")
+        if not affected and product in {"com", "fx"}:
+            affected = [symbol for symbol in _desired_stream_symbols() if _product_for_symbol(symbol) == product]
+        with _lock:
+            rejected_symbols = affected or _desired_stream_symbols()
+            _provider_pending_symbols.difference_update(rejected_symbols)
+            _provider_subscribed_symbols.difference_update(rejected_symbols)
+            _provider_pending_unsubscribe.difference_update(rejected_symbols)
+            _provider_initial_ticks_pending.difference_update(rejected_symbols)
         _set_state(
-            authenticated=False,
-            subscribed=False,
+            authenticated=False if code == "max_connections" else bool(_state.get("authenticated")),
+            subscribed=False if code == "max_connections" else bool(_state.get("subscribed")),
             last_error=f"{code}: {detail}",
             status="ERROR",
         )
         LOGGER.warning("SiftingIO stream provider error code=%s message=%s", code, detail)
+        _broadcast_relay_event({
+            "f": "status",
+            "status": "ERROR",
+            "symbols": affected,
+            "detail": f"SiftingIO {code}: {detail}",
+        }, symbols=affected if affected else None)
+        if code == "max_connections":
+            try:
+                ws.close(status=1000, reason="max connections")
+            except Exception:
+                LOGGER.exception("Could not close provider stream after max_connections rejection")
         return
     if frame != "tick":
         return
+
     with _lock:
         tick_frames_received = int(_state.get("tick_frames_received", 0)) + 1
         _state["tick_frames_received"] = tick_frames_received
@@ -521,11 +857,34 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             "SIFTING_DIAGNOSTIC first_tick_frame_received symbol=%s",
             str(message.get("s") or "unknown")[:24],
         )
-    global _last_arrival_monotonic, _last_provider_tick_ms
-    arrival_monotonic = time.monotonic()
+
     tick = _valid_tick(message)
     if tick is None:
         return
+    symbol = tick["symbol"]
+    with _lock:
+        initial_frame = symbol in _provider_initial_ticks_pending
+        _provider_initial_ticks_pending.discard(symbol)
+    frame_payload = {
+        "f": "tick",
+        "s": symbol,
+        "p": str(tick["price"]),
+        "b": str(tick["bid"]),
+        "a": str(tick["ask"]),
+        "t": int(tick["timestamp_ms"]),
+        "initial": initial_frame,
+    }
+    with _lock:
+        market_ticks = dict(_state.get("market_ticks") or {})
+        market_ticks[symbol] = tick
+        _state["market_ticks"] = market_ticks
+    _broadcast_relay_event(frame_payload, symbol=symbol)
+
+    if symbol != SYMBOL:
+        return
+
+    global _last_arrival_monotonic, _last_provider_tick_ms
+    arrival_monotonic = time.monotonic()
     with _lock:
         if _last_arrival_monotonic is not None:
             arrival_gap = max(0.0, arrival_monotonic - _last_arrival_monotonic)
@@ -556,12 +915,10 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             _state["first_valid_tick_at"] = datetime.now(timezone.utc).isoformat()
     if ticks_received == 1:
         LOGGER.warning(
-            "SIFTING_DIAGNOSTIC first_valid_tick_received tick_age_seconds=%.3f "
-            "provider_timestamp=%s",
+            "SIFTING_DIAGNOSTIC first_valid_tick_received tick_age_seconds=%.3f provider_timestamp=%s",
             float(tick["age_seconds"]),
             str(tick["timestamp"])[:40],
         )
-
 
 def _on_error(ws: websocket.WebSocketApp, error: Any) -> None:
     error_type = type(error).__name__
@@ -578,6 +935,11 @@ def _on_error(ws: websocket.WebSocketApp, error: Any) -> None:
         "SiftingIO WebSocket error type=%s authenticated=%s subscribed=%s ticks_received=%s last_provider_frame=%s",
         error_type, authenticated, subscribed, ticks_received, last_provider_frame_type,
     )
+    _broadcast_relay_event({
+        "f": "status",
+        "status": "ERROR",
+        "detail": "Backend SiftingIO connection error: " + error_type,
+    })
 
 
 def _on_ping(ws: websocket.WebSocketApp, payload: Any) -> None:
@@ -633,6 +995,16 @@ def _on_close(ws: websocket.WebSocketApp, close_status_code: Any, close_msg: Any
         last_provider_frame_type, app_pings_sent, app_pongs_received,
         last_app_ping_at, last_app_pong_at, control_pings, control_pongs,
     )
+    with _lock:
+        _provider_subscribed_symbols.clear()
+        _provider_pending_symbols.clear()
+        _provider_pending_unsubscribe.clear()
+        _provider_initial_ticks_pending.clear()
+    _broadcast_relay_event({
+        "f": "status",
+        "status": "DISCONNECTED",
+        "detail": f"Backend SiftingIO connection closed ({close_code}: {detail}). Reconnecting upstream.",
+    })
 
 
 def _run() -> None:
@@ -700,7 +1072,8 @@ def start_xau_stream() -> None:
             "environment_variable=SIFTING_API_KEY"
         )
         return
-    _start_active_persistence_worker()
+    if SYMBOL in _desired_stream_symbols():
+        _start_active_persistence_worker()
     with _lock:
         if _thread is not None and _thread.is_alive():
             LOGGER.info("SiftingIO XAUUSD stream worker already running")
@@ -723,23 +1096,35 @@ def stop_xau_stream() -> None:
         app = _ws
         thread = _thread
         _ws = None
-        _thread = None
+        # Keep the thread reference until it has actually exited. A new
+        # session must not start a second provider socket during this window.
+        _provider_subscribed_symbols.clear()
+        _provider_pending_symbols.clear()
+        _provider_pending_unsubscribe.clear()
+        _provider_initial_ticks_pending.clear()
     if app is not None:
         try:
             app.close()
         except Exception:
             LOGGER.exception("Failed to close SiftingIO WebSocket cleanly")
     if thread is not None and thread.is_alive():
-        thread.join(timeout=3)
+        thread.join(timeout=10)
+    with _lock:
+        if _thread is thread and (thread is None or not thread.is_alive()):
+            _thread = None
 
     # Flush one last active snapshot on graceful shutdown. It is quarantined on
     # the next boot and cannot be promoted into a completed signal candle.
     _active_persist_stop.set()
     with _lock:
         persist_thread = _active_persist_thread
-        _active_persist_thread = None
     if persist_thread is not None and persist_thread.is_alive():
-        persist_thread.join(timeout=3)
+        persist_thread.join(timeout=5)
+    with _lock:
+        if _active_persist_thread is persist_thread and (
+            persist_thread is None or not persist_thread.is_alive()
+        ):
+            _active_persist_thread = None
     _persist_active_snapshot()
     _set_state(status="STOPPED", connected=False, subscribed=False)
 

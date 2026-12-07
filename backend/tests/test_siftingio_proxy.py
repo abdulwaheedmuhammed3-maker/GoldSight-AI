@@ -219,3 +219,115 @@ def test_provider_quote_validation_rejects_crossed_or_wrong_symbol_quotes():
             {"s": "EURUSD", "b": "1.2", "a": "1.1", "t": 1_800_000_000_000},
             "EURUSD",
         )
+
+
+
+def test_stream_session_returns_short_lived_ticket_without_echoing_key(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        proxy,
+        "create_v2_relay_session",
+        lambda key, symbols, loop: calls.append((key, symbols, loop)) or "opaque-test-ticket",
+    )
+    response = client.post(
+        "/api/v1/direct-feed/siftingio/stream-session",
+        json={"symbols": ["XAUUSD", "EURUSD"]},
+        headers={"X-API-Key": "sft_personal_test_key"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "ticket": "opaque-test-ticket",
+        "expires_in_seconds": 60,
+        "symbols": ["XAUUSD", "EURUSD"],
+        "transport": "BACKEND_RELAY",
+    }
+    assert calls[0][0] == "sft_personal_test_key"
+    assert calls[0][1] == ["XAUUSD", "EURUSD"]
+    assert "sft_personal_test_key" not in response.text
+
+
+def test_stream_session_rejects_device_key_that_differs_from_backend_key(monkeypatch):
+    def reject_key(*args, **kwargs):
+        raise PermissionError("The device key does not match the backend key.")
+
+    monkeypatch.setattr(proxy, "create_v2_relay_session", reject_key)
+    response = client.post(
+        "/api/v1/direct-feed/siftingio/stream-session",
+        json={"symbols": ["XAUUSD", "EURUSD"]},
+        headers={"X-API-Key": "sft_different_key"},
+    )
+    assert response.status_code == 403
+    assert "does not match" in response.json()["detail"]
+    assert "sft_different_key" not in response.text
+
+
+def test_history_proxy_accepts_one_minute_bars(monkeypatch):
+    calls = []
+
+    def fake_provider(path, api_key, params=None, **kwargs):
+        calls.append((path, params))
+        return {"data": [{"t": 1_800_000_000_000, "o": "1", "h": "2", "l": "1", "c": "2"}]}
+
+    monkeypatch.setattr(proxy, "_provider_json", fake_provider)
+    response = client.get(
+        "/api/v1/direct-feed/siftingio/history/EURUSD",
+        params={
+            "start": "2026-12-01T00:00:00Z",
+            "end": "2026-12-02T00:00:00Z",
+            "interval": "1m",
+            "limit": "100",
+        },
+        headers={"X-API-Key": "sft_test_key"},
+    )
+    assert response.status_code == 200
+    assert calls[0][0] == "/v1/hist/forex/EURUSD/bars"
+    assert calls[0][1]["interval"] == "1m"
+
+
+def test_shared_stream_uses_ticket_subprotocol_and_relays_provider_events(monkeypatch):
+    import asyncio
+
+    ticket = "one-time-relay-ticket-123456789"
+    queue = asyncio.Queue(maxsize=8)
+    queue.put_nowait({
+        "f": "tick", "s": "EURUSD", "p": "1.08425",
+        "b": "1.08420", "a": "1.08430", "t": 1_800_000_000_000,
+        "initial": True,
+    })
+    claimed = []
+    released = []
+    monkeypatch.setattr(
+        proxy,
+        "claim_v2_relay_session",
+        lambda value: claimed.append(value) or {"symbols": ["EURUSD"], "queue": queue}
+        if value == ticket else None,
+    )
+    monkeypatch.setattr(proxy, "release_v2_relay_session", lambda value: released.append(value))
+
+    with client.websocket_connect(
+        "/api/v1/direct-feed/siftingio/stream",
+        subprotocols=["tradesight-relay", "tradesight-ticket." + ticket],
+    ) as websocket:
+        assert websocket.accepted_subprotocol == "tradesight-relay"
+        assert websocket.receive_json()["op"] == "auth"
+        connecting = websocket.receive_json()
+        assert connecting["f"] == "status"
+        assert connecting["status"] == "CONNECTING"
+        tick = websocket.receive_json()
+        assert tick["f"] == "tick"
+        assert tick["s"] == "EURUSD"
+        assert tick["initial"] is True
+        websocket.send_json({"op": "ping"})
+        assert websocket.receive_json()["f"] == "pong"
+
+    assert claimed == [ticket]
+    assert released == [ticket]
+
+
+def test_shared_stream_rejects_missing_ticket_subprotocol():
+    with pytest.raises(Exception):
+        with client.websocket_connect(
+            "/api/v1/direct-feed/siftingio/stream",
+            subprotocols=["tradesight-relay"],
+        ):
+            pass

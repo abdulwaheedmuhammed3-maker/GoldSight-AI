@@ -25,6 +25,7 @@ interface SiftingFrame {
   max_subs?: number;
   max_conn?: number;
   active_conn?: number;
+  initial?: boolean;
 }
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "https://goldsight-ai-api.onrender.com").replace(/\/$/, "");
@@ -350,6 +351,8 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
   private socket: WebSocket | null = null;
   private stopped = true;
   private authenticated = false;
+  private relaySessionOpening = false;
+  private relayBlockedDetail: string | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -503,7 +506,11 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
             if (!quote) continue;
             receivedSymbols.add(symbol);
             for (const listener of this.callbacks.get(symbol) ?? []) listener.onQuote(quote);
-            this.notify(symbol, "CONNECTED", "REST midpoint snapshot · refreshes every 6 minutes.");
+            this.notify(
+              symbol,
+              this.relayBlockedDetail ? "ERROR" : "CONNECTED",
+              this.relayBlockedDetail ?? "REST midpoint snapshot · refreshes every 6 minutes.",
+            );
           }
           const providerErrors = payload && typeof payload === "object" &&
             (payload as { errors?: unknown }).errors &&
@@ -560,7 +567,11 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           const quote = normalizeSiftingIoTopOfBookQuote(payload as SiftingFrame, Date.now(), symbol);
           if (!quote) throw new Error("SiftingIO returned a stale or invalid " + symbol + " quote.");
           for (const listener of this.callbacks.get(symbol) ?? []) listener.onQuote(quote);
-          this.notify(symbol, "CONNECTED", "REST midpoint snapshot · refreshes every 6 minutes.");
+          this.notify(
+            symbol,
+            this.relayBlockedDetail ? "ERROR" : "CONNECTED",
+            this.relayBlockedDetail ?? "REST midpoint snapshot · refreshes every 6 minutes.",
+          );
         } catch (error) {
           if (controller.signal.aborted) return;
           this.applyRestRateLimit(error);
@@ -590,161 +601,211 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
   }
 
   private openSocket(): void {
-    if (this.stopped || !this.apiKey || this.socket) return;
-    this.notifyStreamSymbols("CONNECTING", "Connecting selected pairs to SiftingIO WebSocket.");
-    const url = new URL("wss://stream.sifting.io/ws/v1");
-    url.searchParams.set("key", this.apiKey);
-    const socket = new WebSocket(url.toString());
-    this.socket = socket;
-    this.connectTimer = setTimeout(() => {
-      if (this.socket === socket && socket.readyState === WebSocket.CONNECTING) {
-        this.notifyStreamSymbols("ERROR", "SiftingIO connection timed out; retrying the selected instruments.");
-        try { socket.close(); } catch { /* onclose schedules the retry */ }
-      }
-    }, 10_000);
+    if (this.stopped || !this.apiKey || this.socket || this.relaySessionOpening) return;
+    this.relaySessionOpening = true;
+    this.notifyStreamSymbols("CONNECTING", "Requesting the backend-owned SiftingIO stream.");
+    void this.openBackendRelay();
+  }
 
-    socket.onopen = () => {
-      if (this.connectTimer !== null) clearTimeout(this.connectTimer);
-      this.connectTimer = null;
-      this.authenticated = false;
-      this.subscribed.clear();
-      this.pendingInitialSnapshots.clear();
-      this.clearPing();
-      this.pingTimer = setInterval(() => {
-        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ op: "ping" }));
-      }, 25_000);
-    };
-
-    socket.onmessage = (event: MessageEvent<string>) => {
-      try {
-        const parsed: unknown = JSON.parse(event.data);
-        if (!parsed || typeof parsed !== "object") return;
-        const message = parsed as SiftingFrame;
-
-        if (message.f === "ack" && message.op === "auth") {
-          this.authenticated = true;
-          this.retryDelayMs = 1_000;
-          this.maxSubscriptions = Number.isSafeInteger(message.max_subs) && Number(message.max_subs) >= 0
-            ? Number(message.max_subs)
-            : null;
-          const maxConnections = Number.isSafeInteger(message.max_conn) && Number(message.max_conn) >= 0
-            ? Number(message.max_conn)
-            : null;
-          const activeConnections = Number.isSafeInteger(message.active_conn) && Number(message.active_conn) >= 0
-            ? Number(message.active_conn)
-            : null;
-          const finalConnectionSlot =
-            maxConnections !== null &&
-            (maxConnections === 1 || (activeConnections !== null && activeConnections >= maxConnections));
-          if (finalConnectionSlot) {
-            this.notifyStreamSymbols(
-              "CONNECTING",
-              "This connection would use the final SiftingIO WebSocket slot. TradeSight reserves one slot for the backend XAUUSD signal feed; this client is switching to REST snapshots.",
-            );
-            socket.close(1000, "TradeSight backend stream reserved");
-            return;
-          }
-          this.sendSubscriptions();
-          return;
+  private async openBackendRelay(): Promise<void> {
+    try {
+      const response = await fetch(API_BASE + "/api/v1/direct-feed/siftingio/stream-session", {
+        method: "POST",
+        headers: {
+          "X-API-Key": this.apiKey,
+          Accept: "application/json",
+          "Content-Type": "application/json",
+        },
+        cache: "no-store",
+        body: JSON.stringify({ symbols: [...this.streamSymbols] }),
+      });
+      if (!response.ok) {
+        const error = await siftingIoResponseError(response, "backend stream session");
+        if (error instanceof SiftingIoHttpError && [401, 403, 422].includes(error.status)) {
+          this.relayBlockedDetail = error.message;
         }
-
-        if (message.f === "ack" && message.op === "subscribe" && Array.isArray(message.symbols)) {
-          for (const rawSymbol of message.symbols) {
-            const symbol = String(rawSymbol).toUpperCase();
-            this.subscribed.add(this.subscriptionKey(symbol));
-            this.notify(symbol, "CONNECTED", "WebSocket · tick-by-tick streaming.");
-          }
-          return;
-        }
-
-        if (message.f === "error") {
-          if (String(message.code ?? "").toLowerCase() === "max_connections") {
-            this.notifyStreamSymbols(
-              "CONNECTING",
-              "SiftingIO's concurrent-connection limit is occupied. This client is switching to REST snapshots and pausing WebSocket retries so the backend can use the available slot.",
-            );
-            void this.pollRestSnapshots();
-            socket.close(1000, "max connections");
-            return;
-          }
-          const detail = "SiftingIO: " + String(message.code ?? "provider_error") + " · " + String(message.message ?? "Subscription rejected.");
-          const affected = resolveSiftingIoErrorSymbols(
-            message,
-            this.activeStreamSymbols(),
-            this.subscribed,
-          );
-          for (const rawSymbol of affected) {
-            const symbol = String(rawSymbol).toUpperCase();
-            this.subscribed.delete(this.subscriptionKey(symbol));
-            this.pendingInitialSnapshots.delete(symbol);
-            this.notify(symbol, "ERROR", detail + " REST snapshot fallback remains available.");
-          }
-          void this.pollRestSnapshots();
-          return;
-        }
-
-        if (message.f === "tick") {
-          const symbol = String(message.s ?? "").toUpperCase();
-          // Consume the cached subscription frame even if it later fails
-          // validation or timestamp ordering; only the next frame is a live tick.
-          const transport = consumeSiftingIoInitialSnapshot(symbol, this.pendingInitialSnapshots)
-            ? "WEBSOCKET_SNAPSHOT"
-            : "WEBSOCKET";
-          const quote = normalizeSiftingIoTick(message, Date.now(), symbol, transport);
-          if (!quote) return;
-          const previousTime = this.lastTickTime.get(symbol) ?? 0;
-          if (quote.sourceTimeMs <= previousTime) return;
-          this.lastTickTime.set(symbol, quote.sourceTimeMs);
-          for (const listener of this.callbacks.get(symbol) ?? []) listener.onQuote(quote);
-        }
-      } catch {
-        // Malformed provider frames never clear the last-known-good quote.
-      }
-    };
-
-    socket.onerror = () => {
-      this.notifyStreamSymbols("ERROR", "SiftingIO WebSocket error.");
-      try { socket.close(); } catch { /* onclose schedules the retry */ }
-    };
-    socket.onclose = (event: CloseEvent) => {
-      if (this.connectTimer !== null) clearTimeout(this.connectTimer);
-      this.connectTimer = null;
-      const wasAuthenticated = this.authenticated;
-      const closeCode = Number.isFinite(event.code) ? event.code : 0;
-      const closeReason = String(event.reason || "").trim().slice(0, 120);
-      const closeDetail = !wasAuthenticated
-        ? "SiftingIO closed before authentication was acknowledged"
-        : "SiftingIO closed the stream";
-      const detail = closeDetail + " (WebSocket " + closeCode +
-        (closeReason ? ": " + closeReason : "") +
-        "). Check the API key's market-data access and the account's concurrent-connection limit.";
-      this.clearPing();
-      this.socket = null;
-      this.authenticated = false;
-      this.subscribed.clear();
-      this.pendingInitialSnapshots.clear();
-      if (this.stopped || this.activeStreamSymbols().length === 0) return;
-      const yieldedToBackend = closeReason.toLowerCase().includes("backend stream reserved");
-      const connectionLimitReached = /max[_ -]?connections/i.test(closeReason);
-      if (yieldedToBackend || connectionLimitReached) {
-        this.notifyStreamSymbols(
-          "CONNECTING",
-          yieldedToBackend
-            ? "This one-connection SiftingIO tier is reserved for TradeSight's backend XAUUSD signal feed. REST snapshots remain active in this client."
-            : "SiftingIO's connection slot is already occupied. REST snapshots remain active; WebSocket retries are paused to avoid competing with the backend feed.",
-        );
+        this.notifyStreamSymbols("ERROR", error.message);
         void this.pollRestSnapshots();
+        if (!(error instanceof SiftingIoHttpError) || ![401, 403, 422].includes(error.status)) {
+          this.scheduleReconnect();
+        }
         return;
       }
-      this.notifyStreamSymbols("DISCONNECTED", detail + " REST snapshots continue while WebSocket reconnects.");
+
+      const payload: unknown = await response.json();
+      const ticket = payload && typeof payload === "object"
+        ? (payload as { ticket?: unknown }).ticket
+        : null;
+      if (typeof ticket !== "string" || ticket.length < 20) {
+        throw new Error("TradeSight backend returned an invalid SiftingIO relay ticket.");
+      }
+      this.relayBlockedDetail = null;
+      if (this.stopped || this.activeStreamSymbols().length === 0) return;
+
+      const url = new URL(API_BASE + "/api/v1/direct-feed/siftingio/stream");
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+      // Keep the short-lived bearer ticket out of the URL so access logs
+      // cannot capture it as a query parameter.
+      const socket = new WebSocket(url.toString(), [
+        "tradesight-relay",
+        "tradesight-ticket." + ticket,
+      ]);
+      this.socket = socket;
+      this.connectTimer = setTimeout(() => {
+        if (this.socket === socket && socket.readyState === WebSocket.CONNECTING) {
+          this.notifyStreamSymbols("ERROR", "TradeSight backend stream timed out; reconnecting.");
+          try { socket.close(); } catch { /* onclose schedules the retry */ }
+        }
+      }, 12_000);
+
+      socket.onopen = () => {
+        if (this.connectTimer !== null) clearTimeout(this.connectTimer);
+        this.connectTimer = null;
+        this.authenticated = false;
+        this.subscribed.clear();
+        this.pendingInitialSnapshots.clear();
+        this.clearPing();
+        this.pingTimer = setInterval(() => {
+          if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ op: "ping" }));
+        }, 25_000);
+      };
+
+      socket.onmessage = (event: MessageEvent<string>) => {
+        try {
+          const parsed: unknown = JSON.parse(event.data);
+          if (!parsed || typeof parsed !== "object") return;
+          const message = parsed as SiftingFrame & {
+            status?: string;
+            detail?: string;
+            relay?: boolean;
+          };
+
+          if (message.f === "status") {
+            const status = message.status;
+            if (status === "ERROR" || status === "DISCONNECTED") {
+              this.relayBlockedDetail = message.detail || "Backend SiftingIO stream is unavailable.";
+            } else if (status === "CONNECTED") {
+              this.relayBlockedDetail = null;
+            }
+            if (status === "CONNECTING" || status === "CONNECTED" ||
+                status === "DISCONNECTED" || status === "ERROR") {
+              const affected = Array.isArray(message.symbols)
+                ? message.symbols.map((item) => String(item).toUpperCase()).filter((item) => this.activeStreamSymbols().includes(item))
+                : this.activeStreamSymbols();
+              for (const symbol of affected) {
+                if (status === "CONNECTED") {
+                  this.subscribed.add(this.subscriptionKey(symbol));
+                  this.relayBlockedDetail = null;
+                } else if (status === "ERROR" || status === "DISCONNECTED") {
+                  this.subscribed.delete(this.subscriptionKey(symbol));
+                  this.pendingInitialSnapshots.delete(symbol);
+                }
+                this.notify(symbol, status, message.detail || "Backend SiftingIO stream status changed.");
+              }
+              if (status === "ERROR" || status === "DISCONNECTED") void this.pollRestSnapshots();
+            }
+            return;
+          }
+
+          if (message.f === "ack" && message.op === "auth") {
+            this.authenticated = true;
+            this.retryDelayMs = 1_000;
+            this.maxSubscriptions = Number.isSafeInteger(message.max_subs) && Number(message.max_subs) >= 0
+              ? Number(message.max_subs)
+              : null;
+            // This is a browser-to-backend relay. The upstream SiftingIO socket
+            // is owned by the backend, so provider max_conn does not apply here.
+            this.sendSubscriptions();
+            return;
+          }
+
+          if (message.f === "ack" && message.op === "subscribe" && Array.isArray(message.symbols)) {
+            for (const rawSymbol of message.symbols) {
+              const symbol = String(rawSymbol).toUpperCase();
+              this.subscribed.add(this.subscriptionKey(symbol));
+              this.notify(symbol, "CONNECTED", "Backend relay · shared SiftingIO tick stream.");
+            }
+            return;
+          }
+
+          if (message.f === "error") {
+            const detail = "SiftingIO relay: " + String(message.code ?? "provider_error") +
+              " · " + String(message.message ?? "Upstream subscription rejected.");
+            const affected = resolveSiftingIoErrorSymbols(
+              message,
+              this.activeStreamSymbols(),
+              this.subscribed,
+            );
+            for (const rawSymbol of affected) {
+              const symbol = String(rawSymbol).toUpperCase();
+              this.subscribed.delete(this.subscriptionKey(symbol));
+              this.pendingInitialSnapshots.delete(symbol);
+              this.notify(symbol, "ERROR", detail + " REST snapshot fallback remains available.");
+            }
+            void this.pollRestSnapshots();
+            return;
+          }
+
+          if (message.f === "tick") {
+            this.relayBlockedDetail = null;
+            const symbol = String(message.s ?? "").toUpperCase();
+            const pendingInitial = consumeSiftingIoInitialSnapshot(symbol, this.pendingInitialSnapshots);
+            const transport = message.initial === true || pendingInitial
+              ? "WEBSOCKET_SNAPSHOT"
+              : "WEBSOCKET";
+            const quote = normalizeSiftingIoTick(message, Date.now(), symbol, transport);
+            if (!quote) return;
+            const previousTime = this.lastTickTime.get(symbol) ?? 0;
+            if (quote.sourceTimeMs <= previousTime) return;
+            this.lastTickTime.set(symbol, quote.sourceTimeMs);
+            for (const listener of this.callbacks.get(symbol) ?? []) listener.onQuote(quote);
+          }
+        } catch {
+          // Malformed relay frames never clear the last-known-good quote.
+        }
+      };
+
+      socket.onerror = () => {
+        this.notifyStreamSymbols("ERROR", "TradeSight backend SiftingIO relay error.");
+        try { socket.close(); } catch { /* onclose schedules the retry */ }
+      };
+      socket.onclose = (event: CloseEvent) => {
+        if (this.connectTimer !== null) clearTimeout(this.connectTimer);
+        this.connectTimer = null;
+        const wasAuthenticated = this.authenticated;
+        const closeCode = Number.isFinite(event.code) ? event.code : 0;
+        const closeReason = String(event.reason || "").trim().slice(0, 120);
+        const detail = "Backend SiftingIO relay closed (WebSocket " + closeCode +
+          (closeReason ? ": " + closeReason : "") + ").";
+        this.clearPing();
+        this.socket = null;
+        this.authenticated = false;
+        this.subscribed.clear();
+        this.pendingInitialSnapshots.clear();
+        if (this.stopped || this.activeStreamSymbols().length === 0) return;
+        this.notifyStreamSymbols("DISCONNECTED", detail + " REST snapshots continue while the relay reconnects.");
+        void this.pollRestSnapshots();
+        this.scheduleReconnect();
+        if (!wasAuthenticated) this.retryDelayMs = Math.min(this.retryDelayMs * 2, 30_000);
+      };
+    } catch (error) {
+      const detail = describeSiftingIoRequestError(error, "backend relay");
+      this.notifyStreamSymbols("ERROR", detail);
       void this.pollRestSnapshots();
-      const delay = this.retryDelayMs;
-      this.reconnectTimer = setTimeout(() => {
-        this.reconnectTimer = null;
-        this.openSocket();
-      }, delay);
-      this.retryDelayMs = Math.min(this.retryDelayMs * 2, 30_000);
-    };
+      this.scheduleReconnect();
+    } finally {
+      this.relaySessionOpening = false;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.stopped || this.activeStreamSymbols().length === 0 || this.reconnectTimer !== null) return;
+    const delay = this.retryDelayMs;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.openSocket();
+    }, delay);
+    this.retryDelayMs = Math.min(this.retryDelayMs * 2, 30_000);
   }
 
   connect(instrumentId: string, callbacks: FeedCallbacks): FeedConnection {
@@ -763,7 +824,8 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     this.callbacks.set(instrumentId, listeners);
 
     if (this.streamSymbols.has(instrumentId)) {
-      callbacks.onStatus("CONNECTING", "Connecting selected pair to SiftingIO WebSocket.");
+      this.pendingInitialSnapshots.add(instrumentId);
+      callbacks.onStatus("CONNECTING", "Connecting selected pair through the shared backend SiftingIO stream.");
       if (this.socket && this.socket.readyState === WebSocket.OPEN && this.authenticated) {
         this.sendSubscriptions();
       } else if (!this.socket) {
