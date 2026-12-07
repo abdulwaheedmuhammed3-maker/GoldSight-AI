@@ -5,7 +5,10 @@ import {
   describeSiftingIoRequestError,
   normalizeSiftingIoTick,
   normalizeSiftingIoTopOfBookQuote,
+  parseSiftingIoRetryAfter,
   resolveSiftingIoErrorSymbols,
+  siftingIoResponseError,
+  SiftingIoHttpError,
 } from "./siftingio-adapter";
 
 describe("SiftingIO weekly candle aggregation", () => {
@@ -323,6 +326,28 @@ describe("SiftingIO REST quote snapshots", () => {
     expect(normalizeSiftingIoTopOfBookQuote({ ...valid, s: "EURUSD" }, now, "XAUUSD")).toBeNull();
     expect(normalizeSiftingIoTopOfBookQuote({ ...valid, a: "4073.30" }, now, "XAUUSD")).toBeNull();
     expect(normalizeSiftingIoTopOfBookQuote({ ...valid, t: now - 31_000 }, now, "XAUUSD")).toBeNull();
+  });
+});
+
+describe("SiftingIO REST quota retry handling", () => {
+  it("parses Retry-After seconds and HTTP-date values", () => {
+    const now = Date.parse("2026-12-07T10:00:00Z");
+    expect(parseSiftingIoRetryAfter("17", now)).toBe(17_000);
+    expect(parseSiftingIoRetryAfter("Mon, 07 Dec 2026 10:02:00 GMT", now)).toBe(120_000);
+    expect(parseSiftingIoRetryAfter(null, now)).toBe(0);
+    expect(parseSiftingIoRetryAfter("invalid", now)).toBe(0);
+  });
+
+  it("keeps the 429 response as a typed error with a retry delay", async () => {
+    const response = new Response(
+      JSON.stringify({ detail: "SiftingIO monthly REST quota exhausted (10000/10000 calls used)." }),
+      { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "86400" } },
+    );
+    const error = await siftingIoResponseError(response, "SiftingIO XAUUSD quote");
+    expect(error).toBeInstanceOf(SiftingIoHttpError);
+    expect((error as SiftingIoHttpError).status).toBe(429);
+    expect((error as SiftingIoHttpError).retryAfterMs).toBe(86_400_000);
+    expect(error.message).toContain("10000/10000");
   });
 });
 
