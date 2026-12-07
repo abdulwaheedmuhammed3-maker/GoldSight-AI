@@ -1023,6 +1023,8 @@ export default function App() {
     const saved = readAppCache<string>('goldsight-selected-timeframe-v1', '15m')
     return (['1m','5m','15m','30m','45m','1h','2h','4h','1d','1w','1M'] as string[]).includes(saved) ? saved as TF : '15m'
   })
+  const timeframeRef = useRef<TF>(timeframe)
+  useEffect(() => { timeframeRef.current = timeframe }, [timeframe])
   const [data, setData] = useState<Market | null>(() => readCachedMarkets(symbol)[timeframe] || readCachedMarkets(symbol)['15m'] || null)
   const [liquidityDeliverySnapshots, setLiquidityDeliverySnapshots] = useState<Record<string, LiquidityDeliverySnapshot>>(
     () => readAppCache<Record<string, LiquidityDeliverySnapshot>>('goldsight-v1-liquidity-delivery-last-generated-v1', {})
@@ -1314,6 +1316,7 @@ export default function App() {
     if (marketLoadInFlight.current[symbol]) return false
     marketLoadInFlight.current[symbol] = true
     const requestId = ++marketRequestId.current
+    const selectedTimeframe = timeframeRef.current
     const tfs: TF[] = ['1M', '1w', '1d', '4h', '2h', '1h', '45m', '30m', '15m', '5m', '1m']
     // Restore the complete last-known market snapshots before waiting for the provider.
     // This combines candles with the saved signal/reasons instead of letting chart-cache
@@ -1322,7 +1325,7 @@ export default function App() {
     const hasCache = Object.keys(cachedMarkets).length > 0
     if (hasCache) {
       setAllTf(cachedMarkets)
-      setData(cachedMarkets[timeframe] || cachedMarkets['15m'] || null)
+      setData(cachedMarkets[selectedTimeframe] || cachedMarkets['15m'] || null)
     }
     if (initial && !hasCache) setLoading(true)
     try {
@@ -1356,7 +1359,7 @@ export default function App() {
                   spread: incoming.spread ?? current.spread, updated_at: incoming.updated_at,
                   quote_status: 'LIVE', provider: incoming.provider || current.provider }
               : { symbol, status: 'OFFLINE', quote_status: 'LIVE', price: incoming.price, bid: incoming.bid ?? null,
-                  ask: incoming.ask ?? null, spread: incoming.spread ?? null, updated_at: incoming.updated_at, timeframe,
+                  ask: incoming.ask ?? null, spread: incoming.spread ?? null, updated_at: incoming.updated_at, timeframe: timeframeRef.current,
                   candles: [], signal: { ...emptySignal, reasons: ['Quote received; waiting for fresh candle analysis.'] },
                   provider: incoming.provider || undefined })
             setUpdatedAt(incoming.updated_at)
@@ -1378,16 +1381,36 @@ export default function App() {
       // Once the slower candle batch arrives, settle the quote refresh before merging prices.
       const refreshedQuote = await quoteRefresh
       if (requestId !== marketRequestId.current) return false
-      const next = batch.timeframes as Record<TF, Market>
-      if (!next || !tfs.every(tf => next[tf])) throw new Error('Batch market response is incomplete.')
-      // Keep the new UI compatible with an older backend during a staged deploy.
-      // Older batches don't include weekly context; those clients fail closed until
-      // the new backend is deployed, while the weekly chart can still load history.
+      const next = { ...(batch.timeframes || {}) } as Record<TF, Market>
+      // A missing interval must not take every other chart offline. Keep any saved
+      // timeframe snapshot and let the selected chart independently request its
+      // own candles from the history endpoint.
+      const fallbackMarket = next['15m'] || next['4h'] || cachedMarkets['15m'] || cachedMarkets['4h'] || Object.values(next).find(Boolean)
+      if (!fallbackMarket) throw new Error('Market data is temporarily unavailable.')
+      for (const tf of tfs) {
+        if (!next[tf]) {
+          next[tf] = cachedMarkets[tf] || {
+            ...fallbackMarket,
+            timeframe: tf,
+            status: 'OFFLINE',
+            quote_status: 'OFFLINE',
+            candles: [],
+            signal: {
+              ...emptySignal,
+              signal_fresh: false,
+              trend: 'UNKNOWN',
+              reasons: [`Waiting for ${tf} chart candles from the configured market feed.`],
+            },
+          }
+        }
+      }
+      // Older backend versions may omit weekly context; weekly chart candles
+      // can still load independently without blocking the rest of the batch.
       if (!next['1w']) {
         let weeklyCandles = cachedMarkets['1w']?.candles || []
         let weeklyProvider = cachedMarkets['1w']?.provider
         let weeklyUpdatedAt = cachedMarkets['1w']?.updated_at || null
-        if (timeframe === '1w') {
+        if (timeframeRef.current === '1w') {
           try {
             const weeklyResponse = await fetch(`${API}/api/v1/market/${symbol}/history?timeframe=1w&limit=240`, { cache: 'no-store' })
             const weekly = await weeklyResponse.json()
@@ -1492,14 +1515,17 @@ export default function App() {
       marketMemoryRef.current = { ...marketMemoryRef.current, [symbol]: next }
       void saveMarketSnapshots<Market>(symbol, next)
       setAllTf(next)
-      setData(next[timeframe])
-      setUpdatedAt(next[timeframe].updated_at)
-      setLastError(next[timeframe].status === 'LIVE' ? '' : (next[timeframe].signal?.reasons?.[0] || 'Market feed unavailable.'))
-      return next[timeframe].status === 'LIVE'
+      const activeTimeframe = timeframeRef.current
+      setData(next[activeTimeframe] || next['15m'] || null)
+      setUpdatedAt((next[activeTimeframe] || next['15m'])?.updated_at || null)
+      setLastError((next[activeTimeframe] || next['15m'])?.status === 'LIVE'
+        ? ''
+        : ((next[activeTimeframe] || next['15m'])?.signal?.reasons?.[0] || 'Market feed unavailable.'))
+      return (next[activeTimeframe] || next['15m'])?.status === 'LIVE'
     } catch (e) {
       if (requestId !== marketRequestId.current) return false
       if (!hasCache) {
-        setData({ symbol, status: 'OFFLINE', price: null, bid: null, ask: null, spread: null, updated_at: null, candles: [], timeframe, signal: { ...emptySignal, reasons: [e instanceof Error ? e.message : 'API is unreachable.'] } })
+        setData({ symbol, status: 'OFFLINE', price: null, bid: null, ask: null, spread: null, updated_at: null, candles: [], timeframe: timeframeRef.current, signal: { ...emptySignal, reasons: [e instanceof Error ? e.message : 'API is unreachable.'] } })
       }
       setLastError(e instanceof Error ? e.message : 'API is unreachable.')
       return false
@@ -1507,7 +1533,7 @@ export default function App() {
       marketLoadInFlight.current[symbol] = false
       if (requestId === marketRequestId.current) setLoading(false)
     }
-  }, [symbol, timeframe, rememberSharedProviderQuote])
+  }, [symbol, rememberSharedProviderQuote])
 
   const refreshMarketDataFromSettings = async () => {
     if (settingsMarketRefreshing) return
@@ -1602,6 +1628,92 @@ export default function App() {
     start()
     return () => { stop(); document.removeEventListener('visibilitychange', onVisibilityChange) }
   }, [load])
+
+  useEffect(() => {
+    // Chart history is requested for the selected instrument/frame independently
+    // of the larger signal batch. One unsupported scan interval cannot blank charts.
+    if (activeTab !== 'forecast') return
+    let active = true
+    let inFlight = false
+    let timer: number | undefined
+
+    const refreshSelectedChart = async () => {
+      if (!active || inFlight || document.visibilityState !== 'visible') return
+      inFlight = true
+      try {
+        const query = new URLSearchParams({ timeframe, limit: '500' })
+        const response = await fetch(`${API}/api/v1/market/${symbol}/history?${query.toString()}`, { cache: 'no-store' })
+        const payload = await response.json()
+        if (!response.ok || !Array.isArray(payload.candles) || payload.candles.length < 2) {
+          throw new Error(payload.detail || 'Selected chart candles are unavailable.')
+        }
+        if (!active) return
+
+        const priorForSymbol = marketMemoryRef.current[symbol] || {}
+        const cachedSelected = priorForSymbol[timeframe] || readCachedMarkets(symbol)[timeframe]
+        const base: Market = cachedSelected || {
+          symbol,
+          status: 'OFFLINE',
+          quote_status: 'OFFLINE',
+          price: null,
+          bid: null,
+          ask: null,
+          spread: null,
+          updated_at: null,
+          timeframe,
+          candles: [],
+          signal: { ...emptySignal, signal_fresh: false, trend: 'UNKNOWN', reasons: [] },
+          provider: payload.provider || undefined,
+        }
+        const updatedMarket: Market = {
+          ...base,
+          timeframe,
+          candles: payload.candles,
+          provider: payload.provider || base.provider,
+          updated_at: payload.updated_at || base.updated_at || null,
+        }
+
+        marketMemoryRef.current = {
+          ...marketMemoryRef.current,
+          [symbol]: { ...priorForSymbol, [timeframe]: updatedMarket },
+        }
+        setAllTf(previous => ({ ...previous, [timeframe]: updatedMarket }))
+        setData(previous => previous?.symbol === symbol && previous?.timeframe === timeframe
+          ? { ...previous, candles: payload.candles, provider: updatedMarket.provider, updated_at: updatedMarket.updated_at }
+          : previous)
+        writeAppCache(chartCacheKey(symbol, timeframe), {
+          candles: payload.candles,
+          savedAt: new Date().toISOString(),
+          updated_at: updatedMarket.updated_at,
+          provider: updatedMarket.provider || null,
+        })
+      } catch {
+        // Preserve the last saved chart when a provider does not offer this interval.
+      } finally {
+        inFlight = false
+      }
+    }
+
+    const start = () => {
+      if (!active || document.visibilityState !== 'visible' || timer !== undefined) return
+      void refreshSelectedChart()
+      timer = window.setInterval(() => { void refreshSelectedChart() }, 30000)
+    }
+    const stop = () => {
+      if (timer !== undefined) { window.clearInterval(timer); timer = undefined }
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') start()
+      else stop()
+    }
+    start()
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      active = false
+      stop()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [activeTab, symbol, timeframe])
 
   useEffect(() => {
     // Market Watch is a shared data source, not a Home-tab-only widget.
@@ -2496,7 +2608,7 @@ export default function App() {
     ? data
     : allTf[timeframe]?.symbol === symbol
       ? allTf[timeframe]
-      : data?.symbol === symbol ? data : null
+      : null
   const marketState = marketDisplayState(current, marketSessions[symbol])
   const marketClosed = marketState === 'MARKET_CLOSED'
   const quoteAgeNow = useQuoteAgeClock()
@@ -2913,7 +3025,7 @@ export default function App() {
       })
       setOverlayEnabled(true)
       writeAppCache('tradesight-floating-panel-enabled-v1', true)
-      setOverlayStatus('Trading Account panel is active. Drag its header to reposition it.')
+      setOverlayStatus('Trading Account panel is active. Use the − button to minimize it to a bubble.')
     } catch (error) {
       setOverlayStatus(error instanceof Error ? error.message : 'Could not start floating panel.')
     }

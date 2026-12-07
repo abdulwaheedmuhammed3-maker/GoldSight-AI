@@ -964,7 +964,7 @@ def xau_stream_status():
 
 @app.get("/api/v1/stream/XAUUSD/candles")
 def xau_stream_candles(
-    timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4h|1w)$"),
+    timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4h)$"),
     limit: int = Query(200, ge=1, le=500),
 ):
     """Read-only OHLC bars aggregated from validated live SiftingIO ticks."""
@@ -3004,23 +3004,23 @@ def market_batch(symbol: str):
 @app.get("/api/v1/market/{symbol}/history")
 def market_history(
     symbol: str,
-    timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4h|1w)$"),
+    timeframe: str = Query("15m", pattern="^(1m|5m|15m|30m|45m|1h|2h|4h|1d|1w|1M)$"),
     start: int | None = Query(None, ge=0),
     end: int | None = Query(None, ge=0),
     limit: int = Query(1000, ge=45, le=1000),
 ):
-    """Return a broad recent candle window for full, continuously refreshed saved-trade charts.
+    """Return recent provider candles for every V1 chart timeframe.
 
-    Optional start/end parameters remain for older clients. New chart clients request
-    the latest provider window so a saved setup can be inspected in current market
-    context rather than being clipped to its signal/exit timestamps.
+    Optional start/end parameters remain for older clients. Both the main market
+    chart and saved-setup chart request the latest provider window, so timeframe
+    selection does not depend on the multi-timeframe signal batch succeeding.
     """
     symbol = symbol.upper()
     supported = {"XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP"}
     if symbol not in supported:
         raise HTTPException(status_code=404, detail="Unsupported market symbol.")
     now_ts = int(datetime.now(timezone.utc).timestamp())
-    seconds = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1w": 604800}[timeframe]
+    seconds = TIMEFRAME_SECONDS[timeframe]
     if start is not None and end is not None and start >= end + seconds:
         raise HTTPException(status_code=400, detail="History start must be before the requested end time.")
     try:
