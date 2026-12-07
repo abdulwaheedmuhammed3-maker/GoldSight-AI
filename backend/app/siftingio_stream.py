@@ -337,13 +337,18 @@ def _valid_tick(message: dict[str, Any], now_ms: int | None = None) -> dict[str,
             _reject_tick("future_provider_timestamp")
             return None
         with _lock:
-            previous_ms = _last_tick_ms if symbol == SYMBOL else _last_tick_ms_by_symbol.get(symbol, 0)
-            if stamp_ms <= previous_ms:
-                _reject_tick("duplicate_or_out_of_order_timestamp")
-                return None
-            _last_tick_ms_by_symbol[symbol] = stamp_ms
             if symbol == SYMBOL:
+                previous_ms = _last_tick_ms
+                if stamp_ms <= previous_ms:
+                    _reject_tick("duplicate_or_out_of_order_timestamp")
+                    return None
                 _last_tick_ms = stamp_ms
+            else:
+                previous_ms = _last_tick_ms_by_symbol.get(symbol, 0)
+                if stamp_ms <= previous_ms:
+                    _reject_tick("duplicate_or_out_of_order_timestamp")
+                    return None
+                _last_tick_ms_by_symbol[symbol] = stamp_ms
         return {
             "symbol": symbol,
             "price": values[0],
