@@ -133,6 +133,14 @@ async function fetchSettings(token: string): Promise<ExecutionSettings> {
   })
   return parseResponse(response) as Promise<ExecutionSettings>
 }
+async function fetchBridgeStatus(token: string): Promise<BridgeStatus> {
+  if (!token.trim()) throw new Error('A paired MT5 device token is required to load terminal status.')
+  const response = await fetch(API + '/api/v1/mt5-bridge/status', {
+    headers: { Authorization: 'Bearer ' + token },
+    cache: 'no-store',
+  })
+  return await parseResponse(response) as BridgeStatus
+}
 
 export default function BrokerConnection({ authToken = '', signal, symbol = '', timeframe = '', onAuthenticated, onDisconnect }: BrokerConnectionProps) {
   const [token, setToken] = useState(authToken)
@@ -164,11 +172,7 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
 
   const refreshStatus = async (clean = liveToken) => {
     if (!clean) return
-    const response = await fetch(API + '/api/v1/mt5-bridge/status', {
-      headers: { Authorization: 'Bearer ' + clean },
-      cache: 'no-store',
-    })
-    const result = await parseResponse(response) as BridgeStatus
+    const result = await fetchBridgeStatus(clean)
     const refreshed = { ...result, client_checked_at: new Date().toISOString() }
     setStatus(refreshed)
     writeDataCache('goldsight-mt5-bridge-snapshot-v1', refreshed)
@@ -227,8 +231,30 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
   useEffect(() => {
     if (!authToken) return
     let active = true
+    let statusBusy = false
+    let settingsBusy = false
     const refresh = () => {
-      void fetchSettings(authToken).then(value => { if (active) setSettings(value) }).catch(() => undefined)
+      // Refresh the broker snapshot as well as execution settings. The snapshot
+      // owns last_seen_at, open positions, floating P/L and broker account data.
+      if (!statusBusy) {
+        statusBusy = true
+        void fetchBridgeStatus(authToken)
+          .then(value => {
+            if (!active) return
+            const refreshed = { ...value, client_checked_at: new Date().toISOString() }
+            setStatus(refreshed)
+            writeDataCache('goldsight-mt5-bridge-snapshot-v1', refreshed)
+          })
+          .catch(() => undefined)
+          .finally(() => { statusBusy = false })
+      }
+      if (!settingsBusy) {
+        settingsBusy = true
+        void fetchSettings(authToken)
+          .then(value => { if (active) setSettings(value) })
+          .catch(() => undefined)
+          .finally(() => { settingsBusy = false })
+      }
     }
     refresh()
     const timer = window.setInterval(refresh, 5000)
