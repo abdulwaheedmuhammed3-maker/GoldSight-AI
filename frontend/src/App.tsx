@@ -6,9 +6,6 @@ import { registerPlugin } from '@capacitor/core'
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 import { createChart, CandlestickSeries, type IChartApi, type CandlestickData, type Time } from 'lightweight-charts'
 import CurrencyConverter from './CurrencyConverter'
-import BrokerBridge from './BrokerBridge'
-import BrokerConnection from './BrokerConnection'
-import BrokerAutoTradeRuntime from './BrokerAutoTradeRuntime'
 import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
@@ -665,7 +662,7 @@ function PositionSizer({ symbol }: { symbol: Symbol }) {
       <label>Minimum lot<input inputMode="decimal" value={minVolume} onChange={e => setMinVolume(e.target.value)} /></label>
       <label>Volume step<input inputMode="decimal" value={volumeStep} onChange={e => setVolumeStep(e.target.value)} /></label>
       <label>Maximum lot<input inputMode="decimal" value={maxVolume} onChange={e => setMaxVolume(e.target.value)} /></label>
-      <label>Margin per 1.00 lot (USD)<input inputMode="decimal" value={marginPerLot} onChange={e => setMarginPerLot(e.target.value)} /><small>MT5 screenshot reference: {symbol === 'XAUUSD' ? '$398.52 buy / $398.48 sell' : '$234.54 buy / $234.36 sell'}. Indicative only; margin changes.</small></label>
+      <label>Margin per 1.00 lot (USD)<input inputMode="decimal" value={marginPerLot} onChange={e => setMarginPerLot(e.target.value)} /><small>Broker margin reference: {symbol === 'XAUUSD' ? '$398.52 buy / $398.48 sell' : '$234.54 buy / $234.36 sell'}. Indicative only; margin changes.</small></label>
     </div>    <button className="refresh" onClick={() => void calculate()} disabled={busy}>{busy ? 'Calculating…' : 'Calculate safe lot size'}</button>
     {error && <div className="pip-error">{error}</div>}
     {result && <div className="pip-results">
@@ -1192,9 +1189,6 @@ export default function App() {
   };
   const [demoStatus, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
-  const [mt5BridgeStatus, setMt5BridgeStatus] = useState<any>(() => readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
-  // Keep the MT5 bearer token only in app memory so Home can refresh status across tabs.
-  const [mt5BridgeToken, setMt5BridgeToken] = useState('')
   const [demoBusy, setDemoBusy] = useState(false)
   const marketRequestId = useRef(0)
   const marketLoadInFlight = useRef<Partial<Record<Symbol, boolean>>>({})
@@ -1248,24 +1242,6 @@ export default function App() {
     setNgxData(matchesCountry ? { ...saved, country: stockCountry, status: 'OFFLINE', note: 'Showing the last saved market snapshot while fresh data loads.' } : null)
   }, [stockCountry])
   useEffect(() => { if (demoAccount) writeAppCache('goldsight-demo-account-snapshot-v1', demoAccount) }, [demoAccount])
-  useEffect(() => {
-    const syncMt5Snapshot = () => setMt5BridgeStatus(readAppCache<any>('goldsight-mt5-bridge-snapshot-v1', null))
-    syncMt5Snapshot()
-    const timer = window.setInterval(syncMt5Snapshot, 5000)
-    return () => window.clearInterval(timer)
-  }, [])
-
-  const handleMt5Authenticated = useCallback((token: string, status: any) => {
-    setMt5BridgeToken(token)
-    setMt5BridgeStatus(status)
-    writeAppCache('goldsight-mt5-bridge-snapshot-v1', status)
-  }, [])
-
-  const handleMt5Disconnect = useCallback(() => {
-    setMt5BridgeToken('')
-    setMt5BridgeStatus(null)
-    try { window.localStorage.removeItem('goldsight-mt5-bridge-snapshot-v1') } catch {}
-  }, [])
 
   const handleNigeriaFxSummaryChange = useCallback((summary: { rate: number | null; date: string | null; cacheFallback: boolean }) => {
     setNigeriaFxSummary(current =>
@@ -1275,43 +1251,6 @@ export default function App() {
     )
   }, [])
 
-  // One app-level poll keeps the Home account card current even while the Trade tab is hidden.
-  // The device token is never persisted; re-authentication is required after a full page reload.
-  useEffect(() => {
-    if (!mt5BridgeToken) return
-    let active = true
-    let inFlight = false
-    const refreshMt5Status = async () => {
-      if (!active || inFlight || document.visibilityState !== 'visible') return
-      inFlight = true
-      try {
-        const response = await fetch(API + '/api/v1/mt5-bridge/status', {
-          headers: { Authorization: 'Bearer ' + mt5BridgeToken },
-        })
-        const result = await response.json()
-        if (!response.ok) throw new Error(result.detail || 'MT5 status refresh failed.')
-        const refreshed = { ...result, client_checked_at: new Date().toISOString() }
-        if (active) {
-          setMt5BridgeStatus(refreshed)
-          writeAppCache('goldsight-mt5-bridge-snapshot-v1', refreshed)
-        }
-      } catch {
-        // Keep the last successful snapshot and its timestamp; do not present stale data as refreshed.
-      } finally {
-        inFlight = false
-      }
-    }
-    const timer = window.setInterval(() => { void refreshMt5Status() }, 5000)
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') void refreshMt5Status()
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    return () => {
-      active = false
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  }, [mt5BridgeToken])
 
   const load = useCallback(async (initial = false): Promise<boolean> => {
     if (marketLoadInFlight.current[symbol]) return false
@@ -2600,18 +2539,7 @@ export default function App() {
     }
   })
   const overlayOpenTradesJson = JSON.stringify(overlayOpenTrades)
-  const mt5AccountSnapshot = mt5BridgeStatus?.snapshot || null
-  const mt5ActivePnlValue = mt5AccountSnapshot && Array.isArray(mt5AccountSnapshot.position_items)
-    ? mt5AccountSnapshot.position_items.reduce((sum: number, position: any) =>
-        sum +
-        (Number.isFinite(Number(position?.profit)) ? Number(position.profit) : 0) +
-        (Number.isFinite(Number(position?.swap)) ? Number(position.swap) : 0), 0)
-    : null
-  const mt5SummaryMoney = (value: number | null | undefined) => {
-    if (value == null || !Number.isFinite(value)) return '—'
-    const currency = typeof mt5AccountSnapshot?.account_currency === 'string' ? mt5AccountSnapshot.account_currency : ''
-    return (currency ? currency + ' ' : '') + value.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
-  }
+
   const nigeriaFxRateSummary = typeof nigeriaFxSummary.rate === 'number'
     ? '₦' + nigeriaFxSummary.rate.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
     : '—'
@@ -3290,7 +3218,6 @@ export default function App() {
     ? value.toLocaleString('en-US', { maximumFractionDigits: digits })
     : '—'
   return <main className={`shell ${activeTab === 'home' ? 'is-home-screen' : ''}`}>
-    <BrokerAutoTradeRuntime authToken={mt5BridgeToken} signal={signalForUi} symbol={symbol} timeframe={signalForUiTimeframe || timeframe} />
     {showLaunchScreen && <div className="tradesight-launch-screen" role="status" aria-label="Launching TradeSight"><img src="/tradesight-splash.png" alt="TradeSight — Markets Beyond Borders" /><span className="tradesight-launch-spinner" /><span className="tradesight-launch-label">Loading TradeSight...</span></div>}
     {selectedSetup && <TradeSetupChart setup={selectedSetup} theme={theme} onClose={() => setSelectedSetup(null)} />}
     <header className="topbar"><a className="brand" href="#"><span className="brand-mark"><img src="/tradesight-header-logo.png" alt="TradeSight — Markets Beyond Borders" /></span><span>TradeSight<small>REAL-TIME MARKET INTELLIGENCE</small></span></a><div className="topbar-actions"><div className={`status ${pageActive ? 'is-live' : 'is-offline'}`}><span className="dot" />{pageActive ? 'APP ACTIVE' : 'IN BACKGROUND'} <span className="divider">|</span> <span>{pageActive ? 'Market updates enabled' : 'Updates paused in background'}</span></div></div></header>
@@ -3981,27 +3908,7 @@ export default function App() {
       <p className="chart-foot">{historyStatus}</p>
     </section></CollapsibleSection>
 
-    <CollapsibleSection
-      title="MT5 Connection & Auto Trading"
-      visible={activeTab === 'trade'}
-      summary={
-        <span className="compact-summary-account mt5-summary-account">
-          <span className="compact-summary-account-label">AVAILABLE BALANCE</span>
-          <strong className="compact-summary-account-value">{mt5SummaryMoney(mt5AccountSnapshot?.balance)}</strong>
-          <span className="compact-summary-account-equity">
-            <span>EQUITY</span>
-            <strong>{mt5SummaryMoney(mt5AccountSnapshot?.equity)}</strong>
-          </span>
-          <span className="compact-summary-account-active">
-            <span>ACTIVE P/L</span>
-            <strong className={mt5ActivePnlValue == null ? '' : mt5ActivePnlValue >= 0 ? 'bridge-good' : 'bridge-bad'}>{mt5SummaryMoney(mt5ActivePnlValue)}</strong>
-          </span>
-        </span>
-      }
-    ><section className="connect-dashboard" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <div className="tab-hero connect-hero"><p className="eyebrow">MT5 TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
-      <BrokerConnection authToken={mt5BridgeToken} signal={signalForUi} symbol={symbol} timeframe={signalForUiTimeframe || timeframe} onAuthenticated={handleMt5Authenticated} onDisconnect={handleMt5Disconnect} />
-    </section></CollapsibleSection>
+
     <CollapsibleSection title="TradeSight Demo Auto Trading" visible={activeTab === 'trade'}>
       <section className="settings-group profile-settings-group" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
         <div className="profile-compact-heading">
@@ -4021,11 +3928,11 @@ export default function App() {
             } finally { setDemoBusy(false) }
           }}>{demoBusy ? 'Saving…' : demoAccount?.auto_trade ? 'Turn OFF Demo Auto Trade' : 'Turn ON Demo Auto Trade'}</button>
         </div>
-        <p className="muted" role="status" aria-live="polite">{demoStatus || (demoAccount ? 'This control affects only the internal TradeSight demo account. It never sends orders to Exness MT5.' : 'Create your TradeSight demo account before enabling demo auto trading.')}</p>
+        <p className="muted" role="status" aria-live="polite">{demoStatus || (demoAccount ? 'This control affects only the internal TradeSight demo account. It never sends live broker orders.' : 'Create your TradeSight demo account before enabling demo auto trading.')}</p>
       </section>
     </CollapsibleSection>
     <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}>{activeTab === 'trade' && <Suspense fallback={<p className="muted">Loading backtest and validation tools…</p>}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></Suspense>}</div></CollapsibleSection>
-    <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
+    <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
     <section className="panel settings-panel profile-account-panel" style={{display: activeTab === 'settings' ? 'block' : 'none'}}>
       <div className="profile-account-heading"><div><p className="eyebrow">YOUR ACCOUNT</p><h2>Profile & preferences</h2><p className="muted">Manage your details, workspace and alerts in one place.</p></div></div>
             <div className="settings-group profile-settings-group profile-settings-compact">
