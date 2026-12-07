@@ -6,6 +6,7 @@ import BackupRestorePanel from "./components/BackupRestorePanel";
 import NotificationSettingsPanel from "./components/NotificationSettingsPanel";
 import DemoExecutionSettings from "./components/DemoExecutionSettings";
 import BrokerExecutionSettings from "./components/BrokerExecutionSettings";
+import LiveAutoTradeRuntime from "./components/LiveAutoTradeRuntime";
 import { startLiveBrokerPolling } from "./domain/trades/live-execution";
 import SignalCentre from "./components/SignalCentre";
 import HomeSignalPreview from "./components/HomeSignalPreview";
@@ -243,6 +244,7 @@ export default function App() {
         </header>
 
         <div className="page-content">
+          <LiveAutoTradeRuntime />
           <section className="page-heading">
             <div>
               <div className="eyebrow">TRADESIGHT 2.0 · TRADING WORKSPACE</div>
