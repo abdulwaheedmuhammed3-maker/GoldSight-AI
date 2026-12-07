@@ -5,13 +5,13 @@ const API = (import.meta.env.VITE_API_BASE_URL || "https://goldsight-ai-api.onre
 type LiveSignal = {
   status?: string;
   side?: string;
-  entry?: number;
-  stop_loss?: number;
+  entry?: number | null;
+  stop_loss?: number | null;
   take_profits?: number[];
   timeframe?: string;
-  signal_time?: string;
+  signal_time?: string | null;
   signal_fresh?: boolean;
-  confidence?: number;
+  confidence?: number | null;
 };
 type ExecutionSettings = {
   execution_enabled: boolean;
@@ -60,7 +60,7 @@ export default function BrokerAutoTradeRuntime({ authToken, signal, symbol, time
 
   useEffect(() => {
     if (!authToken || !settings?.execution_enabled || !settings.auto_trade_enabled || !settings.terminal_ready) return;
-    const side = String(signal.status || signal.side || "").toUpperCase();
+    const side = String(signal.side || signal.status || "").toUpperCase();
     const entry = Number(signal.entry);
     const stopLoss = Number(signal.stop_loss);
     const targets = Array.isArray(signal.take_profits) ? signal.take_profits.map(Number).filter(value => Number.isFinite(value) && value > 0) : [];
