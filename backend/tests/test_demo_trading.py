@@ -6,6 +6,22 @@ def test_demo_account_uses_conservative_one_percent_risk() -> None:
     assert MAX_OPEN_TRADES == 3
 
 
+def test_demo_open_trade_limit_is_configurable_from_one_to_three() -> None:
+    from app.demo_trading import validate_demo_max_open_trades, _demo_open_trade_limit
+
+    assert validate_demo_max_open_trades(1) == 1
+    assert validate_demo_max_open_trades(2) == 2
+    assert validate_demo_max_open_trades(3) == 3
+    assert _demo_open_trade_limit({"max_open_trades": 2}) == 2
+    assert _demo_open_trade_limit({}) == 3
+    for invalid in (0, 4, 1.5, float("nan"), float("inf"), True, "bad"):
+        try:
+            validate_demo_max_open_trades(invalid)
+        except ValueError:
+            continue
+        raise AssertionError(f"Invalid open-trade limit should be rejected: {invalid!r}")
+
+
 def test_demo_account_uses_nigerian_retail_starting_balance() -> None:
     assert STARTING_BALANCE == 300_000.0
 
