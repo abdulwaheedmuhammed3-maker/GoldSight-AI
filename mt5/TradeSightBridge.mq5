@@ -5,8 +5,8 @@
 
 #include <Trade/Trade.mqh>
 
-#property version   "1.11"
-#property description "TradeSight read-only terminal diagnostics and optional telemetry. Does not trade."
+#property version   "1.20"
+#property description "TradeSight authenticated terminal telemetry and optional risk-checked order execution."
 
 input bool EnableAccountSnapshot = false;
 input bool EnableRemoteTelemetry = false;
@@ -183,6 +183,7 @@ void SendHeartbeat(long login,string server,string company,string currency,long 
    body+="\"terminal_build\":\""+JsonEscape(version)+"\",";
    body+="\"connected\":"+(connected ? "true" : "false")+",";
    body+="\"open_positions\":"+(string)PositionsTotal()+",";
+   body+="\\\"order_execution_enabled\\\":"+(EnableOrderExecution ? "true" : "false")+",";
    body+="\"position_items\":"+PositionRecordsJson()+",";
    body+="\"recent_closed_trades\":"+ClosedTradeRecordsJson();
    if(EnableAccountSnapshot || EnableOrderExecution)
