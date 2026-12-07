@@ -70,6 +70,24 @@ describe("market feed freshness recovery policy", () => {
     }))).toBe(false);
   });
 
+  it("does not recycle a connected shared socket while waiting for the first live tick after its WebSocket snapshot", () => {
+    const websocketSnapshot: CanonicalQuote = {
+      ...liveQuote,
+      transport: "WEBSOCKET_SNAPSHOT",
+      sourceTimeMs: now - 120_000,
+      receivedTimeMs: now - 120_000,
+    };
+    expect(needs("CONNECTED", quoteState({
+      quote: websocketSnapshot,
+      freshness: "STALE",
+      quoteAgeMs: 120_000,
+    }), {
+      maxLiveQuoteAgeMs: 30_000,
+      noQuoteGraceMs: 30_000,
+      snapshotGraceMs: 45_000,
+    })).toBe(false);
+  });
+
   it("keeps a recent SiftingIO REST fallback snapshot available during its polling window", () => {
     expect(needs("CONNECTED", quoteState({
       quote: snapshotQuote,
