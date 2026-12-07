@@ -1034,7 +1034,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 pending = None
         if pending:
             order_type = pending['order_type']
-            if account['auto_trade'] and count < MAX_OPEN_TRADES and quote_live and pending_order_triggered(order_type, pending['entry'], bid, ask):
+            if account['auto_trade'] and count < _demo_open_trade_limit(account) and quote_live and pending_order_triggered(order_type, pending['entry'], bid, ask):
                 conn.execute("UPDATE goldsight_demo_pending_orders SET status='TRIGGERED',triggered_at=%s,reason='Live entry quote reached.' WHERE id=%s", (now, pending['id']))
                 if order_type == 'BUY LIMIT':
                     fill_price = min(float(pending['entry']), float(ask))
@@ -1088,8 +1088,9 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             blockers = []
             if not allow_new_entries and not pending_triggered:
                 blockers.append("new entries disabled for this market evaluation")
-            if count >= MAX_OPEN_TRADES:
-                blockers.append(f"open-trade limit reached ({count}/{MAX_OPEN_TRADES})")
+            max_open_trades = _demo_open_trade_limit(account)
+            if count >= max_open_trades:
+                blockers.append(f"open-trade limit reached ({count}/{max_open_trades})")
             if not account["auto_trade"]:
                 blockers.append("demo auto-trading is disabled")
             if signal.get("signal_fresh") is not True:
@@ -1099,7 +1100,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
             if blockers:
                 diagnostics.update(status="SKIPPED", reason="; ".join(blockers), signal_status=signal.get("status"))
                 logger.info("Demo entry skipped for %s %s %s: %s", symbol, timeframe, signal.get("status"), "; ".join(blockers))
-        if (allow_new_entries or pending_triggered) and count < MAX_OPEN_TRADES and account["auto_trade"] and eligible_symbol and candidate and signal.get("signal_fresh") is True:
+        if (allow_new_entries or pending_triggered) and count < _demo_open_trade_limit(account) and account["auto_trade"] and eligible_symbol and candidate and signal.get("signal_fresh") is True:
             entry, stop, targets = signal.get("entry"), signal.get("stop_loss"), signal.get("take_profits") or []
             signal_time = signal.get("signal_time")
             # Levels and identity come directly from the locked Setup History row.
@@ -1188,6 +1189,7 @@ def _demo_pending_result(
     pending_row: dict[str, Any] | None,
     open_count: int,
     same_symbol_open: bool,
+    max_open_trades: int = MAX_OPEN_TRADES,
 ) -> tuple[str, str] | None:
     """Describe this signal's own queue state; never infer it from unrelated queue items."""
     if trade_row:
@@ -1204,8 +1206,8 @@ def _demo_pending_result(
     if status == "EXPIRED":
         return "EXPIRED", reason or "The setup expired before it could be opened."
     if status == "PENDING":
-        if open_count >= MAX_OPEN_TRADES:
-            return "WAITING_FOR_CAPACITY", f"All {MAX_OPEN_TRADES} demo trade slots are occupied."
+        if open_count >= max_open_trades:
+            return "WAITING_FOR_CAPACITY", f"All {max_open_trades} demo trade slots are occupied."
         if same_symbol_open:
             return "WAITING_FOR_SYMBOL", "A demo position for this instrument is already open."
         return "QUEUED", reason or "Setup is waiting for the next demo queue pass."
@@ -1225,8 +1227,9 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
         "SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'"
     ).fetchone()["n"])
     opened = 0
+    max_open_trades = _demo_open_trade_limit(account)
     timeframe_seconds = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1w": 604800}
-    while open_count < MAX_OPEN_TRADES:
+    while open_count < max_open_trades:
         queued = conn.execute(
             """SELECT p.id AS pending_id, p.signal_key, h.id AS setup_id,
                       h.symbol, h.timeframe, h.side, h.signal_time, h.entry,
@@ -1471,7 +1474,7 @@ def process_demo_market(
                 "SELECT 1 FROM goldsight_demo_trades WHERE symbol=%s AND status='OPEN' LIMIT 1",
                 (symbol,),
             ).fetchone())
-            resolved = _demo_pending_result(trade_row, pending_row, open_count, same_symbol_open)
+            resolved = _demo_pending_result(trade_row, pending_row, open_count, same_symbol_open, _demo_open_trade_limit(account))
             if resolved:
                 diagnostics.update(status=resolved[0], reason=resolved[1])
         elif side not in {"BUY", "SELL"} and diagnostics["status"] == "NOT_EVALUATED":
@@ -1563,8 +1566,9 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
         if conn.execute("SELECT 1 FROM goldsight_demo_trades WHERE signal_key=%s", (key,)).fetchone():
             raise ValueError("This setup has already been taken.")
         opened = int(conn.execute("SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'").fetchone()["n"])
-        if opened >= MAX_OPEN_TRADES:
-            raise ValueError("The demo account already has three open trades.")
+        max_open_trades = _demo_open_trade_limit(account)
+        if opened >= max_open_trades:
+            raise ValueError(f"The demo account already has {max_open_trades} open trades.")
         if conn.execute("SELECT 1 FROM goldsight_demo_trades WHERE symbol=%s AND status='OPEN'", (symbol,)).fetchone():
             raise ValueError("A demo trade is already open for this instrument.")
         used_margin = float(conn.execute(
@@ -1686,6 +1690,23 @@ def set_demo_risk(risk_pct: Any) -> dict[str, Any]:
         _account(conn, for_update=True)
         conn.execute(
             "UPDATE goldsight_demo_account SET risk_per_trade_pct=%s, updated_at=%s WHERE id=1",
+            (validated, now),
+        )
+        conn.commit()
+    return get_demo_account()
+
+
+def set_demo_max_open_trades(max_open_trades: Any) -> dict[str, Any]:
+    """Persist the account-wide concurrent demo position limit (1-3)."""
+    validated = validate_demo_max_open_trades(max_open_trades)
+    if not database_configured():
+        raise RuntimeError("Demo trading requires DATABASE_URL.")
+    initialize_demo_store()
+    now = datetime.now(timezone.utc)
+    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+        _account(conn, for_update=True)
+        conn.execute(
+            "UPDATE goldsight_demo_account SET max_open_trades=%s, updated_at=%s WHERE id=1",
             (validated, now),
         )
         conn.commit()
@@ -1986,7 +2007,7 @@ def get_demo_account() -> dict[str, Any]:
           "realized_pnl":round(realized,2),
           "today_realized_pnl":round(float(today_realized_row["pnl"] or 0),2),
           "open_count":int(totals["open_count"] or 0),
-          "max_open_trades":MAX_OPEN_TRADES,"risk_per_trade_pct":float(account.get("risk_per_trade_pct") or DEFAULT_RISK_PCT),
+          "max_open_trades":_demo_open_trade_limit(account),"risk_per_trade_pct":float(account.get("risk_per_trade_pct") or DEFAULT_RISK_PCT),
           "max_margin_utilization_pct":MAX_MARGIN_UTILIZATION*100,
           "auto_trade":bool(account.get("auto_trade", False)),
           "management":"New demo trades require four validated targets and scale out 0% at TP1, 0% at TP2, 50% at TP3 and the final 50% at TP4. Each trade stores its own scale-out percentages, so existing positions keep the plan they were opened with. The original stop-loss remains unchanged after TP1 and TP2; there is no break-even stage. SL closes remaining volume. When a completed candle touches both SL and a target, SL is prioritized because candle data cannot prove intrabar order.",
