@@ -1,4 +1,4 @@
-name: TradeSight 2.0 CI
+name: TradeSight 2.0 CI — relay final verification
 
 on:
   push:
