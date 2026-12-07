@@ -113,15 +113,20 @@ def test_pair_device_rejects_non_text_device_name_before_database_access(monkeyp
 
 
 
-@pytest.mark.parametrize("account_type", ["CONTEST", "", None])
+@pytest.mark.parametrize("account_type", ["CONTEST", ""])
 def test_snapshot_rejects_unsupported_account_types(account_type):
     payload = base_payload()
-    if account_type is None:
-        payload.pop("account_type")
-    else:
-        payload["account_type"] = account_type
+    payload["account_type"] = account_type
 
     with pytest.raises(ValueError, match="DEMO or REAL"):
+        _safe_snapshot(payload)
+
+
+def test_snapshot_requires_account_type_text():
+    payload = base_payload()
+    payload.pop("account_type")
+
+    with pytest.raises(ValueError, match="account_type must be text"):
         _safe_snapshot(payload)
 
 
