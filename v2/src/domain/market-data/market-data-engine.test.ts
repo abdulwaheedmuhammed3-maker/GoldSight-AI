@@ -28,11 +28,12 @@ class FakeAdapter implements MarketFeedAdapter {
   readonly supportedInstrumentIds = ["XAUUSD"];
   callbacks: FeedCallbacks | null = null;
   connectCalls = 0;
+  initialStatus: "CONNECTING" | "CONNECTED" = "CONNECTED";
 
   connect(_instrumentId: string, callbacks: FeedCallbacks): FeedConnection {
     this.connectCalls += 1;
     this.callbacks = callbacks;
-    callbacks.onStatus("CONNECTED");
+    callbacks.onStatus(this.initialStatus);
     return { close: () => callbacks.onStatus("DISCONNECTED") };
   }
 
@@ -55,6 +56,22 @@ function setup() {
 }
 
 describe("MarketDataEngine shared price path", () => {
+  it("promotes CONNECTING to CONNECTED when the first validated live tick arrives", () => {
+    const quotes = new QuoteStore({ now: () => fixedNow + 10_000, maxAgeMs: () => 30_000 });
+    const engine = new MarketDataEngine(quotes);
+    const adapter = new FakeAdapter();
+    adapter.initialStatus = "CONNECTING";
+    engine.registerAdapter(adapter);
+
+    engine.connect("XAUUSD", "test-stream");
+    expect(engine.getState("XAUUSD").feedStatus).toBe("CONNECTING");
+
+    adapter.emit(makeQuote(4_073.45, fixedNow + 10_000, 2));
+
+    expect(engine.getState("XAUUSD").feedStatus).toBe("CONNECTED");
+    expect(engine.getState("XAUUSD").detail).toContain("validated market tick");
+  });
+
   it("does not reconnect an already healthy live feed", () => {
     const { engine, adapter } = setup();
     // The live tick must be received at or after the simulated socket-connect time.
