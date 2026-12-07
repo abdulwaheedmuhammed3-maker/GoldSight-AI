@@ -6,7 +6,7 @@ A clean, local-first rebuild of TradeSight. This directory is an isolated V2 fou
 
 - One trustworthy, timestamped price per instrument across market watch, instrument header, chart current-price marker and signal calculations.
 - Keep the last valid price visible while refreshing or when a provider fails. Never clear a valid display just because a refresh started.
-- Generate signals independently on Android. The Windows companion is optional and is used for MT5 account telemetry and additional desktop capabilities.
+- Generate signals independently on Android. Real broker orders are not submitted by TradeSight; users place trades manually after setup notifications.
 - Work offline with cached quotes, candles, signals, settings and journal records. Clearly distinguish cached data from live data.
 - Use the Eduvia visual language as inspiration: white-first surfaces, expressive indigo/violet, blue, mint, lime and coral accents, soft rounded cards, Manrope/DM Sans typography, and a separately defined dark palette.
 - Build genuinely responsive desktop and mobile layouts.
@@ -17,11 +17,11 @@ A clean, local-first rebuild of TradeSight. This directory is an isolated V2 fou
 - Android packaging: Capacitor.
 - Local persistence: IndexedDB in the browser, PWA and Capacitor Android WebView. No hosted database is required.
 - On-device market-data and signal domain: TypeScript modules, independent of React components.
-- Optional Windows companion: Python service for MT5 terminal integration, local-network API and heavier optional processing.
+- No desktop terminal companion or broker-account connection is required.
 - Charts: TradingView Lightweight Charts, fed by the same canonical market-data store used by the rest of the UI.
-- Tests: Vitest for frontend/domain modules; Pytest for the optional Windows companion.
+- Tests: Vitest for frontend/domain modules; Pytest for the backend API and data-provider modules.
 
-No cloud host is required for the core application. Real-time external prices still require internet and an accessible market-data provider. MT5 account telemetry requires the Windows terminal to be running; core Android quotes and signal calculations must not depend on it.
+No cloud host is required for the core application. Real-time external prices still require internet and an accessible market-data provider. Core Android quotes and signal calculations use configured provider APIs and do not depend on a desktop trading terminal.
 
 ## Non-negotiable market-data rules
 
@@ -44,7 +44,7 @@ Read **docs/live-price-consistency.md** before implementing any market screen, c
 4. Signal engine and historical replay.
 5. Responsive UI and design system.
 6. Android packaging, notifications and offline verification.
-7. Optional Windows MT5 companion.
+7. Manual real-trade notification workflow.
 8. End-to-end and data-integrity audits.
 
 ## Run the V2 web app locally
@@ -83,7 +83,7 @@ Read docs/android-background-monitoring.md for foreground-service limits, setup 
 
 ## Current status
 
-The isolated V2 foundation contains the responsive React app, canonical quote store, BTC spot stream, selectable Gold/FX stream, synchronized chart candle engine, IndexedDB persistence for quotes/candles/outcomes, multi-timeframe signal engine and scanner, TP/SL outcome monitoring, notification controls, PWA shell, Cloudflare static deployment workflow, and Android foreground-monitoring integration. The deployment pipeline needs the maintainer's one-time Cloudflare API token secret. Provider coverage and background reliability still require device/provider acceptance tests; the optional Windows MT5 companion remains to be built.
+The isolated V2 foundation contains the responsive React app, canonical quote store, BTC spot stream, selectable Gold/FX stream, synchronized chart candle engine, IndexedDB persistence for quotes/candles/outcomes, multi-timeframe signal engine and scanner, TP/SL outcome monitoring, notification controls, PWA shell, Cloudflare static deployment workflow, and Android foreground-monitoring integration. The deployment pipeline needs the maintainer's one-time Cloudflare API token secret. Provider coverage and background reliability still require device/provider acceptance tests; real-trade execution is intentionally outside the app; users place trades manually after notifications.
 
 
 ## Demo trade history and portfolio
