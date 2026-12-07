@@ -1300,7 +1300,7 @@ export default function App() {
         inFlight = false
       }
     }
-    const timer = window.setInterval(() => { void refreshMt5Status() }, 30000)
+    const timer = window.setInterval(() => { void refreshMt5Status() }, 5000)
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') void refreshMt5Status()
     }
@@ -3985,7 +3985,7 @@ export default function App() {
       }
     ><section className="connect-dashboard" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="tab-hero connect-hero"><p className="eyebrow">MT5 TERMINAL LINK</p><h2>MT5 Connection</h2><p className="muted">Pair your MetaTrader 5 terminal with TradeSight and monitor its connection securely.</p></div>
-      <BrokerConnection authToken={mt5BridgeToken} onAuthenticated={handleMt5Authenticated} onDisconnect={handleMt5Disconnect} />
+      <BrokerConnection authToken={mt5BridgeToken} signal={signalForUi} symbol={symbol} timeframe={signalForUiTimeframe || timeframe} onAuthenticated={handleMt5Authenticated} onDisconnect={handleMt5Disconnect} />
     </section></CollapsibleSection>
     <CollapsibleSection title="Backtest analytics" visible={activeTab === 'trade'}><div style={{display: activeTab === 'trade' ? 'block' : 'none'}}>{activeTab === 'trade' && <Suspense fallback={<p className="muted">Loading backtest and validation tools…</p>}><BacktestAnalytics /><WalkForwardValidation /><RollingWalkForward /><MarketRegimeAnalysis /><SetupPerformance /></Suspense>}</div></CollapsibleSection>
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><BrokerBridge symbol={symbol} timeframe={timeframe} signal={signalForUi} livePrice={isLive ? current?.price : null} /><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
