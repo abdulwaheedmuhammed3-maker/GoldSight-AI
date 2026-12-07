@@ -24,12 +24,6 @@ import {
 } from "../domain/market-data/instrument-price-format";
 import type { SignalScannerSnapshot } from "../domain/signals/signal-scanner";
 import TradeSetupChart from "./TradeSetupChart";
-import {
-  getLiveBrokerState,
-  subscribeLiveBroker,
-  submitLiveOrder,
-  waitForLiveCommand,
-} from "../domain/trades/live-execution";
 import { useCanonicalQuote, useCandles } from "../hooks/use-market-data";
 import {
   getNativeMarketMonitorStatus,
@@ -143,9 +137,6 @@ export default function SignalCentre() {
   const [scannerSnapshot, setScannerSnapshot] = useState<SignalScannerSnapshot>(() => signalScanner.getSnapshot());
   const [demoAccountSnapshot, setDemoAccountSnapshot] = useState(() => demoTradingEngine.getSnapshot());
   const [tradeActionMessage, setTradeActionMessage] = useState<string | null>(null);
-  const [liveTradeMessage, setLiveTradeMessage] = useState<string | null>(null);
-  const [liveTradeBusyId, setLiveTradeBusyId] = useState<string | null>(null);
-  const liveBrokerState = useSyncExternalStore(subscribeLiveBroker, getLiveBrokerState, getLiveBrokerState);
 
   const [notificationPermission, setNotificationPermission] = useState<"unknown" | "granted" | "denied" | "unsupported">("unknown");
   const [nativeMonitor, setNativeMonitor] = useState<MarketMonitorStatus>({
@@ -403,40 +394,6 @@ export default function SignalCentre() {
     }
   };
 
-  const takeLiveSignal = async (signal: TradingSignal) => {
-    if (!liveBrokerState.settings?.execution_enabled || !liveBrokerState.settings.terminal_ready) {
-      setLiveTradeMessage("Connect and arm Exness MT5 in Settings before taking a live trade.");
-      return;
-    }
-    setLiveTradeBusyId(signal.id);
-    setLiveTradeMessage("Live order queued. Waiting for Exness MT5 confirmation…");
-    try {
-      const command = await submitLiveOrder({
-        symbol: signal.instrumentId,
-        side: signal.side,
-        timeframe: signal.timeframe,
-        entry: signal.entry,
-        stop_loss: signal.stopLoss,
-        take_profits: [signal.takeProfits.tp1, signal.takeProfits.tp2, signal.takeProfits.tp3, signal.takeProfits.tp4],
-        confidence: signal.confidence,
-        setup_id: signal.id,
-        idempotency_key: ("v2-manual:" + signal.id).replace(/[^A-Za-z0-9._:-]/g, "").slice(0, 120),
-        automatic: false,
-      });
-      const result = await waitForLiveCommand(command.command_id);
-      if (result?.status === "FILLED") {
-        setLiveTradeMessage("Exness confirmed the live " + signal.side + " on " + signal.instrumentId + ".");
-      } else if (result?.status === "REJECTED" || result?.status === "EXPIRED") {
-        setLiveTradeMessage("Order was not executed: " + (result.result?.reason || result.status));
-      } else {
-        setLiveTradeMessage("Order is still waiting for Exness MT5. No fill is assumed.");
-      }
-    } catch (error) {
-      setLiveTradeMessage(error instanceof Error ? error.message : "Live order could not be submitted.");
-    } finally {
-      setLiveTradeBusyId(null);
-    }
-  };
 
   const recentEvents = outcomeSnapshot.events
     .filter((event) => event.instrumentId === instrumentId)
@@ -535,17 +492,7 @@ export default function SignalCentre() {
                       }}
                     >Take This Trade</button>
                   )}
-                  {liveBrokerState.settings?.auto_trade_enabled ? (
-                    <span className="signal-auto-trade-note">LIVE AUTO TRADE ON · eligible triggered setups are sent to Exness MT5</span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="primary-btn signal-take-trade"
-                      disabled={liveTradeBusyId !== null || !liveBrokerState.settings?.execution_enabled || !liveBrokerState.settings?.terminal_ready}
-                      title={!liveBrokerState.connected ? "Connect Exness MT5 in Settings first." : !liveBrokerState.settings?.execution_enabled ? "Turn on Broker execution in Settings first." : undefined}
-                      onClick={() => void takeLiveSignal(signal)}
-                    >{liveTradeBusyId === signal.id ? "Sending to Exness…" : "Take Live Trade"}</button>
-                  )}
+
                   {selected && selectedActiveSetupId === signal.id ? (
                     <TradeSetupChart
                       key={signal.id}
@@ -563,7 +510,6 @@ export default function SignalCentre() {
       </section>
 
       {tradeActionMessage ? <p className="signal-action-message" role="status">{tradeActionMessage}</p> : null}
-      {liveTradeMessage ? <p className="signal-action-message" role="status">{liveTradeMessage}</p> : null}
 
       <section className="signal-best-candidates" aria-label="Top zone opportunities">
         <div className="signal-best-candidates-heading">
