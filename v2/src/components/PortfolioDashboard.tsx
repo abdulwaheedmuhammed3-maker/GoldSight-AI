@@ -8,8 +8,6 @@ import {
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
 import DemoAccountPanel from "./DemoAccountPanel";
 import DemoExecutionSettings from "./DemoExecutionSettings";
-import BrokerExecutionSettings from "./BrokerExecutionSettings";
-import LiveBrokerPositions from "./LiveBrokerPositions";
 import { formatInstrumentPrice } from "../domain/market-data/instrument-price-format";
 
 function formatNgn(value: number): string {
@@ -87,8 +85,6 @@ export default function PortfolioDashboard() {
 
   return (
     <div className="portfolio-dashboard">
-      <BrokerExecutionSettings />
-      <LiveBrokerPositions />
       <DemoAccountPanel />
       <DemoExecutionSettings />
 
