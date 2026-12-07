@@ -765,9 +765,8 @@ void ManagePartialExits()
    {
       ulong ticket=PositionGetTicket(i);
       if(ticket==0) continue;
-      string comment=PositionGetString(POSITION_COMMENT);
-      if(StringFind(comment,"TS:")!=0) continue;
-
+      // A terminal-side target record marks TradeSight-created positions.
+      // Do not rely on the broker preserving the original order comment.
       string countKey="TS_COUNT_"+(string)ticket;
       if(!GlobalVariableCheck(countKey)) continue;
       int targetCount=MathMax(0,MathMin(4,(int)GlobalVariableGet(countKey)));
