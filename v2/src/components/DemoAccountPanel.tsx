@@ -151,7 +151,7 @@ export default function DemoAccountPanel() {
         <div>
           <span className="card-kicker">PAPER TRADING · NO BROKER ORDERS</span>
           <h2>Demo account</h2>
-          <p>Track simulated balance, open positions and results. Execution preferences are managed in Settings.</p>
+          <p>Track simulated balance, open positions and results. Demo Auto Trading is controlled separately below this account.</p>
         </div>
         <span className="demo-account-chip">SIMULATED</span>
       </div>

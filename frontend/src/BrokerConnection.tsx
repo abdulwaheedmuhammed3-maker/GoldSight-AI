@@ -48,6 +48,7 @@ type ExecutionSettings = {
   execution_enabled: boolean
   auto_trade_enabled: boolean
   risk_percent: number
+  max_open_positions: number
   account_type?: string
   broker?: string
   terminal_connected: boolean
@@ -168,7 +169,8 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
     signalTargets.length >= 3 && signalTargets.slice(0, 4).every(value => Number.isFinite(value) && value > 0)
   const activePnl = positions.reduce((sum, item) => sum + (item.profit || 0) + (item.swap || 0), 0)
   const liveToken = authToken || token
-  const riskOptions = useMemo(() => [0.1, 0.25, 0.5, 0.75, 1], [])
+  const riskOptions = useMemo(() => [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5], [])
+  const positionLimitOptions = useMemo(() => [1, 2, 3], [])
 
   const refreshStatus = async (clean = liveToken) => {
     if (!clean) return
@@ -308,6 +310,7 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
           execution_enabled: next.execution_enabled ?? settings.execution_enabled,
           auto_trade_enabled: next.auto_trade_enabled ?? settings.auto_trade_enabled,
           risk_percent: next.risk_percent ?? settings.risk_percent,
+          max_open_positions: next.max_open_positions ?? settings.max_open_positions,
         }),
       })
       const updated = await parseResponse(response) as ExecutionSettings
@@ -400,7 +403,7 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
   }
 
   const executionPanel = settings ? <div className="bridge-execution-settings">
-    <div className="bridge-section-heading"><strong>Exness trade execution</strong><span className={settings.server_execution_available && settings.terminal_ready ? 'bridge-good' : 'bridge-waiting'}>{settings.server_execution_available && settings.terminal_ready ? 'READY TO ARM' : 'NOT ARMED'}</span></div>
+    <div className="bridge-section-heading"><strong>External MT5 auto-trading controls</strong><span className={settings.server_execution_available && settings.terminal_ready ? 'bridge-good' : 'bridge-waiting'}>{settings.server_execution_available && settings.terminal_ready ? 'READY TO ARM' : 'NOT ARMED'}</span></div>
     <p className="muted">Orders are sent from TradeSight to the paired Exness MT5 terminal. Broker fills—not signal prices—determine your actual position and P/L.</p>
     {!settings.server_execution_available ? <p className="bridge-error">Live order routing is disabled on the TradeSight server. The app cannot switch this on by itself.</p> : null}
     {settings.readiness_message ? <p className="muted">{settings.readiness_message}</p> : null}
@@ -409,6 +412,12 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
         <select aria-label="Risk per live trade" value={settings.risk_percent} disabled={busy || !settings.server_execution_available} onChange={event => void saveSettings({ risk_percent: Number(event.target.value) })}>
           {riskOptions.map(value => <option key={value} value={value}>{value}%</option>)}
         </select>
+      </div>
+      <div><span>Maximum open positions</span>
+        <select aria-label="Maximum open MT5 positions" value={settings.max_open_positions} disabled={busy || !settings.server_execution_available} onChange={event => void saveSettings({ max_open_positions: Number(event.target.value) })}>
+          {positionLimitOptions.map(value => <option key={value} value={value}>{value} {value === 1 ? 'position' : 'positions'}</option>)}
+        </select>
+        <small className="muted">Includes positions opened manually on MT5.</small>
       </div>
       <div><span>Broker execution</span>
         <button type="button" className={settings.execution_enabled ? 'refresh selected' : 'refresh'} disabled={busy || !settings.server_execution_available || (!settings.execution_enabled && !settings.terminal_ready)} aria-pressed={settings.execution_enabled} onClick={() => void saveSettings({ execution_enabled: !settings.execution_enabled, auto_trade_enabled: settings.execution_enabled ? false : settings.auto_trade_enabled })}>
@@ -428,7 +437,7 @@ export default function BrokerConnection({ authToken = '', signal, symbol = '', 
 
   return <section className="panel broker-connection-panel">
     <div className="panel-head">
-      <div><p className="eyebrow">EXNESS MT5 · LIVE POSITIONS</p><h2>Broker connection</h2><p className="muted">Monitor real broker positions and manage orders from TradeSight.</p></div>
+      <div><p className="eyebrow">EXNESS MT5 · LIVE POSITIONS</p><h2>MT5 connection &amp; auto trading</h2><p className="muted">Connect your terminal, control external execution and monitor broker-confirmed positions.</p></div>
       <span className={status ? (recent && snapshot?.connected ? 'bridge-state online' : 'bridge-state waiting') : 'bridge-state offline'}>{status?.cached ? 'LAST SAVED' : status ? (recent && snapshot?.connected ? 'CONNECTED' : 'PAIRED') : 'NOT PAIRED'}</span>
     </div>
 

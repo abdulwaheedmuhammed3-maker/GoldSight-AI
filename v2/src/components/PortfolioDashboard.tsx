@@ -7,6 +7,8 @@ import {
 } from "../domain/trades/demo-portfolio";
 import { useVisibleInstrumentSymbols } from "../hooks/use-visible-instruments";
 import DemoAccountPanel from "./DemoAccountPanel";
+import DemoExecutionSettings from "./DemoExecutionSettings";
+import BrokerExecutionSettings from "./BrokerExecutionSettings";
 import LiveBrokerPositions from "./LiveBrokerPositions";
 import { formatInstrumentPrice } from "../domain/market-data/instrument-price-format";
 
@@ -85,8 +87,10 @@ export default function PortfolioDashboard() {
 
   return (
     <div className="portfolio-dashboard">
+      <BrokerExecutionSettings />
       <LiveBrokerPositions />
       <DemoAccountPanel />
+      <DemoExecutionSettings />
 
       <section className="portfolio-intro surface">
         <div>
