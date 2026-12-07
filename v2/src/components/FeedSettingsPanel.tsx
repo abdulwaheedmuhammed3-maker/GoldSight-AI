@@ -18,7 +18,8 @@ import {
   readSiftingIoCredential,
   saveSiftingIoCredential,
 } from "../domain/market-data/secure-credentials";
-import { useInstrumentMarketState } from "../hooks/use-market-data";
+import { useCanonicalQuote, useInstrumentMarketState } from "../hooks/use-market-data";
+import { getFeedStatusDetail, getFeedStatusLabel } from "../domain/market-data/feed-status-display";
 import { formatInstrumentPrice } from "../domain/market-data/instrument-price-format";
 import {
   announceFeedSelectionChanged,
@@ -62,27 +63,22 @@ function FeedInstrumentStatus({
   isSelected?: boolean;
 }) {
   const state = useInstrumentMarketState(symbol);
-  const quote = state.quote.quote;
-  const isSnapshot = quote?.transport === "REST_SNAPSHOT" || quote?.transport === "WEBSOCKET_SNAPSHOT";
+  // This hook refreshes quote age while the screen is open, so a cached
+  // snapshot naturally changes to STALE SNAPSHOT when its freshness window expires.
+  const quoteState = useCanonicalQuote(symbol);
+  const quote = quoteState.quote;
   const requiresKey = symbol !== "BTCUSD";
-
-  const statusLabel = requiresKey && !isSelected
-    ? "NOT SELECTED"
-    : state.feedStatus === "ERROR"
-      ? "ERROR"
-      : state.feedStatus === "CONNECTING"
-        ? "CONNECTING"
-        : state.feedStatus === "DISCONNECTED" && requiresKey && !hasSiftingIoKey
-          ? "KEY REQUIRED"
-          : isSnapshot
-            ? "SNAPSHOT"
-            : state.quote.freshness === "LIVE"
-              ? "LIVE"
-              : state.quote.freshness === "STALE"
-                ? "STALE"
-                : state.feedStatus === "CONNECTED"
-                  ? "CONNECTED"
-                  : "OFFLINE";
+  const displayInput = {
+    symbol,
+    isSelected,
+    requiresKey,
+    hasKey: hasSiftingIoKey,
+    feedStatus: state.feedStatus,
+    detail: state.detail,
+    quoteState,
+  };
+  const statusLabel = getFeedStatusLabel(displayInput);
+  const detail = getFeedStatusDetail(displayInput, statusLabel);
 
   const statusClass = statusLabel === "NOT SELECTED"
     ? "feed-not-selected"
@@ -90,30 +86,13 @@ function FeedInstrumentStatus({
       ? "feed-connected"
       : statusLabel === "CONNECTING"
         ? "feed-connecting"
-        : statusLabel === "SNAPSHOT"
+        : statusLabel === "SNAPSHOT" || statusLabel === "REST ONLY"
           ? "feed-snapshot"
           : statusLabel === "KEY REQUIRED"
             ? "feed-pinned"
-            : statusLabel === "STALE"
-              ? "feed-disconnected"
-              : statusLabel === "ERROR"
-                ? "feed-error"
-                : "feed-disconnected";
-
-  const detail = !isSelected && requiresKey
-    ? "This instrument is not in your five selected SiftingIO subscriptions. Select it above and reconnect."
-    : state.detail ||
-    (isSnapshot
-      ? "Reference snapshot only; not used for signal or TP/SL monitoring."
-      : state.feedStatus === "CONNECTED"
-        ? quote?.provider ?? "Provider connected; waiting for its first quote."
-        : statusLabel === "KEY REQUIRED"
-          ? "Add your SiftingIO API key below, then connect the selected instruments."
-          : symbol === "BTCUSD"
-            ? "Public Binance feed."
-            : hasSiftingIoKey
-              ? "Feed is not connected yet. Reconnect the selected feeds below."
-              : "SiftingIO key required for Forex and commodity prices.");
+            : statusLabel === "ERROR"
+              ? "feed-error"
+              : "feed-disconnected";
 
   return (
     <div className="feed-status-row">
@@ -351,8 +330,8 @@ export default function FeedSettingsPanel() {
 
       <div className="feed-connected-list">
         <div className="feed-connected-heading">
-          <strong>Live feed status</strong>
-          <span>Prices and connection state</span>
+          <strong>Market feed status</strong>
+          <span>Price source and freshness</span>
         </div>
         {FEED_SYMBOLS
           .filter(({ symbol }) => selectedSymbols.includes(symbol) || symbol === "XAUUSD")
