@@ -25,7 +25,7 @@ SYMBOL = "XAUUSD"
 def _stream_url_for_key(key: str) -> str:
     """Build the provider URL without allowing reserved key characters to alter its query."""
     return f"{STREAM_URL}?{urlencode({'key': key})}"
-APPLICATION_PING_INTERVAL_SECONDS = 60.0
+APPLICATION_PING_INTERVAL_SECONDS = 20.0
 STARTUP_STAGGER_SECONDS = 15.0
 MAX_CONNECTION_RETRY_SECONDS = 60.0
 STALE_AFTER_SECONDS = 30.0
