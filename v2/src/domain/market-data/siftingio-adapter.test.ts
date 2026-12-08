@@ -4,6 +4,7 @@ import {
   consumeSiftingIoInitialSnapshot,
   describeSiftingIoRequestError,
   getSiftingIoReconnectDelayMs,
+  getSiftingIoStreamSessionCooldownMs,
   normalizeSiftingIoTick,
   normalizeSiftingIoTopOfBookQuote,
   parseSiftingIoRetryAfter,
@@ -21,6 +22,20 @@ describe("SiftingIO relay reconnect backoff", () => {
   it("keeps the normal exponential retry delay when no server cooldown is supplied", () => {
     expect(getSiftingIoReconnectDelayMs(8_000)).toBe(8_000);
     expect(getSiftingIoReconnectDelayMs(8_000, 0)).toBe(8_000);
+  });
+});
+
+describe("SiftingIO backend relay-session rate-limit backoff", () => {
+  it("waits at least one minute after a backend session HTTP 429", () => {
+    const error = new SiftingIoHttpError("backend stream session returned HTTP 429.", 429, 0);
+    expect(getSiftingIoStreamSessionCooldownMs(error)).toBe(60_000);
+  });
+
+  it("honours the growing retry delay and any longer server Retry-After value", () => {
+    const rateLimited = new SiftingIoHttpError("backend stream session returned HTTP 429.", 429, 0);
+    const withRetryAfter = new SiftingIoHttpError("backend stream session returned HTTP 429.", 429, 900_000);
+    expect(getSiftingIoStreamSessionCooldownMs(rateLimited, 120_000)).toBe(120_000);
+    expect(getSiftingIoStreamSessionCooldownMs(withRetryAfter, 60_000)).toBe(900_000);
   });
 });
 
