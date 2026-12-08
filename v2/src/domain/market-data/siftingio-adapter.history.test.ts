@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   getSiftingIoHistoryCooldownMs,
+  getSiftingIoRestCooldownMs,
+  isSiftingIoMonthlyRestQuotaError,
+  siftingIoResponseError,
   SiftingIoAdapter,
   SiftingIoHttpError,
 } from "./siftingio-adapter";
@@ -59,5 +62,57 @@ describe("SiftingIO history protection", () => {
     const error = new SiftingIoHttpError("SiftingIO REST rate limit reached.", 429, 60_000);
     expect(getSiftingIoHistoryCooldownMs(error)).toBe(15 * 60_000);
     expect(getSiftingIoHistoryCooldownMs(new Error("network failure"))).toBe(0);
+  });
+});
+
+
+describe("SiftingIO monthly REST quota handling", () => {
+  it("honours the provider's full monthly quota reset time", async () => {
+    const retryAfterSeconds = 2_023_818;
+    const response = new Response(JSON.stringify({
+      detail: "SiftingIO monthly REST quota exhausted (10000/10000 calls used).",
+    }), {
+      status: 429,
+      headers: {
+        "Content-Type": "application/json",
+        "Retry-After": String(retryAfterSeconds),
+      },
+    });
+    const error = await siftingIoResponseError(response, "SiftingIO Forex snapshot");
+
+    expect(isSiftingIoMonthlyRestQuotaError(error)).toBe(true);
+    expect(getSiftingIoRestCooldownMs(error)).toBe(retryAfterSeconds * 1_000);
+  });
+
+  it("shows a monthly REST quota exhaustion as offline while retaining the quote", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      detail: "SiftingIO monthly REST quota exhausted (10000/10000 calls used).",
+    }), {
+      status: 429,
+      headers: {
+        "Content-Type": "application/json",
+        "Retry-After": "2023818",
+      },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const statuses: Array<{ status: string; detail?: string }> = [];
+    const adapter = new SiftingIoAdapter("test-key", []);
+    const connection = adapter.connect("EURUSD", {
+      onQuote: () => undefined,
+      onStatus: (status, detail) => statuses.push({ status, detail }),
+    });
+
+    await vi.waitFor(() => {
+      expect(statuses.some((item) => item.status === "DISCONNECTED")).toBe(true);
+    });
+
+    const quotaStatus = statuses.find((item) => item.status === "DISCONNECTED");
+    expect(quotaStatus?.detail).toContain("monthly REST quota is exhausted");
+    expect(quotaStatus?.detail).toContain("last saved price is retained");
+    expect(statuses.some((item) => item.status === "ERROR")).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    connection.close();
   });
 });
