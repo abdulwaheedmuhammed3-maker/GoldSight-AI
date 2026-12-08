@@ -3,8 +3,9 @@ import pytest
 from app import siftingio_stream as stream
 
 
-def test_provider_application_keepalive_uses_documented_60_second_interval():
-    assert stream.APPLICATION_PING_INTERVAL_SECONDS == 60.0
+def test_provider_application_keepalive_runs_before_short_upstream_idle_timeout():
+    assert stream.APPLICATION_PING_INTERVAL_SECONDS == 20.0
+    assert stream.APPLICATION_PING_INTERVAL_SECONDS < 30.0
 
 
 def test_valid_siftingio_xau_tick_is_normalized(monkeypatch):
@@ -169,7 +170,7 @@ def test_websocket_control_ping_and_pong_are_recorded(monkeypatch):
     assert state["last_control_pong_at"]
 
 
-def test_application_heartbeat_uses_sixty_second_json_ping(monkeypatch):
+def test_application_heartbeat_uses_twenty_second_json_ping(monkeypatch):
     state = {}
     monkeypatch.setattr(stream, "_state", state)
 
@@ -192,7 +193,7 @@ def test_application_heartbeat_uses_sixty_second_json_ping(monkeypatch):
 
     stream._send_application_pings(ws)
 
-    assert stop_event.intervals == [60.0, 60.0]
+    assert stop_event.intervals == [20.0, 20.0]
     assert ws.sent == ['{"op": "ping"}']
     assert state["application_pings_sent"] == 1
     assert state["last_application_ping_at"]

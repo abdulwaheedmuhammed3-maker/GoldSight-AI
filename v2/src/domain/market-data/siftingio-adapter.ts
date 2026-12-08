@@ -91,6 +91,47 @@ export function parseSiftingIoRetryAfter(
   return Number.isFinite(retryAt) ? Math.max(0, retryAt - nowMs) : 0;
 }
 
+const DEFAULT_STREAM_SESSION_RATE_LIMIT_MS = 30_000;
+const MAX_STREAM_SESSION_BACKOFF_MS = 5 * 60_000;
+
+/** Parse relay-session errors without applying the much longer REST/history cooldown. */
+export async function siftingIoStreamSessionResponseError(response: Response): Promise<SiftingIoHttpError> {
+  let detail = "";
+  try {
+    const payload: unknown = await response.json();
+    if (payload && typeof payload === "object") {
+      const record = payload as Record<string, unknown>;
+      const candidate = record.detail ?? record.message ?? record.error;
+      if (typeof candidate === "string") detail = candidate.slice(0, 220);
+      else if (candidate !== undefined) detail = (JSON.stringify(candidate) ?? "").slice(0, 220);
+    }
+  } catch {
+    // Preserve the HTTP status when the backend/proxy response is not JSON.
+  }
+
+  const message = "backend stream session returned HTTP " + response.status +
+    (detail ? ": " + detail : ".");
+  const retryAfterMs = response.status === 429
+    ? Math.max(
+        DEFAULT_STREAM_SESSION_RATE_LIMIT_MS,
+        parseSiftingIoRetryAfter(response.headers.get("Retry-After")),
+      )
+    : 0;
+  return new SiftingIoHttpError(message, response.status, retryAfterMs);
+}
+
+/** Apply bounded exponential retry to temporary relay-session rate limits. */
+export function getSiftingIoStreamSessionCooldownMs(
+  error: unknown,
+  previousDelayMs = DEFAULT_STREAM_SESSION_RATE_LIMIT_MS,
+): number {
+  if (!(error instanceof SiftingIoHttpError) || error.status !== 429) return 0;
+  const previous = Number.isFinite(previousDelayMs)
+    ? Math.min(MAX_STREAM_SESSION_BACKOFF_MS, Math.max(DEFAULT_STREAM_SESSION_RATE_LIMIT_MS, previousDelayMs))
+    : DEFAULT_STREAM_SESSION_RATE_LIMIT_MS;
+  return Math.max(error.retryAfterMs, previous);
+}
+
 /** Honor a server rate-limit cooldown instead of retrying a relay session too early. */
 export function getSiftingIoReconnectDelayMs(
   baseDelayMs: number,
@@ -415,7 +456,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
   private restPollRequested = false;
   private restBackoffUntilMs = 0;
   private restRateLimitDelayMs = 6 * 60_000;
-  private relayRateLimitDelayMs = 60_000;
+  private relayRateLimitDelayMs = DEFAULT_STREAM_SESSION_RATE_LIMIT_MS;
   private retryDelayMs = 1_000;
   private readonly restFallbackSymbols = new Set<string>();
   private maxSubscriptions: number | null = null;
@@ -705,16 +746,19 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
         body: JSON.stringify({ symbols: [...this.streamSymbols] }),
       });
       if (!response.ok) {
-        const error = await siftingIoResponseError(response, "backend stream session");
+        const error = await siftingIoStreamSessionResponseError(response);
         if (error instanceof SiftingIoHttpError && [401, 403, 422].includes(error.status)) {
           this.relayBlockedDetail = error.message;
         }
         const rateLimited = error instanceof SiftingIoHttpError && error.status === 429;
         const retryAfterMs = rateLimited
-          ? Math.max(error.retryAfterMs, this.relayRateLimitDelayMs)
+          ? getSiftingIoStreamSessionCooldownMs(error, this.relayRateLimitDelayMs)
           : 0;
         if (rateLimited) {
-          this.relayRateLimitDelayMs = Math.min(retryAfterMs * 2, 15 * 60_000);
+          this.relayRateLimitDelayMs = Math.min(
+            Math.max(retryAfterMs * 2, DEFAULT_STREAM_SESSION_RATE_LIMIT_MS),
+            MAX_STREAM_SESSION_BACKOFF_MS,
+          );
         }
         const detail = retryAfterMs > 0
           ? error.message + " Retrying after the rate-limit cooldown (" +
@@ -806,7 +850,7 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           if (message.f === "ack" && message.op === "auth") {
             this.authenticated = true;
             this.retryDelayMs = 1_000;
-            this.relayRateLimitDelayMs = 60_000;
+            this.relayRateLimitDelayMs = DEFAULT_STREAM_SESSION_RATE_LIMIT_MS;
             this.maxSubscriptions = Number.isSafeInteger(message.max_subs) && Number(message.max_subs) >= 0
               ? Number(message.max_subs)
               : null;
