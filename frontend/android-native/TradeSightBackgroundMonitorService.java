@@ -306,6 +306,8 @@ public final class TradeSightBackgroundMonitorService extends Service {
         mainHandler.removeCallbacks(pollRunnable);
         releaseWakeLock();
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putString(KEY_BACKEND_STATUS, "UNKNOWN")
+            .putString(KEY_MESSAGE, "Android background monitoring is stopped.")
             .putString(KEY_SERVICE_STOP_REASON, reason)
             .apply();
         stopForeground(true);
