@@ -71,13 +71,17 @@ def test_demo_trade_levels_must_be_finite_and_directionally_valid() -> None:
     assert not _valid_trade_levels("BUY", float("nan"), 95, 110)
 
 
-def test_demo_account_keeps_only_gold_and_bitcoin_fixed_volumes() -> None:
+def test_demo_account_uses_user_selected_fixed_volumes_and_dynamic_other_forex() -> None:
     from app.demo_trading import DEMO_FIXED_LOTS, DEMO_DYNAMIC_SYMBOLS
 
-    assert DEMO_FIXED_LOTS == {"XAUUSD": 0.01, "BTCUSD": 0.03}
+    assert DEMO_FIXED_LOTS == {
+        "XAUUSD": 0.01,
+        "BTCUSD": 0.03,
+        "EURUSD": 0.08,
+        "GBPUSD": 0.08,
+    }
     assert set(DEMO_DYNAMIC_SYMBOLS) == {
-        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
-        "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
+        "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
     }
 
 
@@ -177,7 +181,7 @@ def test_v1_client_clean_start_removes_only_history_and_demo_snapshot_caches() -
 
 
 
-def test_demo_forex_sizing_scales_lot_to_fit_one_percent_risk(monkeypatch) -> None:
+def test_fixed_eurusd_volume_is_rejected_when_it_exceeds_one_percent_risk(monkeypatch) -> None:
     from app.demo_trading import demo_sizing_preview
 
     monkeypatch.setattr("app.demo_trading._quote_to_ngn_demo_rate", lambda symbol: (1344.0, "BROKER_CONFIGURED"))
@@ -185,16 +189,16 @@ def test_demo_forex_sizing_scales_lot_to_fit_one_percent_risk(monkeypatch) -> No
         symbol="EURUSD", side="BUY", entry=1.12195, stop_loss=1.12087225,
         balance=305901.77, used_margin=0.0, risk_pct=1.0,
     )
-    assert result["status"] == "PASS"
-    assert result["configured_lot"] is None
-    assert result["lot_sizing_mode"] == "RISK_BASED"
-    assert result["recommended_lot"] == 0.02
+    assert result["status"] == "REJECTED"
+    assert result["configured_lot"] == 0.08
+    assert result["lot_sizing_mode"] == "FIXED"
+    assert result["recommended_lot"] == 0.0
     assert result["risk_budget_ngn"] == 3059.02
-    assert result["estimated_loss_ngn"] <= result["risk_budget_ngn"]
-    assert result["risk_budget_ok"] is True
+    assert result["estimated_loss_ngn"] > result["risk_budget_ngn"]
+    assert result["risk_budget_ok"] is False
 
 
-def test_demo_forex_lot_size_uses_selected_demo_risk(monkeypatch) -> None:
+def test_fixed_eurusd_volume_is_rejected_when_it_exceeds_selected_two_percent_risk(monkeypatch) -> None:
     from app.demo_trading import demo_sizing_preview
 
     monkeypatch.setattr("app.demo_trading._quote_to_ngn_demo_rate", lambda symbol: (1344.0, "BROKER_CONFIGURED"))
@@ -202,11 +206,31 @@ def test_demo_forex_lot_size_uses_selected_demo_risk(monkeypatch) -> None:
         symbol="EURUSD", side="BUY", entry=1.12, stop_loss=1.119,
         balance=305901.77, used_margin=0.0, risk_pct=2.0,
     )
-    assert result["status"] == "PASS"
+    assert result["status"] == "REJECTED"
     assert result["risk_per_trade_pct"] == 2.0
-    assert result["recommended_lot"] == 0.04
+    assert result["configured_lot"] == 0.08
+    assert result["lot_sizing_mode"] == "FIXED"
+    assert result["recommended_lot"] == 0.0
     assert result["risk_budget_ngn"] == 6118.04
+    assert result["estimated_loss_ngn"] > result["risk_budget_ngn"]
+    assert result["risk_budget_ok"] is False
+
+
+def test_fixed_eurusd_volume_passes_when_stop_distance_fits_selected_risk(monkeypatch) -> None:
+    from app.demo_trading import demo_sizing_preview
+
+    monkeypatch.setattr("app.demo_trading._quote_to_ngn_demo_rate", lambda symbol: (1344.0, "BROKER_CONFIGURED"))
+    result = demo_sizing_preview(
+        symbol="EURUSD", side="BUY", entry=1.12, stop_loss=1.11999,
+        balance=305901.77, used_margin=0.0, risk_pct=1.0,
+    )
+    assert result["status"] == "PASS"
+    assert result["configured_lot"] == 0.08
+    assert result["lot_sizing_mode"] == "FIXED"
+    assert result["recommended_lot"] == 0.08
+    assert result["risk_budget_ngn"] == 3059.02
     assert result["estimated_loss_ngn"] <= result["risk_budget_ngn"]
+    assert result["risk_budget_ok"] is True
 
 
 def test_demo_fixed_xau_and_btc_lots_are_never_resized(monkeypatch) -> None:

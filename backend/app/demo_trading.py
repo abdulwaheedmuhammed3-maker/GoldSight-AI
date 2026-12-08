@@ -24,12 +24,17 @@ MAX_MARGIN_UTILIZATION = 0.50
 MAX_TOTAL_OPEN_RISK_PCT = 10.0
 MAX_ENTRY_DRIFT_R = 0.20
 
-# XAUUSD and BTCUSD retain the user's selected fixed demo volumes.
-DEMO_FIXED_LOTS = {"XAUUSD": 0.01, "BTCUSD": 0.03}
-# Supported Forex pairs are sized dynamically from the account risk setting.
+# User-selected fixed demo volumes. Every fixed volume still has to pass
+# the account risk-budget and 50% margin-utilization checks before entry.
+DEMO_FIXED_LOTS = {
+    "XAUUSD": 0.01,
+    "BTCUSD": 0.03,
+    "EURUSD": 0.08,
+    "GBPUSD": 0.08,
+}
+# Other supported Forex pairs are sized dynamically from the account risk setting.
 DEMO_DYNAMIC_SYMBOLS = (
-    "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
-    "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
+    "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
 )
 DEMO_SUPPORTED_SYMBOLS = frozenset(DEMO_FIXED_LOTS) | frozenset(DEMO_DYNAMIC_SYMBOLS)
 DEMO_MIN_DYNAMIC_LOT = 0.01
@@ -540,7 +545,7 @@ def demo_sizing_preview(
     balance: float, used_margin: float = 0.0,
     risk_pct: float = DEFAULT_RISK_PCT,
 ) -> dict[str, Any]:
-    """Preview fixed XAU/BTC lots or risk-sized Forex volume with the demo risk setting."""
+    """Preview selected fixed lots or risk-sized Forex volume under demo risk and margin limits."""
     symbol = str(symbol).upper().strip()
     side = str(side).upper().strip()
     if symbol not in DEMO_SUPPORTED_SYMBOLS:
@@ -1314,8 +1319,8 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                     ).fetchone()["total"]
                     # Preserve a 50% free-margin buffer; do not consume the
                     # entire demo balance with estimated margin requirements.
-                    # Fixed XAU/BTC volumes are used only when they stay within the selected
-                    # account risk budget; Forex uses risk-sized volume.
+                    # Selected fixed volumes are used only when they stay within the selected
+                    # account risk budget; remaining supported Forex pairs use risk-sized volume.
                     risk_ok = sizing["status"] == "OK" and float(sizing["estimated_loss"]) <= float(sizing["risk_budget"])
                     margin_ok = _has_margin_capacity(
                         float(account["balance"]), float(used_margin or 0),
