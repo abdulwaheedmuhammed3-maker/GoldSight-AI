@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { readDataCache, writeDataCache } from './dataCache'
 import { calculateCachedGoldCycleIndex } from './goldCycleLocal'
 
-const API = 'https://goldsight-ai-api.onrender.com'
+import { API_BASE_URL as API } from './api'
 const CACHE_KEY = 'tradesight-gold-cycle-index-xauusd-v1'
 
 type GciPoint = { time:number; score:number; regime:string; band:string }
