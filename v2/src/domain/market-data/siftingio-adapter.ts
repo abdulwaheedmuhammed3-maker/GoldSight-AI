@@ -1084,9 +1084,9 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
             : timeframe === "1M" ? 32
               : 1;
     const sourceLimit = Math.min(2_000, Math.max(45, limit * multiplier + 8));
-    const now = Date.now();
-    const start = new Date(now - sourceSeconds * sourceLimit * 2_000).toISOString();
-    const end = new Date(now).toISOString();
+    const requestTimeMs = Date.now();
+    const start = new Date(requestTimeMs - sourceSeconds * sourceLimit * 2_000).toISOString();
+    const end = new Date(requestTimeMs).toISOString();
 
     const url = new URL(API_BASE + "/api/v1/direct-feed/siftingio/history/" + encodeURIComponent(instrumentId));
     url.searchParams.set("start", start);
@@ -1102,16 +1102,23 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
       sourceLimit,
       url,
     );
+    const now = Date.now();
+    // A cached source candle can cross its close boundary while queued; refresh
+    // its completed/active flag against the current time before aggregation.
+    const freshSourceBars = sourceBars.map((bar) => ({
+      ...bar,
+      closed: (bar.time + sourceSeconds) * 1_000 <= now,
+    }));
 
     const candles = timeframe === "45m" || timeframe === "2h"
-      ? aggregateFixedTimeframeCandles(sourceBars, sourceSeconds, TIMEFRAME_SECONDS[timeframe], now)
+      ? aggregateFixedTimeframeCandles(freshSourceBars, sourceSeconds, TIMEFRAME_SECONDS[timeframe], now)
       : timeframe === "4h"
-        ? aggregateFixedTimeframeCandles(sourceBars, sourceSeconds, TIMEFRAME_SECONDS[timeframe], now)
+        ? aggregateFixedTimeframeCandles(freshSourceBars, sourceSeconds, TIMEFRAME_SECONDS[timeframe], now)
         : timeframe === "1w"
-          ? aggregateWeeklyCandles(sourceBars, now)
+          ? aggregateWeeklyCandles(freshSourceBars, now)
           : timeframe === "1M"
-            ? aggregateMonthlyCandles(sourceBars, now)
-            : sourceBars;
+            ? aggregateMonthlyCandles(freshSourceBars, now)
+            : freshSourceBars;
     if (!candles.length) throw new Error("SiftingIO returned no valid candles for " + instrumentId + ".");
     return candles;
   }
