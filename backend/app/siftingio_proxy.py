@@ -354,7 +354,12 @@ async def shared_stream(websocket: WebSocket):
 
         async def receive_client_frames() -> None:
             while True:
-                raw = await websocket.receive_text()
+                try:
+                    raw = await websocket.receive_text()
+                except WebSocketDisconnect:
+                    # A normal Android/WebView socket close ends this task
+                    # cleanly so asyncio does not report an unobserved task error.
+                    return
                 try:
                     frame = json.loads(raw)
                 except (TypeError, ValueError):
