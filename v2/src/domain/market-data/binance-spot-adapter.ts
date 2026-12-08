@@ -39,6 +39,17 @@ const REST_BASE_URLS = [
 ] as const;
 
 export const BINANCE_REST_REQUEST_TIMEOUT_MS = 5_000;
+export const BINANCE_REST_FALLBACK_REFRESH_MS = 30_000;
+export const BINANCE_REST_FALLBACK_INITIAL_RETRY_MS = 60_000;
+export const BINANCE_REST_FALLBACK_MAX_RETRY_MS = 5 * 60_000;
+
+export function getBinanceRestFallbackRetryDelayMs(previousDelayMs: number): number {
+  const previous = Number.isFinite(previousDelayMs) ? Math.max(0, previousDelayMs) : 0;
+  return Math.min(
+    BINANCE_REST_FALLBACK_MAX_RETRY_MS,
+    Math.max(BINANCE_REST_FALLBACK_INITIAL_RETRY_MS, previous * 2),
+  );
+}
 
 /**
  * Binance's first REST host can stall on some mobile networks without
@@ -268,8 +279,9 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let connectTimer: ReturnType<typeof setTimeout> | null = null;
     let watchdogTimer: ReturnType<typeof setInterval> | null = null;
-    let restPollTimer: ReturnType<typeof setInterval> | null = null;
+    let restPollTimer: ReturnType<typeof setTimeout> | null = null;
     let restRequest: AbortController | null = null;
+    let restRetryDelayMs = BINANCE_REST_FALLBACK_REFRESH_MS;
     let retryDelayMs = 1_000;
     let websocketUrlIndex = 0;
     let socketOpenedAt = 0;
@@ -282,10 +294,19 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
       watchdogTimer = null;
     };
 
+    const scheduleRestFallbackPoll = (delayMs: number) => {
+      if (stopped || restPollTimer !== null) return;
+      restPollTimer = setTimeout(() => {
+        restPollTimer = null;
+        void pollRestQuote();
+      }, Math.max(0, delayMs));
+    };
+
     const pollRestQuote = async () => {
       if (stopped || restRequest) return;
       const controller = new AbortController();
       restRequest = controller;
+      let succeeded = false;
 
       try {
         const payload = await fetchBinanceJson(
@@ -299,6 +320,7 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
         if (stopped || controller.signal.aborted) return;
 
         callbacks.onQuote(quote);
+        succeeded = true;
         // A REST snapshot is reference-only. It must never mark the live feed connected.
         callbacks.onStatus("CONNECTING", "Binance reference price is available; waiting for a validated live WebSocket tick.");
       } catch (error) {
@@ -308,18 +330,26 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
         }
       } finally {
         if (restRequest === controller) restRequest = null;
+        if (!stopped && !controller.signal.aborted) {
+          if (succeeded) {
+            restRetryDelayMs = BINANCE_REST_FALLBACK_REFRESH_MS;
+            scheduleRestFallbackPoll(BINANCE_REST_FALLBACK_REFRESH_MS);
+          } else {
+            restRetryDelayMs = getBinanceRestFallbackRetryDelayMs(restRetryDelayMs);
+            scheduleRestFallbackPoll(restRetryDelayMs);
+          }
+        }
       }
     };
 
     const startRestFallback = () => {
-      if (stopped || restPollTimer !== null) return;
+      if (stopped || restPollTimer !== null || restRequest !== null) return;
       callbacks.onStatus("CONNECTING", "Loading a public BTC price snapshot while the live stream connects.");
       void pollRestQuote();
-      restPollTimer = setInterval(() => void pollRestQuote(), 10_000);
     };
 
     const stopRestFallback = () => {
-      if (restPollTimer !== null) clearInterval(restPollTimer);
+      if (restPollTimer !== null) clearTimeout(restPollTimer);
       restPollTimer = null;
       restRequest?.abort();
       restRequest = null;
