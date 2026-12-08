@@ -1243,7 +1243,11 @@ def push_public_key():
 
 
 @app.post("/api/v1/push/subscribe")
-def push_subscribe(subscription: dict):
+def push_subscribe(
+    subscription: dict,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    _require_demo_write_token(x_demo_write_token)
     from app.push_notifications import save_subscription
     try:
         save_subscription(subscription)
@@ -1255,8 +1259,12 @@ def push_subscribe(subscription: dict):
 
 
 @app.post("/api/v1/push/test")
-def push_test(subscription: dict):
+def push_test(
+    subscription: dict,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
     """Send a test notification only to this already-subscribed device."""
+    _require_demo_write_token(x_demo_write_token)
     from app.push_notifications import send_test_notification
     try:
         send_test_notification(subscription)
@@ -1270,7 +1278,11 @@ def push_test(subscription: dict):
 
 
 @app.delete("/api/v1/push/subscribe")
-def push_unsubscribe(payload: dict):
+def push_unsubscribe(
+    payload: dict,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    _require_demo_write_token(x_demo_write_token)
     from app.push_notifications import remove_subscription
     endpoint = payload.get("endpoint")
     if not isinstance(endpoint, str):
@@ -1280,7 +1292,11 @@ def push_unsubscribe(payload: dict):
 
 
 @app.post("/api/v1/push/fcm/register")
-def push_fcm_register(payload: dict):
+def push_fcm_register(
+    payload: dict,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    _require_demo_write_token(x_demo_write_token)
     from app.fcm_notifications import register_device
     try:
         register_device(payload)
@@ -1292,7 +1308,11 @@ def push_fcm_register(payload: dict):
 
 
 @app.post("/api/v1/push/fcm/test")
-def push_fcm_test(payload: dict):
+def push_fcm_test(
+    payload: dict,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    _require_demo_write_token(x_demo_write_token)
     from app.fcm_notifications import send_test
     try:
         send_test(payload.get("token"))

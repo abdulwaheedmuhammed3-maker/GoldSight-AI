@@ -8,6 +8,7 @@ import { createChart, CandlestickSeries, type IChartApi, type CandlestickData, t
 import CurrencyConverter from './CurrencyConverter'
 import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
+import { API_BASE_URL as API } from './api'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
 import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
 import { calculateDemoPositionMark, calculateDemoStoredPositionMark, summarizeDemoPnl, demoPnlTone } from './demoPnl.js'
@@ -20,8 +21,8 @@ const MultiAssetCycleIndex = lazy(() => import('./MultiAssetCycleIndex'))
 type OverlayPlugin = {
   checkPermission(): Promise<{ granted: boolean }>
   requestPermission(): Promise<void>
-  start(options: { balance: string; equity: string; activePnl: string; activePnlValue: string; openTrades: string }): Promise<void>
-  update(options: { balance: string; equity: string; activePnl: string; activePnlValue: string; openTrades: string }): Promise<void>
+  start(options: { equity: string; activePnl: string; activePnlValue: string; openTrades: string }): Promise<void>
+  update(options: { equity: string; activePnl: string; activePnlValue: string; openTrades: string }): Promise<void>
   stop(): Promise<void>
 }
 const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
@@ -35,15 +36,12 @@ type AndroidMonitorStatus = {
   stopReason: string
 }
 type AndroidMonitorPlugin = {
-  start(): Promise<AndroidMonitorStatus>
+  start(options: { apiBaseUrl: string }): Promise<AndroidMonitorStatus>
   stop(): Promise<AndroidMonitorStatus>
   getStatus(): Promise<AndroidMonitorStatus>
 }
 const TradeSightBackgroundMonitor = registerPlugin<AndroidMonitorPlugin>('TradeSightBackgroundMonitor')
 
-
-// All Render frontends use this one shared backend; do not allow per-site API overrides.
-const API = 'https://goldsight-ai-api.onrender.com'
 type TF = '1m' | '5m' | '15m' | '30m' | '45m' | '1h' | '2h' | '4h' | '1d' | '1w' | '1M'
 type ContextTF = '1M' | '1w' | '1d' | '4h'
 const CONTEXT_FRAME_SECONDS: Readonly<Record<ContextTF, number>> = { '1M': 2_678_400, '1w': 604_800, '1d': 86_400, '4h': 14_400 }
@@ -1188,7 +1186,7 @@ export default function App() {
     return {
       rate: typeof fx?.ngn_per_usd === 'number' && Number.isFinite(fx.ngn_per_usd) ? fx.ngn_per_usd : null,
       date: typeof fx?.date === 'string' ? fx.date : null,
-      cacheFallback: Boolean(cached),
+      cacheFallback: Boolean(cached?.cache_fallback || (!cached?.official_fx && cached?.reference_fx)),
     }
   })
   const [ngxData, setNgxData] = useState<any>(() => {
@@ -2400,7 +2398,7 @@ export default function App() {
       const json = await response.json()
       if (!response.ok) throw new Error(json.detail || 'Could not reset trading account.')
       acceptDemoAccountSnapshot(json)
-      setDemoStatus('Trading history cleared. Balance restored to ₦300,000.')
+      setDemoStatus('Trading history cleared and the trading account restored.')
     } catch (error) {
       setDemoStatus(error instanceof Error ? error.message : 'Account reset failed.')
     } finally { setDemoBusy(false) }
@@ -2558,14 +2556,13 @@ export default function App() {
     ? 'Last-known mark · waiting for a fresh market quote'
     : demoPnlSummary.partial
       ? 'Partial estimate · unpriced positions excluded'
-      : 'Balance + floating P/L'
+      : 'Equity includes floating P/L'
   const demoPnlText = (value: number | null) =>
     value == null ? '—' : `${demoPnlApproximate ? '≈' : ''}₦${fmt(value, 2)}`
   const demoEquityValue = typeof demoAccount?.equity === 'number' && Number.isFinite(demoAccount.equity)
     ? demoAccount.equity
     : demoPnlSummary.equity
   const demoEquityText = demoPnlText(demoEquityValue)
-  const overlayBalanceText = `₦${fmt(Number(demoAccount?.balance ?? 300000), 2)}`
   const overlayEquityText = demoEquityValue == null ? '—' : demoEquityText
   const overlayActivePnlText = demoPnlText(demoPnlSummary.floatingPnl)
   const overlayOpenTrades = demoOpenTrades.slice(0, 3).map((trade: any) => {
@@ -2585,7 +2582,7 @@ export default function App() {
     ? '₦' + nigeriaFxSummary.rate.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
     : '—'
   const nigeriaFxMetaSummary = nigeriaFxSummary.date
-    ? (nigeriaFxSummary.cacheFallback ? 'Last saved CBN NFEM fixing' : 'CBN NFEM publication') + ' · ' + nigeriaFxSummary.date + ' · Volume-weighted average'
+    ? (nigeriaFxSummary.cacheFallback ? 'Last verified historical CBN NFEM observation' : 'CBN NFEM publication') + ' · ' + nigeriaFxSummary.date + ' · Volume-weighted average'
     : 'Latest CBN NFEM fixing unavailable'
   const current = data?.symbol === symbol && data?.timeframe === timeframe
     ? data
@@ -2832,7 +2829,7 @@ export default function App() {
             }
             return
           }
-          const response = await fetch(`${API}/api/v1/push/subscribe`, {
+          const response = await demoApiFetch(`${API}/api/v1/push/subscribe`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ ...subscription.toJSON(), preferences: pushPreferences })
           })
@@ -2857,7 +2854,7 @@ export default function App() {
     const saveNativeToken = async (token: Token) => {
       fcmTokenRef.current = token.value
       try {
-        const response = await fetch(`${API}/api/v1/push/fcm/register`, {
+        const response = await demoApiFetch(`${API}/api/v1/push/fcm/register`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: token.value, preferences: pushPreferences })
         })
@@ -2964,13 +2961,12 @@ export default function App() {
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || !overlayEnabled) return
     void TradeSightOverlay.update({
-      balance: overlayBalanceText,
       equity: overlayEquityText,
       activePnl: overlayActivePnlText,
       activePnlValue: demoPnlSummary.floatingPnl == null ? '' : String(demoPnlSummary.floatingPnl),
       openTrades: overlayOpenTradesJson,
     }).catch(error => setOverlayStatus(error instanceof Error ? error.message : 'Could not update floating panel.'))
-  }, [overlayEnabled, overlayBalanceText, overlayEquityText, overlayActivePnlText, demoPnlSummary.floatingPnl, overlayOpenTradesJson])
+  }, [overlayEnabled, overlayEquityText, overlayActivePnlText, demoPnlSummary.floatingPnl, overlayOpenTradesJson])
 
 
   useEffect(() => {
@@ -3012,7 +3008,7 @@ export default function App() {
       if (androidMonitorStatus.running) {
         await TradeSightBackgroundMonitor.stop()
       } else {
-        await TradeSightBackgroundMonitor.start()
+        await TradeSightBackgroundMonitor.start({ apiBaseUrl: API })
       }
       setAndroidMonitorStatus(await TradeSightBackgroundMonitor.getStatus())
     } catch (error) {
@@ -3053,8 +3049,7 @@ export default function App() {
         return
       }
       await TradeSightOverlay.start({
-        balance: overlayBalanceText,
-        equity: overlayEquityText,
+          equity: overlayEquityText,
         activePnl: overlayActivePnlText,
         activePnlValue: demoPnlSummary.floatingPnl == null ? '' : String(demoPnlSummary.floatingPnl),
         openTrades: overlayOpenTradesJson,
@@ -3084,7 +3079,7 @@ export default function App() {
       window.localStorage.setItem('tradesight-push-preferences', JSON.stringify(next))
       if (Capacitor.isNativePlatform()) {
         if (!fcmTokenRef.current) return
-        const response = await fetch(`${API}/api/v1/push/fcm/register`, {
+        const response = await demoApiFetch(`${API}/api/v1/push/fcm/register`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: fcmTokenRef.current, preferences: next })
         })
@@ -3097,7 +3092,7 @@ export default function App() {
       const registration = await navigator.serviceWorker.register('/sw.js')
       const subscription = await registration.pushManager.getSubscription()
       if (!subscription) return
-      const response = await fetch(`${API}/api/v1/push/subscribe`, {
+      const response = await demoApiFetch(`${API}/api/v1/push/subscribe`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...subscription.toJSON(), preferences: next })
@@ -3151,7 +3146,7 @@ export default function App() {
       const subscription = existingSubscription || await registration.pushManager.subscribe({
         userVisibleOnly: true, applicationServerKey: decodeKey(keyJson.public_key)
       })
-      const saveResponse = await fetch(`${API}/api/v1/push/subscribe`, {
+      const saveResponse = await demoApiFetch(`${API}/api/v1/push/subscribe`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...subscription.toJSON(), preferences: pushPreferences })
       })
@@ -3174,7 +3169,7 @@ export default function App() {
     try {
       if (Capacitor.isNativePlatform()) {
         if (!fcmTokenRef.current) throw new Error('This Android device has not registered with Firebase yet. Tap Connect notifications first.')
-        const response = await fetch(`${API}/api/v1/push/fcm/test`, {
+        const response = await demoApiFetch(`${API}/api/v1/push/fcm/test`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: fcmTokenRef.current })
         })
@@ -3186,7 +3181,7 @@ export default function App() {
         const registration = await navigator.serviceWorker.register('/sw.js')
         const subscription = await registration.pushManager.getSubscription()
         if (!subscription) throw new Error('No device subscription found. Enable browser notifications again.')
-        const response = await fetch(`${API}/api/v1/push/test`, {
+        const response = await demoApiFetch(`${API}/api/v1/push/test`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(subscription)
         })
@@ -3700,7 +3695,7 @@ export default function App() {
 
 
     <section className="reference-demo-heading" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <p className="eyebrow">ACCOUNT OVERVIEW</p><h1>Trading account</h1><p>Review your balance, open positions and completed trades.</p>
+      <p className="eyebrow">ACCOUNT OVERVIEW</p><h1>Trading account</h1><p>Review equity, floating P/L and open positions.</p>
     </section>
     <CollapsibleSection
       title="Trading account"
@@ -3709,34 +3704,29 @@ export default function App() {
       storageKeyOverride="tradesight-trading-account-open-v1"
       summary={
         <span className="compact-summary-account">
-          <span className="compact-summary-account-label">AVAILABLE BALANCE</span>
-          <strong className="compact-summary-account-value">₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong>
+          <span className="compact-summary-account-label">ACCOUNT EQUITY</span>
+          <strong className="compact-summary-account-value">{demoEquityText}</strong>
           <span className="compact-summary-account-equity">
-            <span>EQUITY</span>
-            <strong>{demoEquityText}</strong>
+            <span>FLOATING P/L</span>
+            <strong className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</strong>
           </span>
           <span className="compact-summary-account-active">
-            <span>ACTIVE P/L</span>
-            <strong className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</strong>
+            <span>OPEN POSITIONS</span>
+            <strong>{demoAccount?.open_count ?? demoOpenTrades.length}</strong>
           </span>
         </span>
       }
     ><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div></div>
       
-      <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Active P/L: <b className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</b></small></div>
       <div className="metrics demo-metrics">
+        <article className="metric"><span>ACCOUNT EQUITY</span><strong className={demoPnlTone(demoPnlSummary.totalPnl)}>{demoEquityText}</strong><small>{demoLastMarkCount > 0 ? 'Includes last-known P/L · not live' : demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : demoPnlMarkNote}</small></article>
         <article className="metric"><span>FLOATING P/L</span><strong className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</strong><small>{demoPnlCoverage}</small></article>
-        <article className="metric"><span>ACCOUNT EQUITY</span><strong className={demoPnlTone(demoPnlSummary.totalPnl)}>{demoPnlText(demoPnlSummary.equity)}</strong><small>{demoLastMarkCount > 0 ? 'Includes last-known P/L · not live' : demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : demoPnlMarkNote}</small></article>
-        <article className="metric"><span>TODAY'S REALIZED P/L</span><strong className={demoPnlTone(Number(demoAccount?.today_realized_pnl ?? 0))}>₦{fmt(demoAccount?.today_realized_pnl ?? 0, 2)}</strong><small>TP and SL exits booked today</small></article>
-        <article className="metric"><span>TOTAL P/L</span><strong className={demoPnlTone(demoPnlSummary.totalPnl)}>{demoPnlText(demoPnlSummary.totalPnl)}</strong><small>{demoLastMarkCount > 0 ? 'Includes last-known P/L · not live' : demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : 'Net account P/L'}</small></article>
-      </div>
-      <div className="metrics demo-metrics">
-        <article className="metric"><span>OPEN POSITIONS</span><strong>{demoAccount?.open_count ?? 0} / 3</strong></article>
-        <article className="metric"><span>RISK PER TRADE</span><strong>{demoAccount?.risk_per_trade_pct ?? 1}%</strong><small>Of current balance</small></article>
+        <article className="metric"><span>OPEN POSITIONS</span><strong>{demoAccount?.open_count ?? demoOpenTrades.length} / {demoAccount?.max_open_trades ?? 3}</strong></article>
       </div>
       <details className="demo-diagnostics">
         <summary>Latest automatic demo checks</summary>
+        <p className="muted">V1 clean-start migration: {demoAccount?.clean_history_migration?.applied === true ? 'APPLIED' : demoAccount?.clean_history_migration?.applied === false ? 'NOT APPLIED' : 'NOT CONFIRMED'}.</p>
         <p className="muted">Recorder: {demoRecorderStatus?.running ? 'RUNNING' : demoRecorderStatus?.enabled ? 'NOT RUNNING' : 'UNAVAILABLE'} · Last poll: {dateFmt(demoRecorderStatus?.last_poll_at || null)}</p>
         {latestDemoChecks.length ? <div className="demo-diagnostic-list">
           {latestDemoChecks.map((item: any, index: number) => <article className="demo-diagnostic-row" key={`${item.symbol}-${item.timeframe}-${item.last_completed_candle_time || index}`}>

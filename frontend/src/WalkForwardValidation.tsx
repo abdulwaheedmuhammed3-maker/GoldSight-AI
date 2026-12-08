@@ -5,7 +5,7 @@ import CostAssumptionNotice from './CostAssumptionNotice'
 type Metrics = { trades?: number; wins?: number; losses?: number; breakeven?: number; win_rate_pct?: number | null; net_r_total?: number | null; expectancy_net_r_per_trade?: number | null; profit_factor?: number | string | null; max_drawdown_r?: number | null; max_drawdown_pct?: number | null; reason?: string | null }
 type Validation = { symbol: string; timeframe: string; method: string; train_fraction: number; split_time: number | null; in_sample: Metrics; out_of_sample: Metrics; comparison: { in_sample_expectancy_net_r_per_trade?: number | null; out_of_sample_expectancy_net_r_per_trade?: number | null; expectancy_degradation_r?: number | null; in_sample_profit_factor?: number | string | null; out_of_sample_profit_factor?: number | string | null; in_sample_trades: number; out_of_sample_trades: number }; robustness_verdict: string; warnings: string[]; limitations: string[] }
 
-const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
+import { API_BASE_URL as API } from './api'
 const fmt = (v: unknown, digits = 2) => typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits }) : '—'
 const pf = (v: number | string | null | undefined) => v == null ? '—' : typeof v === 'number' ? fmt(v) : v
 const metric = (label: string, value: string, hint?: string) => <article className="metric"><span>{label}</span><strong>{value}</strong>{hint && <small>{hint}</small>}</article>

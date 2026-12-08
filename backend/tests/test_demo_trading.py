@@ -71,13 +71,14 @@ def test_demo_trade_levels_must_be_finite_and_directionally_valid() -> None:
     assert not _valid_trade_levels("BUY", float("nan"), 95, 110)
 
 
-def test_demo_account_keeps_only_gold_and_bitcoin_fixed_volumes() -> None:
+def test_demo_account_uses_configured_fixed_and_dynamic_volumes() -> None:
     from app.demo_trading import DEMO_FIXED_LOTS, DEMO_DYNAMIC_SYMBOLS
 
-    assert DEMO_FIXED_LOTS == {"XAUUSD": 0.01, "BTCUSD": 0.03}
+    assert DEMO_FIXED_LOTS == {
+        "XAUUSD": 0.01, "BTCUSD": 0.03, "EURUSD": 0.08, "GBPUSD": 0.08,
+    }
     assert set(DEMO_DYNAMIC_SYMBOLS) == {
-        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
-        "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
+        "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
     }
 
 
@@ -177,12 +178,12 @@ def test_v1_client_clean_start_removes_only_history_and_demo_snapshot_caches() -
 
 
 
-def test_demo_forex_sizing_scales_lot_to_fit_one_percent_risk(monkeypatch) -> None:
+def test_demo_risk_based_forex_sizing_scales_lot_to_fit_one_percent_risk(monkeypatch) -> None:
     from app.demo_trading import demo_sizing_preview
 
     monkeypatch.setattr("app.demo_trading._quote_to_ngn_demo_rate", lambda symbol: (1344.0, "BROKER_CONFIGURED"))
     result = demo_sizing_preview(
-        symbol="EURUSD", side="BUY", entry=1.12195, stop_loss=1.12087225,
+        symbol="USDJPY", side="BUY", entry=1.12195, stop_loss=1.12087225,
         balance=305901.77, used_margin=0.0, risk_pct=1.0,
     )
     assert result["status"] == "PASS"
@@ -194,12 +195,12 @@ def test_demo_forex_sizing_scales_lot_to_fit_one_percent_risk(monkeypatch) -> No
     assert result["risk_budget_ok"] is True
 
 
-def test_demo_forex_lot_size_uses_selected_demo_risk(monkeypatch) -> None:
+def test_demo_risk_based_forex_lot_size_uses_selected_demo_risk(monkeypatch) -> None:
     from app.demo_trading import demo_sizing_preview
 
     monkeypatch.setattr("app.demo_trading._quote_to_ngn_demo_rate", lambda symbol: (1344.0, "BROKER_CONFIGURED"))
     result = demo_sizing_preview(
-        symbol="EURUSD", side="BUY", entry=1.12, stop_loss=1.119,
+        symbol="USDJPY", side="BUY", entry=1.12, stop_loss=1.119,
         balance=305901.77, used_margin=0.0, risk_pct=2.0,
     )
     assert result["status"] == "PASS"
@@ -209,7 +210,7 @@ def test_demo_forex_lot_size_uses_selected_demo_risk(monkeypatch) -> None:
     assert result["estimated_loss_ngn"] <= result["risk_budget_ngn"]
 
 
-def test_demo_fixed_xau_and_btc_lots_are_never_resized(monkeypatch) -> None:
+def test_demo_fixed_xau_btc_eurusd_and_gbpusd_lots_are_never_resized(monkeypatch) -> None:
     from app.demo_trading import demo_sizing_preview
 
     monkeypatch.setattr("app.demo_trading._quote_to_ngn_demo_rate", lambda symbol: (1344.0, "BROKER_CONFIGURED"))
@@ -221,9 +222,38 @@ def test_demo_fixed_xau_and_btc_lots_are_never_resized(monkeypatch) -> None:
         symbol="BTCUSD", side="BUY", entry=65000, stop_loss=64900,
         balance=300000, risk_pct=5.0,
     )
+    eur = demo_sizing_preview(
+        symbol="EURUSD", side="BUY", entry=1.12, stop_loss=1.119,
+        balance=300000, risk_pct=5.0,
+    )
+    gbp = demo_sizing_preview(
+        symbol="GBPUSD", side="BUY", entry=1.30, stop_loss=1.299,
+        balance=300000, risk_pct=5.0,
+    )
     assert xau["configured_lot"] == xau["recommended_lot"] == 0.01
     assert btc["configured_lot"] == btc["recommended_lot"] == 0.03
-    assert xau["lot_sizing_mode"] == btc["lot_sizing_mode"] == "FIXED"
+    assert eur["configured_lot"] == eur["recommended_lot"] == 0.08
+    assert gbp["configured_lot"] == gbp["recommended_lot"] == 0.08
+    assert all(result["lot_sizing_mode"] == "FIXED" for result in (xau, btc, eur, gbp))
+    assert all(result["risk_budget_ok"] for result in (xau, btc, eur, gbp))
+
+
+def test_eurusd_fixed_lot_is_rejected_when_stop_distance_exceeds_selected_risk_budget(monkeypatch) -> None:
+    from app.demo_trading import demo_sizing_preview
+
+    monkeypatch.setattr("app.demo_trading._quote_to_ngn_demo_rate", lambda symbol: (1344.0, "BROKER_CONFIGURED"))
+    result = demo_sizing_preview(
+        symbol="EURUSD", side="BUY", entry=1.12195, stop_loss=1.12087225,
+        balance=305901.77, used_margin=0.0, risk_pct=1.0,
+    )
+
+    assert result["status"] == "REJECTED"
+    assert result["configured_lot"] == 0.08
+    assert result["lot_sizing_mode"] == "FIXED"
+    assert result["recommended_lot"] == 0.0
+    assert result["risk_budget_ngn"] == 3059.02
+    assert result["estimated_loss_ngn"] > result["risk_budget_ngn"]
+    assert result["risk_budget_ok"] is False
 
 
 def test_demo_risk_setting_is_validated_between_quarter_and_five_percent() -> None:
@@ -1333,3 +1363,57 @@ def test_demo_aggregate_open_risk_ceiling_respects_remaining_staged_volume():
     assert _effective_demo_risk_pct(account, 29_500) == 0
     assert MAX_TOTAL_OPEN_RISK_PCT == 10.0
 
+
+
+def test_v1_clean_history_status_reads_applied_migration_without_writes() -> None:
+    from datetime import datetime, timezone
+    from app.demo_trading import V1_CLEAN_HISTORY_MIGRATION_ID, _v1_clean_history_migration_status
+
+    applied_at = datetime(2026, 12, 6, 12, 30, tzinfo=timezone.utc)
+
+    class FakeConnection:
+        def __init__(self):
+            self.queries = []
+
+        def execute(self, query, params=None):
+            self.queries.append((query, params))
+            if "to_regclass" in query:
+                return FakeResult({"table_name": "goldsight_app_migrations"})
+            return FakeResult({"applied_at": applied_at})
+
+    class FakeResult:
+        def __init__(self, row):
+            self.row = row
+
+        def fetchone(self):
+            return self.row
+
+    connection = FakeConnection()
+    status = _v1_clean_history_migration_status(connection)
+
+    assert status == {
+        "migration_id": V1_CLEAN_HISTORY_MIGRATION_ID,
+        "applied": True,
+        "applied_at": applied_at.isoformat(),
+    }
+    assert len(connection.queries) == 2
+    assert all(query.strip().upper().startswith("SELECT") for query, _ in connection.queries)
+
+
+def test_v1_clean_history_status_reports_unconfirmed_when_migration_table_missing() -> None:
+    from app.demo_trading import V1_CLEAN_HISTORY_MIGRATION_ID, _v1_clean_history_migration_status
+
+    class FakeResult:
+        def fetchone(self):
+            return {"table_name": None}
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            assert "to_regclass" in query
+            return FakeResult()
+
+    assert _v1_clean_history_migration_status(FakeConnection()) == {
+        "migration_id": V1_CLEAN_HISTORY_MIGRATION_ID,
+        "applied": False,
+        "applied_at": None,
+    }

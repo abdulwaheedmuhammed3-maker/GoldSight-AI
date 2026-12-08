@@ -24,12 +24,12 @@ MAX_MARGIN_UTILIZATION = 0.50
 MAX_TOTAL_OPEN_RISK_PCT = 10.0
 MAX_ENTRY_DRIFT_R = 0.20
 
-# XAUUSD and BTCUSD retain the user's selected fixed demo volumes.
-DEMO_FIXED_LOTS = {"XAUUSD": 0.01, "BTCUSD": 0.03}
-# Supported Forex pairs are sized dynamically from the account risk setting.
+# User-configured fixed demo volumes. The risk engine still rejects an entry
+# whenever the selected stop distance would exceed the account risk budget.
+DEMO_FIXED_LOTS = {"XAUUSD": 0.01, "BTCUSD": 0.03, "EURUSD": 0.08, "GBPUSD": 0.08}
+# Remaining supported Forex pairs are sized dynamically from the account risk setting.
 DEMO_DYNAMIC_SYMBOLS = (
-    "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
-    "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
+    "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
 )
 DEMO_SUPPORTED_SYMBOLS = frozenset(DEMO_FIXED_LOTS) | frozenset(DEMO_DYNAMIC_SYMBOLS)
 DEMO_MIN_DYNAMIC_LOT = 0.01
@@ -540,7 +540,7 @@ def demo_sizing_preview(
     balance: float, used_margin: float = 0.0,
     risk_pct: float = DEFAULT_RISK_PCT,
 ) -> dict[str, Any]:
-    """Preview fixed XAU/BTC lots or risk-sized Forex volume with the demo risk setting."""
+    """Preview configured fixed lots or risk-sized Forex volume with the demo risk setting."""
     symbol = str(symbol).upper().strip()
     side = str(side).upper().strip()
     if symbol not in DEMO_SUPPORTED_SYMBOLS:
@@ -1314,8 +1314,8 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                     ).fetchone()["total"]
                     # Preserve a 50% free-margin buffer; do not consume the
                     # entire demo balance with estimated margin requirements.
-                    # Fixed XAU/BTC volumes are used only when they stay within the selected
-                    # account risk budget; Forex uses risk-sized volume.
+                    # Configured fixed volumes are used only when they stay within the
+                    # selected account risk budget; remaining Forex pairs are risk-sized.
                     risk_ok = sizing["status"] == "OK" and float(sizing["estimated_loss"]) <= float(sizing["risk_budget"])
                     margin_ok = _has_margin_capacity(
                         float(account["balance"]), float(used_margin or 0),
@@ -2173,6 +2173,29 @@ def _recover_legacy_break_even_demo_trades(conn) -> int:
 
 
 
+def _v1_clean_history_migration_status(conn) -> dict[str, Any]:
+    """Read clean-start migration state without creating or changing any records."""
+    result = {
+        "migration_id": V1_CLEAN_HISTORY_MIGRATION_ID,
+        "applied": False,
+        "applied_at": None,
+    }
+    table = conn.execute(
+        "SELECT to_regclass('public.goldsight_app_migrations') AS table_name"
+    ).fetchone()
+    if not table or not table.get("table_name"):
+        return result
+    row = conn.execute(
+        "SELECT applied_at FROM goldsight_app_migrations WHERE migration_id=%s",
+        (V1_CLEAN_HISTORY_MIGRATION_ID,),
+    ).fetchone()
+    if row:
+        result["applied"] = True
+        applied_at = row.get("applied_at")
+        result["applied_at"] = applied_at.isoformat() if applied_at else None
+    return result
+
+
 def get_demo_account() -> dict[str, Any]:
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
@@ -2252,8 +2275,10 @@ def get_demo_account() -> dict[str, Any]:
         """).fetchone()
         realized = float(totals["realized_pnl"] or 0)
         open_risk_ngn = _open_demo_risk_exposure(conn)
+        clean_history_migration = _v1_clean_history_migration_status(conn)
         return {
           "status":"ok","currency":"NGN","balance":round(float(account["balance"]),2),
+          "clean_history_migration":clean_history_migration,
           "starting_balance":float(account["starting_balance"]),
           "realized_pnl":round(realized,2),
           "today_realized_pnl":round(float(today_realized_row["pnl"] or 0),2),

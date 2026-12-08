@@ -813,6 +813,11 @@ def test_single_instrument_mci_endpoint_returns_only_requested_symbol(monkeypatc
         ("POST", "/api/v1/demo/trades/1/take"),
         ("POST", "/api/v1/demo/trades/1/exit"),
         ("GET", "/api/v1/demo/sizing-preview?symbol=XAUUSD&side=BUY&entry=4200&stop_loss=4190"),
+        ("POST", "/api/v1/push/subscribe"),
+        ("POST", "/api/v1/push/test"),
+        ("DELETE", "/api/v1/push/subscribe"),
+        ("POST", "/api/v1/push/fcm/register"),
+        ("POST", "/api/v1/push/fcm/test"),
         ("GET", "/api/v1/setups/history"),
         ("GET", "/api/v1/setups/performance"),
     ],
@@ -823,7 +828,10 @@ def test_shared_demo_and_private_setup_routes_reject_missing_access_key(
     monkeypatch.setenv("DEMO_WRITE_TOKEN", "test-demo-write-token-with-more-than-24-chars")
     monkeypatch.delenv("DEMO_RESET_TOKEN", raising=False)
 
-    response = client.request(method, path)
+    if path.startswith("/api/v1/push/"):
+        response = client.request(method, path, json={})
+    else:
+        response = client.request(method, path)
 
     assert response.status_code == 403
     assert response.json()["detail"] == "Demo write authorization failed."
@@ -874,6 +882,25 @@ def test_demo_sizing_preview_accepts_configured_write_key(monkeypatch) -> None:
     assert payload["account_balance_ngn"] == 300000.0
     assert payload["open_positions"] == 1
     assert payload["preview"] == {"status": "PASS", "symbol": "XAUUSD"}
+
+
+def test_fcm_device_registration_accepts_configured_demo_key_without_database(monkeypatch) -> None:
+    from app import fcm_notifications
+
+    write_token = "test-demo-write-token-with-more-than-24-chars"
+    calls = []
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
+    monkeypatch.setattr(fcm_notifications, "register_device", lambda payload: calls.append(payload))
+
+    response = client.post(
+        "/api/v1/push/fcm/register",
+        json={"token": "f" * 40, "preferences": {"setups": True}},
+        headers={"X-Demo-Write-Token": write_token},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "registered"
+    assert calls == [{"token": "f" * 40, "preferences": {"setups": True}}]
 
 
 def test_legacy_demo_api_header_remains_compatible_with_write_token(monkeypatch) -> None:

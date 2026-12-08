@@ -1,5 +1,6 @@
 import { Capacitor } from '@capacitor/core'
 import { Dialog } from '@capacitor/dialog'
+import { readDemoWriteToken, saveDemoWriteToken, clearDemoWriteToken } from './market-data/secure-credentials'
 
 const V1_CLEAN_HISTORY_CACHE_MARKER = 'tradesight-v1-clean-demo-history-2026-12-06';
 
@@ -21,39 +22,73 @@ export function initializeV1CleanHistoryClientCaches(): void {
   }
 }
 
-const PERSISTENT_TOKEN_KEY = 'tradesight-demo-write-token-v1';
-const LEGACY_SESSION_TOKEN_KEY = PERSISTENT_TOKEN_KEY;
+const SESSION_TOKEN_KEY = 'tradesight-demo-write-token-session-v1'
+const LEGACY_TOKEN_KEY = 'tradesight-demo-write-token-v1'
 
-let memoryToken: string | null = null;
-let tokenRequestInFlight: Promise<string> | null = null;
-let tokenRejected = false;
+let memoryToken: string | null = null
+let tokenRequestInFlight: Promise<string> | null = null
+let tokenRejected = false
 
-function readPersistentToken(): string | null {
-  try {
-    const saved = window.localStorage.getItem(PERSISTENT_TOKEN_KEY);
-    if (saved) return saved;
+async function readStoredToken(): Promise<string | null> {
+  if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+    // Android uses the native Keystore-backed encrypted store.
+    const secure = await readDemoWriteToken()
+    if (secure) return secure
 
-    // Migrate a token saved by an older session-only build.
-    const legacy = window.sessionStorage.getItem(LEGACY_SESSION_TOKEN_KEY);
+    // One-time migration from older V1 builds that stored the token in WebView localStorage.
+    let legacy: string | null = null
+    try {
+      legacy = window.localStorage.getItem(LEGACY_TOKEN_KEY)
+    } catch {}
     if (legacy) {
-      window.localStorage.setItem(PERSISTENT_TOKEN_KEY, legacy);
-      window.sessionStorage.removeItem(LEGACY_SESSION_TOKEN_KEY);
-      return legacy;
+      await saveDemoWriteToken(legacy)
+      try { window.localStorage.removeItem(LEGACY_TOKEN_KEY) } catch {}
+      return legacy
     }
-    return null;
+    try { window.localStorage.removeItem(LEGACY_TOKEN_KEY) } catch {}
+    return null
+  }
+
+  try {
+    const session = window.sessionStorage.getItem(SESSION_TOKEN_KEY)
+    if (session) return session
+
+    // Migrate the old browser-only token into session storage, then remove the persistent copy.
+    const legacy = window.localStorage.getItem(LEGACY_TOKEN_KEY)
+    if (legacy) {
+      window.sessionStorage.setItem(SESSION_TOKEN_KEY, legacy)
+      window.localStorage.removeItem(LEGACY_TOKEN_KEY)
+      return legacy
+    }
+  } catch {}
+  return null
+}
+
+async function storeToken(token: string): Promise<void> {
+  if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+    await saveDemoWriteToken(token)
+    return
+  }
+  try {
+    window.sessionStorage.setItem(SESSION_TOKEN_KEY, token)
   } catch {
-    return null;
+    // Keep the key in memory for this app session if browser storage is unavailable.
   }
 }
 
-function clearStoredToken(): void {
-  memoryToken = null;
-  try { window.localStorage.removeItem(PERSISTENT_TOKEN_KEY); } catch {}
-  try { window.sessionStorage.removeItem(LEGACY_SESSION_TOKEN_KEY); } catch {}
+async function clearStoredToken(): Promise<void> {
+  memoryToken = null
+  try { window.sessionStorage.removeItem(SESSION_TOKEN_KEY) } catch {}
+  try { window.localStorage.removeItem(LEGACY_TOKEN_KEY) } catch {}
+  if (Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android') {
+    try { await clearDemoWriteToken() } catch {}
+  }
 }
 
 async function promptForDemoWriteToken(): Promise<string> {
-  const message = 'Enter the shared demo access key configured on the TradeSight backend (DEMO_WRITE_TOKEN). It is stored only on this device.';
+  const message = Capacitor.isNativePlatform()
+    ? 'Enter the shared demo access key configured on the TradeSight backend (DEMO_WRITE_TOKEN). Android stores it in secure device storage.'
+    : 'Enter the shared demo access key configured on the TradeSight backend (DEMO_WRITE_TOKEN). It remains in this browser session only.'
   if (Capacitor.isNativePlatform()) {
     try {
       const result = await Dialog.prompt({
@@ -62,62 +97,56 @@ async function promptForDemoWriteToken(): Promise<string> {
         inputPlaceholder: 'Shared demo access key',
         okButtonTitle: 'Continue',
         cancelButtonTitle: 'Cancel',
-      });
-      return result.cancelled ? '' : result.value.trim();
+      })
+      return result.cancelled ? '' : result.value.trim()
     } catch {
-      throw new Error('TradeSight could not open the Android access-key prompt. Update the app and try again.');
+      throw new Error('TradeSight could not open the Android access-key prompt. Update the app and try again.')
     }
   }
 
-  return window.prompt(message)?.trim() || '';
+  return window.prompt(message)?.trim() || ''
 }
 
 async function getDemoWriteToken(): Promise<string> {
-  if (memoryToken) return memoryToken;
-  const saved = readPersistentToken();
+  if (memoryToken) return memoryToken
+  const saved = await readStoredToken()
   if (saved) {
-    memoryToken = saved;
-    return saved;
+    memoryToken = saved
+    return saved
   }
   if (tokenRejected) {
-    throw new Error('Demo access was rejected. Reload TradeSight and enter the correct configured access key.');
+    throw new Error('Demo access was rejected. Reload TradeSight and enter the correct configured access key.')
   }
 
-  // Multiple first-load API requests share one prompt instead of racing each
-  // other and causing later requests to fail while the first prompt is open.
+  // Concurrent first-load requests share a single access-key prompt.
   if (!tokenRequestInFlight) {
     tokenRequestInFlight = (async () => {
-      const token = await promptForDemoWriteToken();
+      const token = await promptForDemoWriteToken()
       if (!token) {
-        throw new Error('The shared demo access key is required to access the trading account and its controls.');
+        throw new Error('The shared demo access key is required to access the trading account and its controls.')
       }
-
-      memoryToken = token;
-      try {
-        window.localStorage.setItem(PERSISTENT_TOKEN_KEY, token);
-      } catch {
-        // If storage is disabled, keep the key in memory for this app session only.
-      }
-      return token;
-    })();
+      await storeToken(token)
+      memoryToken = token
+      return token
+    })()
   }
 
   try {
-    return await tokenRequestInFlight;
+    return await tokenRequestInFlight
   } finally {
-    tokenRequestInFlight = null;
+    tokenRequestInFlight = null
   }
 }
 
-/** Adds the private shared-account header without storing the key in app caches. */
+/** Adds the private shared-account header; Android secrets stay in Keystore-backed storage. */
 export async function demoApiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
-  const token = await getDemoWriteToken();
-  const headers = new Headers(init.headers);
-  headers.set('X-Demo-Write-Token', token);
-  const response = await fetch(input, { ...init, headers });
+  const token = await getDemoWriteToken()
+  const headers = new Headers(init.headers)
+  headers.set('X-Demo-Write-Token', token)
+  const response = await fetch(input, { ...init, headers })
   if (response.status === 403) {
-    clearStoredToken();
-    tokenRejected = true;
+    await clearStoredToken()
+    tokenRejected = true
   }
-  return response;
+  return response
 }

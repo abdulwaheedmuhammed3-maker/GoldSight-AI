@@ -5,7 +5,7 @@ import CostAssumptionNotice from './CostAssumptionNotice'
 type FoldMetrics = { trades?: number; net_r_total?: number | null; expectancy_net_r_per_trade?: number | null; profit_factor?: number | string | null; max_drawdown_r?: number | null }
 type Fold = { fold: number; training_candles: number; oos_candles: number; oos_start: number; oos_end: number; training: FoldMetrics; out_of_sample: FoldMetrics; expectancy_degradation_r: number | null }
 type Result = { method: string; train_fraction: number; fold_count: number; folds: Fold[]; aggregate: { out_of_sample_trades: number; out_of_sample_net_r_total: number; pooled_out_of_sample_expectancy_net_r_per_trade: number | null; positive_oos_folds: number; total_folds: number }; robustness_verdict: string; warnings: string[]; limitations: string[] }
-const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
+import { API_BASE_URL as API } from './api'
 const fmt = (value: unknown) => typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—'
 const pf = (value: number | string | null | undefined) => value == null ? '—' : typeof value === 'number' ? fmt(value) : value
 const time = (stamp: number) => new Intl.DateTimeFormat('en-NG',{timeZone:'Africa/Lagos',dateStyle:'medium',timeStyle:'short'}).format(new Date(stamp*1000))+' WAT'

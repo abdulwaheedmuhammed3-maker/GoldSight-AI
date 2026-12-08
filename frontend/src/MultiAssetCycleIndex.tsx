@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { readDataCache, writeDataCache } from './dataCache'
 import { calculateCachedMultiAssetCycleIndex, type MciReading, type MciSymbol } from './multiAssetCycleLocal'
 
-const API = 'https://goldsight-ai-api.onrender.com'
+import { API_BASE_URL as API } from './api'
 const CACHE_KEY = 'tradesight-mci-weekly-v1'
 type MciMethod = {
   description?:string

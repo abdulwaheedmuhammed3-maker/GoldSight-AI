@@ -20,7 +20,7 @@ type Report = {
   scenarios: Scenario[]
   warning: string
 }
-const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
+import { API_BASE_URL as API } from './api'
 const fmt = (value: unknown, digits = 2) => typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits }) : '—'
 
 export default function CostSensitivityPanel({ symbol, timeframe, targetR, maxHold, limit, commission, slippage }: {

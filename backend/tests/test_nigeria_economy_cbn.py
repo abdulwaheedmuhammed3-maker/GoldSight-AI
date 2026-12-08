@@ -150,3 +150,62 @@ def test_expired_nfem_snapshot_never_returns_old_api_rate_as_current():
     )
 
     assert result is None
+
+
+
+def test_stale_latest_nfem_rows_are_not_returned_as_current_quotes():
+    from datetime import datetime, timezone
+    from app.nigeria_economy import _choose_latest_nfem
+
+    rows = [{
+        "rateDate": "December-04-2026",
+        "weightedAvgRate": "1382.50",
+    }]
+    result = _choose_latest_nfem(
+        rows,
+        now=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc),
+    )
+
+    assert result is None
+
+
+def test_verified_december_nfem_observation_is_kept_in_history_after_expiry():
+    from app.nigeria_economy import _merge_verified_nfem_history
+
+    points = _merge_verified_nfem_history([])
+
+    assert points == [{
+        "year": 2026,
+        "period": "2026-12",
+        "label": "Dec 2026",
+        "value": 1384.56,
+        "observation_date": "2026-12-03",
+        "published_at": "2026-12-03",
+        "source": "CBN NFEM verified observation",
+        "source_url": "https://www.cbn.gov.ng/rates/ExchRateByCurrency.html",
+    }]
+
+
+def test_nigeria_economy_keeps_verified_gdp_cpi_and_dated_nfem_history_when_cbn_feeds_fail(monkeypatch):
+    from app import nigeria_economy
+
+    monkeypatch.setattr(
+        nigeria_economy,
+        "_load_cached_sources",
+        lambda: (
+            {"nfem": [], "inflation": []},
+            {"nfem": "CBN NFEM temporarily unavailable", "inflation": "CBN CPI temporarily unavailable"},
+            {"nfem": {}, "inflation": {}},
+        ),
+    )
+
+    result = nigeria_economy.get_nigeria_economy()
+
+    assert result["official_fx"] is None
+    assert result["latest"]["official_fx"] is None
+    assert result["indicators"]["exchange_rate"]["series"][-1]["observation_date"] == "2026-12-03"
+    assert result["indicators"]["gdp_growth"]["series"][-1]["value"] == 4.99
+    assert result["latest"]["real_gdp_growth"]["label"] == "Q3 2026"
+    assert result["latest"]["inflation"]["value"] == 14.06
+    assert result["latest"]["food_inflation"]["value"] == 19.13
+    assert result["latest"]["core_inflation"]["value"] == 10.78
