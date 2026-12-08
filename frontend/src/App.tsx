@@ -2398,7 +2398,7 @@ export default function App() {
       const json = await response.json()
       if (!response.ok) throw new Error(json.detail || 'Could not reset trading account.')
       acceptDemoAccountSnapshot(json)
-      setDemoStatus('Trading history cleared. Balance restored to ₦300,000.')
+      setDemoStatus('Trading history cleared and the trading account restored.')
     } catch (error) {
       setDemoStatus(error instanceof Error ? error.message : 'Account reset failed.')
     } finally { setDemoBusy(false) }
