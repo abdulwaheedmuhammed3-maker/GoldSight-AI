@@ -3012,11 +3012,6 @@ export default function App() {
       if (androidMonitorStatus.running) {
         await TradeSightBackgroundMonitor.stop()
       } else {
-        let permission = await PushNotifications.checkPermissions()
-        if (permission.receive !== 'granted') permission = await PushNotifications.requestPermissions()
-        if (permission.receive !== 'granted') {
-          throw new Error('Allow TradeSight notifications in Android Settings before starting background monitoring.')
-        }
         await TradeSightBackgroundMonitor.start()
       }
       setAndroidMonitorStatus(await TradeSightBackgroundMonitor.getStatus())
@@ -4045,9 +4040,9 @@ export default function App() {
       <section className="settings-notifications settings-notifications-compact">
         <div className="profile-subsection-heading">
           <div>
-            <p className="eyebrow">ANDROID BACKGROUND SERVICE</p>
+            <p className="eyebrow">ANDROID BACKGROUND CHECKS</p>
             <h3>Background monitoring</h3>
-            <p className="muted">Keep a persistent Android notification showing the health of the existing TradeSight server scanner.</p>
+            <p className="muted">Schedule battery-aware checks of the existing TradeSight server scanner.</p>
           </div>
           <span className="history-count">{!isAndroidNative ? 'APK ONLY' : androidMonitorStatus.running ? androidMonitorStatus.backendStatus : 'STOPPED'}</span>
         </div>
@@ -4055,7 +4050,7 @@ export default function App() {
         <button className="refresh" type="button" onClick={() => void toggleAndroidBackgroundMonitor()} disabled={!isAndroidNative || androidMonitorBusy}>
           {androidMonitorBusy ? 'Updating monitoring…' : androidMonitorStatus.running ? 'Stop background monitoring' : 'Start background monitoring'}
         </button>
-        <p className="muted">This service checks server scan status every 60 seconds. Signal scanning and demo position management remain on the backend; V1 does not start a second local scanner. Android can still limit or stop long-running services.</p>
+        <p className="muted">Android schedules an immediate check and then checks approximately every 15 minutes when network and power conditions allow. The operating system may delay checks, especially with battery saver or app force-stop. Signal scanning and demo position management remain on the backend; V1 does not start a second local scanner.</p>
       </section>
       <div className="profile-settings-divider"></div>
       <section className="settings-notifications settings-notifications-compact">
