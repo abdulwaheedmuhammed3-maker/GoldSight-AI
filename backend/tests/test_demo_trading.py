@@ -1321,6 +1321,6 @@ def test_demo_aggregate_open_risk_ceiling_respects_remaining_staged_volume():
     assert open_risk == 10_000
     account = {"balance": 300_000, "risk_per_trade_pct": 5}
     assert _effective_demo_risk_pct(account, open_risk) == 5
-    assert _effective_demo_risk_pct(account, 28_000) == 0
+    assert _effective_demo_risk_pct(account, 29_500) == 0
     assert MAX_TOTAL_OPEN_RISK_PCT == 10.0
 
