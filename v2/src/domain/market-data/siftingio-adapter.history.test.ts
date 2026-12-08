@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   getSiftingIoHistoryCooldownMs,
   getSiftingIoRestCooldownMs,
+  getSiftingIoStreamSessionCooldownMs,
   isSiftingIoMonthlyRestQuotaError,
   siftingIoResponseError,
+  siftingIoStreamSessionResponseError,
   SiftingIoAdapter,
   SiftingIoHttpError,
 } from "./siftingio-adapter";
@@ -65,6 +67,37 @@ describe("SiftingIO history protection", () => {
   });
 });
 
+
+describe("SiftingIO stream-session rate-limit handling", () => {
+  it("uses a short reconnect cooldown instead of the REST/history 15-minute default", async () => {
+    const response = new Response(JSON.stringify({ detail: "Temporary stream-session rate limit." }), {
+      status: 429,
+      headers: { "Content-Type": "application/json" },
+    });
+    const error = await siftingIoStreamSessionResponseError(response);
+
+    expect(error.retryAfterMs).toBe(30_000);
+    expect(getSiftingIoStreamSessionCooldownMs(error)).toBe(30_000);
+    expect(getSiftingIoHistoryCooldownMs(error)).toBe(15 * 60_000);
+  });
+
+  it("honours a real Retry-After header and caps locally generated backoff", async () => {
+    const response = new Response(JSON.stringify({ detail: "Temporary stream-session rate limit." }), {
+      status: 429,
+      headers: {
+        "Content-Type": "application/json",
+        "Retry-After": "120",
+      },
+    });
+    const error = await siftingIoStreamSessionResponseError(response);
+
+    expect(getSiftingIoStreamSessionCooldownMs(error)).toBe(120_000);
+    expect(getSiftingIoStreamSessionCooldownMs(
+      new SiftingIoHttpError("temporary", 429, 0),
+      15 * 60_000,
+    )).toBe(5 * 60_000);
+  });
+});
 
 describe("SiftingIO monthly REST quota handling", () => {
   it("honours the provider's full monthly quota reset time", async () => {
