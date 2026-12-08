@@ -94,6 +94,11 @@ def test_two_active_setups_allowed_per_symbol_but_a_third_is_blocked(monkeypatch
             return FakeConnection()
 
     monkeypatch.setattr(history, "_get_pool", lambda: FakePool())
+    sent_events = []
+    monkeypatch.setattr(
+        "app.push_notifications.send_trade_outcome_notification",
+        lambda event: sent_events.append(dict(event)) or 1,
+    )
 
     five_minute = _valid_market()
     fifteen_minute = _valid_market()
@@ -123,12 +128,20 @@ def test_two_active_setups_allowed_per_symbol_but_a_third_is_blocked(monkeypatch
     assert ":5m:" in signal_keys[0]
     assert ":15m:" in signal_keys[1]
 
-    # Saving a pending setup is silent. A separate entry-trigger event
-    # is created only after live price reaches the saved entry.
+    # Saving a validated setup emits one SETUP_SENT alert. Entry-trigger
+    # alerts remain a separate event emitted only when live price reaches entry.
     outbox_inserts = [item for item in statements if "INSERT INTO goldsight_notifications" in item[0]]
-    assert outbox_inserts == []
+    assert len(outbox_inserts) == 3
+    assert [params[0] for _, params in outbox_inserts] == [
+        "trade-outcome:101:SETUP_SENT",
+        "trade-outcome:102:SETUP_SENT",
+        "trade-outcome:103:SETUP_SENT",
+    ]
+    assert [event["event_type"] for event in sent_events] == ["SETUP_SENT"] * 3
+    assert [event["setup_id"] for event in sent_events] == [101, 102, 103]
     assert all(
-        statements[index + 1][0] == "COMMIT"
+        "INSERT INTO goldsight_notifications" in statements[index + 1][0]
+        and statements[index + 2][0] == "COMMIT"
         for index, statement in enumerate(statements)
         if "INSERT INTO goldsight_setup_history" in statement[0]
     )
