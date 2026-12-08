@@ -6,7 +6,7 @@ type Segment = { candles: number; start_time: number; end_time: number; trades: 
 type Regime = { segments: number; evaluated_segments: number; candles: number; trades: number; net_r_total: number; expectancy_net_r_per_trade: number | null; segment_results: Segment[] }
 type Result = { symbol: string; timeframe: string; method: string; regimes: Record<string, Regime>; classified_candles: number; skipped_short_segments: number; minimum_segment_candles: number; limitations: string[] }
 type MatrixRow = { timeframe: string; result: Result }
-const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
+import { API_BASE_URL as API } from './api'
 const fmt = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}) : '—'
 const pf = (v: number | string | null) => v == null ? '—' : typeof v === 'number' ? fmt(v) : v
 const time = (v: number) => new Intl.DateTimeFormat('en-NG',{timeZone:'Africa/Lagos',dateStyle:'medium',timeStyle:'short'}).format(new Date(v*1000))+' WAT'
