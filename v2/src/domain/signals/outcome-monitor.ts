@@ -3,7 +3,7 @@ import { isSnapshotQuote } from "../market-data/types";
 import { isMarketSessionOpen } from "../market-data/market-session";
 import type { TradingSignal } from "./signal-engine";
 
-export type OutcomeMilestone = "TRIGGERED" | "TP1" | "TP2" | "TP3" | "TP4" | "SL";
+export type OutcomeMilestone = "SENT" | "TRIGGERED" | "TP1" | "TP2" | "TP3" | "TP4" | "SL";
 export type EntryOrderType = "BUY_LIMIT" | "BUY_STOP" | "SELL_LIMIT" | "SELL_STOP" | "MARKET";
 export type SetupOutcomeStatus = "ACTIVE" | "TP1_HIT" | "TP2_HIT" | "TP3_HIT" | "TP4_HIT" | "SL_HIT" | "VOID";
 
@@ -142,6 +142,30 @@ function isTerminalSetup(setup: SetupOutcome): boolean {
   if (setup.status === "VOID" || setup.status === "SL_HIT" || setup.status === "TP4_HIT") return true;
   // Older three-target setups ended at TP3; current four-target setups continue to TP4.
   return setup.status === "TP3_HIT" && !Number.isFinite(setup.signal.takeProfits.tp4);
+}
+
+function makeSetupSentEvent(
+  signal: TradingSignal,
+  quote: CanonicalQuote,
+  receivedAtMs: number,
+): OutcomeEvent | null {
+  const price = executableEntryPrice(signal, quote);
+  if (price === null) return null;
+  return Object.freeze({
+    id: signal.id + ":SENT",
+    setupId: signal.id,
+    instrumentId: signal.instrumentId,
+    side: signal.side,
+    milestone: "SENT",
+    targetPrice: signal.entry,
+    observedPrice: price,
+    provider: quote.provider,
+    priceBasis: quote.priceBasis,
+    observedPriceBasis: signal.side === "BUY" ? "ask" : "bid",
+    digits: quote.digits,
+    sourceTimeMs: quote.sourceTimeMs,
+    receivedTimeMs: receivedAtMs,
+  });
 }
 
 function makeTriggerEvent(
@@ -319,7 +343,7 @@ export class OutcomeMonitor {
     return true;
   }
 
-  /** Save a pending entry without notifying until its executable price reaches entry. */
+  /** Save a validated setup and notify once; its separate TRIGGERED alert waits for entry. */
   async registerPersisted(signal: TradingSignal, initialQuote: CanonicalQuote): Promise<boolean> {
     if (!validSignal(signal) || this.setups.has(signal.id)) return false;
     if (
@@ -353,6 +377,14 @@ export class OutcomeMonitor {
       } catch (error) {
         this.setups.delete(signal.id);
         throw error;
+      }
+    }
+
+    if (!initialVoidReason) {
+      const sentEvent = makeSetupSentEvent(signal, initialQuote, this.now());
+      if (sentEvent) {
+        this.events.set(sentEvent.id, sentEvent);
+        await this.persistAndNotify(setup, sentEvent, true);
       }
     }
 
