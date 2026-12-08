@@ -79,7 +79,7 @@ if not gradle.is_file():
 gradle_text = gradle.read_text(encoding="utf-8")
 work_manager_dependency = "implementation 'androidx.work:work-runtime:2.11.2'"
 if work_manager_dependency not in gradle_text:
-    dependency_block = re.search(r"(?m)^dependencies\s*\{, gradle_text)
+    dependency_block = re.search(r"(?m)^dependencies\s*\{", gradle_text)
     if not dependency_block:
         raise SystemExit("Could not locate dependencies block in generated app/build.gradle.")
     gradle_text = (
