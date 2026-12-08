@@ -1744,7 +1744,7 @@ def process_demo_market_batch(items: list[tuple[str, str, dict[str, Any], bool]]
 
 
 def take_demo_setup(setup_id: int) -> dict[str, Any]:
-    """Open one persisted setup after explicit approval and the normal risk checks."""
+    """Open one persisted setup after live-entry, account-risk and margin validation."""
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
@@ -1756,36 +1756,38 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
         ).fetchone()
         if not setup:
             raise ValueError("This setup is no longer available in Setup History.")
+
         side = str(setup.get("side") or "").upper()
         symbol = str(setup.get("symbol") or "").upper()
         timeframe = str(setup.get("timeframe") or "15m").lower()
-        entry, stop = float(setup.get("entry") or 0), float(setup.get("stop_loss") or 0)
+        planned_entry = float(setup.get("entry") or 0)
+        stop = float(setup.get("stop_loss") or 0)
         targets = setup.get("take_profits") or []
         if isinstance(targets, str):
             targets = json.loads(targets)
-        if symbol not in DEMO_SUPPORTED_SYMBOLS or side not in {"BUY", "SELL"} or not _valid_four_targets(side, entry, stop, targets):
+        if (
+            symbol not in DEMO_SUPPORTED_SYMBOLS or side not in {"BUY", "SELL"}
+            or not _valid_four_targets(side, planned_entry, stop, targets)
+        ):
             raise ValueError("This setup requires four valid, correctly ordered take-profit levels (TP1–TP4).")
+
         key = str(setup.get("signal_key") or "")
         if not key:
             raise ValueError("This setup has no valid unique identifier.")
         if conn.execute("SELECT 1 FROM goldsight_demo_trades WHERE signal_key=%s", (key,)).fetchone():
             raise ValueError("This setup has already been taken.")
-        opened = int(conn.execute("SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'").fetchone()["n"])
+
+        opened = int(conn.execute(
+            "SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'"
+        ).fetchone()["n"])
         max_open_trades = _demo_open_trade_limit(account)
         if opened >= max_open_trades:
             raise ValueError(f"The demo account already has {max_open_trades} open trades.")
-        if conn.execute("SELECT 1 FROM goldsight_demo_trades WHERE symbol=%s AND status='OPEN'", (symbol,)).fetchone():
+        if conn.execute(
+            "SELECT 1 FROM goldsight_demo_trades WHERE symbol=%s AND status='OPEN'", (symbol,)
+        ).fetchone():
             raise ValueError("A demo trade is already open for this instrument.")
-        used_margin = float(conn.execute(
-            "SELECT COALESCE(SUM(estimated_margin),0) AS total FROM goldsight_demo_trades WHERE status='OPEN'"
-        ).fetchone()["total"] or 0)
-        sizing = demo_sizing_preview(
-            symbol=symbol, side=side, entry=entry, stop_loss=stop,
-            balance=float(account["balance"]), used_margin=used_margin,
-            risk_pct=float(account.get("risk_per_trade_pct") or DEFAULT_RISK_PCT),
-        )
-        if sizing.get("status") != "PASS":
-            raise ValueError(str(sizing.get("reason") or "Demo risk or margin checks failed."))
+
         signal_time = setup.get("signal_time")
         if not isinstance(signal_time, datetime):
             raise ValueError("This setup has no valid signal timestamp and cannot be taken.")
@@ -1801,6 +1803,46 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
         setup_status = str(setup.get("status") or "ACTIVE").upper()
         if setup_status not in {"ACTIVE", "DETECTED"}:
             raise ValueError("This setup is no longer active and cannot be taken.")
+
+        try:
+            from app.market_data_manager import get_tracked_quote
+            quote = get_tracked_quote(symbol) or {}
+        except Exception:
+            quote = {}
+        entry_check = _validate_demo_entry_quote(
+            symbol=symbol,
+            side=side,
+            planned_entry=planned_entry,
+            stop_loss=stop,
+            take_profits=targets,
+            setup_provider=setup.get("provider"),
+            signal_time=signal_time,
+            quote=quote,
+            now=now,
+        )
+        if entry_check["status"] != "READY":
+            raise ValueError(str(entry_check.get("reason") or "A fresh same-provider executable quote is required."))
+        execution_entry = float(entry_check["entry"])
+        if not _valid_four_targets(side, execution_entry, stop, targets):
+            raise ValueError("The live executable price invalidated the saved TP/SL levels.")
+
+        open_risk_ngn = _open_demo_risk_exposure(conn)
+        effective_risk_pct = _effective_demo_risk_pct(account, open_risk_ngn)
+        if effective_risk_pct < MIN_RISK_PCT:
+            raise ValueError(
+                f"The account-wide {MAX_TOTAL_OPEN_RISK_PCT:g}% open-risk limit has been reached."
+            )
+        used_margin = float(conn.execute(
+            "SELECT COALESCE(SUM(estimated_margin),0) AS total FROM goldsight_demo_trades WHERE status='OPEN'"
+        ).fetchone()["total"] or 0)
+        sizing = demo_sizing_preview(
+            symbol=symbol, side=side, entry=execution_entry, stop_loss=stop,
+            balance=float(account["balance"]), used_margin=used_margin,
+            risk_pct=effective_risk_pct,
+        )
+        if sizing.get("status") != "PASS":
+            raise ValueError(str(sizing.get("reason") or "Demo risk or margin checks failed."))
+
         candle_time = int(signal_time.timestamp())
         lot_size = float(sizing.get("recommended_lot") or DEMO_FIXED_LOTS.get(symbol) or 0.0)
         contract_size = 100.0 if symbol == "XAUUSD" else 1.0 if symbol == "BTCUSD" else 100_000.0
@@ -1811,15 +1853,16 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
                 contract_size,target_levels,confidence,staged_management,last_mark_price,tp1_close_pct,tp2_close_pct,tp3_close_pct)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
             (
-                setup["id"], key, symbol, timeframe, side, entry, stop, float(targets[0]),
+                setup["id"], key, symbol, timeframe, side, execution_entry, stop, float(targets[0]),
                 float(sizing["estimated_loss_ngn"]), now, candle_time, lot_size,
                 float(sizing["estimated_margin_ngn"]), float(sizing["quote_to_ngn_rate"]),
                 contract_size, json.dumps([float(value) for value in targets[:4]]),
-                float(setup.get("confidence") or 0), True, entry, 0.0, 0.0, 50.0,
+                float(setup.get("confidence") or 0), True, execution_entry, 0.0, 0.0, 50.0,
             ),
         )
         conn.commit()
     return get_demo_account()
+
 
 
 def close_demo_trade(trade_id: int) -> dict[str, Any]:
