@@ -23,8 +23,6 @@ export function initializeV1CleanHistoryClientCaches(): void {
 }
 
 const SESSION_TOKEN_KEY = 'tradesight-demo-write-token-session-v1'
-
-const SESSION_TOKEN_KEY = 'tradesight-demo-write-token-session-v1'
 const LEGACY_TOKEN_KEY = 'tradesight-demo-write-token-v1'
 
 let memoryToken: string | null = null
