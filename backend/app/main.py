@@ -89,11 +89,10 @@ def _require_demo_write_token(supplied_token: str | None) -> None:
         raise HTTPException(status_code=403, detail="Demo write authorization failed.")
 
 
-# Coalesce internal V1 scanner work for the same instrument. The recorder still
-# wakes on its 30-second schedule, but consecutive polls may reuse a validated
-# completed-candle analysis; independent quote trackers keep the live price fresh.
-# The public batch endpoint remains uncached for dashboard refreshes.
-_MARKET_SCAN_BATCH_CACHE_TTL_SECONDS = 35.0
+# Coalesce duplicate internal requests for one instrument during a poll cycle.
+# Keep this shorter than the recorder's 30-second cadence so signal analysis
+# still runs on every scheduled poll; the public batch endpoint stays uncached.
+_MARKET_SCAN_BATCH_CACHE_TTL_SECONDS = 20.0
 _MARKET_SCAN_BATCH_CACHE: dict[str, tuple[float, dict]] = {}
 
 try:
