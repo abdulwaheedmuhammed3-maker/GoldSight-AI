@@ -81,9 +81,6 @@ jobs:
           ANDROID_VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('1.0.{0}', github.run_number) }}
         run: |
           set -euo pipefail
-          # Workflow run numbers are scoped to this workflow and can be lower than
-          # version codes used by older installed builds. Reserve a high range so
-          # every future release can upgrade legacy installs such as 1.0.428.
           # Use the repository-wide run ID, shared by both V1 APK workflows.
           # This prevents cross-workflow version-code collisions and leaves room below Android's limit.
           export ANDROID_VERSION_CODE="$((100477 + GITHUB_RUN_ID % 2000000000))"
