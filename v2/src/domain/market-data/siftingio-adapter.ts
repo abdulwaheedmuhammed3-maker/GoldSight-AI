@@ -41,6 +41,24 @@ export class SiftingIoHttpError extends Error {
   }
 }
 
+export function isSiftingIoMonthlyRestQuotaError(error: unknown): boolean {
+  return error instanceof SiftingIoHttpError &&
+    error.status === 429 &&
+    /monthly rest quota exhausted/i.test(error.message);
+}
+
+/** Respect the provider's actual quota reset time instead of probing every day. */
+export function getSiftingIoRestCooldownMs(
+  error: unknown,
+  previousDelayMs = 6 * 60_000,
+): number {
+  if (!(error instanceof SiftingIoHttpError) || error.status !== 429) return 0;
+  if (isSiftingIoMonthlyRestQuotaError(error)) {
+    return Math.max(24 * 60 * 60_000, error.retryAfterMs);
+  }
+  return Math.max(6 * 60_000, error.retryAfterMs, previousDelayMs);
+}
+
 const HISTORY_CACHE_TTL_MS = 5 * 60_000;
 const HISTORY_REQUEST_SPACING_MS = 1_000;
 const DEFAULT_HISTORY_RATE_LIMIT_MS = 15 * 60_000;
@@ -493,13 +511,9 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
   }
 
   private applyRestRateLimit(error: unknown): boolean {
-    if (!(error instanceof SiftingIoHttpError) || error.status !== 429) return false;
-    const monthlyQuotaExhausted = /monthly rest quota exhausted/i.test(error.message);
-    // Monthly exhaustion is not a burst limit: avoid probing the same dead
-    // quota every minute. Recheck at most daily when the provider gives no reset time.
-    const delayMs = monthlyQuotaExhausted
-      ? 24 * 60 * 60_000
-      : Math.max(6 * 60_000, error.retryAfterMs, this.restRateLimitDelayMs);
+    const delayMs = getSiftingIoRestCooldownMs(error, this.restRateLimitDelayMs);
+    if (delayMs <= 0) return false;
+    const monthlyQuotaExhausted = isSiftingIoMonthlyRestQuotaError(error);
     this.restBackoffUntilMs = Math.max(this.restBackoffUntilMs, Date.now() + delayMs);
     if (!monthlyQuotaExhausted) {
       this.restRateLimitDelayMs = Math.min(delayMs * 2, 6 * 60 * 60_000);
@@ -593,12 +607,17 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
           }
         } catch (error) {
           if (controller.signal.aborted) return;
-          const detail = describeSiftingIoRequestError(error, "Forex snapshot");
           const rateLimited = this.applyRestRateLimit(error);
-          // A failed fallback request may finish after the WebSocket has
-          // already acknowledged a subscription. Do not overwrite its LIVE state.
+          const monthlyQuotaExhausted = isSiftingIoMonthlyRestQuotaError(error);
+          const detail = monthlyQuotaExhausted
+            ? "SiftingIO monthly REST quota is exhausted. REST snapshots are paused until the provider reset; the last saved price is retained while WebSocket reconnection continues."
+            : describeSiftingIoRequestError(error, "Forex snapshot");
+          // A REST quota failure is not proof that the live WebSocket is invalid.
+          // Show the retained quote as OFFLINE rather than a hard feed error.
           for (const symbol of fxSymbols) {
-            if (!this.isStreamingSymbol(symbol)) this.notify(symbol, "ERROR", detail);
+            if (!this.isStreamingSymbol(symbol)) {
+              this.notify(symbol, monthlyQuotaExhausted ? "DISCONNECTED" : "ERROR", detail);
+            }
           }
           // The account-wide REST allowance is shared by FX and commodities.
           // Do not make a second commodity request after the batch was rate-limited.
@@ -637,12 +656,16 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
         } catch (error) {
           if (controller.signal.aborted) return;
           this.applyRestRateLimit(error);
+          const monthlyQuotaExhausted = isSiftingIoMonthlyRestQuotaError(error);
           // Do not let a late REST failure overwrite an acknowledged live stream.
+          // Monthly REST exhaustion leaves the last saved quote OFFLINE, not ERROR.
           if (!this.isStreamingSymbol(symbol)) {
             this.notify(
               symbol,
-              "ERROR",
-              describeSiftingIoRequestError(error, symbol + " commodity quote"),
+              monthlyQuotaExhausted ? "DISCONNECTED" : "ERROR",
+              monthlyQuotaExhausted
+                ? "SiftingIO monthly REST quota is exhausted. REST snapshots are paused until the provider reset; the last saved price is retained while WebSocket reconnection continues."
+                : describeSiftingIoRequestError(error, symbol + " commodity quote"),
             );
           }
           if (error instanceof SiftingIoHttpError && error.status === 429) return;
