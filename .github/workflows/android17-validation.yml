@@ -167,6 +167,72 @@ jobs:
             fi
           done
 
+      - name: Configure a temporary CI-only release keystore
+        working-directory: frontend
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ci-only-password
+          ANDROID_KEY_ALIAS: tradesight-ci
+          ANDROID_KEY_PASSWORD: ci-only-password
+          ANDROID_VERSION_CODE: 1800000123
+          ANDROID_VERSION_NAME: 1.0.9999-ci
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -noprompt -v \
+            -keystore android/ci-release-key.jks \
+            -storetype JKS \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+            -alias "$ANDROID_KEY_ALIAS" \
+            -keypass "$ANDROID_KEY_PASSWORD" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=TradeSight CI Only, OU=Build Validation, O=TradeSight, C=NG"
+          export ANDROID_KEYSTORE_PATH="$PWD/android/ci-release-key.jks"
+          python scripts/configure-android-signing.py
+
+      - name: Build signed release variant with CI-only key
+        working-directory: frontend/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/frontend/android/ci-release-key.jks
+          ANDROID_KEYSTORE_PASSWORD: ci-only-password
+          ANDROID_KEY_ALIAS: tradesight-ci
+          ANDROID_KEY_PASSWORD: ci-only-password
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 assembleRelease
+
+      - name: Verify signed release APK and production manifest settings
+        working-directory: frontend/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ci-only-password
+          ANDROID_KEY_ALIAS: tradesight-ci
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          KEYSTORE="$GITHUB_WORKSPACE/frontend/android/ci-release-key.jks"
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          test -s "$APK"
+          "$APKSIGNER" verify --verbose "$APK"
+          EXPECTED_CERT="$(keytool -list -v -keystore "$KEYSTORE" -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" | awk -F': ' '/SHA256:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          ACTUAL_CERT="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          test -n "$EXPECTED_CERT"
+          test "$EXPECTED_CERT" = "$ACTUAL_CERT"
+          APKANALYZER="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          APP_ID="$("$APKANALYZER" manifest application-id "$APK")"
+          VERSION_CODE="$("$APKANALYZER" manifest version-code "$APK")"
+          TARGET_SDK="$("$APKANALYZER" manifest target-sdk "$APK")"
+          MIN_SDK="$("$APKANALYZER" manifest min-sdk "$APK")"
+          MANIFEST="$("$APKANALYZER" manifest print "$APK")"
+          echo "Release application ID: $APP_ID"
+          echo "Release version code: $VERSION_CODE"
+          echo "Release target SDK: $TARGET_SDK"
+          echo "Release minimum SDK: $MIN_SDK"
+          test "$APP_ID" = "com.tradesight.app"
+          test "$VERSION_CODE" -eq 1800000123
+          test "$TARGET_SDK" -eq 37
+          test "$MIN_SDK" -ge 26
+          for native_service in TradeSightBackgroundMonitorService TradeSightOverlayService; do
+            grep -q "$native_service" <<< "$MANIFEST"
+          done
+
       - name: Upload Android 17 debug APK
         uses: actions/upload-artifact@v7
         with:
