@@ -211,10 +211,23 @@ jobs:
           APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           test -s "$APK"
           "$APKSIGNER" verify --verbose "$APK"
-          EXPECTED_CERT="$(keytool -list -v -keystore "$KEYSTORE" -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" | awk -F': ' '/SHA256:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          ACTUAL_CERT="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          test -n "$EXPECTED_CERT"
-          test "$EXPECTED_CERT" = "$ACTUAL_CERT"
+          # Hash the DER certificate directly instead of parsing keytool's localized display output.
+          EXPECTED_CERT="$(keytool -exportcert -keystore "$KEYSTORE" -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" | sha256sum | awk '{print $1}')"
+          SIGNER_INFO="$("$APKSIGNER" verify --print-certs "$APK")"
+          ACTUAL_CERT="$(printf '%s\\n' "$SIGNER_INFO" | awk '/Signer #1 certificate SHA-256 digest:/ {print $NF; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          EXPECTED_CERT="$(printf '%s' "$EXPECTED_CERT" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$EXPECTED_CERT" ] || [ -z "$ACTUAL_CERT" ]; then
+            echo "Could not read the signing certificate fingerprint."
+            printf '%s\\n' "$SIGNER_INFO"
+            exit 1
+          fi
+          if [ "$EXPECTED_CERT" != "$ACTUAL_CERT" ]; then
+            echo "APK signing certificate mismatch."
+            echo "Expected SHA-256: $EXPECTED_CERT"
+            echo "Actual SHA-256:   $ACTUAL_CERT"
+            exit 1
+          fi
+          echo "Verified: release APK is signed by the configured CI keystore."
           APKANALYZER="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
           APP_ID="$("$APKANALYZER" manifest application-id "$APK")"
           VERSION_CODE="$("$APKANALYZER" manifest version-code "$APK")"
