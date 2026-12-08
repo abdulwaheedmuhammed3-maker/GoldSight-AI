@@ -91,8 +91,8 @@ export function parseSiftingIoRetryAfter(
   return Number.isFinite(retryAt) ? Math.max(0, retryAt - nowMs) : 0;
 }
 
-const DEFAULT_STREAM_SESSION_RATE_LIMIT_MS = 30_000;
-const MAX_STREAM_SESSION_BACKOFF_MS = 5 * 60_000;
+const DEFAULT_STREAM_SESSION_RATE_LIMIT_MS = 60_000;
+const MAX_STREAM_SESSION_BACKOFF_MS = 10 * 60_000;
 
 /** Parse relay-session errors without applying the much longer REST/history cooldown. */
 export async function siftingIoStreamSessionResponseError(response: Response): Promise<SiftingIoHttpError> {
