@@ -10,7 +10,6 @@ import com.getcapacitor.annotation.*;
 @CapacitorPlugin(name = "TradeSightOverlay")
 public class TradeSightOverlayPlugin extends Plugin {
   private void putTradingAccountPayload(PluginCall call, Intent intent) {
-    intent.putExtra("balance", call.getString("balance", "—"));
     intent.putExtra("equity", call.getString("equity", "—"));
     intent.putExtra("activePnl", call.getString("activePnl", "—"));
     intent.putExtra("activePnlValue", call.getString("activePnlValue", ""));
