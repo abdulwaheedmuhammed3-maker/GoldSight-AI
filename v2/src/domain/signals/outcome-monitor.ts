@@ -82,7 +82,7 @@ function validSignal(signal: TradingSignal): boolean {
 
 function targetFor(signal: TradingSignal, milestone: OutcomeMilestone): number {
   if (milestone === "SL") return signal.stopLoss;
-  if (milestone === "TRIGGERED") return signal.entry;
+  if (milestone === "SENT" || milestone === "TRIGGERED") return signal.entry;
   return signal.takeProfits[milestone.toLowerCase() as "tp1" | "tp2" | "tp3" | "tp4"];
 }
 
