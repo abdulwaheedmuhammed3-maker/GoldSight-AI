@@ -64,6 +64,9 @@ function notificationId(eventId: string): number {
 }
 
 function eventTitle(event: OutcomeEvent): string {
+  if (event.milestone === "SENT") {
+    return event.instrumentId + " · " + event.side + " SETUP SENT";
+  }
   if (event.milestone === "TRIGGERED") {
     return event.instrumentId + " · " + event.side + " SETUP TRIGGERED";
   }
@@ -78,6 +81,9 @@ function eventBody(event: OutcomeEvent): string {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   }).format(value);
+  if (event.milestone === "SENT") {
+    return event.side + " setup saved to Setup History · Entry " + fmt(event.targetPrice);
+  }
   if (event.milestone === "TRIGGERED") {
     return event.side + " setup entry reached at " + fmt(event.targetPrice) +
       " · executable price " + fmt(event.observedPrice);
@@ -92,7 +98,7 @@ async function ensureTradeAlertChannel(): Promise<void> {
   await LocalNotifications.createChannel({
     id: CHANNEL_ID,
     name: "TradeSight priority alerts",
-    description: "Entry-triggered setups plus TP1, TP2, TP3, TP4 and Stop Loss events.",
+    description: "Setup-sent and entry-triggered alerts plus TP1, TP2, TP3, TP4 and Stop Loss events.",
     importance: 5,
     visibility: 1,
     sound: "default",
