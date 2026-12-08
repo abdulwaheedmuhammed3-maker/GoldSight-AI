@@ -61,7 +61,8 @@ def test_v1_android_demo_access_key_uses_keystore_backed_encryption() -> None:
     assert "getDemoWriteToken" in plugin
     assert "setDemoWriteToken" in plugin
     assert "clearDemoWriteToken" in plugin
-    assert "SecureCredentialsPlugin.class" in overlay_script
+    assert '"SecureCredentialsPlugin.java"' in overlay_script
+    assert '"SecureCredentialsPlugin"' in overlay_script
     assert "readDemoWriteToken" in helper
     assert "saveDemoWriteToken" in helper
     assert "window.sessionStorage.setItem(SESSION_TOKEN_KEY, token)" in helper
