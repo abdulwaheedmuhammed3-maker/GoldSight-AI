@@ -1333,3 +1333,57 @@ def test_demo_aggregate_open_risk_ceiling_respects_remaining_staged_volume():
     assert _effective_demo_risk_pct(account, 29_500) == 0
     assert MAX_TOTAL_OPEN_RISK_PCT == 10.0
 
+
+
+def test_v1_clean_history_status_reads_applied_migration_without_writes() -> None:
+    from datetime import datetime, timezone
+    from app.demo_trading import V1_CLEAN_HISTORY_MIGRATION_ID, _v1_clean_history_migration_status
+
+    applied_at = datetime(2026, 12, 6, 12, 30, tzinfo=timezone.utc)
+
+    class FakeConnection:
+        def __init__(self):
+            self.queries = []
+
+        def execute(self, query, params=None):
+            self.queries.append((query, params))
+            if "to_regclass" in query:
+                return FakeResult({"table_name": "goldsight_app_migrations"})
+            return FakeResult({"applied_at": applied_at})
+
+    class FakeResult:
+        def __init__(self, row):
+            self.row = row
+
+        def fetchone(self):
+            return self.row
+
+    connection = FakeConnection()
+    status = _v1_clean_history_migration_status(connection)
+
+    assert status == {
+        "migration_id": V1_CLEAN_HISTORY_MIGRATION_ID,
+        "applied": True,
+        "applied_at": applied_at.isoformat(),
+    }
+    assert len(connection.queries) == 2
+    assert all(query.strip().upper().startswith("SELECT") for query, _ in connection.queries)
+
+
+def test_v1_clean_history_status_reports_unconfirmed_when_migration_table_missing() -> None:
+    from app.demo_trading import V1_CLEAN_HISTORY_MIGRATION_ID, _v1_clean_history_migration_status
+
+    class FakeResult:
+        def fetchone(self):
+            return {"table_name": None}
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            assert "to_regclass" in query
+            return FakeResult()
+
+    assert _v1_clean_history_migration_status(FakeConnection()) == {
+        "migration_id": V1_CLEAN_HISTORY_MIGRATION_ID,
+        "applied": False,
+        "applied_at": None,
+    }
