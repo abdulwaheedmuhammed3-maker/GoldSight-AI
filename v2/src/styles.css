@@ -771,6 +771,20 @@ button { cursor: pointer; }
   color: var(--muted);
   font-size: 7px;
 }
+.signal-demo-taken {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 5px 8px;
+  border: 1px solid rgba(39,190,143,.28);
+  border-radius: 999px;
+  color: #269b78;
+  background: rgba(39,190,143,.10);
+  font-size: 7px;
+  font-weight: 900;
+  letter-spacing: .04em;
+}
+.signal-demo-taken-note { color: #269b78; font-weight: 850; }
 .signal-active-setup-chart-hint {
   display: flex;
   align-items: center;
@@ -2159,6 +2173,7 @@ body,
   gap: 8px;
 }
 .setup-history-card-heading { justify-content: space-between; }
+.setup-history-card-state { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:6px; min-width:0; }
 .setup-history-identity strong { color: var(--ink); font-size: 11px; font-weight: 900; }
 .setup-history-identity small { color: var(--muted); font-size: 8px; font-weight: 800; }
 .setup-history-status {
@@ -2188,6 +2203,11 @@ body,
   color: #a6a9b8;
   border-color: rgba(166,169,184,.25);
   background: rgba(166,169,184,.12);
+}
+.setup-history-status.taken {
+  color: #269b78;
+  border-color: rgba(39,190,143,.28);
+  background: rgba(39,190,143,.10);
 }
 .setup-history-target-progress {
   display: grid;

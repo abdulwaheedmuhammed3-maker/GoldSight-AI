@@ -140,8 +140,8 @@ export default function NotificationSettingsPanel() {
           <span className="notification-group-label">TRADING ALERTS</span>
           <div className="notification-preference-row">
             <div>
-              <strong>Setup detected + activated</strong>
-              <small>Entry triggered, TP1, TP2, TP3, TP4 and Stop Loss events.</small>
+              <strong>Setup sent + entry triggered</strong>
+              <small>Saved to Setup History, entry trigger, TP1, TP2, TP3, TP4 and Stop Loss.</small>
             </div>
             <button
               type="button"

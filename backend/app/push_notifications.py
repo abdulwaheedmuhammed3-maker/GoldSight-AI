@@ -372,11 +372,19 @@ def _trade_outcome_notification_content(event: dict[str, Any]) -> tuple[str, str
     identity = str(setup_id if setup_id is not None else signal_key)
     if not symbol or not timeframe or side not in {"BUY", "SELL"}:
         raise ValueError("A valid symbol, timeframe and trade side are required.")
-    if event_type not in {"TRIGGERED", "TP1", "TP2", "TP3", "TP4", "SL"} or not identity:
-        raise ValueError("A valid TRIGGERED or TP/SL event type is required.")
+    if event_type not in {"SETUP_SENT", "TRIGGERED", "TP1", "TP2", "TP3", "TP4", "SL"} or not identity:
+        raise ValueError("A valid SETUP_SENT, TRIGGERED or TP/SL event type is required.")
 
     event_key = f"trade-outcome:{identity}:{event_type}"
-    if event_type == "TRIGGERED":
+    if event_type == "SETUP_SENT":
+        price = event.get("entry")
+        title = f"{symbol} · {side} SETUP SENT · {timeframe}"
+        body = (
+            f"{symbol} {side} setup has been saved to Setup History. "
+            f"Entry {_format_notification_price(symbol, price)} · "
+            f"SL {_format_notification_price(symbol, event.get('stop_loss'))}"
+        )
+    elif event_type == "TRIGGERED":
         price = event.get("trigger_price", event.get("entry"))
         title = f"{symbol} · {side} SETUP TRIGGERED · {timeframe}"
         body = (
@@ -399,7 +407,7 @@ def _trade_outcome_notification_content(event: dict[str, Any]) -> tuple[str, str
         "type": "TRADE_OUTCOME",
         "title": title,
         "body": body,
-        "target_price": price if event_type == "TRIGGERED" or event_type.startswith("TP") else None,
+        "target_price": price if event_type in {"SETUP_SENT", "TRIGGERED"} or event_type.startswith("TP") else None,
     }
     return event_key, title, body, payload
 

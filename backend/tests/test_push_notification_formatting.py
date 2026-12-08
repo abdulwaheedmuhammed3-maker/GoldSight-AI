@@ -1,6 +1,7 @@
 from app.push_notifications import (
     _format_notification_price,
     _format_setup_notification_content,
+    _trade_outcome_notification_content,
     classify_order_type,
     is_high_quality_setup,
 )
@@ -84,3 +85,35 @@ def test_setup_push_delivery_uses_event_scoped_session_lock(monkeypatch):
     assert "pg_advisory_lock" in calls[0][0]
     assert "pg_advisory_unlock" in calls[-2][0]
     assert calls[0][1] == calls[-2][1]
+
+
+def test_setup_sent_notification_is_distinct_from_entry_triggered_notification():
+    event = {
+        "setup_id": 902,
+        "signal_key": "EURUSD:15m:BUY:2026-12-08T12:00:00+00:00",
+        "symbol": "EURUSD",
+        "timeframe": "15m",
+        "side": "BUY",
+        "entry": 1.08500,
+        "stop_loss": 1.08400,
+        "event_type": "SETUP_SENT",
+        "outcome_at": "2026-12-08T12:01:00+00:00",
+    }
+
+    event_key, title, body, payload = _trade_outcome_notification_content(event)
+
+    assert event_key == "trade-outcome:902:SETUP_SENT"
+    assert title == "EURUSD · BUY SETUP SENT · 15m"
+    assert "saved to Setup History" in body
+    assert "Entry 1.08500" in body
+    assert payload["event_type"] == "SETUP_SENT"
+
+    triggered = {
+        **event,
+        "event_type": "TRIGGERED",
+        "trigger_price": 1.08500,
+    }
+    trigger_key, trigger_title, trigger_body, _ = _trade_outcome_notification_content(triggered)
+    assert trigger_key == "trade-outcome:902:TRIGGERED"
+    assert trigger_title == "EURUSD · BUY SETUP TRIGGERED · 15m"
+    assert "entry triggered" in trigger_body

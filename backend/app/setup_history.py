@@ -278,6 +278,7 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
         return False
     side = signal["status"]
     key = f"{symbol}:{timeframe}:{side}:{parsed_signal_time.isoformat()}"
+    setup_sent_event = None
     with _get_pool().connection() as conn:
         # Serialize admissions by instrument. Parallel timeframe scans for the
         # same symbol must observe one shared two-slot capacity.
@@ -304,8 +305,9 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
             conn.commit()
             return False
 
+        detected_at = datetime.now(timezone.utc)
         # signal_key uniquely identifies symbol + timeframe + side + completed
-        # signal candle. This blocks duplicate alerts, not distinct opportunities.
+        # signal candle. This blocks duplicate notifications for the same setup.
         result = conn.execute("""
             INSERT INTO goldsight_setup_history (
                 signal_key, symbol, timeframe, side, signal_time, detected_at,
@@ -318,7 +320,7 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
             ON CONFLICT (signal_key) DO NOTHING
             RETURNING id
         """, (
-            key, symbol, timeframe, side, parsed_signal_time, datetime.now(timezone.utc),
+            key, symbol, timeframe, side, parsed_signal_time, detected_at,
             float(entry), float(stop_loss), json.dumps(take_profits),
             json.dumps(signal.get("rr")) if signal.get("rr") is not None else None,
             signal.get("confidence"), signal.get("trend"),
@@ -330,7 +332,42 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
         ))
         inserted_row = result.fetchone()
         inserted = inserted_row is not None
+        if inserted:
+            setup_id = (
+                inserted_row.get("id")
+                if isinstance(inserted_row, dict)
+                else inserted_row[0]
+            )
+            setup_sent_event = {
+                "setup_id": setup_id,
+                "signal_key": key,
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "side": side,
+                "signal_time": parsed_signal_time.isoformat(),
+                "entry": float(entry),
+                "stop_loss": float(stop_loss),
+                "target_price": float(entry),
+                "observed_price": float(entry),
+                "event_type": "SETUP_SENT",
+                "outcome_at": detected_at.isoformat(),
+            }
+            from app.push_notifications import queue_trade_outcome_notification
+            queue_trade_outcome_notification(conn, setup_sent_event)
         conn.commit()
+
+    # The event is already durable in the same transaction as Setup History.
+    # Deliver after commit so push-provider latency never holds the DB lock.
+    if setup_sent_event is not None:
+        try:
+            from app.push_notifications import send_trade_outcome_notification
+            send_trade_outcome_notification(setup_sent_event)
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning(
+                "Setup-sent notification delivery deferred for %s: %s",
+                key, type(exc).__name__,
+            )
     return inserted
 
 

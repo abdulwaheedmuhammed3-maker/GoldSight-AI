@@ -54,7 +54,7 @@ describe("DeviceOutcomeNotification", () => {
     saveNotificationPreferences({ setups: true });
   });
 
-  it.each(["TRIGGERED", "TP1", "TP2", "TP3", "TP4", "SL"] as const)(
+  it.each(["SENT", "TRIGGERED", "TP1", "TP2", "TP3", "TP4", "SL"] as const)(
     "sends a device notification for %s",
     async (milestone) => {
       await notification.notify(event(milestone));
@@ -63,16 +63,21 @@ describe("DeviceOutcomeNotification", () => {
       expect(LocalNotifications.schedule).toHaveBeenCalledOnce();
       expect(vi.mocked(LocalNotifications.schedule).mock.calls[0][0].notifications[0].body).not.toContain("observed");
       const body = vi.mocked(LocalNotifications.schedule).mock.calls[0][0].notifications[0].body;
-      expect(body).toContain(milestone === "TRIGGERED" ? "entry reached" : "price");
+      expect(body).toContain(
+        milestone === "SENT" ? "saved to Setup History" :
+        milestone === "TRIGGERED" ? "entry reached" : "price",
+      );
       expect(body).not.toContain("detected");
       expect(body).not.toContain("observed");
       expect(LocalNotifications.schedule).toHaveBeenCalledWith(
         expect.objectContaining({
           notifications: [
             expect.objectContaining({
-              title: milestone === "TRIGGERED"
-                ? "XAUUSD · BUY SETUP TRIGGERED"
-                : milestone === "SL"
+              title: milestone === "SENT"
+                ? "XAUUSD · BUY SETUP SENT"
+                : milestone === "TRIGGERED"
+                  ? "XAUUSD · BUY SETUP TRIGGERED"
+                  : milestone === "SL"
                   ? "XAUUSD · Stop Loss hit"
                   : "XAUUSD · " + milestone + " reached",
               extra: expect.objectContaining({ milestone }),
