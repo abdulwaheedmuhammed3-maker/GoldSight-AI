@@ -150,3 +150,28 @@ def test_expired_nfem_snapshot_never_returns_old_api_rate_as_current():
     )
 
     assert result is None
+
+
+
+def test_economy_response_keeps_verified_nbs_gdp_when_cbn_feeds_are_unavailable(monkeypatch):
+    import app.nigeria_economy as economy
+
+    monkeypatch.setattr(
+        economy,
+        "_load_cached_sources",
+        lambda: (
+            {"nfem": [], "inflation": []},
+            {"nfem": "simulated CBN timeout", "inflation": "simulated CBN timeout"},
+            {
+                "nfem": {"last_successful_fetch": None},
+                "inflation": {"last_successful_fetch": None},
+            },
+        ),
+    )
+
+    payload = economy.get_nigeria_economy()
+
+    assert payload["status"] in {"PARTIAL", "OFFLINE"}
+    assert payload["indicators"]["gdp_growth"]["series"][-1]["period"] == "2026-Q3"
+    assert payload["indicators"]["gdp_growth"]["series"][-1]["value"] == 4.99
+    assert payload["latest"]["real_gdp_growth"]["value"] == 4.99
