@@ -1,1 +1,3 @@
 TradeSight Android overlay native sources. The CI workflow copies these into the generated Capacitor Android project and registers the plugin in MainActivity.
+
+V1 also has an optional Android foreground service for monitoring the existing server-side recorder. It polls `/api/v1/setups/recorder-status` and updates an ongoing notification with RUNNING, STALE, STOPPED, DEGRADED or OFFLINE. It does not run a second market scanner. The service is registered by `scripts/configure-android-overlay.py` in the signed APK build.
