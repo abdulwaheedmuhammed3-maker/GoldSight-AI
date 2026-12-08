@@ -280,7 +280,7 @@ def _merge_verified_nfem_history(points: list[dict[str, Any]]) -> list[dict[str,
     existing = by_period.get(fallback["period"])
     existing_date = _date(existing.get("observation_date")) if existing else None
     fallback_date = _date(fallback["observation_date"])
-    if existing is None or (existing_date and fallback_date and existing_date < fallback_date):
+    if existing is None or existing_date is None or (fallback_date and existing_date < fallback_date):
         by_period[fallback["period"]] = fallback
     return [by_period[key] for key in sorted(by_period)]
 
