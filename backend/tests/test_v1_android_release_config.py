@@ -93,8 +93,8 @@ def test_v1_private_push_routes_require_the_shared_demo_access_key() -> None:
         "/api/v1/push/fcm/register",
         "/api/v1/push/fcm/test",
     ):
-        assert f"demoApiFetch(\`\u0024{{API}}{path}\`" in frontend
-    assert 'fetch(`${API}/api/v1/push/public-key`' in frontend
+        assert f"demoApiFetch(`${{API}}{path}`" in frontend
+    assert "fetch(`${API}/api/v1/push/public-key`" in frontend
 
 
 def test_v1_account_summary_and_native_overlay_do_not_display_balance() -> None:
