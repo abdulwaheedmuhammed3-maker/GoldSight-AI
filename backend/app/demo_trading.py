@@ -1382,18 +1382,20 @@ def _demo_lot_size(symbol: str) -> float:
 
 
 def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
-    """Open fresh queued setups after account risk, lot sizing and margin checks."""
+    """Open queued setups only after a fresh executable quote and combined-risk checks."""
     open_count = int(conn.execute(
         "SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'"
     ).fetchone()["n"])
     opened = 0
     max_open_trades = _demo_open_trade_limit(account)
     timeframe_seconds = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1w": 604800}
+
     while open_count < max_open_trades:
         queued = conn.execute(
             """SELECT p.id AS pending_id, p.signal_key, h.id AS setup_id,
                       h.symbol, h.timeframe, h.side, h.signal_time, h.entry,
-                      h.stop_loss, h.take_profits, h.confidence
+                      h.stop_loss, h.take_profits, h.confidence,
+                      h.provider AS setup_provider, h.status AS setup_status
                FROM goldsight_demo_pending_orders p
                JOIN goldsight_setup_history h ON h.id=p.setup_id
                WHERE p.status='PENDING'
@@ -1413,7 +1415,11 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
         symbol = str(queued.get("symbol") or "").upper()
         side = str(queued.get("side") or "").upper()
         timeframe = str(queued.get("timeframe") or "").lower()
-        if symbol not in DEMO_SUPPORTED_SYMBOLS or side not in {"BUY", "SELL"} or not _valid_four_targets(side, queued.get("entry"), queued.get("stop_loss"), targets):
+        if (
+            symbol not in DEMO_SUPPORTED_SYMBOLS
+            or side not in {"BUY", "SELL"}
+            or not _valid_four_targets(side, queued.get("entry"), queued.get("stop_loss"), targets)
+        ):
             conn.execute(
                 "UPDATE goldsight_demo_pending_orders SET status='REJECTED', reason=%s WHERE id=%s",
                 ("Saved setup must contain four valid, correctly ordered take-profit levels.", queued["pending_id"]),
@@ -1432,10 +1438,45 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
             )
             continue
 
-        entry, stop = float(queued["entry"]), float(queued["stop_loss"])
-        if not _valid_trade_levels(side, entry, stop, targets[0]):
+        setup_status = str(queued.get("setup_status") or "").upper()
+        if setup_status not in {"DETECTED", "ACTIVE"}:
             conn.execute(
-                "UPDATE goldsight_demo_pending_orders SET status='REJECTED', reason='Saved setup has invalid entry, stop-loss or target levels.' WHERE id=%s",
+                "UPDATE goldsight_demo_pending_orders SET status='EXPIRED', reason=%s WHERE id=%s",
+                ("Setup History has already invalidated or completed this setup.", queued["pending_id"]),
+            )
+            continue
+
+        try:
+            from app.market_data_manager import get_tracked_quote
+            execution_quote = get_tracked_quote(symbol) or {}
+        except Exception:
+            execution_quote = {}
+        entry_check = _validate_demo_entry_quote(
+            symbol=symbol,
+            side=side,
+            planned_entry=float(queued["entry"]),
+            stop_loss=float(queued["stop_loss"]),
+            take_profits=targets,
+            setup_provider=queued.get("setup_provider"),
+            signal_time=signal_time,
+            quote=execution_quote,
+            now=now,
+        )
+        if entry_check["status"] == "WAIT":
+            # Keep FIFO order. A temporary provider outage must not create a stale fill.
+            break
+        if entry_check["status"] != "READY":
+            conn.execute(
+                "UPDATE goldsight_demo_pending_orders SET status='EXPIRED', reason=%s WHERE id=%s",
+                (str(entry_check.get("reason") or "Executable entry validation failed.")[:500], queued["pending_id"]),
+            )
+            continue
+
+        execution_entry = float(entry_check["entry"])
+        stop = float(queued["stop_loss"])
+        if not _valid_four_targets(side, execution_entry, stop, targets):
+            conn.execute(
+                "UPDATE goldsight_demo_pending_orders SET status='EXPIRED', reason='Live executable price invalidated the saved target layout.' WHERE id=%s",
                 (queued["pending_id"],),
             )
             continue
@@ -1451,17 +1492,20 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
         used_margin = float(conn.execute(
             "SELECT COALESCE(SUM(estimated_margin),0) AS total FROM goldsight_demo_trades WHERE status='OPEN'"
         ).fetchone()["total"] or 0)
+        open_risk_ngn = _open_demo_risk_exposure(conn)
+        effective_risk_pct = _effective_demo_risk_pct(account, open_risk_ngn)
+        if effective_risk_pct < MIN_RISK_PCT:
+            # Wait for another position to close or scale out; do not exceed the account-wide risk ceiling.
+            break
+
         sizing = demo_sizing_preview(
-            symbol=symbol, side=side, entry=entry, stop_loss=stop,
+            symbol=symbol, side=side, entry=execution_entry, stop_loss=stop,
             balance=float(account["balance"]), used_margin=used_margin,
-            risk_pct=float(account.get("risk_per_trade_pct") or DEFAULT_RISK_PCT),
+            risk_pct=effective_risk_pct,
         )
         if sizing.get("status") != "PASS":
-            conn.execute(
-                "UPDATE goldsight_demo_pending_orders SET status='REJECTED', reason=%s WHERE id=%s",
-                (str(sizing.get("reason") or "Demo risk or margin check failed.")[:500], queued["pending_id"]),
-            )
-            continue
+            # The setup can be retried while it remains fresh if risk or margin capacity improves.
+            break
 
         risk_amount = float(sizing["estimated_loss_ngn"])
         lot_size = float(sizing.get("recommended_lot") or DEMO_FIXED_LOTS.get(symbol) or 0.0)
@@ -1478,10 +1522,10 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
                RETURNING id""",
             (
                 queued["setup_id"], queued["signal_key"], symbol, timeframe, side,
-                entry, stop, float(targets[0]), risk_amount, now,
+                execution_entry, stop, float(targets[0]), risk_amount, now,
                 int(signal_time.timestamp()), lot_size, float(sizing["estimated_margin_ngn"]),
                 quote_rate, contract_size, json.dumps([float(value) for value in targets[:4]]),
-                float(queued.get("confidence") or 0), True, entry, 0.0, 0.0, 50.0,
+                float(queued.get("confidence") or 0), True, execution_entry, 0.0, 0.0, 50.0,
             ),
         ).fetchone()
         conn.execute(
@@ -1490,7 +1534,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
                WHERE id=%s""",
             (
                 now,
-                "Automatically opened in the demo account after risk and margin checks passed."
+                "Automatically opened at a fresh same-provider executable quote after risk and margin checks passed."
                 if inserted else "This setup already has a demo trade; duplicate execution prevented.",
                 queued["pending_id"],
             ),
@@ -1503,6 +1547,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
         "SELECT count(*) AS n FROM goldsight_demo_pending_orders WHERE status='PENDING'"
     ).fetchone()["n"])
     return opened, remaining
+
 
 
 def process_demo_market(
