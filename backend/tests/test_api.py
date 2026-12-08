@@ -812,6 +812,7 @@ def test_single_instrument_mci_endpoint_returns_only_requested_symbol(monkeypatc
         ("POST", "/api/v1/demo/risk?risk_pct=1"),
         ("POST", "/api/v1/demo/trades/1/take"),
         ("POST", "/api/v1/demo/trades/1/exit"),
+        ("GET", "/api/v1/demo/sizing-preview?symbol=XAUUSD&side=BUY&entry=4200&stop_loss=4190"),
         ("GET", "/api/v1/setups/history"),
         ("GET", "/api/v1/setups/performance"),
     ],
@@ -841,6 +842,38 @@ def test_shared_demo_route_accepts_configured_write_key(monkeypatch) -> None:
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+def test_demo_sizing_preview_accepts_configured_write_key(monkeypatch) -> None:
+    from app import demo_trading
+
+    write_token = "test-demo-write-token-with-more-than-24-chars"
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
+    monkeypatch.setattr(demo_trading, "get_demo_account", lambda: {
+        "currency": "NGN",
+        "balance": 300000.0,
+        "open_count": 1,
+        "max_open_trades": 3,
+        "risk_per_trade_pct": 1.0,
+        "max_margin_utilization_pct": 50.0,
+        "trades": [{"status": "OPEN", "estimated_margin": 12500.0}],
+    })
+    monkeypatch.setattr(
+        demo_trading,
+        "demo_sizing_preview",
+        lambda **kwargs: {"status": "PASS", "symbol": kwargs["symbol"]},
+    )
+
+    response = client.get(
+        "/api/v1/demo/sizing-preview?symbol=XAUUSD&side=BUY&entry=4200&stop_loss=4190",
+        headers={"X-Demo-Write-Token": write_token},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["account_balance_ngn"] == 300000.0
+    assert payload["open_positions"] == 1
+    assert payload["preview"] == {"status": "PASS", "symbol": "XAUUSD"}
 
 
 def test_legacy_demo_api_header_remains_compatible_with_write_token(monkeypatch) -> None:
