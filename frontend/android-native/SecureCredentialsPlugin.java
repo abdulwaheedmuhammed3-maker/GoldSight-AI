@@ -73,7 +73,7 @@ public final class SecureCredentialsPlugin extends Plugin {
     @PluginMethod
     public void setDemoWriteToken(PluginCall call) {
         try {
-            String token = call.getString("token", "");
+            String token = call.getString("token");
             if (token == null || token.trim().isEmpty()) {
                 call.reject("A non-empty TradeSight access key is required.");
                 return;
