@@ -125,7 +125,8 @@ public class TradeSightOverlayService extends Service {
   }
 
   private String notificationText() {
-    StringBuilder body = new StringBuilder();
+    StringBuilder body = new StringBuilder()
+      .append("Equity ").append(equity)
       .append("\nActive P/L ").append(activePnl)
       .append("\nOpen trades (").append(tradeCount()).append(")");
 
