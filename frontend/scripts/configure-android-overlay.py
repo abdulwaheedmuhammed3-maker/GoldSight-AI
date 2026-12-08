@@ -14,7 +14,7 @@ MANIFEST = ANDROID / "app/src/main/AndroidManifest.xml"
 if not ANDROID.exists() or not MANIFEST.exists():
     raise SystemExit("Generated Android project or manifest is missing.")
 JAVA.mkdir(parents=True, exist_ok=True)
-for name in ("TradeSightOverlayPlugin.java", "TradeSightOverlayService.java", "SecureCredentialsPlugin.java"):
+for name in ("TradeSightOverlayPlugin.java", "TradeSightOverlayService.java", "SecureCredentialsPlugin.java", "TradeSightBackgroundMonitorPlugin.java", "TradeSightBackgroundMonitorService.java"):
     shutil.copy2(NATIVE / name, JAVA / name)
 
 activity = JAVA / "MainActivity.java"
@@ -28,7 +28,7 @@ import_line = "import com.getcapacitor.BridgeActivity;"
 class_line = "public class MainActivity extends BridgeActivity {"
 if import_line not in src or class_line not in src:
     raise SystemExit("MainActivity does not match the expected Capacitor BridgeActivity structure.")
-for plugin_name in ("TradeSightOverlayPlugin", "SecureCredentialsPlugin"):
+for plugin_name in ("TradeSightOverlayPlugin", "SecureCredentialsPlugin", "TradeSightBackgroundMonitorPlugin"):
     package_import = "import com.tradesight.app." + plugin_name + ";"
     if package_import not in src:
         src = src.replace(import_line, import_line + "\n" + package_import, 1)
@@ -56,6 +56,9 @@ permissions = {
     "android.permission.SYSTEM_ALERT_WINDOW",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
+    "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+    "android.permission.POST_NOTIFICATIONS",
+    "android.permission.WAKE_LOCK",
 }
 existing = {p.get(ns+"name") for p in root.findall("uses-permission")}
 for permission in permissions - existing:
@@ -63,6 +66,16 @@ for permission in permissions - existing:
 app = root.find("application")
 if app is None:
     raise SystemExit("Manifest application element missing.")
+
+monitor_services = [s for s in app.findall("service") if s.get(ns+"name") == ".TradeSightBackgroundMonitorService"]
+if not monitor_services:
+    ET.SubElement(app, "service", {
+        ns+"name": ".TradeSightBackgroundMonitorService",
+        ns+"enabled": "true",
+        ns+"exported": "false",
+        ns+"foregroundServiceType": "dataSync",
+    })
+
 services = [s for s in app.findall("service") if s.get(ns+"name") == ".TradeSightOverlayService"]
 if not services:
     service = ET.SubElement(app, "service", {
