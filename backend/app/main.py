@@ -479,6 +479,116 @@ def _apply_batch_timeframe_context(
     )
 
 
+def _apply_v1_trade_quality_gates(
+    results: dict[str, dict],
+    context_diagnostics: dict[str, dict],
+    *,
+    minimum_aligned: int = 3,
+    minimum_confidence: int = 65,
+) -> dict[str, dict]:
+    """Fail closed unless a V1 setup has multi-timeframe, structure and liquidity confirmation.
+
+    The five alignment frames are 1W, 4H, 1H, 15M and 5M. Only fresh
+    completed-candle readings count. A confirmed direction also needs a
+    matching liquidity sweep, BOS/CHoCH and a minimum rule-alignment score.
+    The score is a filter, not a win-probability estimate.
+    """
+    required_timeframes = ("1w", "4h", "1h", "15m", "5m")
+    readings: dict[str, dict[str, str]] = {}
+
+    for frame in required_timeframes:
+        if frame in {"1w", "4h"}:
+            diagnostic = context_diagnostics.get(frame) or {}
+            status = str(diagnostic.get("status") or "OFFLINE").upper()
+            trend = str(diagnostic.get("trend") or "UNKNOWN").upper()
+        else:
+            market_data = results.get(frame) or {}
+            signal = market_data.get("signal") if isinstance(market_data.get("signal"), dict) else {}
+            status = str(market_data.get("candle_status") or market_data.get("status") or "OFFLINE").upper()
+            trend = str(signal.get("trend") or "UNKNOWN").upper()
+        readings[frame] = {"status": status, "trend": trend}
+
+    for timeframe, market_data in results.items():
+        if not isinstance(market_data, dict):
+            continue
+        signal = market_data.get("signal")
+        if not isinstance(signal, dict):
+            continue
+        side = str(signal.get("status") or signal.get("side") or "").upper()
+        if side not in {"BUY", "SELL"}:
+            continue
+
+        expected = "BULLISH" if side == "BUY" else "BEARISH"
+        aligned = [
+            frame for frame in required_timeframes
+            if readings[frame]["status"] == "LIVE"
+            and readings[frame]["trend"] == expected
+        ]
+        structure = signal.get("structure_evidence") if isinstance(signal.get("structure_evidence"), dict) else {}
+        sweep = signal.get("liquidity_sweep_evidence") if isinstance(signal.get("liquidity_sweep_evidence"), dict) else {}
+        has_structure_shift = bool(
+            structure.get("bullish_bos" if side == "BUY" else "bearish_bos")
+            or structure.get("bullish_choch" if side == "BUY" else "bearish_choch")
+        )
+        has_liquidity_sweep = bool(sweep.get("bullish" if side == "BUY" else "bearish"))
+        try:
+            score = float(signal.get("confidence"))
+        except (TypeError, ValueError, OverflowError):
+            score = float("nan")
+
+        confluence = {
+            "direction": side,
+            "aligned_count": len(aligned),
+            "minimum_required": minimum_aligned,
+            "aligned_timeframes": aligned,
+            "required_timeframes": list(required_timeframes),
+            "weekly_required": False,
+            "weekly_status": readings["1w"]["status"],
+            "weekly_trend": readings["1w"]["trend"],
+            "four_hour_status": readings["4h"]["status"],
+            "four_hour_trend": readings["4h"]["trend"],
+            "passed": len(aligned) >= minimum_aligned,
+            "role": "ENTRY_GATE",
+        }
+        signal["timeframe_confluence"] = confluence
+
+        blockers: list[str] = []
+        if len(aligned) < minimum_aligned:
+            blockers.append(
+                f"Only {len(aligned)}/5 required timeframes align; at least {minimum_aligned} fresh aligned readings from 1W, 4H, 1H, 15M and 5M are required."
+            )
+        if not has_liquidity_sweep:
+            blockers.append("A directionally matching liquidity sweep is required before a V1 entry.")
+        if not has_structure_shift:
+            blockers.append("A directionally matching BOS or CHoCH is required before a V1 entry.")
+        if not math.isfinite(score) or score < minimum_confidence:
+            blockers.append(
+                f"Signal alignment score is below the minimum required score of {minimum_confidence}."
+            )
+
+        if blockers:
+            signal.update({
+                "status": "NO SETUP",
+                "side": "NO SETUP",
+                "setup_state": "DEVELOPING",
+                "candidate_side": side,
+                "entry": None,
+                "stop_loss": None,
+                "take_profits": [],
+                "rr": None,
+                "trade_type": "NO TRADE",
+                "news_context": None,
+                "news_context_status": "NO_ACTIVE_SETUP",
+                "pending_conditions": blockers,
+                "reasons": list(signal.get("reasons") or []) + blockers,
+            })
+        else:
+            signal["pending_conditions"] = []
+            signal["setup_state"] = "CONFIRMED"
+
+    return results
+
+
 def _select_highest_correlated_trade_timeframe(results: dict[str, dict]) -> str | None:
     """Name the setup after the highest aligned execution timeframe.
 
@@ -2756,6 +2866,8 @@ def market_batch(symbol: str):
         data["market_intelligence"] = _market_intelligence(data, timeframe)
         results[timeframe] = data
         analysis_timings_ms[timeframe] = round((perf_counter() - analysis_started) * 1000, 1)
+
+    _apply_v1_trade_quality_gates(results, context_diagnostics)
 
     from app.setup_history import active_setup_count, MAX_ACTIVE_SETUPS_PER_SYMBOL
     active_count = active_setup_count(symbol)
