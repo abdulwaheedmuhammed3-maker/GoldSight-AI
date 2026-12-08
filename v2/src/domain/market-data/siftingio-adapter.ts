@@ -41,6 +41,27 @@ export class SiftingIoHttpError extends Error {
   }
 }
 
+const HISTORY_CACHE_TTL_MS = 5 * 60_000;
+const HISTORY_REQUEST_SPACING_MS = 1_000;
+const DEFAULT_HISTORY_RATE_LIMIT_MS = 15 * 60_000;
+const MONTHLY_HISTORY_QUOTA_COOLDOWN_MS = 24 * 60 * 60_000;
+const MAX_HISTORY_RATE_LIMIT_MS = 6 * 60 * 60_000;
+
+/** Convert a provider HTTP 429 into a shared, conservative history cooldown. */
+export function getSiftingIoHistoryCooldownMs(
+  error: unknown,
+  previousDelayMs = DEFAULT_HISTORY_RATE_LIMIT_MS,
+): number {
+  if (!(error instanceof SiftingIoHttpError) || error.status !== 429) return 0;
+  if (/monthly rest quota exhausted/i.test(error.message)) {
+    return Math.max(MONTHLY_HISTORY_QUOTA_COOLDOWN_MS, error.retryAfterMs);
+  }
+  return Math.min(
+    MAX_HISTORY_RATE_LIMIT_MS,
+    Math.max(DEFAULT_HISTORY_RATE_LIMIT_MS, previousDelayMs, error.retryAfterMs),
+  );
+}
+
 export function parseSiftingIoRetryAfter(
   header: string | null,
   nowMs = Date.now(),
@@ -77,9 +98,13 @@ export async function siftingIoResponseError(response: Response, operation: stri
   }
   const message = operation + " returned HTTP " + response.status + (detail ? ": " + detail : ".");
   if (response.status === 429) {
-    // Never immediately retry an exhausted quota. When the provider omits
-    // Retry-After, use a conservative one-minute cooldown.
-    const retryAfterMs = Math.max(60_000, parseSiftingIoRetryAfter(response.headers.get("Retry-After")));
+    // History requests are account-quota backed. Use a longer default cooldown
+    // and honour an explicit provider Retry-After when it is longer.
+    const monthlyQuotaExhausted = /monthly rest quota exhausted/i.test(message);
+    const minimumDelayMs = monthlyQuotaExhausted
+      ? MONTHLY_HISTORY_QUOTA_COOLDOWN_MS
+      : DEFAULT_HISTORY_RATE_LIMIT_MS;
+    const retryAfterMs = Math.max(minimumDelayMs, parseSiftingIoRetryAfter(response.headers.get("Retry-After")));
     return new SiftingIoHttpError(message, response.status, retryAfterMs);
   }
   return new SiftingIoHttpError(message, response.status, 0);
@@ -380,6 +405,17 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
   private readonly subscribed = new Set<string>();
   private readonly pendingInitialSnapshots = new Set<string>();
   private readonly lastTickTime = new Map<string, number>();
+  /** Reuse large source intervals to derive smaller and aggregated chart timeframes. */
+  private readonly sourceHistoryCache = new Map<string, {
+    bars: readonly HistoricalCandle[];
+    fetchedAtMs: number;
+    limit: number;
+  }>();
+  /** Serialize history calls across all symbols using this adapter instance. */
+  private historyRequestQueue: Promise<void> = Promise.resolve();
+  private nextHistoryRequestAtMs = 0;
+  private historyBackoffUntilMs = 0;
+  private historyRateLimitDelayMs = DEFAULT_HISTORY_RATE_LIMIT_MS;
 
 
   /**
@@ -926,6 +962,105 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     };
   }
 
+
+  private async fetchSourceHistory(
+    instrumentId: string,
+    sourceTimeframe: string,
+    sourceSeconds: number,
+    sourceLimit: number,
+    url: URL,
+  ): Promise<readonly HistoricalCandle[]> {
+    const cacheKey = instrumentId + ":" + sourceTimeframe;
+    const readCache = (): readonly HistoricalCandle[] | null => {
+      const cached = this.sourceHistoryCache.get(cacheKey);
+      if (
+        cached &&
+        cached.limit >= sourceLimit &&
+        Date.now() - cached.fetchedAtMs <= HISTORY_CACHE_TTL_MS
+      ) return cached.bars.slice(-sourceLimit);
+      return null;
+    };
+
+    const cachedBeforeQueue = readCache();
+    if (cachedBeforeQueue) return cachedBeforeQueue;
+
+    let releaseQueue: () => void = () => undefined;
+    const previousRequest = this.historyRequestQueue;
+    this.historyRequestQueue = new Promise<void>((resolve) => { releaseQueue = resolve; });
+    await previousRequest;
+
+    try {
+      // A different timeframe/symbol may have populated the same source cache
+      // while this request waited in the queue.
+      const cachedAfterQueue = readCache();
+      if (cachedAfterQueue) return cachedAfterQueue;
+
+      const remainingCooldownMs = this.historyBackoffUntilMs - Date.now();
+      if (remainingCooldownMs > 0) {
+        throw new SiftingIoHttpError(
+          "SiftingIO candle history cooldown is active; the last-known-good candles are being retained.",
+          429,
+          remainingCooldownMs,
+        );
+      }
+
+      const spacingMs = this.nextHistoryRequestAtMs - Date.now();
+      if (spacingMs > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, spacingMs));
+      }
+      const cooldownAfterWaitMs = this.historyBackoffUntilMs - Date.now();
+      if (cooldownAfterWaitMs > 0) {
+        throw new SiftingIoHttpError(
+          "SiftingIO candle history cooldown is active; the last-known-good candles are being retained.",
+          429,
+          cooldownAfterWaitMs,
+        );
+      }
+
+      this.nextHistoryRequestAtMs = Date.now() + HISTORY_REQUEST_SPACING_MS;
+      const response = await fetch(url, {
+        headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
+        cache: "no-store",
+      });
+      if (!response.ok) throw await siftingIoResponseError(response, "SiftingIO candle history");
+
+      const payload: unknown = await response.json();
+      if (!payload || typeof payload !== "object" || !Array.isArray((payload as { data?: unknown }).data)) {
+        throw new Error("SiftingIO returned an invalid candle history payload.");
+      }
+
+      const fetchedAtMs = Date.now();
+      const sourceBars = (payload as { data: unknown[] }).data
+        .map((row) => normalizeCandle(row, sourceSeconds, fetchedAtMs))
+        .filter((bar): bar is HistoricalCandle => bar !== null)
+        .sort((a, b) => a.time - b.time);
+      this.sourceHistoryCache.set(cacheKey, {
+        bars: sourceBars,
+        fetchedAtMs,
+        limit: sourceLimit,
+      });
+      return sourceBars.slice(-sourceLimit);
+    } catch (error) {
+      const localCooldown = error instanceof SiftingIoHttpError &&
+        /candle history cooldown is active/i.test(error.message);
+      if (!localCooldown) {
+        const cooldownMs = getSiftingIoHistoryCooldownMs(error, this.historyRateLimitDelayMs);
+        if (cooldownMs > 0) {
+          this.historyBackoffUntilMs = Math.max(this.historyBackoffUntilMs, Date.now() + cooldownMs);
+          if (!(error instanceof SiftingIoHttpError && /monthly rest quota exhausted/i.test(error.message))) {
+            this.historyRateLimitDelayMs = Math.min(
+              MAX_HISTORY_RATE_LIMIT_MS,
+              Math.max(this.historyRateLimitDelayMs * 2, cooldownMs),
+            );
+          }
+        }
+      }
+      throw error;
+    } finally {
+      releaseQueue();
+    }
+  }
+
   async loadCandles(
     instrumentId: string,
     timeframe: string,
@@ -960,21 +1095,13 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
     url.searchParams.set("limit", String(sourceLimit));
     url.searchParams.set("order", "desc");
 
-    const response = await fetch(url, {
-      headers: { "X-API-Key": this.apiKey, Accept: "application/json" },
-      cache: "no-store",
-    });
-    if (!response.ok) throw await siftingIoResponseError(response, "SiftingIO candle history");
-
-    const payload: unknown = await response.json();
-    if (!payload || typeof payload !== "object" || !Array.isArray((payload as { data?: unknown }).data)) {
-      throw new Error("SiftingIO returned an invalid candle history payload.");
-    }
-
-    const sourceBars = (payload as { data: unknown[] }).data
-      .map((row) => normalizeCandle(row, sourceSeconds, now))
-      .filter((bar): bar is HistoricalCandle => bar !== null)
-      .sort((a, b) => a.time - b.time);
+    const sourceBars = await this.fetchSourceHistory(
+      instrumentId,
+      sourceTimeframe,
+      sourceSeconds,
+      sourceLimit,
+      url,
+    );
 
     const candles = timeframe === "45m" || timeframe === "2h"
       ? aggregateFixedTimeframeCandles(sourceBars, sourceSeconds, TIMEFRAME_SECONDS[timeframe], now)
