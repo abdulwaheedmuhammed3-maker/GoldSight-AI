@@ -331,7 +331,8 @@ def _validate_demo_entry_quote(
     if not setup_provider or not same_provider_source(setup_provider, quote.get("provider")):
         return result
     quote_type = str(quote.get("quote_type") or "").lower()
-    if "snapshot" in quote_type or "cached" in quote_type:
+    # Demo CFD execution must not use spot/reference or historical snapshots as broker fills.
+    if quote_type != "broker_quote":
         return result
 
     try:
