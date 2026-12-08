@@ -28,6 +28,7 @@ def _stream_url_for_key(key: str) -> str:
 APPLICATION_PING_INTERVAL_SECONDS = 20.0
 STARTUP_STAGGER_SECONDS = 15.0
 MAX_CONNECTION_RETRY_SECONDS = 60.0
+STABLE_CONNECTION_RESET_SECONDS = 300.0
 STALE_AFTER_SECONDS = 30.0
 FUTURE_TOLERANCE_SECONDS = 5.0
 TIMEFRAME_SECONDS = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400}
@@ -812,7 +813,7 @@ def _next_retry_delay(previous_seconds: float, close_reason: str | None) -> floa
     reason = str(close_reason or "").lower().replace("_", " ")
     if "max connections" in reason:
         return min(max(previous * 2, 15.0), MAX_CONNECTION_RETRY_SECONDS)
-    return min(previous * 2, 30.0)
+    return min(previous * 2, MAX_CONNECTION_RETRY_SECONDS)
 
 
 def _send_application_pings(ws: websocket.WebSocketApp) -> None:
@@ -1235,6 +1236,7 @@ def _run() -> None:
         )
         with _lock:
             _ws = app
+        connection_started_at = time.monotonic()
         try:
             # SiftingIO's documented keepalive is the JSON application ping.
             # Do not originate RFC 6455 control pings: some provider edges do
@@ -1250,6 +1252,13 @@ def _run() -> None:
                 if _ws is app:
                     _ws = None
         state = get_xau_stream_status()
+        connection_duration = time.monotonic() - connection_started_at
+        if connection_duration >= STABLE_CONNECTION_RESET_SECONDS:
+            retry_seconds = 1.0
+            LOGGER.info(
+                "SiftingIO reconnect backoff reset after stable connection duration_seconds=%.1f",
+                connection_duration,
+            )
         close_reason = str(state.get("last_close_reason") or state.get("last_error") or "")
         retry_seconds = _next_retry_delay(retry_seconds, close_reason)
         LOGGER.warning(
