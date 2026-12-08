@@ -26,6 +26,22 @@ type OverlayPlugin = {
 }
 const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
 
+type AndroidMonitorStatus = {
+  running: boolean
+  backendStatus: 'CHECKING' | 'RUNNING' | 'STALE' | 'STOPPED' | 'DEGRADED' | 'OFFLINE' | 'UNKNOWN'
+  message: string
+  lastPollAt: string
+  lastCheckedAt: string
+  stopReason: string
+}
+type AndroidMonitorPlugin = {
+  start(): Promise<AndroidMonitorStatus>
+  stop(): Promise<AndroidMonitorStatus>
+  getStatus(): Promise<AndroidMonitorStatus>
+}
+const TradeSightBackgroundMonitor = registerPlugin<AndroidMonitorPlugin>('TradeSightBackgroundMonitor')
+
+
 // All Render frontends use this one shared backend; do not allow per-site API overrides.
 const API = 'https://goldsight-ai-api.onrender.com'
 type TF = '1m' | '5m' | '15m' | '30m' | '45m' | '1h' | '2h' | '4h' | '1d' | '1w' | '1M'
@@ -1107,6 +1123,14 @@ export default function App() {
   const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
   const [showAllHistory, setShowAllHistory] = useState(false)
   const [historyFilter, setHistoryFilter] = useState<'ALL'|'ACTIVE'|'VOID'|'SL_HIT'|'TP_HIT'>('ALL')
+
+  const isAndroidNative = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android'
+  const [androidMonitorStatus, setAndroidMonitorStatus] = useState<AndroidMonitorStatus>({
+    running: false, backendStatus: 'UNKNOWN', message: 'Android background monitoring is off.',
+    lastPollAt: '', lastCheckedAt: '', stopReason: '',
+  })
+  const [androidMonitorBusy, setAndroidMonitorBusy] = useState(false)
+
   const [overlayEnabled, setOverlayEnabled] = useState(() => Capacitor.isNativePlatform() && readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) === true)
   const [overlayStatus, setOverlayStatus] = useState(() => Capacitor.isNativePlatform() && readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) ? 'Floating panel is active' : 'Floating panel is off')
   const [pushEnabled, setPushEnabled] = useState(false)
@@ -2948,6 +2972,64 @@ export default function App() {
     }).catch(error => setOverlayStatus(error instanceof Error ? error.message : 'Could not update floating panel.'))
   }, [overlayEnabled, overlayBalanceText, overlayEquityText, overlayActivePnlText, demoPnlSummary.floatingPnl, overlayOpenTradesJson])
 
+
+  useEffect(() => {
+    if (!isAndroidNative) return
+    let active = true
+    const refreshStatus = async () => {
+      if (!active || document.visibilityState !== 'visible') return
+      try {
+        const status = await TradeSightBackgroundMonitor.getStatus()
+        if (active) setAndroidMonitorStatus(status)
+      } catch (error) {
+        if (active) setAndroidMonitorStatus(previous => ({
+          ...previous,
+          message: error instanceof Error ? error.message : 'Could not read Android monitoring status.',
+        }))
+      }
+    }
+    void refreshStatus()
+    const timer = window.setInterval(() => { void refreshStatus() }, 15000)
+    const onVisibilityChange = () => { if (document.visibilityState === 'visible') void refreshStatus() }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      active = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [isAndroidNative])
+
+  const toggleAndroidBackgroundMonitor = async () => {
+    if (!isAndroidNative) {
+      setAndroidMonitorStatus(previous => ({
+        ...previous, message: 'V1 Android background monitoring is available in the installed Android APK only.',
+      }))
+      return
+    }
+    if (androidMonitorBusy) return
+    setAndroidMonitorBusy(true)
+    try {
+      if (androidMonitorStatus.running) {
+        await TradeSightBackgroundMonitor.stop()
+      } else {
+        let permission = await PushNotifications.checkPermissions()
+        if (permission.receive !== 'granted') permission = await PushNotifications.requestPermissions()
+        if (permission.receive !== 'granted') {
+          throw new Error('Allow TradeSight notifications in Android Settings before starting background monitoring.')
+        }
+        await TradeSightBackgroundMonitor.start()
+      }
+      setAndroidMonitorStatus(await TradeSightBackgroundMonitor.getStatus())
+    } catch (error) {
+      setAndroidMonitorStatus(previous => ({
+        ...previous,
+        message: error instanceof Error ? error.message : 'Could not change Android background monitoring.',
+      }))
+    } finally {
+      setAndroidMonitorBusy(false)
+    }
+  }
+
   const toggleFloatingOverlay = async () => {
     if (!Capacitor.isNativePlatform()) {
       setOverlayStatus('Floating panel is available in the Android app only.')
@@ -3959,6 +4041,22 @@ export default function App() {
       <div className="settings-group"><span>Data refresh</span><p className="muted">BTCUSD uses its automatic Binance price stream. Other instruments use their configured backend market-data providers. News, technology and remote-job feeds share one 10-second refresh scheduler while the app is visible. Refreshing checks for new items; it does not guarantee a new headline every 10 seconds.</p><button className="refresh" type="button" disabled={settingsMarketRefreshing} aria-busy={settingsMarketRefreshing} onClick={() => void refreshMarketDataFromSettings()}>{settingsMarketRefreshing ? 'Refreshing market data…' : '↻ Refresh market data now'}</button><p className="muted" role="status" aria-live="polite">{settingsMarketRefreshStatus || 'Tap refresh to request fresh quotes and candle analysis. The result will appear here.'}</p></div>
       
     
+      <div className="profile-settings-divider"></div>
+      <section className="settings-notifications settings-notifications-compact">
+        <div className="profile-subsection-heading">
+          <div>
+            <p className="eyebrow">ANDROID BACKGROUND SERVICE</p>
+            <h3>Background monitoring</h3>
+            <p className="muted">Keep a persistent Android notification showing the health of the existing TradeSight server scanner.</p>
+          </div>
+          <span className="history-count">{!isAndroidNative ? 'APK ONLY' : androidMonitorStatus.running ? androidMonitorStatus.backendStatus : 'STOPPED'}</span>
+        </div>
+        <p className="muted" role="status" aria-live="polite">{androidMonitorStatus.message}</p>
+        <button className="refresh" type="button" onClick={() => void toggleAndroidBackgroundMonitor()} disabled={!isAndroidNative || androidMonitorBusy}>
+          {androidMonitorBusy ? 'Updating monitoring…' : androidMonitorStatus.running ? 'Stop background monitoring' : 'Start background monitoring'}
+        </button>
+        <p className="muted">This service checks server scan status every 60 seconds. Signal scanning and demo position management remain on the backend; V1 does not start a second local scanner. Android can still limit or stop long-running services.</p>
+      </section>
       <div className="profile-settings-divider"></div>
       <section className="settings-notifications settings-notifications-compact">
       <div className="profile-subsection-heading"><div><p className="eyebrow">ALERT DELIVERY</p><h3>Notifications</h3><p className="muted">Choose what TradeSight can alert you about.</p></div><span className="history-count">{pushEnabled ? 'PUSH ON' : 'PUSH OFF'}</span></div>
