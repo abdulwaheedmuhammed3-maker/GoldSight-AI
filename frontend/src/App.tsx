@@ -3768,23 +3768,11 @@ export default function App() {
       <div className="panel-head"><div><p className="eyebrow">PAST SETUPS · PRICE-TRACKED</p><h2>Setup History</h2></div><span className="history-count">{history.length} saved</span></div>
       <div className="news-filters history-status-filters">{[{id:'ALL',label:'All'},{id:'ACTIVE',label:'Active'},{id:'VOID',label:'Void'},{id:'SL_HIT',label:'SL hit'},{id:'TP_HIT',label:'TP hit'}].map(filter => <button key={filter.id} className={historyFilter===filter.id?'selected':''} onClick={() => {setHistoryFilter(filter.id as typeof historyFilter);setShowAllHistory(false)}}>{filter.label}</button>)}</div>
       {history.length ? (() => {
-        const belongsToOpenPosition = (item: typeof history[number]) => demoOpenTrades.some((trade: any) => {
-          if (item.id != null && Number(trade.setup_id) === Number(item.id)) return true;
-          if (trade.setup_id != null || !item.candleTime) return false;
-          const candleSeconds = Math.floor(Date.parse(String(item.candleTime)) / 1000);
-          return Number.isFinite(candleSeconds) &&
-            String(trade.symbol || '').toUpperCase() === item.symbol &&
-            String(trade.timeframe || '').toLowerCase() === String(item.tf || '').toLowerCase() &&
-            String(trade.side || '').toUpperCase() === item.side &&
-            Number(trade.signal_candle_time) === candleSeconds;
-        });
-        const matchesFilter = (item: typeof history[number]) => {
-          if (belongsToOpenPosition(item)) return false;
-          return historyFilter === 'ALL' ||
-            (historyFilter === 'ACTIVE' ? ['DETECTED','ACTIVE'].includes(item.status || 'DETECTED') :
-            historyFilter === 'TP_HIT' ? ((item.targetsHit?.length || 0) > 0 || (item.status || '').startsWith('TP')) :
-            item.status === historyFilter);
-        };
+        const matchesFilter = (item: typeof history[number]) =>
+          historyFilter === 'ALL' ||
+          (historyFilter === 'ACTIVE' ? ['DETECTED','ACTIVE'].includes(item.status || 'DETECTED') :
+          historyFilter === 'TP_HIT' ? ((item.targetsHit?.length || 0) > 0 || (item.status || '').startsWith('TP')) :
+          item.status === historyFilter);
         const sorted = [...history].filter(matchesFilter).sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
         const visible = showAllHistory ? sorted : sorted.slice(0, 5);
         const groups = visible.reduce<Record<string, typeof visible>>((acc, item) => {
@@ -3812,8 +3800,6 @@ export default function App() {
                     String(trade.side || '').toUpperCase() === item.side &&
                     Number(trade.signal_candle_time) === candleSeconds;
                 });
-                // An open simulated position belongs only in Open Positions, never in Setup History.
-                if (linkedTrade?.status === 'OPEN') return null;
                 const linkedEvents = Array.isArray(linkedTrade?.tp_events) ? linkedTrade.tp_events : [];
                 const linkedEventTypes = linkedEvents.map((event: any) => String(event.event_type || '').toUpperCase());
                 const status = String(item.status || 'DETECTED').toUpperCase();
@@ -3860,7 +3846,10 @@ export default function App() {
                       <strong>{item.symbol}</strong>
                       <span className={'demo-trade-card-side ' + String(item.side).toLowerCase()}>{item.side} · {formatTimeframeLabel(item.tf)}{item.entry_style === 'SNIPER' ? ' · SNIPER' : ''}</span>
                     </div>
-                    <span className={'demo-trade-card-status ' + outcomeTone}>{outcomeLabel}</span>
+                    <div className="demo-trade-card-status-group">
+                      <span className={'demo-trade-card-status ' + outcomeTone}>{outcomeLabel}</span>
+                      {linkedTrade && <span className="demo-trade-card-status taken" title="The demo trading account already took this setup.">TAKEN BY TRADING ACCOUNT</span>}
+                    </div>
                   </div>
                   <div className="demo-trade-card-metrics">
                     <div><span>ENTRY</span><strong>{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</strong></div>
