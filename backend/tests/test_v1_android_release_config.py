@@ -84,7 +84,7 @@ def test_v1_private_push_routes_require_the_shared_demo_access_key() -> None:
     )
     for decorator in protected_routes:
         route_start = source.index(decorator)
-        route_end = source.find("\\n\\n@app.", route_start + len(decorator))
+        route_end = source.find(chr(10) + chr(10) + "@app.", route_start + len(decorator))
         route_block = source[route_start:route_end if route_end >= 0 else len(source)]
         assert "_require_demo_write_token(x_demo_write_token)" in route_block
     for path in (
