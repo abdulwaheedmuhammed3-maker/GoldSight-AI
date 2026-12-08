@@ -40,6 +40,7 @@ public final class TradeSightBackgroundMonitorWorker extends Worker {
     private static final String API_URL = "https://goldsight-ai-api.onrender.com/api/v1/setups/recorder-status";
     private static final String PREFS = "tradesight_v1_background_monitor";
     private static final String KEY_ENABLED = "enabled";
+    private static final String KEY_API_URL = "api_url";
     private static final String KEY_BACKEND_STATUS = "backend_status";
     private static final String KEY_MESSAGE = "message";
     private static final String KEY_LAST_POLL_AT = "last_poll_at";
@@ -63,9 +64,12 @@ public final class TradeSightBackgroundMonitorWorker extends Worker {
     }
 
     /** Enable a first check immediately and a persistent, battery-aware 15-minute schedule. */
-    public static void enable(Context context) {
+    public static void enable(Context context, String apiBaseUrl) {
         Context appContext = context.getApplicationContext();
+        String normalizedBaseUrl = apiBaseUrl.replaceAll("/+$", "");
+        String recorderStatusUrl = normalizedBaseUrl + "/api/v1/setups/recorder-status";
         preferences(appContext).edit()
+            .putString(KEY_API_URL, recorderStatusUrl)
             .putBoolean(KEY_ENABLED, true)
             .putString(KEY_BACKEND_STATUS, "CHECKING")
             .putString(KEY_MESSAGE, "Background checks are scheduled. Android will run them when network and power conditions allow.")
@@ -131,7 +135,8 @@ public final class TradeSightBackgroundMonitorWorker extends Worker {
 
         HttpURLConnection connection = null;
         try {
-            connection = (HttpURLConnection) new URL(API_URL).openConnection();
+            String apiUrl = prefs.getString(KEY_API_URL, API_URL);
+            connection = (HttpURLConnection) new URL(apiUrl).openConnection();
             connection.setRequestMethod("GET");
             connection.setConnectTimeout(12_000);
             connection.setReadTimeout(12_000);
