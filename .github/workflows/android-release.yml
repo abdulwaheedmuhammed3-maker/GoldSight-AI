@@ -108,7 +108,7 @@ jobs:
           python scripts/configure-android-signing.py
 
       - name: Install Android SDK platform
-        run: sdkmanager "platforms;android-37" "build-tools;36.0.0"
+        run: sdkmanager --channel=3 "platforms;android-37" "build-tools;37.0.0"
 
       - name: Build signed release APK
         working-directory: frontend/android
@@ -129,7 +129,7 @@ jobs:
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
-          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           if [ ! -x "$APKSIGNER" ]; then
             echo "apksigner not found at $APKSIGNER"
             find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f -print
