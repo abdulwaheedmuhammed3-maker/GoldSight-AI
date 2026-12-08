@@ -8,6 +8,13 @@ on:
       - 'frontend/**'
       - 'backend/**'
       - '.github/workflows/android-build.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - 'backend/**'
+      - '.github/workflows/android-build.yml'
+      - '.github/workflows/android-release.yml'
 
 permissions:
   contents: read
