@@ -43,7 +43,7 @@ const TradeSightBackgroundMonitor = registerPlugin<AndroidMonitorPlugin>('TradeS
 
 
 // All Render frontends use this one shared backend; do not allow per-site API overrides.
-const API = 'https://goldsight-ai-api.onrender.com'
+import { API_BASE_URL as API } from './api'
 type TF = '1m' | '5m' | '15m' | '30m' | '45m' | '1h' | '2h' | '4h' | '1d' | '1w' | '1M'
 type ContextTF = '1M' | '1w' | '1d' | '4h'
 const CONTEXT_FRAME_SECONDS: Readonly<Record<ContextTF, number>> = { '1M': 2_678_400, '1w': 604_800, '1d': 86_400, '4h': 14_400 }
