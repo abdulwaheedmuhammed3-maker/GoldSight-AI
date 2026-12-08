@@ -1325,8 +1325,11 @@ def demo_sizing_preview_endpoint(
     side: str = Query(..., pattern="^(BUY|SELL|buy|sell)$"),
     entry: float = Query(..., gt=0),
     stop_loss: float = Query(..., gt=0),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
 ):
     """Read-only preview of fixed demo lot risk, NGN conversion and margin capacity."""
+    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
     from app.demo_trading import get_demo_account, demo_sizing_preview
     try:
         account = get_demo_account()
