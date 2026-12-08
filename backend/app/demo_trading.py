@@ -366,7 +366,8 @@ def _validate_demo_entry_quote(
             return result
         spread = float(spread_raw)
         if (
-            not all(math.isfinite(value) and value > 0 for value in (bid, ask, spread))
+            not all(math.isfinite(value) and value > 0 for value in (bid, ask))
+            or not math.isfinite(spread) or spread < 0
             or ask < bid
             or abs((ask - bid) - spread) > max(1e-8, abs(spread) * 1e-6)
         ):
