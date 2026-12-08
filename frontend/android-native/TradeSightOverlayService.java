@@ -152,7 +152,7 @@ public class TradeSightOverlayService extends Service {
       "TradeSight Trading Account",
       NotificationManager.IMPORTANCE_LOW
     );
-    channel.setDescription("Persistent balance, equity, active P/L and open trades.");
+    channel.setDescription("Persistent equity, active P/L and open trades.");
     channel.setShowBadge(false);
     channel.enableVibration(false);
     channel.setSound(null, null);
@@ -466,7 +466,6 @@ public class TradeSightOverlayService extends Service {
       try { wm.removeView(panel); } catch (Exception ignored) {}
       panel = null;
     }
-    balanceValueView = null;
     equityValueView = null;
     pnlValueView = null;
     tradeCountView = null;
