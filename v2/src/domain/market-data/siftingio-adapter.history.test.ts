@@ -76,8 +76,8 @@ describe("SiftingIO stream-session rate-limit handling", () => {
     });
     const error = await siftingIoStreamSessionResponseError(response);
 
-    expect(error.retryAfterMs).toBe(30_000);
-    expect(getSiftingIoStreamSessionCooldownMs(error)).toBe(30_000);
+    expect(error.retryAfterMs).toBe(60_000);
+    expect(getSiftingIoStreamSessionCooldownMs(error)).toBe(60_000);
     expect(getSiftingIoHistoryCooldownMs(error)).toBe(15 * 60_000);
   });
 
@@ -95,7 +95,7 @@ describe("SiftingIO stream-session rate-limit handling", () => {
     expect(getSiftingIoStreamSessionCooldownMs(
       new SiftingIoHttpError("temporary", 429, 0),
       15 * 60_000,
-    )).toBe(5 * 60_000);
+    )).toBe(10 * 60_000);
   });
 });
 
