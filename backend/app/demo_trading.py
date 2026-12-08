@@ -24,12 +24,17 @@ MAX_MARGIN_UTILIZATION = 0.50
 MAX_TOTAL_OPEN_RISK_PCT = 10.0
 MAX_ENTRY_DRIFT_R = 0.20
 
-# XAUUSD and BTCUSD retain the user's selected fixed demo volumes.
-DEMO_FIXED_LOTS = {"XAUUSD": 0.01, "BTCUSD": 0.03}
-# Supported Forex pairs are sized dynamically from the account risk setting.
+# User-selected fixed demo volumes. Every fixed volume still has to pass
+# the account risk-budget and 50% margin-utilization checks before entry.
+DEMO_FIXED_LOTS = {
+    "XAUUSD": 0.01,
+    "BTCUSD": 0.03,
+    "EURUSD": 0.08,
+    "GBPUSD": 0.08,
+}
+# Other supported Forex pairs are sized dynamically from the account risk setting.
 DEMO_DYNAMIC_SYMBOLS = (
-    "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
-    "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
+    "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
 )
 DEMO_SUPPORTED_SYMBOLS = frozenset(DEMO_FIXED_LOTS) | frozenset(DEMO_DYNAMIC_SYMBOLS)
 DEMO_MIN_DYNAMIC_LOT = 0.01
