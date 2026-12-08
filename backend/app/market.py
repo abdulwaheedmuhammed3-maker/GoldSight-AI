@@ -67,10 +67,13 @@ def _provider_auth_failure_active(symbol: str, provider: str) -> bool:
 # timeframes. Permit moderate parallelism while keeping a process-wide ceiling
 # on provider calls; the setting is bounded to avoid unrestrained fan-out.
 try:
-    _configured_market_fetch_concurrency = int(os.getenv("MARKET_FETCH_MAX_CONCURRENCY", "12"))
+    _configured_market_fetch_concurrency = int(os.getenv("MARKET_FETCH_MAX_CONCURRENCY", "3"))
 except ValueError:
-    _configured_market_fetch_concurrency = 12
-MARKET_FETCH_MAX_CONCURRENCY = max(2, min(12, _configured_market_fetch_concurrency))
+    _configured_market_fetch_concurrency = 3
+# Keep upstream fan-out modest on the existing 0.15-vCPU Render instance.
+# Environment overrides remain bounded so a stale high setting cannot recreate
+# the previous twelve-request burst.
+MARKET_FETCH_MAX_CONCURRENCY = max(1, min(4, _configured_market_fetch_concurrency))
 MARKET_FETCH_SEMAPHORE = BoundedSemaphore(MARKET_FETCH_MAX_CONCURRENCY)
 
 # OANDA account instrument metadata changes rarely; cache the account catalogue

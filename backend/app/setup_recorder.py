@@ -22,13 +22,13 @@ logger = logging.getLogger(__name__)
 POLL_SECONDS = max(30, int(os.getenv("SETUP_RECORDER_INTERVAL_SECONDS", "30")))
 NEWS_POLL_SECONDS = max(60, int(os.getenv("NEWS_MONITOR_INTERVAL_SECONDS", "300")))
 try:
-    _configured_scan_concurrency = int(os.getenv("SETUP_RECORDER_SCAN_CONCURRENCY", "3"))
+    _configured_scan_concurrency = int(os.getenv("SETUP_RECORDER_SCAN_CONCURRENCY", "2"))
 except ValueError:
-    _configured_scan_concurrency = 3
-# Market scans are I/O-bound. Use an explicit pool so Python's default executor
-# size (which can be only five workers on a one-CPU host) cannot serialize scans.
-# market.py still applies a separate process-wide cap to upstream provider calls.
-SCAN_CONCURRENCY = max(1, min(4, _configured_scan_concurrency))
+    _configured_scan_concurrency = 2
+# A scan fans out internally across several candle timeframes. Keep only two
+# instruments in that pipeline at once on the small production CPU allocation.
+# market.py and market_batch apply additional provider-level concurrency caps.
+SCAN_CONCURRENCY = max(1, min(2, _configured_scan_concurrency))
 _SCAN_EXECUTOR = ThreadPoolExecutor(
     max_workers=SCAN_CONCURRENCY,
     thread_name_prefix="tradesight-market-scan",

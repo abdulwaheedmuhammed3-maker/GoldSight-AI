@@ -1928,3 +1928,54 @@ def test_biquote_market_returns_real_history_when_live_quote_is_unavailable(monk
     assert len(result["candles"]) == 45
     assert result["provider"] == "BiQuote REST OHLC · historical candles"
 
+
+
+
+def test_all_execution_frames_have_bounded_history_cache_windows():
+    from app import main
+    from app import market
+
+    assert set(main.EXECUTION_TIMEFRAMES).issubset(main._CONTEXT_FRAME_CACHE_TTL_SECONDS)
+    assert main._CONTEXT_FRAME_CACHE_TTL_SECONDS["1m"] < main._CONTEXT_FRAME_CACHE_TTL_SECONDS["5m"]
+    assert main._CONTEXT_FRAME_CACHE_TTL_SECONDS["5m"] < main._CONTEXT_FRAME_CACHE_TTL_SECONDS["15m"]
+    assert 1 <= main.MARKET_BATCH_FETCH_CONCURRENCY <= 3
+    assert 1 <= market.MARKET_FETCH_MAX_CONCURRENCY <= 4
+
+
+def test_execution_timeframe_history_cache_reuses_unchanged_5m_candles(monkeypatch):
+    from app import main
+
+    main._CONTEXT_FRAME_MARKET_CACHE.clear()
+    calls = []
+    candles = [{"time": 1_800_000_000, "open": 2300, "high": 2301, "low": 2299, "close": 2300}]
+
+    def fake_fetch(symbol, timeframe):
+        calls.append((symbol, timeframe))
+        return {"symbol": symbol, "timeframe": timeframe, "status": "LIVE", "candles": candles}
+
+    monkeypatch.setattr(main, "fetch_market", fake_fetch)
+    first = main._fetch_cached_context_market("XAUUSD", "5m")
+    second = main._fetch_cached_context_market("XAUUSD", "5m")
+
+    assert calls == [("XAUUSD", "5m")]
+    assert first is not second
+    assert second["candles"] is candles
+
+
+def test_45m_history_cache_uses_aligned_timeframe_fetcher(monkeypatch):
+    from app import main
+
+    main._CONTEXT_FRAME_MARKET_CACHE.clear()
+    calls = []
+
+    def fake_fetch(symbol, timeframe):
+        calls.append((symbol, timeframe))
+        return {"symbol": symbol, "timeframe": timeframe, "status": "LIVE", "candles": [{"time": 1}]}
+
+    monkeypatch.setattr(main, "fetch_timeframe_market", fake_fetch)
+    monkeypatch.setattr(main, "fetch_market", lambda *args, **kwargs: pytest.fail("45m must use the aligned timeframe fetcher"))
+
+    main._fetch_cached_context_market("EURUSD", "45m")
+    main._fetch_cached_context_market("EURUSD", "45m")
+
+    assert calls == [("EURUSD", "45m")]

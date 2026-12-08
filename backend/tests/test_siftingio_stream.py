@@ -624,3 +624,9 @@ def test_websocket_error_detail_redacts_configured_api_key(monkeypatch):
     assert "secret+sifting-key" not in detail
     assert "secret%2Bsifting-key" not in detail
     assert "[REDACTED]" in detail
+
+
+
+def test_standard_siftingio_disconnect_backoff_is_bounded_at_sixty_seconds():
+    assert stream._next_retry_delay(30.0, "ping timeout") == 60.0
+    assert stream._next_retry_delay(60.0, "provider closed connection") == 60.0

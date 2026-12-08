@@ -89,11 +89,21 @@ def _require_demo_write_token(supplied_token: str | None) -> None:
         raise HTTPException(status_code=403, detail="Demo write authorization failed.")
 
 
-# Coalesce concurrent internal V1 scanner requests for the same instrument.
-# The public batch endpoint remains uncached so the dashboard always requests
-# a fresh, complete snapshot; the short TTL only removes duplicate scanner work.
+# Coalesce duplicate internal requests for one instrument during a poll cycle.
+# Keep this shorter than the recorder's 30-second cadence so signal analysis
+# still runs on every scheduled poll; the public batch endpoint stays uncached.
 _MARKET_SCAN_BATCH_CACHE_TTL_SECONDS = 20.0
 _MARKET_SCAN_BATCH_CACHE: dict[str, tuple[float, dict]] = {}
+
+try:
+    _configured_market_batch_fetch_concurrency = int(
+        os.getenv("MARKET_BATCH_FETCH_CONCURRENCY", "3")
+    )
+except ValueError:
+    _configured_market_batch_fetch_concurrency = 3
+MARKET_BATCH_FETCH_CONCURRENCY = max(
+    1, min(3, _configured_market_batch_fetch_concurrency)
+)
 _MARKET_SCAN_BATCH_LOCKS: dict[str, Lock] = {}
 _MARKET_SCAN_BATCH_LOCKS_GUARD = Lock()
 
@@ -121,10 +131,25 @@ TRADE_TIMEFRAMES = ("4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m")
 
 def timeframe_display_label(timeframe: str) -> str:
     return timeframe if timeframe.endswith("m") else timeframe.upper()
+# Cache candle history according to how quickly each frame can change. The
+# market watch quote is refreshed independently by the quote trackers, while
+# signal eligibility still validates completed-candle timestamps and freshness.
 _CONTEXT_FRAME_CACHE_TTL_SECONDS = {
-    "1M": 3600.0, "1w": 3600.0, "1d": 300.0, "4h": 600.0,
+    "1M": 3600.0,
+    "1w": 3600.0,
+    "1d": 600.0,
+    "4h": 600.0,
+    "2h": 300.0,
+    "1h": 180.0,
+    "45m": 120.0,
+    "30m": 90.0,
+    "15m": 60.0,
+    "5m": 45.0,
+    "1m": 20.0,
 }
-_CONTEXT_FRAME_SECONDS = {frame: TIMEFRAME_SECONDS[frame] for frame in CONTEXT_TIMEFRAMES}
+_CONTEXT_FRAME_SECONDS = {
+    frame: TIMEFRAME_SECONDS[frame] for frame in _CONTEXT_FRAME_CACHE_TTL_SECONDS
+}
 _CONTEXT_FRAME_MAX_AGE_SECONDS = {
     "1M": 3888000, "1w": 864000, "1d": 172800, "4h": 28800,
 }
@@ -243,10 +268,10 @@ def _context_frame_diagnostics(
 
 
 def _fetch_cached_context_market(symbol: str, timeframe: str) -> dict:
-    """Reuse recent higher-timeframe candles; the trend gate still validates their age."""
+    """Reuse validated candle sets until their frame-specific refresh window expires."""
     ttl = _CONTEXT_FRAME_CACHE_TTL_SECONDS.get(timeframe)
     if ttl is None:
-        return fetch_market(symbol, timeframe)
+        return fetch_timeframe_market(symbol, timeframe)
 
     key = (symbol.upper(), timeframe)
     now_mono = monotonic()
@@ -268,7 +293,8 @@ def _fetch_cached_context_market(symbol: str, timeframe: str) -> dict:
         if now_mono - cached_at < ttl and not forming_bar_expired:
             return dict(cached_data)
 
-    fresh = fetch_market(symbol, timeframe)
+    fetcher = fetch_timeframe_market if timeframe == "45m" else fetch_market
+    fresh = fetcher(symbol, timeframe)
     if fresh.get("status") == "LIVE" and isinstance(fresh.get("candles"), list):
         with _CONTEXT_FRAME_CACHE_LOCK:
             _CONTEXT_FRAME_MARKET_CACHE[key] = (monotonic(), dict(fresh))
@@ -2437,16 +2463,12 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
     errors: dict[str, str] = {}
     fetch_timings_ms: dict[str, float] = {}
     batch_fetch_started = perf_counter()
-    with ThreadPoolExecutor(max_workers=6) as executor:
+    with ThreadPoolExecutor(max_workers=MARKET_BATCH_FETCH_CONCURRENCY) as executor:
         pending = {}
         fetch_started = {}
         for timeframe in frame_names:
             fetch_started[timeframe] = perf_counter()
-            fetcher = (
-                _fetch_cached_context_market
-                if timeframe in context_names
-                else fetch_timeframe_market
-            )
+            fetcher = _fetch_cached_context_market
             pending[executor.submit(fetcher, symbol, timeframe)] = timeframe
         for future in as_completed(pending):
             timeframe = pending[future]
@@ -2692,12 +2714,12 @@ def market_batch(symbol: str):
     batch_route_started = batch_fetch_started
     analysis_timings_ms: dict[str, float] = {}
 
-    with ThreadPoolExecutor(max_workers=6) as executor:
+    with ThreadPoolExecutor(max_workers=MARKET_BATCH_FETCH_CONCURRENCY) as executor:
         pending = {}
         fetch_started = {}
         for tf in timeframes:
             fetch_started[tf] = perf_counter()
-            fetcher = _fetch_cached_context_market if tf in context_timeframes else fetch_timeframe_market
+            fetcher = _fetch_cached_context_market
             pending[executor.submit(fetcher, symbol, tf)] = tf
         for future in as_completed(pending):
             tf = pending[future]
