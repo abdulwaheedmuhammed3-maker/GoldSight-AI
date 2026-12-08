@@ -145,9 +145,17 @@ jobs:
           test "$APP_ID" = "com.tradesight.app"
           test "$TARGET_SDK" -eq 37
           test "$MIN_SDK" -ge 26
-          for native_component in TradeSightBackgroundMonitorService TradeSightOverlayService TradeSightBackgroundMonitorPlugin TradeSightOverlayPlugin SecureCredentialsPlugin; do
-            if ! grep -q "$native_component" <<< "$MANIFEST"; then
-              echo "Required native component is missing from APK manifest: $native_component"
+          for native_service in TradeSightBackgroundMonitorService TradeSightOverlayService; do
+            if ! grep -q "$native_service" <<< "$MANIFEST"; then
+              echo "Required native service is missing from APK manifest: $native_service"
+              exit 1
+            fi
+          done
+          MAIN_ACTIVITY="$(find app/src/main/java -name MainActivity.java -print -quit)"
+          test -n "$MAIN_ACTIVITY"
+          for native_plugin in TradeSightBackgroundMonitorPlugin TradeSightOverlayPlugin SecureCredentialsPlugin; do
+            if ! grep -Fq "registerPlugin($native_plugin.class);" "$MAIN_ACTIVITY"; then
+              echo "Required Capacitor native plugin is not registered: $native_plugin"
               exit 1
             fi
           done
