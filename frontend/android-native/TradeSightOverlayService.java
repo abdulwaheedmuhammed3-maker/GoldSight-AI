@@ -41,14 +41,12 @@ public class TradeSightOverlayService extends Service {
   private WindowManager wm;
   private View panel;
   private View bubble;
-  private TextView balanceValueView;
   private TextView equityValueView;
   private TextView pnlValueView;
   private TextView tradeCountView;
   private LinearLayout tradesContainer;
   private WindowManager.LayoutParams params;
 
-  private String balance = "—";
   private String equity = "—";
   private String activePnl = "—";
   private String activePnlValue = "";
@@ -84,7 +82,6 @@ public class TradeSightOverlayService extends Service {
 
   private void restoreSavedState() {
     SharedPreferences saved = preferences();
-    balance = saved.getString("balance", "—");
     equity = saved.getString("equity", "—");
     activePnl = saved.getString("activePnl", "—");
     activePnlValue = saved.getString("activePnlValue", "");
@@ -95,7 +92,6 @@ public class TradeSightOverlayService extends Service {
 
   private void saveState() {
     preferences().edit()
-      .putString("balance", balance)
       .putString("equity", equity)
       .putString("activePnl", activePnl)
       .putString("activePnlValue", activePnlValue)
@@ -106,12 +102,10 @@ public class TradeSightOverlayService extends Service {
   }
 
   private void readPayload(Intent intent) {
-    if (intent.hasExtra("balance")) balance = intent.getStringExtra("balance");
     if (intent.hasExtra("equity")) equity = intent.getStringExtra("equity");
     if (intent.hasExtra("activePnl")) activePnl = intent.getStringExtra("activePnl");
     if (intent.hasExtra("activePnlValue")) activePnlValue = intent.getStringExtra("activePnlValue");
     if (intent.hasExtra("openTrades")) openTradesJson = intent.getStringExtra("openTrades");
-    if (balance == null || balance.trim().isEmpty()) balance = "—";
     if (equity == null || equity.trim().isEmpty()) equity = "—";
     if (activePnl == null || activePnl.trim().isEmpty()) activePnl = "—";
     if (openTradesJson == null || openTradesJson.trim().isEmpty()) openTradesJson = "[]";
@@ -132,8 +126,6 @@ public class TradeSightOverlayService extends Service {
 
   private String notificationText() {
     StringBuilder body = new StringBuilder();
-    body.append("Balance ").append(balance)
-      .append(" · Equity ").append(equity)
       .append("\nActive P/L ").append(activePnl)
       .append("\nOpen trades (").append(tradeCount()).append(")");
 
@@ -187,7 +179,6 @@ public class TradeSightOverlayService extends Service {
     builder
       .setSmallIcon(android.R.drawable.ic_menu_info_details)
       .setContentTitle("Trading Account")
-      .setContentText("Balance " + balance + " · Equity " + equity + " · Active P/L " + activePnl + " · Open trades " + tradeCount())
       .setStyle(new Notification.BigTextStyle().bigText(notificationText()))
       .setContentIntent(contentIntent)
       .setOnlyAlertOnce(true)
@@ -285,7 +276,6 @@ public class TradeSightOverlayService extends Service {
       LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
     ));
 
-    if ("BALANCE".equals(label)) balanceValueView = amount;
     if ("EQUITY".equals(label)) equityValueView = amount;
     if ("ACTIVE P/L".equals(label)) pnlValueView = amount;
     return amount;
@@ -329,7 +319,6 @@ public class TradeSightOverlayService extends Service {
 
   private void render() {
     if (panel == null) return;
-    if (balanceValueView != null) balanceValueView.setText(balance);
     if (equityValueView != null) equityValueView.setText(equity);
     if (pnlValueView != null) {
       pnlValueView.setText(activePnl);
@@ -367,7 +356,6 @@ public class TradeSightOverlayService extends Service {
       return;
     }
 
-    balanceValueView = null;
     equityValueView = null;
     pnlValueView = null;
     tradeCountView = null;
@@ -403,7 +391,6 @@ public class TradeSightOverlayService extends Service {
     card.addView(header);
 
     addSeparator(card, 4, 4);
-    addMetricRow(card, "BALANCE", balance, false);
     addMetricRow(card, "EQUITY", equity, false);
     addMetricRow(card, "ACTIVE P/L", activePnl, true);
     addSeparator(card, 6, 5);
