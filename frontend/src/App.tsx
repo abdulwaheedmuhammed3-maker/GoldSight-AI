@@ -3328,11 +3328,10 @@ export default function App() {
       </section>
       <section className="dashboard-account-card" aria-label="Trading account summary">
         <div className="dashboard-account-top">
-          <div><span>TRADING ACCOUNT</span><small>TradeSight account · NGN</small></div>
+          <div><span>TRADING ACCOUNT</span><small>ACCOUNT EQUITY · NGN</small></div>
         </div>
-        <strong className="dashboard-balance">₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong>
+        <strong className="dashboard-balance">{demoEquityText}</strong>
         <div className="dashboard-account-bottom">
-          <span>Equity <b className={demoPnlTone(demoPnlSummary.totalPnl) === 'profit' ? 'positive' : demoPnlTone(demoPnlSummary.totalPnl) === 'loss' ? 'negative' : ''}>{demoPnlText(demoPnlSummary.equity)}</b></span>
           <span>Floating P/L <b className={demoPnlTone(demoPnlSummary.floatingPnl) === 'profit' ? 'positive' : demoPnlTone(demoPnlSummary.floatingPnl) === 'loss' ? 'negative' : ''}>{demoPnlText(demoPnlSummary.floatingPnl)}</b></span>
           <span>Open positions <b>{demoAccount?.open_count ?? demoOpenTrades.length}</b></span>
         </div>
