@@ -1027,7 +1027,7 @@ def test_demo_position_timestamp_uses_original_provider_quote_time_when_availabl
     assert "quote_stamp if quote_matches_setup and quote_stamp else now" in code
 
 
-def test_demo_open_position_updates_from_fresh_same_provider_tick_without_candles(monkeypatch):
+def test_demo_open_sell_position_marks_from_executable_ask_without_candles(monkeypatch):
     from datetime import datetime, timedelta, timezone
     from app.demo_trading import _manage_demo_market
 
@@ -1098,7 +1098,8 @@ def test_demo_open_position_updates_from_fresh_same_provider_tick_without_candle
         if "SET last_mark_price=%s,last_mark_at=%s WHERE id=%s" in sql
     ]
     assert len(mark_updates) == 1
-    assert mark_updates[0][1][0] == 0.53750
+    # SELL positions close at the executable ask, not the quote midpoint.
+    assert mark_updates[0][1][0] == 0.53751
     assert mark_updates[0][1][1] == quote_time
     assert mark_updates[0][1][2] == 88
 
