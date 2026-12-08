@@ -240,12 +240,16 @@ def _load_cached_sources() -> tuple[dict[str, list[dict[str, Any]]], dict[str, s
 
 def _choose_latest_nfem(rows: list[dict[str, Any]], now: datetime | None = None) -> dict[str, Any] | None:
     live = _nfem_latest(rows)
+    current = now or datetime.now(timezone.utc)
     if live:
         live_date = _date(live.get("date"))
         verified_date = _date(VERIFIED_CBN_NFEM_2026_12_03["date"])
-        if live_date and verified_date and live_date >= verified_date:
+        live_age_days = (current.date() - live_date.date()).days if live_date else None
+        if (
+            live_date and verified_date and live_date >= verified_date
+            and live_age_days is not None and 0 <= live_age_days <= 4
+        ):
             return live
-    current = now or datetime.now(timezone.utc)
     fallback_date = _date(VERIFIED_CBN_NFEM_2026_12_03["date"])
     if fallback_date and (current.date() - fallback_date.date()).days <= 4:
         if not live or not _date(live.get("date")) or _date(live.get("date")) < fallback_date:
@@ -254,6 +258,31 @@ def _choose_latest_nfem(rows: list[dict[str, Any]], now: datetime | None = None)
     if live and fallback_date and _date(live.get("date")) and _date(live.get("date")) < fallback_date:
         return None
     return live
+
+
+def _merge_verified_nfem_history(points: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Retain the dated 3 Dec NFEM observation as history, never as a live quote."""
+    fallback = {
+        "year": 2026,
+        "period": "2026-12",
+        "label": "Dec 2026",
+        "value": float(VERIFIED_CBN_NFEM_2026_12_03["ngn_per_usd"]),
+        "observation_date": VERIFIED_CBN_NFEM_2026_12_03["date"],
+        "published_at": VERIFIED_CBN_NFEM_2026_12_03["date"],
+        "source": "CBN NFEM verified observation",
+        "source_url": CBN_EXCHANGE_RATES_URL,
+    }
+    by_period = {
+        str(point.get("period")): dict(point)
+        for point in points
+        if isinstance(point, dict) and point.get("period") and _number(point.get("value")) is not None
+    }
+    existing = by_period.get(fallback["period"])
+    existing_date = _date(existing.get("observation_date")) if existing else None
+    fallback_date = _date(fallback["observation_date"])
+    if existing is None or (existing_date and fallback_date and existing_date < fallback_date):
+        by_period[fallback["period"]] = fallback
+    return [by_period[key] for key in sorted(by_period)]
 
 
 def _merge_official_inflation(
@@ -400,7 +429,7 @@ def get_nigeria_economy() -> dict[str, Any]:
     raw, errors, source_refresh = _load_cached_sources()
 
     fx = _choose_latest_nfem(raw["nfem"])
-    nfem_series = _nfem_history(raw["nfem"])
+    nfem_series = _merge_verified_nfem_history(_nfem_history(raw["nfem"]))
     if fx:
         latest_point = {
             "year": int(str(fx["date"])[:4]),
