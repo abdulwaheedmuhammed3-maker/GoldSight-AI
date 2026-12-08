@@ -1186,7 +1186,7 @@ export default function App() {
     return {
       rate: typeof fx?.ngn_per_usd === 'number' && Number.isFinite(fx.ngn_per_usd) ? fx.ngn_per_usd : null,
       date: typeof fx?.date === 'string' ? fx.date : null,
-      cacheFallback: Boolean(cached),
+      cacheFallback: Boolean(cached?.cache_fallback || (!cached?.official_fx && cached?.reference_fx)),
     }
   })
   const [ngxData, setNgxData] = useState<any>(() => {
@@ -2582,7 +2582,7 @@ export default function App() {
     ? '₦' + nigeriaFxSummary.rate.toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 4 })
     : '—'
   const nigeriaFxMetaSummary = nigeriaFxSummary.date
-    ? (nigeriaFxSummary.cacheFallback ? 'Last saved CBN NFEM fixing' : 'CBN NFEM publication') + ' · ' + nigeriaFxSummary.date + ' · Volume-weighted average'
+    ? (nigeriaFxSummary.cacheFallback ? 'Last verified historical CBN NFEM observation' : 'CBN NFEM publication') + ' · ' + nigeriaFxSummary.date + ' · Volume-weighted average'
     : 'Latest CBN NFEM fixing unavailable'
   const current = data?.symbol === symbol && data?.timeframe === timeframe
     ? data
