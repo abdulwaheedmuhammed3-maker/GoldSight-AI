@@ -71,13 +71,17 @@ def test_demo_trade_levels_must_be_finite_and_directionally_valid() -> None:
     assert not _valid_trade_levels("BUY", float("nan"), 95, 110)
 
 
-def test_demo_account_keeps_only_gold_and_bitcoin_fixed_volumes() -> None:
+def test_demo_account_uses_user_selected_fixed_volumes_and_dynamic_other_forex() -> None:
     from app.demo_trading import DEMO_FIXED_LOTS, DEMO_DYNAMIC_SYMBOLS
 
-    assert DEMO_FIXED_LOTS == {"XAUUSD": 0.01, "BTCUSD": 0.03}
+    assert DEMO_FIXED_LOTS == {
+        "XAUUSD": 0.01,
+        "BTCUSD": 0.03,
+        "EURUSD": 0.08,
+        "GBPUSD": 0.08,
+    }
     assert set(DEMO_DYNAMIC_SYMBOLS) == {
-        "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
-        "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
+        "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP",
     }
 
 
