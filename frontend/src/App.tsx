@@ -36,7 +36,7 @@ type AndroidMonitorStatus = {
   stopReason: string
 }
 type AndroidMonitorPlugin = {
-  start(): Promise<AndroidMonitorStatus>
+  start(options: { apiBaseUrl: string }): Promise<AndroidMonitorStatus>
   stop(): Promise<AndroidMonitorStatus>
   getStatus(): Promise<AndroidMonitorStatus>
 }
@@ -3008,7 +3008,7 @@ export default function App() {
       if (androidMonitorStatus.running) {
         await TradeSightBackgroundMonitor.stop()
       } else {
-        await TradeSightBackgroundMonitor.start()
+        await TradeSightBackgroundMonitor.start({ apiBaseUrl: API })
       }
       setAndroidMonitorStatus(await TradeSightBackgroundMonitor.getStatus())
     } catch (error) {
