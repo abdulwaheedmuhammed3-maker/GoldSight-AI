@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { readDataCache, writeDataCache } from './dataCache'
 
-const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
+import { API_BASE_URL as API } from './api'
 type RateResponse = { status: 'LIVE' | 'STALE'; base: string; rates: Record<string, number>; currency_count: number; provider: string; provider_updated_at: string | null; fetched_at: string; refresh_interval_seconds: number; disclaimer: string; warning?: string }
 const currencyNames = new Intl.DisplayNames(['en'], { type: 'currency' })
 const regionNames = new Intl.DisplayNames(['en'], { type: 'region' })
