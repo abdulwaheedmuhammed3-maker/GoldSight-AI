@@ -76,17 +76,25 @@ def test_v1_private_push_routes_require_the_shared_demo_access_key() -> None:
         REPOSITORY_ROOT / "frontend/src/App.tsx"
     ).read_text(encoding="utf-8")
     protected_routes = (
-        '"/api/v1/push/subscribe"',
-        '"/api/v1/push/test"',
-        '"/api/v1/push/fcm/register"',
-        '"/api/v1/push/fcm/test"',
+        '@app.post("/api/v1/push/subscribe")',
+        '@app.post("/api/v1/push/test")',
+        '@app.delete("/api/v1/push/subscribe")',
+        '@app.post("/api/v1/push/fcm/register")',
+        '@app.post("/api/v1/push/fcm/test")',
     )
-    for route in protected_routes:
-        route_start = source.index("@app.", source.index(route) - 80)
-        route_block = source[route_start:source.find("\n\n@app.", route_start + 1)]
+    for decorator in protected_routes:
+        route_start = source.index(decorator)
+        route_end = source.find("\\n\\n@app.", route_start + len(decorator))
+        route_block = source[route_start:route_end if route_end >= 0 else len(source)]
         assert "_require_demo_write_token(x_demo_write_token)" in route_block
-        assert f"demoApiFetch(`${{API}}{route[1:-1]}`" in frontend
-    assert 'fetch(`${{API}}/api/v1/push/public-key`' in frontend
+    for path in (
+        "/api/v1/push/subscribe",
+        "/api/v1/push/test",
+        "/api/v1/push/fcm/register",
+        "/api/v1/push/fcm/test",
+    ):
+        assert f"demoApiFetch(\`\u0024{{API}}{path}\`" in frontend
+    assert 'fetch(`${API}/api/v1/push/public-key`' in frontend
 
 
 def test_v1_account_summary_and_native_overlay_do_not_display_balance() -> None:
@@ -100,7 +108,7 @@ def test_v1_account_summary_and_native_overlay_do_not_display_balance() -> None:
         / "frontend/android-native/TradeSightOverlayPlugin.java"
     ).read_text(encoding="utf-8")
 
-    assert "compact-summary-account-label">ACCOUNT EQUITY" in app
+    assert 'compact-summary-account-label">ACCOUNT EQUITY' in app
     assert "AVAILABLE BALANCE" not in app
     assert "overlayBalanceText" not in app
     assert "balanceValueView" not in overlay
