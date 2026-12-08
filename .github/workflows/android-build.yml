@@ -105,7 +105,7 @@ jobs:
           python scripts/configure-android-signing.py
 
       - name: Install Android SDK platform
-        run: sdkmanager --channel=3 "platforms;android-37" "build-tools;37.0.0"
+        run: sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Configure Gradle distribution mirror
         working-directory: frontend/android
