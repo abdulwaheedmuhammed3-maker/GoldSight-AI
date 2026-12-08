@@ -45,7 +45,7 @@ jobs:
         run: |
           sdkmanager --licenses
           # API 37 is published through Android's preview SDK channel.
-          sdkmanager --channel=3 "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+          sdkmanager --channel=3 "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Install V1 dependencies
         working-directory: frontend
