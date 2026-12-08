@@ -29,7 +29,8 @@ def test_v1_background_monitor_uses_workmanager_not_a_long_running_data_sync_ser
     ).read_text(encoding="utf-8")
 
     assert "PeriodicWorkRequest" in worker
-    assert "15L, TimeUnit.MINUTES" in worker
+    assert "private static final long PERIOD_MINUTES = 15L" in worker
+    assert "PERIOD_MINUTES, TimeUnit.MINUTES" in worker
     assert "NetworkType.CONNECTED" in worker
     assert "TradeSightBackgroundMonitorWorker.enable(getContext())" in plugin
     assert "TradeSightBackgroundMonitorWorker.disable(getContext())" in plugin
