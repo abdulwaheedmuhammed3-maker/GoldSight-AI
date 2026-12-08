@@ -17,15 +17,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -36,6 +36,10 @@ jobs:
       - name: Install frontend and Capacitor dependencies
         working-directory: frontend
         run: npm install
+
+      - name: Run frontend regression tests
+        working-directory: frontend
+        run: npm test
 
       - name: Build the web app
         working-directory: frontend
@@ -81,7 +85,13 @@ jobs:
           ANDROID_VERSION_NAME: ${{ format('1.0.{0}', github.run_number) }}
         run: |
           set -euo pipefail
-          export ANDROID_VERSION_CODE="$((100000 + GITHUB_RUN_NUMBER))"
+          ANDROID_VERSION_CODE="$(( $(date -u +%s) - 1577836800 ))"
+          if [ "$ANDROID_VERSION_CODE" -le 100476 ] || [ "$ANDROID_VERSION_CODE" -ge 2100000000 ]; then
+            echo "Generated Android version code is outside the safe upgrade range: $ANDROID_VERSION_CODE"
+            exit 1
+          fi
+          echo "ANDROID_VERSION_CODE=$ANDROID_VERSION_CODE" >> "$GITHUB_ENV"
+          export ANDROID_VERSION_CODE
           echo "Android version code: $ANDROID_VERSION_CODE"
           for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [ -z "${!name:-}" ]; then
@@ -95,7 +105,7 @@ jobs:
           python scripts/configure-android-signing.py
 
       - name: Install Android SDK platform
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+        run: sdkmanager "platforms;android-37" "build-tools;36.0.0"
 
       - name: Configure Gradle distribution mirror
         working-directory: frontend/android
@@ -103,7 +113,7 @@ jobs:
           set -euo pipefail
           WRAPPER_PROPS="gradle/wrapper/gradle-wrapper.properties"
           test -f "$WRAPPER_PROPS"
-          sed -i 's#^distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-8.14.3-bin.zip#' "$WRAPPER_PROPS"
+          sed -i 's#^distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-9.8.2-bin.zip#' "$WRAPPER_PROPS"
           if grep -q '^networkTimeout=' "$WRAPPER_PROPS"; then
             sed -i 's/^networkTimeout=.*/networkTimeout=120000/' "$WRAPPER_PROPS"
           else
@@ -187,14 +197,32 @@ jobs:
           APKANALYZER="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
           APP_ID="$("$APKANALYZER" manifest application-id "$APK")"
           VERSION_CODE="$("$APKANALYZER" manifest version-code "$APK")"
+          TARGET_SDK="$("$APKANALYZER" manifest target-sdk "$APK")"
+          MIN_SDK="$("$APKANALYZER" manifest min-sdk "$APK")"
+          MANIFEST="$("$APKANALYZER" manifest print "$APK")"
           echo "Application ID: $APP_ID"
           echo "Version code: $VERSION_CODE"
+          echo "Target SDK: $TARGET_SDK"
+          echo "Minimum SDK: $MIN_SDK"
           test "$APP_ID" = "com.tradesight.app"
-          EXPECTED_VERSION_CODE="$((100000 + GITHUB_RUN_NUMBER))"
-          test "$VERSION_CODE" -eq "$EXPECTED_VERSION_CODE"
+          test "$VERSION_CODE" -eq "$ANDROID_VERSION_CODE"
+          test "$TARGET_SDK" -eq 37
+          test "$MIN_SDK" -ge 26
+          for native_service in TradeSightBackgroundMonitorService TradeSightOverlayService; do
+            if ! grep -q "$native_service" <<< "$MANIFEST"; then
+              echo "Required native service is missing from APK: $native_service"
+              exit 1
+            fi
+          done
+          for permission in FOREGROUND_SERVICE_DATA_SYNC FOREGROUND_SERVICE_SPECIAL_USE SYSTEM_ALERT_WINDOW WAKE_LOCK; do
+            if ! grep -q "$permission" <<< "$MANIFEST"; then
+              echo "Required Android permission is missing from APK: $permission"
+              exit 1
+            fi
+          done
 
       - name: Upload TradeSight signed APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: TradeSight-Android-release
           path: frontend/android/app/build/outputs/apk/release/app-release.apk
