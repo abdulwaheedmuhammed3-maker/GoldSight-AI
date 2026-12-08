@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { readDataCache, writeDataCache } from './dataCache'
+import { mergeVerifiedNigeriaEconomyFallback } from './nigeriaEconomyFallback.js'
 
 import { API_BASE_URL as API } from './api'
 
@@ -165,9 +166,12 @@ type StockPortfolioProps = {
 export default function StockPortfolio({ onSummaryChange, showFxCard = true }: StockPortfolioProps) {
   const [nigeriaData,setNigeriaData] = useState<any>(() => {
     const cached = readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null)
-    return cached ? { ...cached, status:'STALE', cache_fallback:true } : null
+    const saved = cached ? { ...cached, status:'STALE', cache_fallback:true } : null
+    return mergeVerifiedNigeriaEconomyFallback(saved)
   })
-  const [macroStatus,setMacroStatus] = useState(() => readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null) ? 'Showing saved official indicators while fresh data loads…' : 'Loading official CBN and NBS data…')
+  const [macroStatus,setMacroStatus] = useState(() => readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null)
+    ? 'Showing saved official indicators while fresh data loads…'
+    : 'Showing dated verified CBN/NBS observations while fresh data loads…')
   const [macroRefreshKey,setMacroRefreshKey] = useState(0)
   const [macroRefreshing,setMacroRefreshing] = useState(false)
 
@@ -195,27 +199,29 @@ export default function StockPortfolio({ onSummaryChange, showFxCard = true }: S
 
         const saved = readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null)
         const merged = mergeNigeriaEconomySnapshot(json,saved)
-        const hasVerifiedObservation = Boolean(
-          merged?.official_fx?.ngn_per_usd ||
-          Object.values(merged?.indicators || {}).some((item:any) =>
+        const hasApiVerifiedObservation = Boolean(
+          validOfficialFx(json?.official_fx || json?.reference_fx) ||
+          Object.values(json?.indicators || {}).some((item:any) =>
             Array.isArray(item?.series) && item.series.some(validMacroValue)
           )
         )
-        // An empty/partial transport response must never erase a previously
-        // verified snapshot or be treated as a successful refresh.
-        if (!hasVerifiedObservation) {
+        // A transport response with no observations is not a successful refresh.
+        // The dated in-app fallback remains visible while the retry is scheduled.
+        if (!hasApiVerifiedObservation) {
           throw new Error('The official endpoint returned no verified NFEM, GDP or CPI observations.')
         }
 
         if (active) {
-          setNigeriaData(merged)
-          writeDataCache('tradesight-nigeria-economy-snapshot-v2',merged)
+          const displaySnapshot = mergeVerifiedNigeriaEconomyFallback(merged)
+          setNigeriaData(displaySnapshot)
+          writeDataCache('tradesight-nigeria-economy-snapshot-v2',displaySnapshot)
           const hasCurrentFx = validOfficialFx(json?.official_fx || json?.reference_fx)
+            && mergeVerifiedNigeriaEconomyFallback({ official_fx: json?.official_fx || json?.reference_fx }).cache_fallback === false
           setMacroStatus(hasCurrentFx
             ? (json.status === 'OFFLINE' || json.status === 'PARTIAL'
-              ? 'Official NFEM and verified NBS/CBN indicators loaded with partial feed coverage.'
-              : 'Official CBN and NBS data loaded.')
-            : 'Verified GDP and CPI are loaded. The latest NFEM fixing is retained only where available.')
+              ? 'Current CBN NFEM and verified NBS/CBN indicators loaded with partial feed coverage.'
+              : 'Current CBN NFEM and official NBS/CBN indicators loaded.')
+            : 'Verified NBS GDP and CBN CPI are loaded. NFEM is shown only as a dated historical reference until a fresh fixing is available.')
         }
         lastSuccessAt = Date.now()
         retryDelayMs = 30_000
@@ -224,8 +230,8 @@ export default function StockPortfolio({ onSummaryChange, showFxCard = true }: S
         if (active) {
           const cached = readDataCache<any>('tradesight-nigeria-economy-snapshot-v2',null)
           setMacroStatus(cached
-            ? 'Official source refresh failed. Showing the last verified publication and retrying.'
-            : 'Official source temporarily unavailable. Retrying automatically.')
+            ? 'Official source refresh failed. Showing dated verified observations and retrying.'
+            : 'Official source temporarily unavailable. Showing dated verified CBN/NBS observations and retrying.')
         }
         schedule(retryDelayMs)
         retryDelayMs = Math.min(retryDelayMs*2,5*60*1000)
@@ -276,7 +282,7 @@ export default function StockPortfolio({ onSummaryChange, showFxCard = true }: S
       <div>
         <small>OFFICIAL CBN / NFEM · USD/NGN</small>
         <strong>{typeof fx?.ngn_per_usd === 'number' ? '₦'+Number(fx.ngn_per_usd).toLocaleString('en-NG',{minimumFractionDigits:2,maximumFractionDigits:4}) : '—'}</strong>
-        <span>{fx?.date ? `${nigeriaData?.cache_fallback ? 'Last saved CBN NFEM fixing' : 'CBN NFEM publication'} · ${fx.date} · Volume-weighted average` : 'Latest CBN NFEM rate unavailable — waiting for a valid CBN publication'}</span>
+        <span>{fx?.date ? `${nigeriaData?.cache_fallback ? 'Last verified historical CBN NFEM observation' : 'CBN NFEM publication'} · ${fx.date} · Volume-weighted average` : 'Latest CBN NFEM rate unavailable — waiting for a valid CBN publication'}</span>
       </div>
       <b>🇳🇬 NIGERIAN NAIRA<br/><small>NGN</small></b>
     </div>}
