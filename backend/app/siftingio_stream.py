@@ -13,7 +13,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import websocket
 
@@ -1088,8 +1088,35 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             str(tick["timestamp"])[:40],
         )
 
+def _safe_websocket_error_detail(error: Any) -> str:
+    detail = str(error or "").strip()
+    configured_key = os.getenv("SIFTING_API_KEY", "").strip()
+    if configured_key:
+        detail = detail.replace(configured_key, "[REDACTED]")
+        detail = detail.replace(quote(configured_key, safe=""), "[REDACTED]")
+    # The stream key is sent in a query string. Never let an exception message
+    // reintroduce it into application logs or status endpoints.
+    detail = detail[:220]
+    return detail or type(error).__name__
+
+
+def _guard_websocket_callback(callback_name: str, callback: Any) -> Any:
+    """Log callback stack traces so upstream socket errors are actionable."""
+    def guarded(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return callback(*args, **kwargs)
+        except Exception:
+            LOGGER.exception(
+                "SIFTING_DIAGNOSTIC websocket_callback_failed callback=%s",
+                callback_name,
+            )
+            raise
+    return guarded
+
+
 def _on_error(ws: websocket.WebSocketApp, error: Any) -> None:
     error_type = type(error).__name__
+    error_detail = _safe_websocket_error_detail(error)
     # Preserve authentication/subscription flags until on_close records them.
     # websocket-client invokes on_error before on_close, so clearing them here
     # made a healthy authenticated stream look like it never authenticated.
@@ -1098,15 +1125,19 @@ def _on_error(ws: websocket.WebSocketApp, error: Any) -> None:
         subscribed = bool(_state.get("subscribed"))
         ticks_received = int(_state.get("ticks_received", 0))
         last_provider_frame_type = _state.get("last_provider_frame_type")
-    _set_state(connected=False, status="ERROR", last_error=error_type)
+    _set_state(
+        connected=False,
+        status="ERROR",
+        last_error=error_type + ": " + error_detail,
+    )
     LOGGER.warning(
-        "SiftingIO WebSocket error type=%s authenticated=%s subscribed=%s ticks_received=%s last_provider_frame=%s",
-        error_type, authenticated, subscribed, ticks_received, last_provider_frame_type,
+        "SiftingIO WebSocket error type=%s detail=%s authenticated=%s subscribed=%s ticks_received=%s last_provider_frame=%s",
+        error_type, error_detail, authenticated, subscribed, ticks_received, last_provider_frame_type,
     )
     _broadcast_relay_event({
         "f": "status",
         "status": "ERROR",
-        "detail": "Backend SiftingIO connection error: " + error_type,
+        "detail": "Backend SiftingIO connection error: " + error_type + " · " + error_detail,
     })
 
 
@@ -1195,12 +1226,12 @@ def _run() -> None:
         url = _stream_url_for_key(key)
         app = websocket.WebSocketApp(
             url,
-            on_open=_on_open,
-            on_message=_on_message,
+            on_open=_guard_websocket_callback("on_open", _on_open),
+            on_message=_guard_websocket_callback("on_message", _on_message),
             on_error=_on_error,
-            on_close=_on_close,
-            on_ping=_on_ping,
-            on_pong=_on_pong,
+            on_close=_guard_websocket_callback("on_close", _on_close),
+            on_ping=_guard_websocket_callback("on_ping", _on_ping),
+            on_pong=_guard_websocket_callback("on_pong", _on_pong),
         )
         with _lock:
             _ws = app
