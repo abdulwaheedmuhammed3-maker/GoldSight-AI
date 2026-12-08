@@ -203,3 +203,11 @@ def test_persist_scan_result_uses_selected_trade_timeframe(monkeypatch):
     assert recorded[0][0] == "XAUUSD"
     assert recorded[0][1] == "4h"
     assert recorded[0][2]["signal"]["trade_timeframe"] == "4h"
+
+
+
+def test_recorder_scan_concurrency_is_bounded_for_small_render_instance():
+    from app import setup_recorder
+
+    assert 1 <= setup_recorder.SCAN_CONCURRENCY <= 2
+    assert setup_recorder.POLL_SECONDS == 30
