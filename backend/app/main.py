@@ -1328,8 +1328,8 @@ def demo_sizing_preview_endpoint(
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
     x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
     """Read-only preview of fixed demo lot risk, NGN conversion and margin capacity."""
+    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
     from app.demo_trading import get_demo_account, demo_sizing_preview
     try:
         account = get_demo_account()
