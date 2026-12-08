@@ -14,7 +14,7 @@ MANIFEST = ANDROID / "app/src/main/AndroidManifest.xml"
 if not ANDROID.exists() or not MANIFEST.exists():
     raise SystemExit("Generated Android project or manifest is missing.")
 JAVA.mkdir(parents=True, exist_ok=True)
-for name in ("TradeSightOverlayPlugin.java", "TradeSightOverlayService.java", "SecureCredentialsPlugin.java", "TradeSightBackgroundMonitorPlugin.java", "TradeSightBackgroundMonitorService.java"):
+for name in ("TradeSightOverlayPlugin.java", "TradeSightOverlayService.java", "SecureCredentialsPlugin.java", "TradeSightBackgroundMonitorPlugin.java", "TradeSightBackgroundMonitorWorker.java"):
     shutil.copy2(NATIVE / name, JAVA / name)
 
 activity = JAVA / "MainActivity.java"
@@ -56,9 +56,7 @@ permissions = {
     "android.permission.SYSTEM_ALERT_WINDOW",
     "android.permission.FOREGROUND_SERVICE",
     "android.permission.FOREGROUND_SERVICE_SPECIAL_USE",
-    "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
     "android.permission.POST_NOTIFICATIONS",
-    "android.permission.WAKE_LOCK",
 }
 existing = {p.get(ns+"name") for p in root.findall("uses-permission")}
 for permission in permissions - existing:
@@ -67,14 +65,30 @@ app = root.find("application")
 if app is None:
     raise SystemExit("Manifest application element missing.")
 
-monitor_services = [s for s in app.findall("service") if s.get(ns+"name") == ".TradeSightBackgroundMonitorService"]
-if not monitor_services:
-    ET.SubElement(app, "service", {
-        ns+"name": ".TradeSightBackgroundMonitorService",
-        ns+"enabled": "true",
-        ns+"exported": "false",
-        ns+"foregroundServiceType": "dataSync",
-    })
+# V1 server-health checks run as scheduled WorkManager jobs, not as a
+# long-running dataSync foreground service. Remove any legacy declaration.
+for service in list(app.findall("service")):
+    if service.get(ns+"name") == ".TradeSightBackgroundMonitorService":
+        app.remove(service)
+
+# The background monitor has no CPU wake lock and no foreground-service type.
+# Its periodic schedule is constrained to connected network availability.
+gradle = ANDROID / "app" / "build.gradle"
+if not gradle.is_file():
+    raise SystemExit("Generated Android app/build.gradle is missing.")
+gradle_text = gradle.read_text(encoding="utf-8")
+work_manager_dependency = "implementation 'androidx.work:work-runtime:2.11.2'"
+if work_manager_dependency not in gradle_text:
+    dependency_block = re.search(r"(?m)^dependencies\s*\{", gradle_text)
+    if not dependency_block:
+        raise SystemExit("Could not locate dependencies block in generated app/build.gradle.")
+    gradle_text = (
+        gradle_text[:dependency_block.end()]
+        + "\n    "
+        + work_manager_dependency
+        + gradle_text[dependency_block.end():]
+    )
+    gradle.write_text(gradle_text, encoding="utf-8")
 
 services = [s for s in app.findall("service") if s.get(ns+"name") == ".TradeSightOverlayService"]
 if not services:
@@ -88,4 +102,4 @@ if not services:
         ns+"value": "User-enabled floating trading information panel displayed over other apps.",
     })
 tree.write(MANIFEST, encoding="utf-8", xml_declaration=True)
-print("TradeSight overlay plugin, service and Android permissions configured.")
+print("TradeSight overlay configured; V1 server checks use scheduled WorkManager jobs.")

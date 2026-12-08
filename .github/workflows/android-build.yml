@@ -8,6 +8,13 @@ on:
       - 'frontend/**'
       - 'backend/**'
       - '.github/workflows/android-build.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - 'backend/**'
+      - '.github/workflows/android-build.yml'
+      - '.github/workflows/android-release.yml'
 
 permissions:
   contents: read
@@ -81,7 +88,9 @@ jobs:
           ANDROID_VERSION_NAME: ${{ format('1.0.{0}', github.run_number) }}
         run: |
           set -euo pipefail
-          export ANDROID_VERSION_CODE="$((100000 + GITHUB_RUN_NUMBER))"
+          # Use the repository-wide run ID, shared by both V1 APK workflows.
+          # This prevents cross-workflow version-code collisions and leaves room below Android's limit.
+          export ANDROID_VERSION_CODE="$((100477 + GITHUB_RUN_ID % 2000000000))"
           echo "Android version code: $ANDROID_VERSION_CODE"
           for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [ -z "${!name:-}" ]; then
@@ -190,7 +199,7 @@ jobs:
           echo "Application ID: $APP_ID"
           echo "Version code: $VERSION_CODE"
           test "$APP_ID" = "com.tradesight.app"
-          EXPECTED_VERSION_CODE="$((100000 + GITHUB_RUN_NUMBER))"
+          EXPECTED_VERSION_CODE="$((100477 + GITHUB_RUN_ID % 2000000000))"
           test "$VERSION_CODE" -eq "$EXPECTED_VERSION_CODE"
 
       - name: Upload TradeSight signed APK

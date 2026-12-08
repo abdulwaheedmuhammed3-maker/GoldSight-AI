@@ -1,10 +1,5 @@
 package com.tradesight.app;
 
-import android.content.Intent;
-import android.os.Build;
-import android.os.Handler;
-import android.os.Looper;
-
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -15,36 +10,21 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 public final class TradeSightBackgroundMonitorPlugin extends Plugin {
     @PluginMethod
     public void start(PluginCall call) {
-        Intent intent = new Intent(getContext(), TradeSightBackgroundMonitorService.class);
-        intent.setAction(TradeSightBackgroundMonitorService.ACTION_START);
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                getContext().startForegroundService(intent);
-            } else {
-                getContext().startService(intent);
-            }
-            new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                if (TradeSightBackgroundMonitorService.isRunning()) {
-                    call.resolve(status());
-                } else {
-                    call.reject("Android did not confirm that V1 background monitoring started.");
-                }
-            }, 300);
+            TradeSightBackgroundMonitorWorker.enable(getContext());
+            call.resolve(status());
         } catch (RuntimeException error) {
-            call.reject("Could not start V1 Android background monitoring: " + error.getMessage(), error);
+            call.reject("Could not schedule V1 Android background checks: " + error.getMessage(), error);
         }
     }
 
     @PluginMethod
     public void stop(PluginCall call) {
-        Intent intent = new Intent(getContext(), TradeSightBackgroundMonitorService.class);
-        intent.setAction(TradeSightBackgroundMonitorService.ACTION_STOP);
         try {
-            getContext().startService(intent);
-            new Handler(Looper.getMainLooper()).postDelayed(() -> call.resolve(status()), 200);
-        } catch (RuntimeException error) {
-            getContext().stopService(new Intent(getContext(), TradeSightBackgroundMonitorService.class));
+            TradeSightBackgroundMonitorWorker.disable(getContext());
             call.resolve(status());
+        } catch (RuntimeException error) {
+            call.reject("Could not stop V1 Android background checks: " + error.getMessage(), error);
         }
     }
 
@@ -55,10 +35,10 @@ public final class TradeSightBackgroundMonitorPlugin extends Plugin {
 
     private JSObject status() {
         JSObject result = new JSObject();
-        org.json.JSONObject nativeStatus = TradeSightBackgroundMonitorService.status(getContext());
-        result.put("running", TradeSightBackgroundMonitorService.isRunning());
+        org.json.JSONObject nativeStatus = TradeSightBackgroundMonitorWorker.status(getContext());
+        result.put("running", nativeStatus.optBoolean("running", false));
         result.put("backendStatus", nativeStatus.optString("backendStatus", "UNKNOWN"));
-        result.put("message", nativeStatus.optString("message", "Server recorder status has not been checked yet."));
+        result.put("message", nativeStatus.optString("message", "Background checks have not run yet."));
         result.put("lastPollAt", nativeStatus.optString("lastPollAt", ""));
         result.put("lastCheckedAt", nativeStatus.optString("lastCheckedAt", ""));
         result.put("stopReason", nativeStatus.optString("stopReason", ""));
