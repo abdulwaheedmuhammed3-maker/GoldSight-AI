@@ -1252,11 +1252,15 @@ def test_demo_entry_quote_rejects_stale_wrong_provider_and_chased_price():
     wrong_provider = _validate_demo_entry_quote(
         **args, quote={**base, "provider": "OANDA v20 API"}
     )
+    reference_quote = _validate_demo_entry_quote(
+        **args, quote={**base, "quote_type": "reference_quote"}
+    )
     chased = _validate_demo_entry_quote(
         **args, quote={**base, "bid": 4002.5, "ask": 4002.7, "spread": 0.2}
     )
     assert stale["status"] == "WAIT"
     assert wrong_provider["status"] == "WAIT"
+    assert reference_quote["status"] == "WAIT"
     assert chased["status"] == "EXPIRED"
 
 
