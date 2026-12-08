@@ -3,11 +3,31 @@ import {
   BinanceSpotAdapter,
   buildBinanceWebSocketUrls,
   BINANCE_REST_REQUEST_TIMEOUT_MS,
+  BINANCE_REST_FALLBACK_INITIAL_RETRY_MS,
+  BINANCE_REST_FALLBACK_MAX_RETRY_MS,
+  BINANCE_REST_FALLBACK_REFRESH_MS,
   fetchBinanceJson,
+  getBinanceRestFallbackRetryDelayMs,
   normalizeBinanceRestPrice,
   normalizeBinanceRestTicker,
   normalizeBinanceTicker,
 } from "./binance-spot-adapter";
+
+describe("Binance REST fallback backoff", () => {
+  it("refreshes successful reference snapshots less frequently than the former ten-second loop", () => {
+    expect(BINANCE_REST_FALLBACK_REFRESH_MS).toBe(30_000);
+  });
+
+  it("backs off repeated all-host failures from one minute to a five-minute cap", () => {
+    expect(BINANCE_REST_FALLBACK_INITIAL_RETRY_MS).toBe(60_000);
+    expect(getBinanceRestFallbackRetryDelayMs(BINANCE_REST_FALLBACK_REFRESH_MS)).toBe(60_000);
+    expect(getBinanceRestFallbackRetryDelayMs(60_000)).toBe(120_000);
+    expect(getBinanceRestFallbackRetryDelayMs(120_000)).toBe(240_000);
+    expect(getBinanceRestFallbackRetryDelayMs(240_000)).toBe(BINANCE_REST_FALLBACK_MAX_RETRY_MS);
+    expect(getBinanceRestFallbackRetryDelayMs(BINANCE_REST_FALLBACK_MAX_RETRY_MS))
+      .toBe(BINANCE_REST_FALLBACK_MAX_RETRY_MS);
+  });
+});
 
 describe("Binance BTC spot ticker normalization", () => {
   it("maps last, bid, ask, event time and trade sequence into a canonical quote", () => {
