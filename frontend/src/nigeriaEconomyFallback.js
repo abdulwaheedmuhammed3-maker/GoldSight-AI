@@ -125,10 +125,10 @@ export function mergeVerifiedNigeriaEconomyFallback(snapshot, nowMs = Date.now()
   const officialCandidates = [incoming.official_fx, incoming.reference_fx]
   const officialFx = officialCandidates.find(value => isRecentOfficialFx(value, nowMs, maxFxAgeDays)) || null
   const nfemPoints = indicators.exchange_rate.series
-  const lastHistoricalFx = [...nfemPoints]
+  const datedHistoricalFx = [...nfemPoints]
     .filter(point => isPoint(point) && Number.isFinite(Date.parse(point.observation_date || '')))
     .sort((a, b) => Date.parse(a.observation_date) - Date.parse(b.observation_date))
-    .at(-1)
+  const lastHistoricalFx = datedHistoricalFx.length ? datedHistoricalFx[datedHistoricalFx.length - 1] : null
   const historicalReference = officialFx || (lastHistoricalFx ? {
     ngn_per_usd: lastHistoricalFx.value,
     date: lastHistoricalFx.observation_date,
