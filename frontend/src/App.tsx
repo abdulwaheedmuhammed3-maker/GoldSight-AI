@@ -8,6 +8,7 @@ import { createChart, CandlestickSeries, type IChartApi, type CandlestickData, t
 import CurrencyConverter from './CurrencyConverter'
 import WorkspaceManager from './WorkspaceManager'
 import { demoApiFetch } from './demoApi'
+import { API_BASE_URL as API } from './api'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
 import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
 import { calculateDemoPositionMark, calculateDemoStoredPositionMark, summarizeDemoPnl, demoPnlTone } from './demoPnl.js'
@@ -21,7 +22,7 @@ type OverlayPlugin = {
   checkPermission(): Promise<{ granted: boolean }>
   requestPermission(): Promise<void>
   start(options: { equity: string; activePnl: string; activePnlValue: string; openTrades: string }): Promise<void>
-  update(options: { balance: string; equity: string; activePnl: string; activePnlValue: string; openTrades: string }): Promise<void>
+  update(options: { equity: string; activePnl: string; activePnlValue: string; openTrades: string }): Promise<void>
   stop(): Promise<void>
 }
 const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
@@ -41,9 +42,6 @@ type AndroidMonitorPlugin = {
 }
 const TradeSightBackgroundMonitor = registerPlugin<AndroidMonitorPlugin>('TradeSightBackgroundMonitor')
 
-
-// All Render frontends use this one shared backend; do not allow per-site API overrides.
-import { API_BASE_URL as API } from './api'
 type TF = '1m' | '5m' | '15m' | '30m' | '45m' | '1h' | '2h' | '4h' | '1d' | '1w' | '1M'
 type ContextTF = '1M' | '1w' | '1d' | '4h'
 const CONTEXT_FRAME_SECONDS: Readonly<Record<ContextTF, number>> = { '1M': 2_678_400, '1w': 604_800, '1d': 86_400, '4h': 14_400 }
