@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { readDataCache, writeDataCache } from './dataCache'
 
-const API = (import.meta.env.VITE_API_BASE_URL || 'https://goldsight-ai-api.onrender.com').replace(/\/$/, '')
+import { API_BASE_URL as API } from './api'
 
 type MacroPoint = { year:number; value:number; period?:string; label?:string; observation_date?:string; source?:string; published_at?:string }
 
