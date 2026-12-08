@@ -66,7 +66,23 @@ public final class SecureCredentialsPlugin extends Plugin {
             result.put("token", token);
             call.resolve(result);
         } catch (Exception error) {
-            call.reject("Could not read the encrypted TradeSight access key (" + error.getClass().getSimpleName() + ").");
+            // A restored device, invalidated Keystore entry or corrupt ciphertext must
+            // not permanently lock the user out. Remove only this encrypted token and
+            // allow the app to request the key again on its next authenticated call.
+            try {
+                boolean cleared = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .edit().remove(DEMO_CIPHERTEXT).remove(DEMO_IV).commit();
+                if (!cleared) throw new IllegalStateException("Could not clear the unreadable encrypted token.");
+                KeyStore keyStore = KeyStore.getInstance(ANDROID_KEYSTORE);
+                keyStore.load(null);
+                if (keyStore.containsAlias(DEMO_KEY_ALIAS)) keyStore.deleteEntry(DEMO_KEY_ALIAS);
+                JSObject result = new JSObject();
+                result.put("token", "");
+                result.put("recovered", true);
+                call.resolve(result);
+            } catch (Exception cleanupError) {
+                call.reject("Could not recover secure TradeSight access storage (" + cleanupError.getClass().getSimpleName() + ").");
+            }
         }
     }
 
