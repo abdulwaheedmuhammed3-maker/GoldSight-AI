@@ -2661,6 +2661,8 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
 }
 .demo-trade-card-status.open,.demo-trade-card-status.profit { background:rgba(54,214,163,.13); color:var(--trade-buy,#36d6a3); }
 .demo-trade-card-status.stop-loss,.demo-trade-card-status.loss { background:rgba(255,113,136,.12); color:var(--trade-sell,#ff7188); }
+.demo-trade-card-status-group { display:flex; align-items:center; justify-content:flex-end; flex-wrap:wrap; gap:6px; min-width:0; }
+.demo-trade-card-status.taken { background:rgba(54,214,163,.13); color:var(--trade-buy,#36d6a3); border:1px solid rgba(54,214,163,.24); }
 .demo-trade-card-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
 .demo-trade-card-metrics>div { display:grid; gap:8px; min-width:0; }
 .demo-trade-card-metrics span { color:var(--muted,#a2b2c5); font-size:9px; font-weight:850; letter-spacing:.8px; }
