@@ -34,6 +34,9 @@ def test_v1_background_monitor_uses_workmanager_not_a_long_running_data_sync_ser
     assert "NetworkType.CONNECTED" in worker
     assert "TradeSightBackgroundMonitorWorker.enable(getContext())" in plugin
     assert "TradeSightBackgroundMonitorWorker.disable(getContext())" in plugin
+    assert "TradeSightBackgroundMonitorWorker.enable(getContext(), apiBaseUrl)" in plugin
+    assert "putString(KEY_API_URL, recorderStatusUrl)" in worker
+    assert "new URL(apiUrl)" in worker
     assert "androidx.work:work-runtime:2.11.2" in overlay_script
     assert "FOREGROUND_SERVICE_DATA_SYNC" not in overlay_script
     assert "android.permission.WAKE_LOCK" not in overlay_script
