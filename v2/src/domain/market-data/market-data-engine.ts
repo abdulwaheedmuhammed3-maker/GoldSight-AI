@@ -15,6 +15,20 @@ import {
 export type SupportedTimeframe = MarketTimeframe;
 const TIMEFRAME_SECONDS: Record<SupportedTimeframe, number> = { ...MARKET_TIMEFRAME_SECONDS };
 
+// Fetch the largest source range first so 1W/1D/1M and 1H/2H/4H can
+// reuse one provider response per source interval inside SiftingIoAdapter.
+const HISTORY_BOOTSTRAP_TIMEFRAMES: readonly SupportedTimeframe[] = [
+  "1M", "1w", "1d", "4h", "2h", "1h", "45m", "15m", "30m", "5m", "1m",
+];
+
+function historyRetryAfterMs(error: unknown): number {
+  if (!error || typeof error !== "object") return 0;
+  const candidate = error as { status?: unknown; retryAfterMs?: unknown };
+  if (candidate.status !== 429 || typeof candidate.retryAfterMs !== "number" ||
+      !Number.isFinite(candidate.retryAfterMs) || candidate.retryAfterMs <= 0) return 0;
+  return candidate.retryAfterMs;
+}
+
 export interface InstrumentMarketState {
   readonly quote: InstrumentQuoteState;
   readonly feedStatus: FeedStatus;
@@ -328,8 +342,10 @@ export class MarketDataEngine {
     this.historyBootstraps.set(bootstrapKey, { running: true, retryAtMs: 0 });
 
     let incomplete = false;
-    // Fetch each timeframe sequentially to avoid bursting provider history APIs.
-    for (const timeframe of Object.keys(TIMEFRAME_SECONDS) as SupportedTimeframe[]) {
+    // Fetch largest source ranges first; the adapter can then derive the
+    // smaller related timeframes from one cached provider response.
+    let retryAtMs = this.now() + 5 * 60_000;
+    for (const timeframe of HISTORY_BOOTSTRAP_TIMEFRAMES) {
       try {
         const candles = await this.loadHistory(instrumentId, providerId, timeframe, 160);
         const completed = candles.filter((bar) => bar.closed !== false);
@@ -358,6 +374,19 @@ export class MarketDataEngine {
         }
       } catch (error) {
         incomplete = true;
+        const providerCooldownMs = historyRetryAfterMs(error);
+        if (providerCooldownMs > 0) {
+          // Stop the remaining timeframe requests for this symbol. The adapter
+          // applies the same cooldown to every selected symbol and chart request.
+          retryAtMs = Math.max(retryAtMs, this.now() + providerCooldownMs);
+          console.warn(
+            "TradeSight SiftingIO candle history is rate-limited; cached candles are retained until the cooldown expires.",
+            instrumentId,
+            timeframe,
+            Math.ceil(providerCooldownMs / 60_000) + " minutes",
+          );
+          break;
+        }
         // Cached candles remain in the store; the scanner will report insufficient history.
         console.warn("TradeSight initial candle history is unavailable", instrumentId, providerId, timeframe, error);
       }
@@ -365,8 +394,9 @@ export class MarketDataEngine {
 
     this.historyBootstraps.set(bootstrapKey, {
       running: false,
-      // Retry incomplete OR stale history after 30s, on the next accepted live tick.
-      retryAtMs: incomplete ? this.now() + 30_000 : Number.POSITIVE_INFINITY,
+      // Retry only after a quiet recovery window; current candles continue from
+      // WebSocket ticks while the cached completed history remains available.
+      retryAtMs: incomplete ? retryAtMs : Number.POSITIVE_INFINITY,
     });
   }
 

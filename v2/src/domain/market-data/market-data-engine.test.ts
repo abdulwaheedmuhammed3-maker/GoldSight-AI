@@ -162,7 +162,7 @@ describe("MarketDataEngine shared price path", () => {
     expect(loadCandles).not.toHaveBeenCalled();
   });
 
-  it("retries bootstrap when completed history is present but stale", async () => {
+  it("waits for a quiet recovery window before retrying stale history", async () => {
     let now = Date.parse("2026-11-30T16:00:00Z");
     const quotes = new QuoteStore({ now: () => now, maxAgeMs: () => 30_000 });
     const engine = new MarketDataEngine(quotes, undefined, () => now);
@@ -183,8 +183,13 @@ describe("MarketDataEngine shared price path", () => {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(loadCandles).toHaveBeenCalledTimes(11);
 
-    now += 30_001;
+    now += 4 * 60_000;
     adapter.emit(makeQuote(101.25, now, 2));
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(loadCandles).toHaveBeenCalledTimes(11);
+
+    now += 60_001;
+    adapter.emit(makeQuote(101.30, now, 3));
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
 
     expect(loadCandles).toHaveBeenCalledTimes(22);
