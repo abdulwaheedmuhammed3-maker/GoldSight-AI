@@ -1263,8 +1263,8 @@ def push_test(
     subscription: dict,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
 ):
-    _require_demo_write_token(x_demo_write_token)
     """Send a test notification only to this already-subscribed device."""
+    _require_demo_write_token(x_demo_write_token)
     from app.push_notifications import send_test_notification
     try:
         send_test_notification(subscription)
