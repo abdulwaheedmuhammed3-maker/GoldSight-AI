@@ -208,7 +208,7 @@ def test_websocket_error_preserves_auth_state_for_close_logging(monkeypatch):
     assert state["authenticated"] is True
     assert state["subscribed"] is True
     assert state["status"] == "ERROR"
-    assert state["last_error"] == "TimeoutError"
+    assert state["last_error"] == "TimeoutError: provider timeout"
 
 
 def test_websocket_application_pong_is_recorded(monkeypatch):
@@ -597,3 +597,29 @@ def test_permanent_symbol_rejection_is_not_retried(monkeypatch):
     assert scheduled == []
     assert stream._subscription_retry_counts == {}
 
+
+
+def test_websocket_callback_guard_logs_original_callback_traceback(caplog):
+    import logging
+
+    def callback(_ws):
+        raise AttributeError("'NoneType' object has no attribute 'send'")
+
+    guarded = stream._guard_websocket_callback("on_open", callback)
+    with caplog.at_level(logging.ERROR):
+        with pytest.raises(AttributeError):
+            guarded(object())
+
+    assert "SIFTING_DIAGNOSTIC websocket_callback_failed callback=on_open" in caplog.text
+    assert "AttributeError" in caplog.text
+
+
+def test_websocket_error_detail_redacts_configured_api_key(monkeypatch):
+    monkeypatch.setenv("SIFTING_API_KEY", "secret+sifting-key")
+    detail = stream._safe_websocket_error_detail(
+        RuntimeError("failed connecting to wss://stream.sifting.io/ws/v1?key=secret%2Bsifting-key")
+    )
+
+    assert "secret+sifting-key" not in detail
+    assert "secret%2Bsifting-key" not in detail
+    assert "[REDACTED]" in detail
