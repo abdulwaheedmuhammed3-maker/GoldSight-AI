@@ -11,7 +11,12 @@ public final class TradeSightBackgroundMonitorPlugin extends Plugin {
     @PluginMethod
     public void start(PluginCall call) {
         try {
-            TradeSightBackgroundMonitorWorker.enable(getContext());
+            String apiBaseUrl = call.getString("apiBaseUrl");
+            if (apiBaseUrl == null || !(apiBaseUrl.startsWith("https://") || apiBaseUrl.startsWith("http://"))) {
+                call.reject("A valid TradeSight API base URL is required for background checks.");
+                return;
+            }
+            TradeSightBackgroundMonitorWorker.enable(getContext(), apiBaseUrl);
             call.resolve(status());
         } catch (RuntimeException error) {
             call.reject("Could not schedule V1 Android background checks: " + error.getMessage(), error);
