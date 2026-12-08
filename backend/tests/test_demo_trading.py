@@ -317,10 +317,12 @@ def test_demo_entry_queue_enforces_expiry_risk_margin_and_position_limits() -> N
     assert "demo_sizing_preview(" in queue
     assert 'if sizing.get("status") != "PASS"' in queue
     assert "estimated_margin" in queue
-    # The auto queue enters at the persisted setup price after fixed-lot risk
-    # and margin checks; it does not place a broker order.
+    # The auto queue must verify a fresh same-provider executable quote before entry.
     assert 'float(queued["entry"])' in queue
-    assert "get_tracked_quote" not in queue
+    assert "_validate_demo_entry_quote(" in queue
+    assert "get_tracked_quote" in queue
+    assert "execution_entry" in queue
+    assert "_open_demo_risk_exposure(conn)" in queue
 
 
 
@@ -529,7 +531,9 @@ def test_demo_setup_queue_opens_only_after_fixed_lot_risk_and_margin_pass() -> N
     assert 'if sizing.get("status") != "PASS"' in queue
     assert "risk_amount = float(sizing[\"estimated_loss_ngn\"])" in queue
     assert "lot_size = float(sizing.get(\"recommended_lot\")" in queue
-    assert "get_tracked_quote" not in queue
+    assert "_validate_demo_entry_quote(" in queue
+    assert "get_tracked_quote" in queue
+    assert "_effective_demo_risk_pct(account, open_risk_ngn)" in queue
 
 
 
@@ -1023,7 +1027,7 @@ def test_demo_position_timestamp_uses_original_provider_quote_time_when_availabl
     assert "quote_stamp if quote_matches_setup and quote_stamp else now" in code
 
 
-def test_demo_open_position_updates_from_fresh_same_provider_tick_without_candles(monkeypatch):
+def test_demo_open_sell_position_marks_from_executable_ask_without_candles(monkeypatch):
     from datetime import datetime, timedelta, timezone
     from app.demo_trading import _manage_demo_market
 
@@ -1094,7 +1098,8 @@ def test_demo_open_position_updates_from_fresh_same_provider_tick_without_candle
         if "SET last_mark_price=%s,last_mark_at=%s WHERE id=%s" in sql
     ]
     assert len(mark_updates) == 1
-    assert mark_updates[0][1][0] == 0.53750
+    # SELL positions close at the executable ask, not the quote midpoint.
+    assert mark_updates[0][1][0] == 0.53751
     assert mark_updates[0][1][1] == quote_time
     assert mark_updates[0][1][2] == 88
 
@@ -1184,3 +1189,143 @@ def test_demo_break_even_recovery_reopens_only_when_original_sl_was_not_hit():
     assert "setup_original_sl_at" in recovery
     assert "else:\n            # No hit at the original SL" in recovery
     assert "stop_loss=%s,lot_size=%s" in recovery
+
+
+def test_demo_entry_quote_requires_fresh_same_provider_executable_price():
+    from datetime import datetime, timedelta, timezone
+    from app.demo_trading import _validate_demo_entry_quote
+
+    now = datetime.now(timezone.utc)
+    quote = {
+        "symbol": "EURUSD",
+        "provider": "OANDA v20 API · pricing feed",
+        "status": "LIVE",
+        "quote_type": "broker_quote",
+        "bid": 1.1000,
+        "ask": 1.1001,
+        "spread": 0.0001,
+        "updated_at": (now - timedelta(seconds=5)).isoformat(),
+    }
+    result = _validate_demo_entry_quote(
+        symbol="EURUSD",
+        side="BUY",
+        planned_entry=1.1000,
+        stop_loss=1.0990,
+        take_profits=[1.1010, 1.1020, 1.1030, 1.1040],
+        setup_provider="OANDA v20 API",
+        signal_time=now - timedelta(minutes=1),
+        quote=quote,
+        now=now,
+    )
+    assert result["status"] == "READY"
+    assert result["entry"] == quote["ask"]
+    assert result["entry_drift_r"] <= 0.20
+
+
+def test_demo_entry_quote_rejects_stale_wrong_provider_and_chased_price():
+    from datetime import datetime, timedelta, timezone
+    from app.demo_trading import _validate_demo_entry_quote
+
+    now = datetime.now(timezone.utc)
+    base = {
+        "symbol": "XAUUSD",
+        "provider": "Exness Trader API",
+        "status": "LIVE",
+        "quote_type": "broker_quote",
+        "bid": 4000.0,
+        "ask": 4000.2,
+        "spread": 0.2,
+        "updated_at": now.isoformat(),
+    }
+    args = {
+        "symbol": "XAUUSD",
+        "side": "BUY",
+        "planned_entry": 4000.0,
+        "stop_loss": 3990.0,
+        "take_profits": [4010.0, 4020.0, 4030.0, 4040.0],
+        "setup_provider": "Exness Trader API",
+        "signal_time": now - timedelta(minutes=1),
+        "now": now,
+    }
+    stale = _validate_demo_entry_quote(
+        **args, quote={**base, "updated_at": (now - timedelta(minutes=2)).isoformat()}
+    )
+    wrong_provider = _validate_demo_entry_quote(
+        **args, quote={**base, "provider": "OANDA v20 API"}
+    )
+    reference_quote = _validate_demo_entry_quote(
+        **args, quote={**base, "quote_type": "reference_quote"}
+    )
+    chased = _validate_demo_entry_quote(
+        **args, quote={**base, "bid": 4002.5, "ask": 4002.7, "spread": 0.2}
+    )
+    assert stale["status"] == "WAIT"
+    assert wrong_provider["status"] == "WAIT"
+    assert reference_quote["status"] == "WAIT"
+    assert chased["status"] == "EXPIRED"
+
+
+def test_demo_entry_quote_uses_bid_for_sell_entry():
+    from datetime import datetime, timedelta, timezone
+    from app.demo_trading import _validate_demo_entry_quote
+
+    now = datetime.now(timezone.utc)
+    quote = {
+        "symbol": "GBPUSD",
+        "provider": "Exness Trader API · tick feed",
+        "status": "LIVE",
+        "quote_type": "broker_quote",
+        "bid": 1.3000,
+        "ask": 1.3001,
+        "spread": 0.0001,
+        "updated_at": (now - timedelta(seconds=2)).isoformat(),
+    }
+    result = _validate_demo_entry_quote(
+        symbol="GBPUSD",
+        side="SELL",
+        planned_entry=1.3000,
+        stop_loss=1.3010,
+        take_profits=[1.2990, 1.2980, 1.2970, 1.2960],
+        setup_provider="Exness Trader API",
+        signal_time=now - timedelta(minutes=1),
+        quote=quote,
+        now=now,
+    )
+    assert result["status"] == "READY"
+    assert result["entry"] == quote["bid"]
+
+
+def test_demo_aggregate_open_risk_ceiling_respects_remaining_staged_volume():
+    from app.demo_trading import (
+        MAX_TOTAL_OPEN_RISK_PCT,
+        _effective_demo_risk_pct,
+        _open_demo_risk_exposure,
+    )
+
+    class FakeConnection:
+        def execute(self, query):
+            assert "WHERE status='OPEN'" in query
+            class Result:
+                def fetchall(self):
+                    return [
+                        {
+                            "risk_amount": 10_000,
+                            "staged_management": True,
+                            "tp1_close_pct": 0,
+                            "tp2_close_pct": 0,
+                            "tp3_close_pct": 50,
+                            "tp1_done": False,
+                            "tp2_done": False,
+                            "tp3_done": True,
+                        },
+                        {"risk_amount": 5_000, "staged_management": False},
+                    ]
+            return Result()
+
+    open_risk = _open_demo_risk_exposure(FakeConnection())
+    assert open_risk == 10_000
+    account = {"balance": 300_000, "risk_per_trade_pct": 5}
+    assert _effective_demo_risk_pct(account, open_risk) == 5
+    assert _effective_demo_risk_pct(account, 29_500) == 0
+    assert MAX_TOTAL_OPEN_RISK_PCT == 10.0
+
