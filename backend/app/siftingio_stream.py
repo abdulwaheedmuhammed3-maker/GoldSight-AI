@@ -1095,7 +1095,7 @@ def _safe_websocket_error_detail(error: Any) -> str:
         detail = detail.replace(configured_key, "[REDACTED]")
         detail = detail.replace(quote(configured_key, safe=""), "[REDACTED]")
     # The stream key is sent in a query string. Never let an exception message
-    // reintroduce it into application logs or status endpoints.
+    # reintroduce it into application logs or status endpoints.
     detail = detail[:220]
     return detail or type(error).__name__
 
