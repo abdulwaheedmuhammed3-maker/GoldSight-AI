@@ -884,7 +884,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                         break
 
             if quote_matches_setup:
-                current_quote_price = tracked_quote.get("price")
+                current_quote_price = tracked_quote.get("bid") if trade["side"] == "BUY" else tracked_quote.get("ask")
                 previous_quote_price = trade.get("last_mark_price")
                 mark_price = float(current_quote_price)
                 if previous_quote_price is not None:
@@ -2249,6 +2249,7 @@ def get_demo_account() -> dict[str, Any]:
           FROM goldsight_demo_trades
         """).fetchone()
         realized = float(totals["realized_pnl"] or 0)
+        open_risk_ngn = _open_demo_risk_exposure(conn)
         return {
           "status":"ok","currency":"NGN","balance":round(float(account["balance"]),2),
           "starting_balance":float(account["starting_balance"]),
@@ -2256,6 +2257,7 @@ def get_demo_account() -> dict[str, Any]:
           "today_realized_pnl":round(float(today_realized_row["pnl"] or 0),2),
           "open_count":int(totals["open_count"] or 0),
           "max_open_trades":_demo_open_trade_limit(account),"risk_per_trade_pct":float(account.get("risk_per_trade_pct") or DEFAULT_RISK_PCT),
+          "max_total_open_risk_pct":MAX_TOTAL_OPEN_RISK_PCT,"open_risk_ngn":round(open_risk_ngn,2),
           "max_margin_utilization_pct":MAX_MARGIN_UTILIZATION*100,
           "auto_trade":bool(account.get("auto_trade", False)),
           "management":"New demo trades require four validated targets and scale out 0% at TP1, 0% at TP2, 50% at TP3 and the final 50% at TP4. Each trade stores its own scale-out percentages, so existing positions keep the plan they were opened with. The original stop-loss remains unchanged after TP1 and TP2; there is no break-even stage. SL closes remaining volume. When a completed candle touches both SL and a target, SL is prioritized because candle data cannot prove intrabar order.",
