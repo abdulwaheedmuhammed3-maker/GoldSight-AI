@@ -97,7 +97,9 @@ def test_v1_gate_rejects_rule_alignment_score_below_minimum():
 
 
 def test_v1_gate_does_not_count_stale_or_offline_timeframes():
-    results, context = _candidate_results()
+    results, context = _candidate_results(
+        aligned_trends={"1h": "BULLISH", "15m": "BULLISH", "5m": "BULLISH"}
+    )
     context["1w"]["status"] = "STALE"
     results["1h"]["candle_status"] = "OFFLINE"
     _apply_v1_trade_quality_gates(results, context)
