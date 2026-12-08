@@ -2173,6 +2173,29 @@ def _recover_legacy_break_even_demo_trades(conn) -> int:
 
 
 
+def _v1_clean_history_migration_status(conn) -> dict[str, Any]:
+    """Read clean-start migration state without creating or changing any records."""
+    result = {
+        "migration_id": V1_CLEAN_HISTORY_MIGRATION_ID,
+        "applied": False,
+        "applied_at": None,
+    }
+    table = conn.execute(
+        "SELECT to_regclass('public.goldsight_app_migrations') AS table_name"
+    ).fetchone()
+    if not table or not table.get("table_name"):
+        return result
+    row = conn.execute(
+        "SELECT applied_at FROM goldsight_app_migrations WHERE migration_id=%s",
+        (V1_CLEAN_HISTORY_MIGRATION_ID,),
+    ).fetchone()
+    if row:
+        result["applied"] = True
+        applied_at = row.get("applied_at")
+        result["applied_at"] = applied_at.isoformat() if applied_at else None
+    return result
+
+
 def get_demo_account() -> dict[str, Any]:
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
@@ -2252,8 +2275,10 @@ def get_demo_account() -> dict[str, Any]:
         """).fetchone()
         realized = float(totals["realized_pnl"] or 0)
         open_risk_ngn = _open_demo_risk_exposure(conn)
+        clean_history_migration = _v1_clean_history_migration_status(conn)
         return {
           "status":"ok","currency":"NGN","balance":round(float(account["balance"]),2),
+          "clean_history_migration":clean_history_migration,
           "starting_balance":float(account["starting_balance"]),
           "realized_pnl":round(realized,2),
           "today_realized_pnl":round(float(today_realized_row["pnl"] or 0),2),
