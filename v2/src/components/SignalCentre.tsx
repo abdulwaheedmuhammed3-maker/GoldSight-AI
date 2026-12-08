@@ -165,16 +165,13 @@ export default function SignalCentre() {
   const visibleScannerRecords = scannerSnapshot.records.filter((record) =>
     visibleSymbolSet.has(record.instrumentId),
   );
-  const openDemoSignalIds = new Set(
-    demoAccountSnapshot.positions
-      .filter((position) => position.status === "OPEN")
-      .map((position) => position.signal.id),
+  // Keep every setup visible after the demo account takes it. The linked
+  // position powers the "taken" indicator in both active setups and history.
+  const demoPositionsBySignalId = new Map(
+    demoAccountSnapshot.positions.map((position) => [position.signal.id, position] as const),
   );
   const allSetupHistory = outcomeSnapshot.setups
-    .filter((setup) =>
-      visibleSymbolSet.has(setup.signal.instrumentId) &&
-      !openDemoSignalIds.has(setup.signal.id),
-    )
+    .filter((setup) => visibleSymbolSet.has(setup.signal.instrumentId))
     .sort((left, right) => right.createdAt - left.createdAt);
   const filteredSetupHistory = allSetupHistory.filter((setup) =>
     matchesSetupHistoryFilter(setup, historyFilter),
@@ -188,9 +185,7 @@ export default function SignalCentre() {
   };
   const activeSetups = outcomeSnapshot.setups
     .filter((setup) =>
-      isSetupActive(setup) &&
-      visibleSymbolSet.has(setup.signal.instrumentId) &&
-      !openDemoSignalIds.has(setup.signal.id),
+      isSetupActive(setup) && visibleSymbolSet.has(setup.signal.instrumentId),
     )
     .slice(0, 2);
   const activeSetupCounts = activeSetups.reduce<Record<string, number>>((counts, setup) => {
@@ -456,6 +451,7 @@ export default function SignalCentre() {
             {activeSetups.map((setup) => {
               const signal = setup.signal;
               const selected = selectedActiveSetupId === signal.id;
+              const demoPosition = demoPositionsBySignalId.get(signal.id);
               return (
                 <article className="signal-active-setup" key={signal.id}>
                   <button
@@ -469,12 +465,15 @@ export default function SignalCentre() {
                     <span className="signal-active-setup-meta">
                       <span>{setup.triggeredAtMs == null ? "PENDING ENTRY" : "TRIGGERED · " + new Date(setup.triggeredAtMs).toLocaleTimeString()}</span>
                       <span>{setup.reachedTargets.length ? "Reached " + setup.reachedTargets.join(" · ") : "No targets reached yet"}</span>
+                      {demoPosition ? <span className="signal-demo-taken">TAKEN BY TRADING ACCOUNT</span> : null}
                     </span>
                     <span className="signal-active-setup-chart-hint">
                       {selected ? "HIDE MARKET CHART" : "TAP TO VIEW MARKET CHART"} <b>↗</b>
                     </span>
                   </button>
-                  {demoAccountSnapshot.account?.autoTrading ? (
+                  {demoPosition ? (
+                    <span className="signal-auto-trade-note signal-demo-taken-note">Trading account already took this setup.</span>
+                  ) : demoAccountSnapshot.account?.autoTrading ? (
                     <span className="signal-auto-trade-note">AUTO TRADE ON · eligible setups are handled automatically</span>
                   ) : (
                     <button
@@ -641,6 +640,7 @@ export default function SignalCentre() {
             {filteredSetupHistory.map((setup) => {
               const signal = setup.signal;
               const selected = selectedActiveSetupId === signal.id;
+              const demoPosition = demoPositionsBySignalId.get(signal.id);
               const outcomeLabel = getSetupHistoryOutcomeLabel(setup);
               const reachedTargets = getSetupReachedTargets(setup);
               const highestTarget = reachedTargets.reduce((highest, target) =>
@@ -669,7 +669,15 @@ export default function SignalCentre() {
                         <span className={"signal-side signal-side-" + signal.side.toLowerCase()}>{signal.side}</span>
                         <small>{formatTimeframeLabel(signal.timeframe)}</small>
                       </div>
-                      <span className={"setup-history-status " + statusTone}>{outcomeLabel}</span>
+                      <div className="setup-history-card-state">
+                        <span className={"setup-history-status " + statusTone}>{outcomeLabel}</span>
+                        {demoPosition ? (
+                          <span
+                            className="setup-history-status taken"
+                            title={"The trading account already took this setup. Position status: " + demoPosition.status.toLowerCase()}
+                          >TAKEN BY TRADING ACCOUNT</span>
+                        ) : null}
+                      </div>
                     </div>
                     <SignalResultCard signal={signal} />
                     <div className="setup-history-target-progress" aria-label="Take-profit progress">
