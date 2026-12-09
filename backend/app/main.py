@@ -44,6 +44,7 @@ from app.ngx_intelligence import get_ngx_intelligence
 from app.stock_intelligence import get_stock_intelligence, get_stock_fundamentals
 from app.stock_portfolio import initialize_portfolio_store, get_portfolio, deposit as stock_wallet_deposit, trade as stock_portfolio_trade
 from app.siftingio_proxy import router as siftingio_direct_feed_router
+from app.binance_proxy import router as binance_direct_feed_router, stop_binance_relay
 
 
 import logging
@@ -802,6 +803,7 @@ def _require_live_spread(signal: dict, market_data: dict) -> dict:
 
 app = FastAPI(title="GoldSight AI API", version="0.3.0", description="Live market data and explainable rule-based signals. No order execution.")
 app.include_router(siftingio_direct_feed_router)
+app.include_router(binance_direct_feed_router)
 
 @app.get("/api/v1/providers/exness/diagnostics")
 def exness_auth_diagnostics():
@@ -1058,6 +1060,7 @@ async def start_setup_history_recorder():
 
 @app.on_event("shutdown")
 async def stop_setup_history_recorder():
+    await asyncio.to_thread(stop_binance_relay)
     await asyncio.to_thread(stop_xau_stream)
     await stop_recorder()
     await stop_market_data_manager()
