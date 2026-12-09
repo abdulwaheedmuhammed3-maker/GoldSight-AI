@@ -417,8 +417,25 @@ def test_unclaimed_relay_ticket_does_not_reserve_upstream_symbols(monkeypatch):
     assert stream._desired_stream_symbols() == []
 
 
-def test_last_relay_disconnect_stops_idle_upstream_when_gold_does_not_need_it(monkeypatch):
+def test_last_relay_disconnect_keeps_upstream_warm_during_idle_grace(monkeypatch):
+    created = []
     stopped = []
+    class FakeTimer:
+        def __init__(self, interval, function):
+            self.interval = interval
+            self.function = function
+            self.daemon = False
+            self.cancelled = False
+            created.append(self)
+        def start(self):
+            pass
+        def cancel(self):
+            self.cancelled = True
+        def fire(self):
+            self.function()
+
+    monkeypatch.setattr(stream.threading, "Timer", FakeTimer)
+    monkeypatch.setattr(stream, "_relay_idle_shutdown_timer", None)
     monkeypatch.setattr(stream, "_internal_xau_required", False)
     monkeypatch.setattr(stream, "_relay_sessions", {
         "active": {"symbols": ["EURUSD"], "claimed": True, "expires_at_ms": 9_999_999_999_999}
@@ -429,7 +446,82 @@ def test_last_relay_disconnect_stops_idle_upstream_when_gold_does_not_need_it(mo
     stream.release_v2_relay_session("active")
 
     assert "active" not in stream._relay_sessions
+    assert stopped == []
+    assert created[-1].interval == stream.RELAY_IDLE_SHUTDOWN_GRACE_SECONDS
+    assert stream._relay_idle_shutdown_timer is created[-1]
+
+    created[-1].fire()
     assert stopped == [True]
+    assert stream._relay_idle_shutdown_timer is None
+
+
+def test_new_relay_claim_cancels_pending_idle_shutdown(monkeypatch):
+    import asyncio
+
+    created = []
+    class FakeTimer:
+        def __init__(self, interval, function):
+            self.interval = interval
+            self.function = function
+            self.daemon = False
+            self.cancelled = False
+            created.append(self)
+        def start(self):
+            pass
+        def cancel(self):
+            self.cancelled = True
+
+    monkeypatch.setattr(stream.threading, "Timer", FakeTimer)
+    monkeypatch.setenv("SIFTING_API_KEY", "configured-server-key")
+    monkeypatch.setattr(stream, "_internal_xau_required", False)
+    monkeypatch.setattr(stream, "_relay_sessions", {})
+    monkeypatch.setattr(stream, "_relay_idle_shutdown_timer", None)
+    monkeypatch.setattr(stream, "start_xau_stream", lambda: None)
+    monkeypatch.setattr(stream, "_send_provider_subscription_diff", lambda: None)
+
+    stream._schedule_relay_idle_shutdown()
+    idle_timer = stream._relay_idle_shutdown_timer
+    loop = asyncio.new_event_loop()
+    try:
+        ticket = stream.create_v2_relay_session("configured-server-key", ["EURUSD"], loop)
+        assert stream.claim_v2_relay_session(ticket) is not None
+        assert idle_timer.cancelled is True
+        assert stream._relay_idle_shutdown_timer is None
+    finally:
+        loop.close()
+
+
+def test_subscription_write_failure_closes_unhealthy_upstream_socket(monkeypatch):
+    class BrokenSocket:
+        def __init__(self):
+            self.closed = False
+        def send(self, payload):
+            raise OSError("TLS transport is closed")
+        def close(self):
+            self.closed = True
+
+    socket = BrokenSocket()
+    state = {"authenticated": True}
+    monkeypatch.setattr(stream, "_state", state)
+    monkeypatch.setattr(stream, "_ws", socket)
+    monkeypatch.setattr(stream, "_stop_event", stream.threading.Event())
+    monkeypatch.setattr(stream, "_desired_stream_symbols", lambda: ["XAUUSD"])
+    monkeypatch.setattr(stream, "_provider_subscribed_symbols", set())
+    monkeypatch.setattr(stream, "_provider_pending_symbols", set())
+    monkeypatch.setattr(stream, "_provider_pending_unsubscribe", set())
+    monkeypatch.setattr(stream, "_provider_initial_ticks_pending", set())
+    monkeypatch.setattr(stream, "_broadcast_relay_event", lambda event, **kwargs: None)
+    monkeypatch.setattr(stream, "_group_symbols", lambda symbols: {"com": symbols, "fx": []})
+
+    stream._send_provider_subscription_diff(socket)
+
+    assert socket.closed is True
+    assert state["connected"] is False
+    assert state["status"] == "ERROR"
+    assert state["last_error"] == "Subscription write failed: OSError"
+    assert stream._provider_pending_symbols == set()
+    assert stream._provider_pending_unsubscribe == set()
+    assert stream._provider_initial_ticks_pending == set()
 
 
 def test_relay_disconnect_keeps_gold_upstream_when_backend_scanner_needs_it(monkeypatch):
