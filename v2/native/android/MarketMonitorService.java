@@ -467,28 +467,30 @@ public final class MarketMonitorService extends Service {
 
     private void reportWorkerStatus(String status) {
         if (status == null) return;
-        setWorkerStatus(status);
-        if ("RUNNING".equals(status)) {
-            workerLastHeartbeatAtMs = System.currentTimeMillis();
-            workerRestartAttempt = 0;
-            mainHandler.removeCallbacks(workerWatchdog);
-            mainHandler.postDelayed(workerWatchdog, WORKER_HEARTBEAT_INTERVAL_MS);
-            return;
-        }
-        if ("FAILED".equals(status) || "ERROR".equals(status)) {
-            mainHandler.post(() -> {
+        mainHandler.post(() -> {
+            setWorkerStatus(status);
+            if ("RUNNING".equals(status)) {
+                workerLastHeartbeatAtMs = System.currentTimeMillis();
+                workerRestartAttempt = 0;
+                mainHandler.removeCallbacks(workerWatchdog);
+                mainHandler.postDelayed(workerWatchdog, WORKER_HEARTBEAT_INTERVAL_MS);
+                return;
+            }
+            if ("FAILED".equals(status) || "ERROR".equals(status)) {
                 WebView failed = workerWebView;
                 workerWebView = null;
                 destroyWorkerWebView(failed);
                 scheduleWorkerRestart(status);
-            });
-        }
+            }
+        });
     }
 
     private void reportWorkerHeartbeat() {
-        if (workerWebView != null && "RUNNING".equals(getWorkerStatus(this))) {
-            workerLastHeartbeatAtMs = System.currentTimeMillis();
-        }
+        mainHandler.post(() -> {
+            if (workerWebView != null && "RUNNING".equals(getWorkerStatus(this))) {
+                workerLastHeartbeatAtMs = System.currentTimeMillis();
+            }
+        });
     }
 
     private String readSiftingIoKey() {
