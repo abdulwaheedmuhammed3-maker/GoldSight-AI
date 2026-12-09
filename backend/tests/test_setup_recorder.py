@@ -259,7 +259,7 @@ def test_scan_exception_is_reported_and_existing_demo_positions_remain_manageabl
     monkeypatch.setattr("app.demo_trading.process_demo_market_batch", fake_demo_batch)
 
     async def failed():
-        return None, 0.5, TimeoutError("Market scan timed out after 35s."), False, 0.0
+        return None, 0.5, TimeoutError("Market scan timed out after 35s.")
 
     def fake_start_scan_batch(requests, market_fn):
         return {request: asyncio.create_task(failed()) for request in requests}
