@@ -112,7 +112,7 @@ def test_websocket_waits_for_auth_ack_before_subscribing(monkeypatch):
     assert __import__("json").loads(sent[0]) == {
         "op": "subscribe", "product": "com", "symbols": ["XAUUSD"]
     }
-    assert "application_pings_sent" not in state
+    assert state["application_pings_sent"] == 0
     assert state["authenticated"] is True
     assert state["max_connections"] == 1
     assert state["active_connections"] == 1
@@ -391,7 +391,7 @@ def test_backend_one_connection_subscribes_gold_and_fx_after_auth_ack(monkeypatc
         {"op": "subscribe", "product": "com", "symbols": ["XAUUSD"]},
         {"op": "subscribe", "product": "fx", "symbols": ["EURUSD", "GBPUSD", "USDJPY", "EURGBP"]},
     ]
-    assert "application_pings_sent" not in state
+    assert state["application_pings_sent"] == 0
     assert state["authenticated"] is True
     assert state["max_connections"] == 1
     assert state["active_connections"] == 1
