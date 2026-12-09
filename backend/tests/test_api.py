@@ -1344,3 +1344,31 @@ def test_developing_zone_shortlist_excludes_confirmed_and_unmapped_candidates():
     ]
 
     assert _rank_developing_zone_opportunities(candidates) == []
+
+
+
+def test_completed_candle_diagnostics_are_not_confused_with_a_forming_signal():
+    from app.main import _attach_completed_candle_diagnostics
+
+    payload = {
+        "candles": [
+            {"time": 1000, "open": 1, "high": 2, "low": 1, "close": 2, "closed": True},
+            {"time": 1300, "open": 2, "high": 3, "low": 2, "close": 3, "closed": False},
+        ],
+        "signal": {
+            "status": "NO SETUP",
+            "setup_state": "FORMING",
+            "candidate_side": "BUY",
+            "signal_time": "1970-01-01T00:21:40+00:00",
+            "signal_age_seconds": 0,
+            "signal_fresh": True,
+        },
+    }
+
+    result = _attach_completed_candle_diagnostics(payload, "5m", now_ts=2000)
+
+    assert result["last_completed_candle_time"] == "1970-01-01T00:16:40+00:00"
+    assert result["last_completed_candle_age_seconds"] == 400.0
+    assert result["signal"]["last_completed_candle_time"] == result["last_completed_candle_time"]
+    assert result["signal"]["signal_time"] == "1970-01-01T00:21:40+00:00"
+    assert result["signal"]["setup_state"] == "FORMING"
