@@ -113,6 +113,10 @@ public final class MarketMonitorService extends Service {
 
     /** Called by the Capacitor plugin on the main thread for an acknowledged handoff. */
     public void startWorkerNow() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(this::startWorkerNow);
+            return;
+        }
         if (!serviceRunning) return;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putBoolean(PREF_WORKER_ENABLED, true)
@@ -122,6 +126,10 @@ public final class MarketMonitorService extends Service {
 
     /** Destroys the background WebView before the Activity reconnects its provider feeds. */
     public void stopWorkerNow() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(this::stopWorkerNow);
+            return;
+        }
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putBoolean(PREF_WORKER_ENABLED, false)
             .apply();
@@ -159,6 +167,10 @@ public final class MarketMonitorService extends Service {
 
     private void destroyWorkerWebView(WebView webView) {
         if (webView == null) return;
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(() -> destroyWorkerWebView(webView));
+            return;
+        }
         try {
             webView.stopLoading();
             webView.removeJavascriptInterface("TradeSightBackground");
@@ -313,6 +325,11 @@ public final class MarketMonitorService extends Service {
     }
 
     private void startBackgroundWorker() {
+        // All WebView construction and setup must be serialized on Android's UI thread.
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(this::startBackgroundWorker);
+            return;
+        }
         if (!serviceRunning || !isWorkerEnabled() || workerWebView != null) return;
         if (workerRestartRunnable != null) {
             mainHandler.removeCallbacks(workerRestartRunnable);
@@ -425,6 +442,10 @@ public final class MarketMonitorService extends Service {
     }
 
     private void stopBackgroundWorker(String status) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post(() -> stopBackgroundWorker(status));
+            return;
+        }
         mainHandler.removeCallbacks(workerWatchdog);
         if (workerRestartRunnable != null) {
             mainHandler.removeCallbacks(workerRestartRunnable);
