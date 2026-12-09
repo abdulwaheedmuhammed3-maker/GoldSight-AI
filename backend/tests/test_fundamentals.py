@@ -422,3 +422,30 @@ def test_general_emergency_word_does_not_create_high_market_impact():
     )
     assert assets == []
     assert impact == "LOW"
+
+
+def test_cached_only_trade_context_never_waits_for_rss_publishers(monkeypatch):
+    from app import fundamentals
+
+    def fail_blocking_fetch(**kwargs):
+        raise AssertionError("cached-only scanner enrichment must not call the blocking RSS fetch")
+
+    monkeypatch.setattr(fundamentals, "get_fundamental_news", fail_blocking_fetch)
+    monkeypatch.setattr(fundamentals, "get_fundamental_news_fast", lambda **kwargs: {
+        "status": "LIVE",
+        "items": [{
+            "id": "cached-1", "title": "Cached central-bank update",
+            "url": "https://example.com/cached", "source": "Cached source",
+            "published_at": "2026-10-29T12:00:00+00:00",
+            "assets": ["XAUUSD"], "impact": "HIGH",
+        }],
+    })
+
+    result = fundamentals.classify_trade_context(
+        "XAUUSD",
+        {"status": "SELL", "signal_time": "2026-10-29T12:15:00+00:00"},
+        cached_only=True,
+    )
+
+    assert result["trade_type"] == "NEWS TRADE"
+    assert result["news_context"]["id"] == "cached-1"
