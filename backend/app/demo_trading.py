@@ -1758,6 +1758,28 @@ def process_demo_market_batch(
     }
 
 
+def get_demo_management_symbols(_connection=None) -> list[str]:
+    """Return only instruments with open positions or queued auto entries."""
+    if not database_configured():
+        return []
+    connection_context = (
+        psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row)
+        if _connection is None else nullcontext(_connection)
+    )
+    with connection_context as conn:
+        rows = conn.execute(
+            """SELECT symbol FROM goldsight_demo_trades WHERE status='OPEN'
+               UNION
+               SELECT symbol FROM goldsight_demo_pending_orders WHERE status='PENDING'
+               ORDER BY symbol"""
+        ).fetchall()
+    return sorted({
+        str(row.get("symbol") or "").upper()
+        for row in rows
+        if str(row.get("symbol") or "").upper() in DEMO_SUPPORTED_SYMBOLS
+    })
+
+
 def process_demo_quote_management_batch() -> dict[str, Any]:
     """Manage open demo positions and queued entries from fresh tracked quotes."""
     from time import perf_counter
@@ -1772,17 +1794,7 @@ def process_demo_quote_management_batch() -> dict[str, Any]:
         }
 
     with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        rows = conn.execute(
-            """SELECT symbol FROM goldsight_demo_trades WHERE status='OPEN'
-               UNION
-               SELECT symbol FROM goldsight_demo_pending_orders WHERE status='PENDING'
-               ORDER BY symbol"""
-        ).fetchall()
-        symbols = sorted({
-            str(row.get("symbol") or "").upper()
-            for row in rows
-            if str(row.get("symbol") or "").upper() in DEMO_SUPPORTED_SYMBOLS
-        })
+        symbols = get_demo_management_symbols(_connection=conn)
         if not symbols:
             return {
                 "duration_seconds": round(perf_counter() - batch_started, 3),
