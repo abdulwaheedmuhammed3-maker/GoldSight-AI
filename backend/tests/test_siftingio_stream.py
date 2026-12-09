@@ -3,9 +3,10 @@ import pytest
 from app import siftingio_stream as stream
 
 
-def test_provider_application_keepalive_runs_before_short_upstream_idle_timeout():
-    assert stream.APPLICATION_PING_INTERVAL_SECONDS == 20.0
-    assert stream.APPLICATION_PING_INTERVAL_SECONDS < 30.0
+def test_provider_application_keepalive_runs_well_before_upstream_idle_timeout():
+    assert stream.APPLICATION_PING_INTERVAL_SECONDS == 30.0
+    assert stream.APPLICATION_PING_INTERVAL_SECONDS < 60.0
+    assert stream.APPLICATION_PONG_TIMEOUT_SECONDS == 20.0
 
 
 def test_valid_siftingio_xau_tick_is_normalized(monkeypatch):
@@ -171,7 +172,7 @@ def test_websocket_control_ping_and_pong_are_recorded(monkeypatch):
     assert state["last_control_pong_at"]
 
 
-def test_application_heartbeat_uses_twenty_second_json_ping(monkeypatch):
+def test_application_heartbeat_sends_json_ping_and_closes_on_missing_pong(monkeypatch):
     state = {}
     monkeypatch.setattr(stream, "_state", state)
 
@@ -184,25 +185,57 @@ def test_application_heartbeat_uses_twenty_second_json_ping(monkeypatch):
         def is_set(self):
             return False
 
+    class FakePongEvent:
+        def __init__(self):
+            self.waited = []
+        def clear(self):
+            pass
+        def wait(self, interval):
+            self.waited.append(interval)
+            return False
+        def set(self):
+            pass
+
     class FakeWS:
         def __init__(self):
             self.sent = []
+            self.closed = False
         def send(self, message):
             self.sent.append(message)
         def close(self):
-            pass
+            self.closed = True
 
     stop_event = FakeStopEvent()
+    pong_event = FakePongEvent()
     ws = FakeWS()
     monkeypatch.setattr(stream, "_ws", ws)
     monkeypatch.setattr(stream, "_stop_event", stop_event)
+    monkeypatch.setattr(stream, "_application_pong_event", pong_event)
+    monkeypatch.setattr(stream, "_broadcast_relay_event", lambda event, **kwargs: None)
 
     stream._send_application_pings(ws)
 
-    assert stop_event.intervals == [20.0, 20.0]
+    assert stop_event.intervals == [30.0]
+    assert pong_event.waited == [20.0]
     assert ws.sent == ['{"op": "ping"}']
+    assert ws.closed is True
     assert state["application_pings_sent"] == 1
     assert state["last_application_ping_at"]
+
+
+def test_application_pong_wakes_the_heartbeat_monitor(monkeypatch):
+    state = {"application_pongs_received": 0}
+    class FakeEvent:
+        def __init__(self): self.was_set = False
+        def set(self): self.was_set = True
+    event = FakeEvent()
+    monkeypatch.setattr(stream, "_state", state)
+    monkeypatch.setattr(stream, "_application_pong_event", event)
+
+    stream._on_message(object(), '{"f":"pong"}')
+
+    assert event.was_set is True
+    assert state["application_pongs_received"] == 1
 
 
 def test_websocket_error_preserves_auth_state_for_close_logging(monkeypatch):
