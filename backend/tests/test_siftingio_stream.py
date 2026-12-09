@@ -4,9 +4,9 @@ from app import siftingio_stream as stream
 
 
 def test_provider_application_keepalive_runs_well_before_upstream_idle_timeout():
-    assert stream.APPLICATION_PING_INTERVAL_SECONDS == 30.0
+    assert stream.APPLICATION_PING_INTERVAL_SECONDS == 15.0
     assert stream.APPLICATION_PING_INTERVAL_SECONDS < 60.0
-    assert stream.APPLICATION_PONG_TIMEOUT_SECONDS == 20.0
+    assert stream.APPLICATION_PONG_TIMEOUT_SECONDS == 8.0
     assert (
         stream.APPLICATION_PING_INTERVAL_SECONDS + stream.APPLICATION_PONG_TIMEOUT_SECONDS
         < 60.0
@@ -184,7 +184,7 @@ def test_application_heartbeat_sends_json_ping_and_closes_when_provider_is_silen
             self.intervals = []
         def wait(self, interval):
             self.intervals.append(interval)
-            return len(self.intervals) > 1
+            return False
         def is_set(self):
             return False
 
@@ -218,25 +218,28 @@ def test_application_heartbeat_sends_json_ping_and_closes_when_provider_is_silen
 
     stream._send_application_pings(ws)
 
-    assert stop_event.intervals == [30.0]
-    assert pong_event.waited == [20.0]
+    assert stop_event.intervals == [15.0]
+    assert pong_event.waited == [8.0]
     assert ws.sent == ['{"op": "ping"}']
     assert ws.closed is True
     assert state["application_pings_sent"] == 1
     assert state["last_application_ping_at"]
 
 
-def test_application_heartbeat_keeps_recent_provider_traffic_alive_without_pong(monkeypatch):
+def test_application_heartbeat_keeps_fixed_ping_deadline_when_pong_is_missing(monkeypatch):
     state = {
         "last_provider_frame_at": stream.datetime.now(stream.timezone.utc).isoformat(),
     }
     monkeypatch.setattr(stream, "_state", state)
+    clock = {"now": 100.0}
+    monkeypatch.setattr(stream.time, "monotonic", lambda: clock["now"])
 
     class FakeStopEvent:
         def __init__(self):
             self.intervals = []
         def wait(self, interval):
             self.intervals.append(interval)
+            clock["now"] += interval
             return len(self.intervals) > 2
         def is_set(self):
             return False
@@ -248,6 +251,7 @@ def test_application_heartbeat_keeps_recent_provider_traffic_alive_without_pong(
             pass
         def wait(self, interval):
             self.waited.append(interval)
+            clock["now"] += interval
             return False
         def set(self):
             pass
@@ -271,10 +275,10 @@ def test_application_heartbeat_keeps_recent_provider_traffic_alive_without_pong(
 
     stream._send_application_pings(ws)
 
-    # The provider is still delivering ticks, so a missed pong must not
-    # block the next ping or cause the shared socket to be discarded.
-    assert stop_event.intervals == [30.0, 30.0, 30.0]
-    assert pong_event.waited == [20.0, 20.0]
+    # First ping at t=115; after an 8s missed-pong wait, the next send is
+    # only 7s away (t=130), not another full 15s or 23s away.
+    assert stop_event.intervals == [15.0, 7.0, 7.0]
+    assert pong_event.waited == [8.0, 8.0]
     assert ws.sent == ['{"op": "ping"}', '{"op": "ping"}']
     assert ws.closed is False
 
