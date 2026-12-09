@@ -40,12 +40,13 @@ _SCAN_EXECUTOR = ThreadPoolExecutor(
     max_workers=SCAN_CONCURRENCY,
     thread_name_prefix="tradesight-market-scan",
 )
-# Keep the fast management loop frequent while staggering slower signal scans.
-# A 5m market request already fetches 15m confirmation internally.
-FIFTEEN_MINUTE_EVERY = max(1, 300 // POLL_SECONDS)
-ONE_HOUR_EVERY = max(1, 3600 // POLL_SECONDS)
-FOUR_HOUR_EVERY = max(1, 14400 // POLL_SECONDS)
-_poll_count = 0
+# Signal analysis runs once per newly completed candle, not every quote poll.
+_SCAN_TIMEFRAME_SECONDS = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400}
+SCAN_CLOSE_GRACE_SECONDS = max(
+    0, min(60, int(os.getenv("SETUP_RECORDER_CLOSE_GRACE_SECONDS", "10")))
+)
+_scan_scheduler_initialized = False
+_last_scan_bucket_by_timeframe: dict[str, int] = {}
 _last_poll_at: str | None = None
 _last_poll_started_at: str | None = None
 _last_poll_duration_seconds: float | None = None
@@ -62,6 +63,11 @@ _poll_progress: dict[str, Any] = {"symbol": None, "timeframe": None, "completed_
 _task: asyncio.Task | None = None
 _maintenance_task: asyncio.Task | None = None
 _demo_batch_duration_seconds: float | None = None
+_demo_management_task: asyncio.Task | None = None
+_demo_management_duration_seconds: float | None = None
+_demo_management_last_at: str | None = None
+_demo_management_symbols: list[str] = []
+_demo_management_last_error: str | None = None
 _history_store_initialized = False
 _demo_store_initialized = False
 _last_store_init_attempt = 0.0
@@ -101,6 +107,29 @@ def _latest_completed_candle_time(
     return max(completed) if completed else None
 
 
+def _due_scan_timeframes(now_ts: float | None = None) -> list[str]:
+    """Return only timeframes whose completed-candle bucket has advanced."""
+    global _scan_scheduler_initialized
+
+    now = datetime.now(timezone.utc).timestamp() if now_ts is None else float(now_ts)
+    buckets = {
+        timeframe: int(max(0.0, now - SCAN_CLOSE_GRACE_SECONDS) // seconds)
+        for timeframe, seconds in _SCAN_TIMEFRAME_SECONDS.items()
+    }
+    if not _scan_scheduler_initialized:
+        _last_scan_bucket_by_timeframe.update(buckets)
+        _scan_scheduler_initialized = True
+        return ["5m"]
+
+    due: list[str] = []
+    for timeframe, bucket in buckets.items():
+        previous = _last_scan_bucket_by_timeframe.get(timeframe)
+        if previous is None or bucket > previous:
+            due.append(timeframe)
+            _last_scan_bucket_by_timeframe[timeframe] = bucket
+    return due
+
+
 def recorder_status() -> dict[str, Any]:
     return {
         "enabled": database_configured(),
@@ -111,10 +140,19 @@ def recorder_status() -> dict[str, Any]:
         "scan_concurrency": SCAN_CONCURRENCY,
         "scan_timeout_seconds": SCAN_TIMEOUT_SECONDS,
         "scan_schedule": {
-            "5m": "every poll",
-            "15m": f"every {FIFTEEN_MINUTE_EVERY} polls",
-            "1h": f"every {ONE_HOUR_EVERY} polls",
-            "4h": f"every {FOUR_HOUR_EVERY} polls",
+            "5m": "once per newly completed 5m candle",
+            "15m": "once per newly completed 15m candle",
+            "1h": "once per newly completed 1h candle",
+            "4h": "once per newly completed 4h candle",
+            "close_grace_seconds": SCAN_CLOSE_GRACE_SECONDS,
+        },
+        "demo_management": {
+            "running": _demo_management_task is not None and not _demo_management_task.done(),
+            "poll_interval_seconds": POLL_SECONDS,
+            "last_poll_at": _demo_management_last_at,
+            "last_duration_seconds": _demo_management_duration_seconds,
+            "active_symbols": list(_demo_management_symbols),
+            "last_error": _demo_management_last_error,
         },
         "last_poll_at": _last_poll_at,
         "last_poll_started_at": _last_poll_started_at,
@@ -243,11 +281,7 @@ async def _refresh_outcomes_bounded(
     return round(perf_counter() - started, 2), succeeded
 
 
-async def _poll_once(
-    include_15m: bool = False,
-    include_1h: bool = False,
-    include_4h: bool = False,
-) -> None:
+async def _poll_once(scan_timeframes: list[str] | None = None) -> None:
     global _last_poll_at, _last_poll_started_at, _last_poll_duration_seconds
     global _last_poll_cycles_completed, _last_error, _recorded_last_poll, _poll_progress
     global _no_setup_last_poll, _cooldown_skips_last_poll, _signal_reasons_last_poll
@@ -255,9 +289,13 @@ async def _poll_once(
     global _scan_diagnostics_last_poll, _demo_batch_duration_seconds
     from app.main import (
         clear_scanner_market_batch_cache,
+        scanner_demo_management_market,
         scanner_market,
     )
-    from app.demo_trading import process_demo_market_batch
+    from app.demo_trading import (
+        get_demo_management_symbols,
+        process_demo_market_batch,
+    )
 
     poll_started = datetime.now(timezone.utc)
     _last_poll_started_at = poll_started.isoformat()
@@ -269,16 +307,15 @@ async def _poll_once(
     demo_entry_reasons: dict[str, int] = {}
     scan_diagnostics: list[dict[str, Any]] = []
     errors: list[str] = []
-    # 5m is polled every cycle for timely demo management. Slower standalone
-    # signal scans are staggered to avoid repeatedly fetching unchanged candles.
-    # Each market endpoint still obtains its own higher-timeframe confirmation.
-    timeframes = ["5m"]
-    if include_15m:
-        timeframes.append("15m")
-    if include_1h:
-        timeframes.append("1h")
-    if include_4h:
-        timeframes.append("4h")
+    # Candle scans are run only for timeframes with a newly completed bar.
+    # Open-position and pending-entry management has its own 30-second loop.
+    requested_timeframes = ["5m"] if scan_timeframes is None else scan_timeframes
+    timeframes = [
+        timeframe for timeframe in requested_timeframes
+        if timeframe in _SCAN_TIMEFRAME_SECONDS
+    ]
+    if not timeframes:
+        return
     symbols = tuple(symbol for symbol in SYMBOLS if _instrument_session_open(symbol))
     _poll_progress = {"phase": "FETCHING", "symbol": None, "timeframe": None, "completed_scans": 0, "fetched_scans": 0, "total_scans": len(symbols) * len(timeframes), "started_at": poll_started.isoformat()}
     scan_requests = [(symbol, timeframe) for symbol in symbols for timeframe in timeframes]
@@ -304,6 +341,7 @@ async def _poll_once(
     outcome_tasks: list[tuple[dict[str, Any], asyncio.Task, tuple[str, str], int]] = []
     demo_batch_items: list[tuple[str, str, dict[str, Any], bool]] = []
     demo_diagnostic_pairs: list[tuple[dict[str, Any], dict[str, Any], str, str]] = []
+    candle_management_symbols: set[str] = set()
     processed_selected_setups: set[tuple[str, str, str, str]] = set()
     _poll_progress.update({"phase": "SCANNING_AND_PROCESSING", "symbol": None, "timeframe": None})
     for symbol in symbols:
@@ -319,6 +357,8 @@ async def _poll_once(
                 if scan_error is not None:
                     raise scan_error
                 if isinstance(result, dict):
+                    if timeframe == "5m":
+                        candle_management_symbols.add(symbol)
                     effective_timeframe = str(result.get("timeframe") or timeframe)
                     if effective_timeframe not in {"5m", "15m", "30m", "1h", "4h"}:
                         effective_timeframe = timeframe
@@ -377,8 +417,14 @@ async def _poll_once(
                         "outcome_refresh_duration_seconds": None,
                     }
                     scan_diagnostics.append(diagnostic)
-                    demo_batch_items.append((symbol, effective_timeframe, result, scan_setups))
-                    demo_diagnostic_pairs.append((result, diagnostic, symbol, effective_timeframe))
+                    if normalized_signal_status in {"BUY", "SELL"}:
+                        demo_batch_items.append((symbol, effective_timeframe, result, scan_setups))
+                        demo_diagnostic_pairs.append((result, diagnostic, symbol, effective_timeframe))
+                    else:
+                        diagnostic.update(
+                            demo_status="SKIPPED_NO_CONFIRMED_SETUP",
+                            demo_reason="No persisted BUY/SELL setup; open trades are managed by the independent quote loop.",
+                        )
                     outcome_candle_time = _latest_completed_candle_time(result, effective_timeframe)
                     outcome_key = (symbol, effective_timeframe)
                     if outcome_candle_time is None:
@@ -446,19 +492,11 @@ async def _poll_once(
                         "demo_processing_duration_seconds": None,
                         "outcome_refresh_duration_seconds": None,
                     }
+                    diagnostic.update(
+                        demo_status="SKIPPED_SCAN_UNAVAILABLE",
+                        demo_reason="Candle scan failed; independent quote management remains active.",
+                    )
                     scan_diagnostics.append(diagnostic)
-                    # A candle endpoint failure must not suppress open-position
-                    # P/L monitoring. The demo manager can still use a fresh,
-                    # source-matched independent tick quote without candles.
-                    tick_only_market_data = {
-                        "symbol": symbol,
-                        "timeframe": timeframe,
-                        "status": "OFFLINE",
-                        "provider": response_payload.get("provider"),
-                        "candles": [],
-                    }
-                    demo_batch_items.append((symbol, timeframe, tick_only_market_data, False))
-                    demo_diagnostic_pairs.append((tick_only_market_data, diagnostic, symbol, timeframe))
                     logger.warning("Scanner market response unavailable: %s %s %s", symbol, timeframe, reason)
             except Exception as exc:  # keep one provider failure from stopping all monitoring
                 error_text = str(exc)[:180] or type(exc).__name__
@@ -490,22 +528,47 @@ async def _poll_once(
                     "demo_processing_duration_seconds": None,
                     "outcome_refresh_duration_seconds": 0.0,
                 }
+                diagnostic.update(
+                    demo_status="SKIPPED_SCAN_UNAVAILABLE",
+                    demo_reason="Candle scan failed; independent quote management remains active.",
+                )
                 scan_diagnostics.append(diagnostic)
-                # A failed scan must not block risk management of already-open
-                # demo positions, and must never permit a new entry.
-                tick_only_market_data = {
-                    "symbol": symbol,
-                    "timeframe": timeframe,
-                    "status": "OFFLINE",
-                    "provider": None,
-                    "candles": [],
-                }
-                demo_batch_items.append((symbol, timeframe, tick_only_market_data, False))
-                demo_diagnostic_pairs.append((
-                    tick_only_market_data, diagnostic, symbol, timeframe,
-                ))
             finally:
                 _poll_progress["completed_scans"] = int(_poll_progress["completed_scans"]) + 1
+    # Reuse the completed 5m candles already fetched by this scan for any
+    # currently active demo symbols. This preserves TP/SL candle catch-up
+    # without running demo/database logic across all eleven instruments.
+    if "5m" in timeframes and candle_management_symbols:
+        try:
+            active_symbols = await asyncio.to_thread(get_demo_management_symbols)
+            for active_symbol in active_symbols:
+                if active_symbol not in candle_management_symbols:
+                    continue
+                market_data = scanner_demo_management_market(active_symbol)
+                if not isinstance(market_data, dict):
+                    continue
+                diagnostic = {
+                    "symbol": active_symbol,
+                    "timeframe": "5m",
+                    "provider": str(market_data.get("provider") or "unknown")[:80],
+                    "market_status": str(market_data.get("status") or "UNKNOWN")[:40],
+                    "signal_status": "POSITION MANAGEMENT",
+                    "signal_fresh": None,
+                    "signal_age_seconds": None,
+                    "demo_status": "BATCH_PENDING",
+                    "demo_reason": "Catching up active position outcomes from completed 5m candles.",
+                    "scan_duration_seconds": 0.0,
+                    "setup_persist_duration_seconds": 0.0,
+                    "demo_processing_duration_seconds": None,
+                    "outcome_refresh_duration_seconds": 0.0,
+                }
+                scan_diagnostics.append(diagnostic)
+                demo_batch_items.append((active_symbol, "5m", market_data, False))
+                demo_diagnostic_pairs.append((market_data, diagnostic, active_symbol, "5m"))
+        except Exception as exc:
+            errors.append(f"demo active-symbol lookup: {type(exc).__name__}")
+            logger.warning("Unable to load active demo symbols for candle outcome catch-up: %s", type(exc).__name__)
+
     _poll_progress.update({"phase": "DEMO_BATCH", "symbol": None, "timeframe": None})
     if demo_batch_items:
         batch_started = perf_counter()
@@ -605,34 +668,57 @@ async def _initialize_stores_if_needed() -> None:
             logger.exception("Demo store initialization failed; setup scanning will continue and demo initialization will retry.")
 
 
+async def _demo_management_loop() -> None:
+    """Manage open demo positions and queued entries from fresh tracked quotes."""
+    global _demo_management_duration_seconds, _demo_management_last_at
+    global _demo_management_symbols, _demo_management_last_error
+
+    from app.demo_trading import process_demo_quote_management_batch
+
+    while True:
+        cycle_started = perf_counter()
+        try:
+            metrics = await asyncio.to_thread(process_demo_quote_management_batch)
+            _demo_management_duration_seconds = float(
+                metrics.get("duration_seconds") or (perf_counter() - cycle_started)
+            )
+            _demo_management_symbols = list(metrics.get("symbols") or [])
+            _demo_management_last_error = None
+        except Exception as exc:
+            _demo_management_duration_seconds = round(perf_counter() - cycle_started, 3)
+            _demo_management_last_error = str(exc)[:180] or type(exc).__name__
+            logger.exception("Independent demo quote-management cycle failed.")
+        _demo_management_last_at = datetime.now(timezone.utc).isoformat()
+        remaining = POLL_SECONDS - (perf_counter() - cycle_started)
+        await asyncio.sleep(max(0.0, remaining))
+
+
 async def _run() -> None:
-    global _last_error, _poll_count, _maintenance_task
+    global _last_error, _maintenance_task, _demo_management_task
     await _initialize_stores_if_needed()
     if _maintenance_task is None or _maintenance_task.done():
         _maintenance_task = asyncio.create_task(
             _maintenance_loop(), name="goldsight-background-maintenance"
         )
+    if _demo_management_task is None or _demo_management_task.done():
+        _demo_management_task = asyncio.create_task(
+            _demo_management_loop(), name="goldsight-demo-quote-management"
+        )
 
-    # Start-to-start cadence: background maintenance cannot add another full
-    # interval after scanning, and slow cycles never overlap one another.
+    # Wake on the 30-second cadence but analyze candles only when their close
+    # bucket advances. Slow scans cannot block the independent quote worker.
     while True:
         cycle_started = perf_counter()
         try:
             await _initialize_stores_if_needed()
-            _poll_count += 1
-            await _poll_once(
-                include_15m=(_poll_count > 1 and _poll_count % FIFTEEN_MINUTE_EVERY == 0),
-                include_1h=(_poll_count > 1 and _poll_count % ONE_HOUR_EVERY == 0),
-                include_4h=(_poll_count > 1 and _poll_count % FOUR_HOUR_EVERY == 0),
-            )
+            due_timeframes = _due_scan_timeframes()
+            if due_timeframes:
+                await _poll_once(scan_timeframes=due_timeframes)
         except Exception:
             logger.exception("Unexpected setup recorder loop error")
             _last_error = "Unexpected polling error; check backend logs."
         remaining = POLL_SECONDS - (perf_counter() - cycle_started)
         await asyncio.sleep(max(0.0, remaining))
-
-
-
 
 
 async def _maintenance_loop() -> None:
@@ -722,7 +808,7 @@ async def start_recorder() -> None:
 
 
 async def stop_recorder() -> None:
-    global _task, _maintenance_task
+    global _task, _maintenance_task, _demo_management_task
     if _task is not None:
         _task.cancel()
         try:
@@ -737,3 +823,10 @@ async def stop_recorder() -> None:
         except asyncio.CancelledError:
             pass
         _maintenance_task = None
+    if _demo_management_task is not None:
+        _demo_management_task.cancel()
+        try:
+            await _demo_management_task
+        except asyncio.CancelledError:
+            pass
+        _demo_management_task = None

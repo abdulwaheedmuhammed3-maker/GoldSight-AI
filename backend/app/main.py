@@ -3041,13 +3041,11 @@ def market_batch(symbol: str, scanner_mode: bool = False):
     candle_states = [results[tf].get("candle_status", "OFFLINE") for tf in timeframes]
     candle_status = _batch_candle_feed_status(candle_states, session_closed=session_closed)
 
-    # Liquidity Delivery is research-only and is consumed by the internal
-    # recorder only for XAUUSD's GIS/GCI shadow observation. Keep it enabled
-    # for every public chart request and for Gold scanner passes, but avoid
-    # spending CPU on this separate model for the other ten scanner symbols.
+    # Liquidity Delivery and Gold Cycle Index are supplemental chart research.
+    # Keep them on public chart requests, but exclude them from background scans.
     liquidity_delivery = None
     liquidity_frames: dict[str, list[dict[str, Any]]] = {}
-    if _should_compute_liquidity_delivery(symbol, scanner_mode):
+    if not scanner_mode and _should_compute_liquidity_delivery(symbol, scanner_mode):
         liquidity_timeframes = tuple(dict.fromkeys((*context_timeframes, "1h", "15m", "5m")))
         liquidity_frames = {
             tf: completed_candles(
@@ -3072,7 +3070,7 @@ def market_batch(symbol: str, scanner_mode: bool = False):
             market_open=not session_closed,
         )
     gci_context = None
-    if symbol == "XAUUSD":
+    if symbol == "XAUUSD" and not scanner_mode:
         gci_context = calculate_gold_cycle_index(
             liquidity_frames["1w"],
             symbol="XAUUSD",
@@ -3200,7 +3198,22 @@ def scanner_market(symbol: str, timeframe: str, scan_setups: bool = True):
     return _market_response_from_batch(
         normalized, timeframe, scan_setups,
         _cached_scanner_market_batch(normalized),
+        background_scanner=True,
     )
+
+
+def scanner_demo_management_market(symbol: str) -> dict | None:
+    """Return cached completed 5m candles for open-position outcome catch-up."""
+    batch = _cached_scanner_market_batch(symbol.upper())
+    frames = batch.get("timeframes") if isinstance(batch, dict) else None
+    frame = frames.get("5m") if isinstance(frames, dict) else None
+    if not isinstance(frame, dict):
+        return None
+    data = dict(frame)
+    data["symbol"] = symbol.upper()
+    data["timeframe"] = "5m"
+    data["signal"] = no_setup("Position management only; no new setup evaluation.")
+    return data
 
 
 def _market_response_from_batch(
@@ -3208,9 +3221,10 @@ def _market_response_from_batch(
     timeframe: str,
     scan_setups: bool,
     batch: dict,
+    background_scanner: bool = False,
 ):
     """Build the same V1 signal response from either public or scanner batch data."""
-    if symbol == "XAUUSD" and timeframe == "5m" and scan_setups:
+    if not background_scanner and symbol == "XAUUSD" and timeframe == "5m" and scan_setups:
         try:
             from app.gis_gci_shadow import (
                 record_gis_gci_candidate,

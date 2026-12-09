@@ -670,9 +670,11 @@ def test_demo_position_management_fast_path_skips_legacy_entry_queries(monkeypat
     class FakeConnection:
         def __init__(self):
             self.queries = []
+            self.parameters = []
 
         def execute(self, query, params=None):
             self.queries.append(query)
+            self.parameters.append(params)
             return FakeCursor()
 
     connection = FakeConnection()
@@ -698,7 +700,8 @@ def test_demo_position_management_fast_path_skips_legacy_entry_queries(monkeypat
     assert len(connection.queries) == 1
     assert "SELECT d.*, h.provider AS setup_provider" in connection.queries[0]
     assert "LEFT JOIN goldsight_setup_history h" in connection.queries[0]
-    assert "WHERE d.status='OPEN'" in connection.queries[0]
+    assert "WHERE d.status='OPEN' AND d.symbol=%s" in connection.queries[0]
+    assert connection.parameters[0] == ("EURUSD",)
 
 
 def test_demo_pending_result_reports_rejection_and_expiry_reasons() -> None:
@@ -1132,15 +1135,16 @@ def test_demo_open_sell_position_marks_from_executable_ask_without_candles(monke
     assert mark_updates[0][1][2] == 88
 
 
-def test_recorder_keeps_tick_only_demo_batch_item_when_market_candle_endpoint_fails():
+def test_recorder_skips_demo_batch_for_failed_candle_scan_and_keeps_quote_manager():
     from pathlib import Path
 
     source = Path(__file__).parents[1] / "app" / "setup_recorder.py"
     code = source.read_text(encoding="utf-8")
     unavailable_branch = code[code.index("response_code = getattr(result, \"status_code\", None)"):code.index("except Exception as exc:", code.index("response_code = getattr(result, \"status_code\", None)"))]
-    assert 'tick_only_market_data = {' in unavailable_branch
-    assert 'demo_batch_items.append((symbol, timeframe, tick_only_market_data, False))' in unavailable_branch
-    assert 'demo_diagnostic_pairs.append((tick_only_market_data, diagnostic, symbol, timeframe))' in unavailable_branch
+    assert 'demo_status="SKIPPED_SCAN_UNAVAILABLE"' in unavailable_branch
+    assert 'demo_batch_items.append((symbol, timeframe, tick_only_market_data, False))' not in unavailable_branch
+    assert "async def _demo_management_loop()" in code
+    assert "process_demo_quote_management_batch" in code
 
 
 def test_demo_account_restores_original_stop_for_open_legacy_break_even_trade_only():
@@ -1357,3 +1361,73 @@ def test_demo_aggregate_open_risk_ceiling_respects_remaining_staged_volume():
     assert _effective_demo_risk_pct(account, 29_500) == 0
     assert MAX_TOTAL_OPEN_RISK_PCT == 10.0
 
+
+
+
+def test_demo_quote_management_batch_only_processes_open_or_pending_symbols(monkeypatch):
+    from app.demo_trading import process_demo_quote_management_batch
+
+    class FakeResult:
+        def fetchall(self):
+            return [{"symbol": "XAUUSD"}, {"symbol": "BTCUSD"}]
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, query, params=None):
+            assert "status='OPEN'" in query
+            assert "status='PENDING'" in query
+            return FakeResult()
+
+    connection = FakeConnection()
+    processed = []
+    monkeypatch.setattr("app.demo_trading.database_configured", lambda: True)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test:test@localhost/test")
+    monkeypatch.setattr("app.demo_trading.psycopg.connect", lambda *args, **kwargs: connection)
+
+    def fake_process(symbol, timeframe, market_data, allow_new_entries=True,
+                     _connection=None, _queue_state=None):
+        processed.append((symbol, timeframe, market_data["status"], allow_new_entries, _connection))
+        market_data["demo_entry_diagnostics"] = {"status": "WAITING_FOR_SOURCE_MATCH"}
+
+    monkeypatch.setattr("app.demo_trading.process_demo_market", fake_process)
+    metrics = process_demo_quote_management_batch()
+
+    assert [item[:4] for item in processed] == [
+        ("BTCUSD", "5m", "OFFLINE", False),
+        ("XAUUSD", "5m", "OFFLINE", False),
+    ]
+    assert all(item[4] is connection for item in processed)
+    assert metrics["symbols"] == ["BTCUSD", "XAUUSD"]
+    assert metrics["status"] == "MANAGED"
+
+
+def test_demo_quote_management_batch_is_idle_without_open_or_pending_symbols(monkeypatch):
+    from app.demo_trading import process_demo_quote_management_batch
+
+    class FakeResult:
+        def fetchall(self):
+            return []
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, query, params=None):
+            return FakeResult()
+
+    monkeypatch.setattr("app.demo_trading.database_configured", lambda: True)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test:test@localhost/test")
+    monkeypatch.setattr("app.demo_trading.psycopg.connect", lambda *args, **kwargs: FakeConnection())
+    metrics = process_demo_quote_management_batch()
+
+    assert metrics["symbols"] == []
+    assert metrics["status"] == "IDLE"
+    assert metrics["duration_seconds"] >= 0
