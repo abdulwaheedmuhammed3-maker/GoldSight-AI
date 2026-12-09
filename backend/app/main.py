@@ -2752,6 +2752,10 @@ def market_session(symbol: str):
     return {"symbol": symbol, **instrument_market_status(symbol, provider=provider)}
 
 
+def _should_compute_liquidity_delivery(symbol: str, scanner_mode: bool) -> bool:
+    """Keep research-only Liquidity Delivery off non-Gold internal scanner passes."""
+    return not scanner_mode or symbol.upper() == "XAUUSD"
+
 def market_batch(symbol: str, scanner_mode: bool = False):
     """Return chart candles or a narrower internal scanner snapshot for one symbol."""
     symbol = symbol.upper()
@@ -3037,32 +3041,36 @@ def market_batch(symbol: str, scanner_mode: bool = False):
     candle_states = [results[tf].get("candle_status", "OFFLINE") for tf in timeframes]
     candle_status = _batch_candle_feed_status(candle_states, session_closed=session_closed)
 
-    # Liquidity Delivery displays only 1M/1W/1D/4H context, but its
-    # POI and execution workflow still needs 1H/15M/5M history. Pass both
-    # groups into the research engine while keeping their roles separate.
-    liquidity_timeframes = tuple(dict.fromkeys((*context_timeframes, "1h", "15m", "5m")))
-    liquidity_frames = {
-        tf: completed_candles(
-            normalize_candles((fetched.get(tf) or {}).get("candles", [])), tf,
-        ) if fetched.get(tf) else []
-        for tf in liquidity_timeframes
-    }
-    liquidity_statuses = {
-        tf: (
-            str(context_diagnostics[tf]["status"])
-            if tf in context_diagnostics
-            else str((results.get(tf) or {}).get("candle_status", "OFFLINE"))
+    # Liquidity Delivery is research-only and is consumed by the internal
+    # recorder only for XAUUSD's GIS/GCI shadow observation. Keep it enabled
+    # for every public chart request and for Gold scanner passes, but avoid
+    # spending CPU on this separate model for the other ten scanner symbols.
+    liquidity_delivery = None
+    liquidity_frames: dict[str, list[dict[str, Any]]] = {}
+    if _should_compute_liquidity_delivery(symbol, scanner_mode):
+        liquidity_timeframes = tuple(dict.fromkeys((*context_timeframes, "1h", "15m", "5m")))
+        liquidity_frames = {
+            tf: completed_candles(
+                normalize_candles((fetched.get(tf) or {}).get("candles", [])), tf,
+            ) if fetched.get(tf) else []
+            for tf in liquidity_timeframes
+        }
+        liquidity_statuses = {
+            tf: (
+                str(context_diagnostics[tf]["status"])
+                if tf in context_diagnostics
+                else str((results.get(tf) or {}).get("candle_status", "OFFLINE"))
+            )
+            for tf in liquidity_timeframes
+        }
+        liquidity_delivery = analyze_liquidity_delivery(
+            symbol=symbol,
+            candles_by_timeframe=liquidity_frames,
+            timeframe_statuses=liquidity_statuses,
+            quote=preflight_quote,
+            now=datetime.now(timezone.utc),
+            market_open=not session_closed,
         )
-        for tf in liquidity_timeframes
-    }
-    liquidity_delivery = analyze_liquidity_delivery(
-        symbol=symbol,
-        candles_by_timeframe=liquidity_frames,
-        timeframe_statuses=liquidity_statuses,
-        quote=preflight_quote,
-        now=datetime.now(timezone.utc),
-        market_open=not session_closed,
-    )
     gci_context = None
     if symbol == "XAUUSD":
         gci_context = calculate_gold_cycle_index(
