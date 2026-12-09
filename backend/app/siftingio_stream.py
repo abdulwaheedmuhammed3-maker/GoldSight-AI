@@ -25,8 +25,11 @@ SYMBOL = "XAUUSD"
 def _stream_url_for_key(key: str) -> str:
     """Build the provider URL without allowing reserved key characters to alter its query."""
     return f"{STREAM_URL}?{urlencode({'key': key})}"
-APPLICATION_PING_INTERVAL_SECONDS = 30.0
-APPLICATION_PONG_TIMEOUT_SECONDS = 45.0
+# SiftingIO requires a client frame at least every 60 seconds. Keep the
+# application ping cadence below that limit even when a pong is delayed.
+APPLICATION_PING_INTERVAL_SECONDS = 20.0
+# A short pong wait must not push the next application ping beyond the provider limit.
+APPLICATION_PONG_TIMEOUT_SECONDS = 5.0
 APPLICATION_FRAME_GRACE_SECONDS = 60.0
 STARTUP_STAGGER_SECONDS = 15.0
 RELAY_IDLE_SHUTDOWN_GRACE_SECONDS = 60.0
@@ -939,7 +942,7 @@ def _provider_frame_is_recent(now: datetime | None = None) -> bool:
 
 
 def _send_application_pings(ws: websocket.WebSocketApp) -> None:
-    """Send JSON heartbeats; only close when both pong and provider traffic go quiet."""
+    """Send frequent JSON heartbeats without letting a missing pong stretch the cadence."""
     while not _stop_event.wait(APPLICATION_PING_INTERVAL_SECONDS):
         try:
             _application_pong_event.clear()
