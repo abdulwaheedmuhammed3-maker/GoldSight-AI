@@ -780,6 +780,49 @@ def _live_quote_age_seconds(market_data: dict, now: datetime | None = None) -> f
     return age if age >= -5 else None
 
 
+
+def _attach_completed_candle_diagnostics(
+    market_data: dict,
+    timeframe: str,
+    *,
+    now_ts: float | None = None,
+) -> dict:
+    """Attach the actual newest completed bar separately from a forming signal."""
+    current_time = datetime.now(timezone.utc).timestamp() if now_ts is None else now_ts
+    latest_time = None
+    latest_age = None
+    try:
+        bars = completed_candles(
+            market_data.get("candles") or [],
+            timeframe,
+            now_ts=current_time,
+        )
+        if bars:
+            latest_time = int(bars[-1]["time"])
+            latest_age = max(
+                0.0,
+                current_time - candle_close_timestamp(latest_time, timeframe),
+            )
+    except (MarketUnavailable, TypeError, ValueError, OverflowError):
+        pass
+
+    latest_iso = (
+        datetime.fromtimestamp(latest_time, timezone.utc).isoformat()
+        if latest_time is not None else None
+    )
+    market_data["last_completed_candle_time"] = latest_iso
+    market_data["last_completed_candle_age_seconds"] = (
+        round(latest_age, 1) if latest_age is not None else None
+    )
+    signal = market_data.get("signal")
+    if isinstance(signal, dict):
+        signal["last_completed_candle_time"] = latest_iso
+        signal["last_completed_candle_age_seconds"] = (
+            round(latest_age, 1) if latest_age is not None else None
+        )
+    return market_data
+
+
 def _require_live_spread(signal: dict, market_data: dict) -> dict:
     """Charts may use candles, but new setups require a recent, timestamped broker tick."""
     quote_age = _live_quote_age_seconds(market_data)
@@ -3268,6 +3311,18 @@ def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4
                     "The live candle is still open. Wait for the existing confirmation rules or candle close."
                 ]
             data["signal"] = lifecycle_signal
+
+    # Keep scanner timing and candle-age telemetry with the selected signal so
+    # the background recorder can identify slow provider frames and stale bars.
+    data["scanner_performance"] = {
+        "provider_fetches": batch.get("provider_fetches"),
+        "provider_fetch_timings_ms": batch.get("provider_fetch_timings_ms") or {},
+        "provider_batch_fetch_elapsed_ms": batch.get("provider_batch_fetch_elapsed_ms"),
+        "timeframe_analysis_timings_ms": batch.get("timeframe_analysis_timings_ms") or {},
+        "market_batch_total_elapsed_ms": batch.get("market_batch_total_elapsed_ms"),
+        "provider_errors": batch.get("provider_errors") or {},
+    }
+    _attach_completed_candle_diagnostics(data, chosen_timeframe)
 
     if data.get("status") in {"OFFLINE", "MARKET_CLOSED"} and not data.get("candles"):
         detail = (

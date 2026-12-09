@@ -29,6 +29,13 @@ except ValueError:
 # size (which can be only five workers on a one-CPU host) cannot serialize scans.
 # market.py still applies a separate process-wide cap to upstream provider calls.
 SCAN_CONCURRENCY = max(1, min(4, _configured_scan_concurrency))
+try:
+    _configured_scan_timeout = int(os.getenv("SETUP_RECORDER_SCAN_TIMEOUT_SECONDS", "35"))
+except ValueError:
+    _configured_scan_timeout = 35
+# A slow instrument must not hold the entire recorder cycle indefinitely.
+# The executor thread may finish in the background, while other symbols continue.
+SCAN_TIMEOUT_SECONDS = max(10, min(90, _configured_scan_timeout))
 _SCAN_EXECUTOR = ThreadPoolExecutor(
     max_workers=SCAN_CONCURRENCY,
     thread_name_prefix="tradesight-market-scan",
@@ -102,6 +109,7 @@ def recorder_status() -> dict[str, Any]:
         "demo_store_initialized": _demo_store_initialized,
         "poll_interval_seconds": POLL_SECONDS,
         "scan_concurrency": SCAN_CONCURRENCY,
+        "scan_timeout_seconds": SCAN_TIMEOUT_SECONDS,
         "scan_schedule": {
             "5m": "every poll",
             "15m": f"every {FIFTEEN_MINUTE_EVERY} polls",
@@ -154,10 +162,20 @@ def _start_scan_batch(
             started = perf_counter()
             try:
                 loop = asyncio.get_running_loop()
-                result = await loop.run_in_executor(
+                future = loop.run_in_executor(
                     _SCAN_EXECUTOR, market_fn, symbol, timeframe, True
                 )
+                result = await asyncio.wait_for(future, timeout=SCAN_TIMEOUT_SECONDS)
                 error = None
+            except asyncio.TimeoutError:
+                result = None
+                error = TimeoutError(
+                    f"Market scan timed out after {SCAN_TIMEOUT_SECONDS}s."
+                )
+                logger.warning(
+                    "Scanner market request timed out: %s %s after %ss",
+                    symbol, timeframe, SCAN_TIMEOUT_SECONDS,
+                )
             except Exception as exc:
                 result = None
                 error = exc
@@ -284,6 +302,7 @@ async def _poll_once(
     for symbol in symbols:
         for timeframe in timeframes:
             _poll_progress.update({"symbol": symbol, "timeframe": timeframe})
+            scan_duration = None
             try:
                 # Evaluate each scheduled symbol/timeframe scan. Persisted signal-key
                 # uniqueness prevents duplicate alerts while allowing new setups
@@ -333,7 +352,16 @@ async def _poll_once(
                         "signal_status": str(signal_status or "UNKNOWN")[:40],
                         "signal_fresh": signal_data.get("signal_fresh"),
                         "signal_age_seconds": signal_age if isinstance(signal_age, (int, float)) else None,
-                        "last_completed_candle_time": signal_data.get("last_completed_candle_time"),
+                        "last_completed_candle_time": (
+                            signal_data.get("last_completed_candle_time")
+                            or result.get("last_completed_candle_time")
+                        ),
+                        "last_completed_candle_age_seconds": (
+                            signal_data.get("last_completed_candle_age_seconds")
+                            if signal_data.get("last_completed_candle_age_seconds") is not None
+                            else result.get("last_completed_candle_age_seconds")
+                        ),
+                        "scanner_performance": result.get("scanner_performance") or {},
                         "demo_status": "BATCH_PENDING",
                         "demo_reason": "Waiting for shared demo batch processing.",
                         "scan_duration_seconds": scan_duration,
@@ -426,8 +454,49 @@ async def _poll_once(
                     demo_diagnostic_pairs.append((tick_only_market_data, diagnostic, symbol, timeframe))
                     logger.warning("Scanner market response unavailable: %s %s %s", symbol, timeframe, reason)
             except Exception as exc:  # keep one provider failure from stopping all monitoring
-                logger.warning("Setup recorder poll failed for %s %s: %s", symbol, timeframe, exc)
-                errors.append(f"{symbol} {timeframe}: {str(exc)[:180]}")
+                error_text = str(exc)[:180] or type(exc).__name__
+                reason = f"Scanner request failed: {error_text}"
+                logger.warning(
+                    "Setup recorder poll failed for %s %s: %s",
+                    symbol, timeframe, error_text,
+                )
+                errors.append(f"{symbol} {timeframe}: {error_text}")
+                no_setup += 1
+                reason_key = reason[:180]
+                signal_reasons[reason_key] = signal_reasons.get(reason_key, 0) + 1
+                diagnostic = {
+                    "symbol": symbol,
+                    "timeframe": timeframe,
+                    "provider": "unknown",
+                    "market_status": "OFFLINE",
+                    "signal_status": "SCAN ERROR",
+                    "signal_fresh": False,
+                    "signal_age_seconds": None,
+                    "last_completed_candle_time": None,
+                    "last_completed_candle_age_seconds": None,
+                    "error": error_text,
+                    "scan_duration_seconds": scan_duration,
+                    "scan_timeout_seconds": SCAN_TIMEOUT_SECONDS,
+                    "demo_status": "BATCH_PENDING",
+                    "demo_reason": "Candle scan failed; only existing positions may be managed from an independent fresh tick.",
+                    "setup_persist_duration_seconds": 0.0,
+                    "demo_processing_duration_seconds": None,
+                    "outcome_refresh_duration_seconds": 0.0,
+                }
+                scan_diagnostics.append(diagnostic)
+                # A failed scan must not block risk management of already-open
+                # demo positions, and must never permit a new entry.
+                tick_only_market_data = {
+                    "symbol": symbol,
+                    "timeframe": timeframe,
+                    "status": "OFFLINE",
+                    "provider": None,
+                    "candles": [],
+                }
+                demo_batch_items.append((symbol, timeframe, tick_only_market_data, False))
+                demo_diagnostic_pairs.append((
+                    tick_only_market_data, diagnostic, symbol, timeframe,
+                ))
             finally:
                 _poll_progress["completed_scans"] = int(_poll_progress["completed_scans"]) + 1
     _poll_progress.update({"phase": "DEMO_BATCH", "symbol": None, "timeframe": None})
