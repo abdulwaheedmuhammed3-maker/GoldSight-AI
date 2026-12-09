@@ -83,6 +83,7 @@ describe("Binance BTC spot ticker normalization", () => {
 describe("Official Binance BTC market-data failover hosts", () => {
   it("tries multiple official public market-data WebSocket endpoints in order", () => {
     expect(buildBinanceWebSocketUrls("BTCUSD")).toEqual([
+      "wss://goldsight-ai-api.onrender.com/api/v1/direct-feed/binance/btc/stream",
       "wss://data-stream.binance.vision/ws/btcusdt@ticker",
       "wss://stream.binance.com:9443/ws/btcusdt@ticker",
       "wss://stream.binance.com:443/ws/btcusdt@ticker",
@@ -214,12 +215,12 @@ describe("Binance live connection status", () => {
       onQuote: () => undefined,
       onStatus: () => undefined,
     });
-    expect(sockets[0]?.url).toBe("wss://data-stream.binance.vision/ws/btcusdt@ticker");
+    expect(sockets[0]?.url).toBe("wss://goldsight-ai-api.onrender.com/api/v1/direct-feed/binance/btc/stream");
 
     sockets[0]?.close();
     await vi.advanceTimersByTimeAsync(1_000);
 
-    expect(sockets[1]?.url).toBe("wss://stream.binance.com:9443/ws/btcusdt@ticker");
+    expect(sockets[1]?.url).toBe("wss://data-stream.binance.vision/ws/btcusdt@ticker");
     connection.close();
   });
 });

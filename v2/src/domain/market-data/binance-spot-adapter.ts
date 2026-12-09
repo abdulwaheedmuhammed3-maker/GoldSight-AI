@@ -14,13 +14,18 @@ interface BinanceTickerMessage {
 
 const SYMBOLS: Record<string, string> = { BTCUSD: "BTCUSDT" };
 const DIGITS = 2;
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "https://goldsight-ai-api.onrender.com").replace(/\/$/, "");
+const BINANCE_BACKEND_QUOTE_URL = API_BASE + "/api/v1/direct-feed/binance/btc/quote";
 
-/** Official Binance public market-data WebSocket hosts, tried in failover order. */
+/** Prefer the backend-owned shared Binance socket, then fail over to official public hosts. */
 export function buildBinanceWebSocketUrls(instrumentId: string): string[] {
   const providerSymbol = SYMBOLS[instrumentId];
   if (!providerSymbol) return [];
   const stream = providerSymbol.toLowerCase() + "@ticker";
+  const backendUrl = new URL(API_BASE + "/api/v1/direct-feed/binance/btc/stream");
+  backendUrl.protocol = backendUrl.protocol === "https:" ? "wss:" : "ws:";
   return [
+    backendUrl.toString(),
     "wss://data-stream.binance.vision/ws/" + stream,
     "wss://stream.binance.com:9443/ws/" + stream,
     "wss://stream.binance.com:443/ws/" + stream,
@@ -32,10 +37,6 @@ const REST_BASE_URLS = [
   "https://api-gcp.binance.com",
   "https://data-api.binance.vision",
   "https://api.binance.com",
-  "https://api1.binance.com",
-  "https://api2.binance.com",
-  "https://api3.binance.com",
-  "https://api4.binance.com",
 ] as const;
 
 export const BINANCE_REST_REQUEST_TIMEOUT_MS = 5_000;
@@ -62,31 +63,42 @@ export async function fetchBinanceJson(
   signal?: AbortSignal,
 ): Promise<unknown> {
   const failures: string[] = [];
+  const targets: Array<{ url: string; host: string; timeoutMs: number }> = [];
+  // Price snapshots go through the backend first. This avoids relying on a
+  // handset's ability to reach Binance REST domains; candles still use the
+  // official public REST hosts directly and remain provider-pure.
+  if (path === "/api/v3/ticker/price" && params.get("symbol") === "BTCUSDT") {
+    targets.push({
+      url: BINANCE_BACKEND_QUOTE_URL,
+      host: "TradeSight Binance relay",
+      timeoutMs: 3_000,
+    });
+  }
   for (const baseUrl of REST_BASE_URLS) {
+    const url = new URL(path, baseUrl);
+    params.forEach((value, key) => url.searchParams.set(key, value));
+    targets.push({ url: url.toString(), host: new URL(baseUrl).hostname, timeoutMs: BINANCE_REST_REQUEST_TIMEOUT_MS });
+  }
+
+  for (const target of targets) {
     if (signal?.aborted) throw new Error("Binance request was cancelled.");
     const requestController = new AbortController();
     const forwardAbort = () => requestController.abort();
     signal?.addEventListener("abort", forwardAbort, { once: true });
-    const timeout = setTimeout(() => requestController.abort(), BINANCE_REST_REQUEST_TIMEOUT_MS);
+    const timeout = setTimeout(() => requestController.abort(), target.timeoutMs);
 
     try {
-      const url = new URL(path, baseUrl);
-      params.forEach((value, key) => url.searchParams.set(key, value));
-      const response = await fetch(url, {
+      const response = await fetch(target.url, {
         headers: { Accept: "application/json" },
         cache: "no-store",
         signal: requestController.signal,
       });
-      if (!response.ok) {
-        throw new Error("HTTP " + response.status + " from " + new URL(baseUrl).hostname + ".");
-      }
+      if (!response.ok) throw new Error("HTTP " + response.status + " from " + target.host + ".");
       return await response.json();
     } catch (error) {
       if (signal?.aborted) throw new Error("Binance request was cancelled.");
       failures.push(
-        (requestController.signal.aborted
-          ? "Request timed out at "
-          : "") +
+        (requestController.signal.aborted ? "Request timed out at " : "") +
         (error instanceof Error ? error.message : "Unknown Binance request failure."),
       );
     } finally {
@@ -94,7 +106,7 @@ export async function fetchBinanceJson(
       signal?.removeEventListener("abort", forwardAbort);
     }
   }
-  throw new Error("All official Binance REST hosts failed: " + failures.join(" · "));
+  throw new Error("All Binance backend/public REST hosts failed: " + failures.join(" · "));
 }
 
 function parsePrice(value: unknown): number | null {
@@ -359,9 +371,12 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
       if (stopped || socket) return;
       const url = urls[websocketUrlIndex] ?? urls[0];
       let opened = false;
+      const backendRelay = url.includes("/api/v1/direct-feed/binance/btc/stream");
       callbacks.onStatus(
         "CONNECTING",
-        "Connecting to Binance public BTC spot feed via " + new URL(url).hostname + ".",
+        backendRelay
+          ? "Connecting to the backend-owned Binance BTC spot stream."
+          : "Connecting to Binance public BTC spot feed via " + new URL(url).hostname + ".",
       );
 
       let attempt: WebSocket;
@@ -410,6 +425,18 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
         try {
           const parsed: unknown = JSON.parse(event.data);
           if (!parsed || typeof parsed !== "object") return;
+          const relayFrame = parsed as { f?: string; status?: string; detail?: string };
+          if (relayFrame.f === "pong") return;
+          if (relayFrame.f === "status") {
+            const detail = String(relayFrame.detail ?? "Binance backend relay status changed.");
+            callbacks.onStatus(
+              relayFrame.status === "ERROR" || relayFrame.status === "DISCONNECTED"
+                ? "ERROR"
+                : "CONNECTING",
+              detail,
+            );
+            return;
+          }
           const quote = normalizeBinanceTicker(
             instrumentId,
             parsed as BinanceTickerMessage,
@@ -439,7 +466,7 @@ export class BinanceSpotAdapter implements MarketFeedAdapter {
         websocketUrlIndex = (websocketUrlIndex + 1) % urls.length;
         callbacks.onStatus(
           "DISCONNECTED",
-          "Binance disconnected. Cycling to the next official public market-data host.",
+          "Binance disconnected. Cycling to the next backend/public market-data endpoint.",
         );
         startRestFallback();
         retryTimer = setTimeout(open, retryDelayMs);

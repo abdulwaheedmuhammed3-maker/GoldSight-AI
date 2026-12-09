@@ -25,7 +25,8 @@ SYMBOL = "XAUUSD"
 def _stream_url_for_key(key: str) -> str:
     """Build the provider URL without allowing reserved key characters to alter its query."""
     return f"{STREAM_URL}?{urlencode({'key': key})}"
-APPLICATION_PING_INTERVAL_SECONDS = 20.0
+APPLICATION_PING_INTERVAL_SECONDS = 30.0
+APPLICATION_PONG_TIMEOUT_SECONDS = 20.0
 STARTUP_STAGGER_SECONDS = 15.0
 RELAY_IDLE_SHUTDOWN_GRACE_SECONDS = 60.0
 MAX_CONNECTION_RETRY_SECONDS = 60.0
@@ -46,6 +47,7 @@ except (TypeError, ValueError):
 _lock = threading.RLock()
 # Serialize upstream writes from subscription changes and the heartbeat thread.
 _provider_send_lock = threading.Lock()
+_application_pong_event = threading.Event()
 _stop_event = threading.Event()
 _thread: threading.Thread | None = None
 _active_persist_thread: threading.Thread | None = None
@@ -919,9 +921,10 @@ def _next_retry_delay(previous_seconds: float, close_reason: str | None) -> floa
 
 
 def _send_application_pings(ws: websocket.WebSocketApp) -> None:
-    """Send SiftingIO's JSON heartbeat without assuming it supports client control pings."""
+    """Send provider JSON heartbeats and require a matching application-level pong."""
     while not _stop_event.wait(APPLICATION_PING_INTERVAL_SECONDS):
         try:
+            _application_pong_event.clear()
             with _provider_send_lock:
                 if _stop_event.is_set() or ws is not _ws:
                     return
@@ -941,9 +944,29 @@ def _send_application_pings(ws: websocket.WebSocketApp) -> None:
                 LOGGER.debug("SiftingIO transport was already closed after heartbeat write failure")
             return
 
+        if not _application_pong_event.wait(APPLICATION_PONG_TIMEOUT_SECONDS):
+            if _stop_event.is_set() or ws is not _ws:
+                return
+            LOGGER.warning(
+                "SIFTING_DIAGNOSTIC application_heartbeat_timeout interval_seconds=%.1f timeout_seconds=%.1f",
+                APPLICATION_PING_INTERVAL_SECONDS,
+                APPLICATION_PONG_TIMEOUT_SECONDS,
+            )
+            _broadcast_relay_event({
+                "f": "status",
+                "status": "ERROR",
+                "detail": "SiftingIO heartbeat response timed out; reconnecting the shared stream.",
+            })
+            try:
+                ws.close()
+            except Exception:
+                LOGGER.debug("SiftingIO transport was already closed after heartbeat timeout")
+            return
+
 
 def _on_open(ws: websocket.WebSocketApp) -> None:
     """Mark the transport open, but wait for SiftingIO's auth ACK before subscribing."""
+    _application_pong_event.clear()
     LOGGER.warning("SIFTING_DIAGNOSTIC websocket_transport_open")
     with _lock:
         _state["connection_count"] = int(_state.get("connection_count", 0)) + 1
@@ -1015,11 +1038,6 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
                 # max_conn=1 is expected: this backend is the single owner of
                 # the connection. The provider ACK is not a reason to close it.
                 _send_provider_subscription_diff(ws)
-                ws.send(json.dumps({"op": "ping"}))
-                _set_state(
-                    application_pings_sent=1,
-                    last_application_ping_at=datetime.now(timezone.utc).isoformat(),
-                )
                 threading.Thread(
                     target=_send_application_pings,
                     args=(ws,),
@@ -1060,6 +1078,7 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
             return
         return
     if frame == "pong":
+        _application_pong_event.set()
         with _lock:
             pong_count = int(_state.get("application_pongs_received", 0)) + 1
         _set_state(
@@ -1257,6 +1276,7 @@ def _on_error(ws: websocket.WebSocketApp, error: Any) -> None:
 
 def _on_ping(ws: websocket.WebSocketApp, payload: Any) -> None:
     """Record provider control pings; websocket-client automatically replies with pong."""
+    LOGGER.info("SIFTING_DIAGNOSTIC upstream_control_ping_received auto_pong=websocket_client")
     _set_state(
         control_ping_frames_received=int(_state.get("control_ping_frames_received", 0)) + 1,
         last_control_ping_at=datetime.now(timezone.utc).isoformat(),
@@ -1272,6 +1292,7 @@ def _on_pong(ws: websocket.WebSocketApp, payload: Any) -> None:
 
 
 def _on_close(ws: websocket.WebSocketApp, close_status_code: Any, close_msg: Any) -> None:
+    _application_pong_event.set()
     with _lock:
         _state["last_disconnected_at"] = datetime.now(timezone.utc).isoformat()
         was_authenticated = bool(_state.get("authenticated"))
@@ -1407,6 +1428,7 @@ def stop_xau_stream() -> None:
     global _thread, _ws, _active_persist_thread
     _cancel_relay_idle_shutdown()
     _stop_event.set()
+    _application_pong_event.set()
     _clear_all_subscription_retries()
     with _lock:
         app = _ws
