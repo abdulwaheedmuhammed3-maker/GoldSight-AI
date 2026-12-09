@@ -1421,3 +1421,31 @@ def test_scanner_skips_non_gold_liquidity_delivery_but_public_charts_keep_it() -
     assert not main._should_compute_liquidity_delivery("EURUSD", scanner_mode=True)
     assert main._should_compute_liquidity_delivery("BTCUSD", scanner_mode=False)
     assert main._should_compute_liquidity_delivery("EURUSD", scanner_mode=False)
+
+
+def test_scanner_news_enrichment_runs_once_for_selected_confirmed_setup(monkeypatch):
+    from app import main as main_module
+
+    calls = []
+    monkeypatch.setattr(
+        main_module,
+        "classify_trade_context",
+        lambda symbol, signal, **kwargs: (
+            calls.append((symbol, signal["status"], kwargs.get("cached_only")))
+            or {"trade_type": "NEWS TRADE", "news_context": {"id": "cached-news"}}
+        ),
+    )
+    results = {
+        "4h": {"signal": {"status": "BUY", "side": "BUY", "signal_time": "2026-12-09T12:00:00+00:00"}},
+        "1h": {"signal": {"status": "NO SETUP", "side": "NO SETUP"}},
+    }
+
+    main_module._enrich_confirmed_scanner_news_context("XAUUSD", results, "4h")
+
+    assert calls == [("XAUUSD", "BUY", True)]
+    assert results["4h"]["signal"]["news_context"]["id"] == "cached-news"
+
+    calls.clear()
+    main_module._enrich_confirmed_scanner_news_context("XAUUSD", results, None)
+    main_module._enrich_confirmed_scanner_news_context("XAUUSD", results, "1h")
+    assert calls == []

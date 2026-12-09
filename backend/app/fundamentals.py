@@ -524,7 +524,13 @@ def get_africa_feed_coverage() -> dict:
 def now_is_fresh(fetched_at: float) -> bool:
     return fetched_at > 0 and time.time() - fetched_at < CACHE_SECONDS
 
-def classify_trade_context(symbol: str, signal: dict, window_minutes: int = 30) -> dict:
+def classify_trade_context(
+    symbol: str,
+    signal: dict,
+    window_minutes: int = 30,
+    *,
+    cached_only: bool = False,
+) -> dict:
     """Associate a confirmed setup with a recent, asset-relevant high-impact headline.
 
     The time match is evidence of association only, not proof of causation. The
@@ -548,7 +554,10 @@ def classify_trade_context(symbol: str, signal: dict, window_minutes: int = 30) 
         }
 
     try:
-        feed = get_fundamental_news(limit=100)
+        # The background scanner must never wait on publisher network timeouts.
+        # Use its in-process snapshot and let the news module refresh it in the background.
+        feed_reader = get_fundamental_news_fast if cached_only else get_fundamental_news
+        feed = feed_reader(limit=100)
     except Exception:
         # News is optional enrichment. A publisher or parser failure must never
         # turn an otherwise valid technical market request into HTTP 500.
