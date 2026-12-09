@@ -6,7 +6,8 @@ from app import siftingio_stream as stream
 def test_provider_application_keepalive_runs_well_before_upstream_idle_timeout():
     assert stream.APPLICATION_PING_INTERVAL_SECONDS == 30.0
     assert stream.APPLICATION_PING_INTERVAL_SECONDS < 60.0
-    assert stream.APPLICATION_PONG_TIMEOUT_SECONDS == 20.0
+    assert stream.APPLICATION_PONG_TIMEOUT_SECONDS == 45.0
+    assert stream.APPLICATION_FRAME_GRACE_SECONDS == 60.0
 
 
 def test_valid_siftingio_xau_tick_is_normalized(monkeypatch):
