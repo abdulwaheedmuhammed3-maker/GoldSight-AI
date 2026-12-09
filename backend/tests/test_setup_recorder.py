@@ -67,12 +67,8 @@ def test_recorder_reports_non_dict_market_responses(monkeypatch):
 
     assert set(diagnostics) == {"XAUUSD", "EURUSD"}
     assert diagnostics["XAUUSD"]["market_status"] == "OFFLINE"
-    assert diagnostics["XAUUSD"]["demo_status"] == "WAITING_FOR_SOURCE_MATCH"
-    assert any(
-        symbol == "XAUUSD" and timeframe == "5m"
-        and market_data["status"] == "OFFLINE" and allow_new_entries is False
-        for symbol, timeframe, market_data, allow_new_entries in demo_batch_seen
-    )
+    assert diagnostics["XAUUSD"]["demo_status"] == "SKIPPED_SCAN_UNAVAILABLE"
+    assert demo_batch_seen == []
     assert "HTTP 503" in status["last_error"]
     assert "Configured provider timed out" in status["last_error"]
 
@@ -126,6 +122,20 @@ def test_latest_completed_candle_time_ignores_forming_and_not_yet_closed_bars():
     assert _latest_completed_candle_time(market, "5m", now_ts=1850) == 1000
     assert _latest_completed_candle_time(market, "5m", now_ts=1900) == 1600
     assert _latest_completed_candle_time({"candles": [{"time": 1000, "closed": False}]}, "5m", now_ts=9999) is None
+
+
+
+
+def test_due_scan_timeframes_runs_only_when_candle_buckets_advance(monkeypatch):
+    from app import setup_recorder
+
+    monkeypatch.setattr(setup_recorder, "_scan_scheduler_initialized", False)
+    monkeypatch.setattr(setup_recorder, "_last_scan_bucket_by_timeframe", {})
+
+    assert setup_recorder._due_scan_timeframes(now_ts=900) == ["5m"]
+    assert setup_recorder._due_scan_timeframes(now_ts=930) == ["5m", "15m"]
+    assert setup_recorder._due_scan_timeframes(now_ts=950) == []
+    assert setup_recorder._due_scan_timeframes(now_ts=1230) == ["5m"]
 
 
 def test_outcome_history_refresh_skips_unchanged_completed_candle(monkeypatch):
@@ -270,5 +280,5 @@ def test_scan_exception_is_reported_and_existing_demo_positions_remain_manageabl
     status = setup_recorder.recorder_status()
     assert status["scan_diagnostics_last_poll"][0]["signal_status"] == "SCAN ERROR"
     assert "timed out" in status["scan_diagnostics_last_poll"][0]["error"]
-    assert status["scan_diagnostics_last_poll"][0]["demo_status"] == "WAITING_FOR_SOURCE_MATCH"
-    assert diagnostic_items and diagnostic_items[0][3] is False
+    assert status["scan_diagnostics_last_poll"][0]["demo_status"] == "SKIPPED_SCAN_UNAVAILABLE"
+    assert diagnostic_items == []
