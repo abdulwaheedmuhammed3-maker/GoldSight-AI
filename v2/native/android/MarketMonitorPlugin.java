@@ -14,6 +14,10 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "MarketMonitor")
 public final class MarketMonitorPlugin extends Plugin {
 
+    // Capacitor plugin calls may run off the UI thread. Keep worker WebView
+    // lifecycle operations serialized on Android's main looper.
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+
     @PluginMethod
     public void start(PluginCall call) {
         String title = call.getString("title", "TradeSight monitoring active");
@@ -45,36 +49,40 @@ public final class MarketMonitorPlugin extends Plugin {
 
     @PluginMethod
     public void startWorker(PluginCall call) {
-        if (!MarketMonitorService.isRunning(getContext())) {
-            call.reject("Start background monitoring before minimizing TradeSight.");
-            return;
-        }
-        MarketMonitorService service = MarketMonitorService.getInstance();
-        if (service == null) {
-            call.reject("Android's monitoring service is not available.");
-            return;
-        }
-        try {
-            service.startWorkerNow();
-            call.resolve(status());
-        } catch (RuntimeException error) {
-            call.reject("Could not start the background market engine: " + error.getMessage(), error);
-        }
+        mainHandler.post(() -> {
+            if (!MarketMonitorService.isRunning(getContext())) {
+                call.reject("Start background monitoring before minimizing TradeSight.");
+                return;
+            }
+            MarketMonitorService service = MarketMonitorService.getInstance();
+            if (service == null) {
+                call.reject("Android's monitoring service is not available.");
+                return;
+            }
+            try {
+                service.startWorkerNow();
+                call.resolve(status());
+            } catch (RuntimeException error) {
+                call.reject("Could not start the background market engine: " + error.getMessage(), error);
+            }
+        });
     }
 
     @PluginMethod
     public void stopWorker(PluginCall call) {
-        MarketMonitorService service = MarketMonitorService.getInstance();
-        if (service == null) {
-            call.resolve(status());
-            return;
-        }
-        try {
-            service.stopWorkerNow();
-            call.resolve(status());
-        } catch (RuntimeException error) {
-            call.reject("Could not stop the background market engine: " + error.getMessage(), error);
-        }
+        mainHandler.post(() -> {
+            MarketMonitorService service = MarketMonitorService.getInstance();
+            if (service == null) {
+                call.resolve(status());
+                return;
+            }
+            try {
+                service.stopWorkerNow();
+                call.resolve(status());
+            } catch (RuntimeException error) {
+                call.reject("Could not stop the background market engine: " + error.getMessage(), error);
+            }
+        });
     }
 
     @PluginMethod
