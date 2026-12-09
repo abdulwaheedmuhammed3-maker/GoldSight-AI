@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   connectSiftingIoFeeds,
   disconnectSiftingIoFeeds,
@@ -114,6 +114,7 @@ export default function FeedSettingsPanel() {
   const [busy, setBusy] = useState(false);
   const [rememberKey, setRememberKey] = useState(true);
   const [hasSavedCredential, setHasSavedCredential] = useState(false);
+  const connectInFlight = useRef(false);
   const secureStorageAvailable = canPersistMarketCredentials();
 
   useEffect(() => {
@@ -159,7 +160,13 @@ export default function FeedSettingsPanel() {
   };
 
   const connectSelected = async () => {
+    // A ref closes the double-tap window before React has rendered busy=true.
+    if (connectInFlight.current) return;
+    connectInFlight.current = true;
+    setBusy(true);
     let key = apiKey.trim();
+    let credentialNote = "";
+    try {
     if (!key && secureStorageAvailable && hasSavedCredential) {
       try {
         key = (await readSiftingIoCredential())?.trim() ?? "";
@@ -181,9 +188,6 @@ export default function FeedSettingsPanel() {
       return;
     }
 
-    setBusy(true);
-    let credentialNote = "";
-    try {
       if (secureStorageAvailable) {
         try {
           if (rememberKey) {
@@ -203,7 +207,7 @@ export default function FeedSettingsPanel() {
         credentialNote = " Browser/PWA mode keeps the key in memory only; secure Android key storage is available in the installed APK.";
       }
 
-      connectSiftingIoFeeds(key, selectedSymbols);
+      connectSiftingIoFeeds(key, selectedSymbols, { forceReconnect: true });
       setAppliedSymbols([...selectedSymbols]);
       setApiKey("");
       const streamingFx = selectedSymbols.filter((symbol) =>
@@ -220,6 +224,7 @@ export default function FeedSettingsPanel() {
       setMessage("Could not start the selected market feeds. Check your key and try again.");
     } finally {
       setBusy(false);
+      connectInFlight.current = false;
     }
   };
 
