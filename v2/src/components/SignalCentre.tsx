@@ -720,12 +720,16 @@ export default function SignalCentre() {
             <strong>Android background monitoring</strong>
             <span>
               {nativeMonitor.running
-                ? "Foreground session active since " + (nativeMonitor.startedAtMs ? new Date(nativeMonitor.startedAtMs).toLocaleTimeString() : "recently")
-                : "Manage the Android background monitoring session."}
+                ? nativeMonitor.workerRunning
+                  ? "Background live feeds are running and self-recovering."
+                  : "Background service is ready · worker " + (nativeMonitor.workerStatus ?? "STARTING").toLowerCase().replaceAll("_", " ")
+                : "Enable once to keep selected live feeds reconnecting while TradeSight is minimized."}
             </span>
           </div>
           <span className={"monitor-state " + (nativeMonitor.running ? "monitor-active" : "monitor-stopped")}>
-            {nativeMonitor.running ? "ACTIVE" : "STOPPED"}
+            {nativeMonitor.running
+              ? nativeMonitor.workerRunning ? "FEEDS LIVE" : "READY"
+              : "OFF"}
           </span>
         </div>
         <button
@@ -734,7 +738,7 @@ export default function SignalCentre() {
           onClick={toggleBackgroundMonitoring}
           disabled={monitorBusy || !isNativeMarketMonitorAvailable()}
         >
-          {monitorBusy ? "Please wait…" : nativeMonitor.running ? "Stop background monitoring" : "Start background monitoring"}
+          {monitorBusy ? "Please wait…" : nativeMonitor.running ? "Pause background live feeds" : "Enable background live feeds"}
         </button>
         {monitorMessage ? <p className="monitor-message" role="status">{monitorMessage}</p> : null}
       </div>
