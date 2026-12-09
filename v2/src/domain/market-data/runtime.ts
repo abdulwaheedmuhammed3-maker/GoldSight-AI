@@ -10,6 +10,7 @@ import { SignalScanner } from "../signals/signal-scanner";
 import { SiftingIoAdapter } from "./siftingio-adapter";
 import {
   MAX_FREE_LIVE_SUBSCRIPTIONS,
+  hasSameSymbolPriority,
   readSelectedSiftingIoSymbols,
 } from "./feed-preferences";
 import { readSiftingIoCredential } from "./secure-credentials";
@@ -27,6 +28,9 @@ function readSavedSiftingIoSelection(): SiftingIoInstrument[] {
 /** The symbols used by the currently applied SiftingIO connection, not just saved preferences. */
 export const FEED_CONNECTION_CHANGED_EVENT = "tradesight:feed-connection-changed";
 let appliedSiftingIoSymbols: SiftingIoInstrument[] = [];
+// Keep the applied key in memory only so repeated lifecycle/settings callbacks
+// do not replace a healthy adapter and create a second temporary relay session.
+let activeSiftingIoKey: string | null = null;
 let runtimeRecoveryListenersInstalled = false;
 let runtimeRecoveryInFlight: Promise<void> | null = null;
 let lastRuntimeRecoveryAtMs = 0;
@@ -109,20 +113,29 @@ marketEngine.addQuoteObserver((quote) => {
     .catch((error: unknown) => console.error("TradeSight demo position update failed", error));
 });
 
-/** Replace the SiftingIO adapter and connect the user's selected instruments only. */
-export function connectSiftingIoFeeds(apiKey: string, selectedSymbols: readonly string[]): void {
+/** Apply the selected SiftingIO feeds without churning an already healthy adapter. */
+export function connectSiftingIoFeeds(
+  apiKey: string,
+  selectedSymbols: readonly string[],
+  options: { forceReconnect?: boolean } = {},
+): void {
+  const normalizedKey = apiKey.trim();
   const validSelection = selectedSymbols
     .filter((symbol): symbol is SiftingIoInstrument =>
       (SIFTING_IO_INSTRUMENTS as readonly string[]).includes(symbol),
     )
     .slice(0, MAX_FREE_LIVE_SUBSCRIPTIONS);
+  const unchanged = activeSiftingIoKey === normalizedKey &&
+    hasSameSymbolPriority(validSelection, appliedSiftingIoSymbols);
+  if (unchanged && !options.forceReconnect) return;
+
   marketEngine.unregisterAdapter("SiftingIO Market Data");
-  const adapter = new SiftingIoAdapter(apiKey, validSelection);
+  const adapter = new SiftingIoAdapter(normalizedKey, validSelection);
   marketEngine.registerAdapter(adapter);
 
-  const connectionOrder = validSelection;
+  activeSiftingIoKey = normalizedKey;
   appliedSiftingIoSymbols = [...validSelection];
-  for (const symbol of connectionOrder) {
+  for (const symbol of validSelection) {
     marketEngine.connect(symbol, adapter.providerId);
   }
   announceFeedConnectionChanged();
@@ -131,6 +144,7 @@ export function connectSiftingIoFeeds(apiKey: string, selectedSymbols: readonly 
 /** A deliberate disconnect also prevents automatic reconnect on the next app launch. */
 export function disconnectSiftingIoFeeds(): void {
   marketEngine.unregisterAdapter("SiftingIO Market Data");
+  activeSiftingIoKey = null;
   appliedSiftingIoSymbols = [];
   announceFeedConnectionChanged();
 }
@@ -209,7 +223,7 @@ export function recoverMarketDataConnections(reason = "app resumed"): Promise<vo
         if (savedKey && selectedSymbols.length > 0) {
           // Recreate the shared provider adapter/socket once, rather than
           // attempting to reuse a possibly half-open WebSocket after Doze.
-          connectSiftingIoFeeds(savedKey, selectedSymbols);
+          connectSiftingIoFeeds(savedKey, selectedSymbols, { forceReconnect: true });
           restarted.push(...selectedSymbols);
         }
       } catch (error) {
@@ -335,7 +349,7 @@ export async function resumeMarketDataRuntime(): Promise<void> {
   try {
     const savedKey = await readSiftingIoCredential();
     if (savedKey) {
-      connectSiftingIoFeeds(savedKey, readSavedSiftingIoSelection());
+      connectSiftingIoFeeds(savedKey, readSavedSiftingIoSelection(), { forceReconnect: true });
     }
   } catch (error) {
     console.warn("TradeSight could not reclaim its SiftingIO connection after background monitoring.", error);
