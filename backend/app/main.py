@@ -2775,12 +2775,13 @@ def market_batch(symbol: str, scanner_mode: bool = False):
     batch_route_started = batch_fetch_started
     analysis_timings_ms: dict[str, float] = {}
 
+    fetch_cache_timeframes = FETCH_CACHE_TIMEFRAMES if scanner_mode else CONTEXT_TIMEFRAMES
     with ThreadPoolExecutor(max_workers=6) as executor:
         pending = {}
         fetch_started = {}
         for tf in timeframes:
             fetch_started[tf] = perf_counter()
-            fetcher = _fetch_cached_context_market if tf in FETCH_CACHE_TIMEFRAMES else fetch_timeframe_market
+            fetcher = _fetch_cached_context_market if tf in fetch_cache_timeframes else fetch_timeframe_market
             pending[executor.submit(fetcher, symbol, tf)] = tf
         for future in as_completed(pending):
             tf = pending[future]
