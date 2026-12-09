@@ -31,9 +31,17 @@ Object.defineProperty(window, "Notification", {
 });
 
 bridge.reportWorkerStatus("INITIALIZING");
+let heartbeatTimer: number | null = null;
+
 void startMarketDataRuntime()
-  .then(() => bridge.reportWorkerStatus("RUNNING"))
+  .then(() => {
+    bridge.reportWorkerStatus("RUNNING");
+    bridge.reportWorkerHeartbeat();
+    // Native Android restarts this WebView if these heartbeats stop.
+    heartbeatTimer = window.setInterval(() => bridge.reportWorkerHeartbeat(), 10_000);
+  })
   .catch((error: unknown) => {
+    if (heartbeatTimer !== null) window.clearInterval(heartbeatTimer);
     bridge.reportWorkerStatus("FAILED");
     console.error("TradeSight background market engine could not start.", error);
   });
