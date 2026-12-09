@@ -302,6 +302,7 @@ async def _poll_once(
     for symbol in symbols:
         for timeframe in timeframes:
             _poll_progress.update({"symbol": symbol, "timeframe": timeframe})
+            scan_duration = None
             try:
                 # Evaluate each scheduled symbol/timeframe scan. Persisted signal-key
                 # uniqueness prevents duplicate alerts while allowing new setups
@@ -474,9 +475,7 @@ async def _poll_once(
                     "last_completed_candle_time": None,
                     "last_completed_candle_age_seconds": None,
                     "error": error_text,
-                    "scan_duration_seconds": (
-                        scan_duration if "scan_duration" in locals() else None
-                    ),
+                    "scan_duration_seconds": scan_duration,
                     "scan_timeout_seconds": SCAN_TIMEOUT_SECONDS,
                     "demo_status": "BATCH_PENDING",
                     "demo_reason": "Candle scan failed; only existing positions may be managed from an independent fresh tick.",
