@@ -181,12 +181,16 @@ def test_application_heartbeat_uses_twenty_second_json_ping(monkeypatch):
         def wait(self, interval):
             self.intervals.append(interval)
             return len(self.intervals) > 1
+        def is_set(self):
+            return False
 
     class FakeWS:
         def __init__(self):
             self.sent = []
         def send(self, message):
             self.sent.append(message)
+        def close(self):
+            pass
 
     stop_event = FakeStopEvent()
     ws = FakeWS()
