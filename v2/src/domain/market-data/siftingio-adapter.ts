@@ -759,12 +759,20 @@ export class SiftingIoAdapter implements MarketFeedAdapter {
             Math.max(retryAfterMs * 2, DEFAULT_STREAM_SESSION_RATE_LIMIT_MS),
             MAX_STREAM_SESSION_BACKOFF_MS,
           );
+          console.warn("TradeSight SiftingIO stream-session rate limited", {
+            url: response.url,
+            retryAfter: response.headers.get("Retry-After"),
+            server: response.headers.get("Server"),
+            via: response.headers.get("Via"),
+            requestId: response.headers.get("x-request-id") ?? response.headers.get("cf-ray"),
+          });
         }
         const detail = retryAfterMs > 0
           ? error.message + " Retrying after the rate-limit cooldown (" +
             Math.ceil(retryAfterMs / 1_000) + "s)."
           : error.message;
-        this.notifyStreamSymbols("ERROR", detail);
+        // A 429 is a temporary retry state, not a permanently failed instrument.
+        this.notifyStreamSymbols(rateLimited ? "CONNECTING" : "ERROR", detail);
         if (!(error instanceof SiftingIoHttpError) || ![401, 403, 422].includes(error.status)) {
           this.scheduleReconnect(retryAfterMs);
         }
