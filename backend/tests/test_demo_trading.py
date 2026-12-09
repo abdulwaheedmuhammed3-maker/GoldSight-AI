@@ -1135,15 +1135,16 @@ def test_demo_open_sell_position_marks_from_executable_ask_without_candles(monke
     assert mark_updates[0][1][2] == 88
 
 
-def test_recorder_keeps_tick_only_demo_batch_item_when_market_candle_endpoint_fails():
+def test_recorder_skips_demo_batch_for_failed_candle_scan_and_keeps_quote_manager():
     from pathlib import Path
 
     source = Path(__file__).parents[1] / "app" / "setup_recorder.py"
     code = source.read_text(encoding="utf-8")
     unavailable_branch = code[code.index("response_code = getattr(result, \"status_code\", None)"):code.index("except Exception as exc:", code.index("response_code = getattr(result, \"status_code\", None)"))]
-    assert 'tick_only_market_data = {' in unavailable_branch
-    assert 'demo_batch_items.append((symbol, timeframe, tick_only_market_data, False))' in unavailable_branch
-    assert 'demo_diagnostic_pairs.append((tick_only_market_data, diagnostic, symbol, timeframe))' in unavailable_branch
+    assert 'demo_status="SKIPPED_SCAN_UNAVAILABLE"' in unavailable_branch
+    assert 'demo_batch_items.append((symbol, timeframe, tick_only_market_data, False))' not in unavailable_branch
+    assert "async def _demo_management_loop()" in code
+    assert "process_demo_quote_management_batch" in code
 
 
 def test_demo_account_restores_original_stop_for_open_legacy_break_even_trade_only():
