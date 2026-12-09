@@ -2752,6 +2752,30 @@ def market_session(symbol: str):
     return {"symbol": symbol, **instrument_market_status(symbol, provider=provider)}
 
 
+def _enrich_confirmed_scanner_news_context(
+    symbol: str,
+    results: dict[str, dict],
+    selected_trade_timeframe: str | None,
+) -> None:
+    """Attach cached news context once, and only after a setup passed all V1 gates."""
+    if selected_trade_timeframe not in results:
+        return
+    selected_market = results.get(selected_trade_timeframe)
+    selected_signal = (
+        selected_market.get("signal")
+        if isinstance(selected_market, dict)
+        and isinstance(selected_market.get("signal"), dict)
+        else None
+    )
+    if not isinstance(selected_signal, dict):
+        return
+    if str(selected_signal.get("status") or selected_signal.get("side") or "").upper() not in {"BUY", "SELL"}:
+        return
+    selected_signal.update(
+        classify_trade_context(symbol, selected_signal, cached_only=True)
+    )
+
+
 def _should_compute_liquidity_delivery(symbol: str, scanner_mode: bool) -> bool:
     """Keep research-only Liquidity Delivery off non-Gold internal scanner passes."""
     return not scanner_mode or symbol.upper() == "XAUUSD"
@@ -2795,6 +2819,9 @@ def market_batch(symbol: str, scanner_mode: bool = False):
                 errors[tf] = str(exc)
             finally:
                 fetch_timings_ms[tf] = round((perf_counter() - fetch_started[tf]) * 1000, 1)
+
+    # Capture provider wait separately; per-timeframe signal analysis happens below.
+    fetch_elapsed_ms = round((perf_counter() - batch_fetch_started) * 1000, 1)
 
     # The quote/session preflight is independent of candle freshness.
     session_provider = next((
@@ -2921,7 +2948,17 @@ def market_batch(symbol: str, scanner_mode: bool = False):
             signal, timeframe, trends, context_diagnostics=context_diagnostics,
         )
         if signal.get("status") in {"BUY", "SELL"}:
-            signal.update(classify_trade_context(symbol, signal))
+            if scanner_mode:
+                # A directional pattern is only a candidate until the symbol-wide
+                # five-timeframe, liquidity, structure and score gates have passed.
+                signal.update({
+                    "trade_type": "NO TRADE",
+                    "news_context": None,
+                    "news_context_status": "NOT_CHECKED_UNTIL_SETUP_CONFIRMED",
+                })
+            else:
+                # Public chart requests retain their existing news enrichment.
+                signal.update(classify_trade_context(symbol, signal))
         else:
             signal["trade_type"] = "NO TRADE"
             signal["news_context"] = None
@@ -3002,6 +3039,10 @@ def market_batch(symbol: str, scanner_mode: bool = False):
         "scope": "PER_INSTRUMENT",
     }
     selected_trade_timeframe = _select_highest_correlated_trade_timeframe(results)
+    if scanner_mode and selected_trade_timeframe is not None:
+        _enrich_confirmed_scanner_news_context(
+            symbol, results, selected_trade_timeframe,
+        )
     timeframe_candidates = []
     for candidate_timeframe in EXECUTION_TIMEFRAMES:
         candidate_market = results.get(candidate_timeframe) or {}
@@ -3109,7 +3150,7 @@ def market_batch(symbol: str, scanner_mode: bool = False):
         ),
         "provider_fetches": len(fetched),
         "provider_fetch_timings_ms": fetch_timings_ms,
-        "provider_batch_fetch_elapsed_ms": round((perf_counter() - batch_fetch_started) * 1000, 1),
+        "provider_batch_fetch_elapsed_ms": fetch_elapsed_ms,
         "timeframe_analysis_timings_ms": analysis_timings_ms,
         "market_batch_total_elapsed_ms": round((perf_counter() - batch_route_started) * 1000, 1),
         "provider_errors": _batch_provider_errors(errors, preflight_quote),
