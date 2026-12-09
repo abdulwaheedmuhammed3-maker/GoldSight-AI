@@ -159,6 +159,10 @@ FETCH_CACHE_TIMEFRAMES = tuple(_CONTEXT_FRAME_CACHE_TTL_SECONDS)
 _FETCH_CACHE_FRAME_SECONDS = {
     frame: TIMEFRAME_SECONDS[frame] for frame in FETCH_CACHE_TIMEFRAMES
 }
+# Trend diagnostics apply only to the original four context frames.
+_CONTEXT_FRAME_SECONDS = {
+    frame: TIMEFRAME_SECONDS[frame] for frame in CONTEXT_TIMEFRAMES
+}
 _CONTEXT_FRAME_MAX_AGE_SECONDS = {
     "1M": 3888000, "1w": 864000, "1d": 172800, "4h": 28800,
 }
