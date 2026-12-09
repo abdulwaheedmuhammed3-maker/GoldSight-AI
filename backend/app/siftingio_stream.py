@@ -1006,7 +1006,7 @@ def _send_application_pings(ws: websocket.WebSocketApp) -> None:
                 LOGGER.warning(
                     "SIFTING_DIAGNOSTIC application_pong_missing_but_provider_active "
                     "next_ping_in_seconds=%.1f frame_grace_seconds=%.1f",
-                    max(0.0, next_ping_at + APPLICATION_PING_INTERVAL_SECONDS - time.monotonic()),
+                    max(0.0, next_ping_at - time.monotonic()),
                     APPLICATION_FRAME_GRACE_SECONDS,
                 )
             else:
