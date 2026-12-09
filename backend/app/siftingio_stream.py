@@ -27,10 +27,12 @@ def _stream_url_for_key(key: str) -> str:
     return f"{STREAM_URL}?{urlencode({'key': key})}"
 # SiftingIO requires a client frame at least every 60 seconds. Keep the
 # application ping cadence below that limit even when a pong is delayed.
-APPLICATION_PING_INTERVAL_SECONDS = 20.0
-# A short pong wait must not push the next application ping beyond the provider limit.
-APPLICATION_PONG_TIMEOUT_SECONDS = 5.0
+# SiftingIO recommends an application ping at least once every 60 seconds.
+# Leave room for provider latency while keeping the worst-case cadence under 60s.
+APPLICATION_PING_INTERVAL_SECONDS = 30.0
+APPLICATION_PONG_TIMEOUT_SECONDS = 20.0
 APPLICATION_FRAME_GRACE_SECONDS = 60.0
+STABLE_CONNECTION_BACKOFF_RESET_SECONDS = 30.0
 STARTUP_STAGGER_SECONDS = 15.0
 RELAY_IDLE_SHUTDOWN_GRACE_SECONDS = 60.0
 MAX_CONNECTION_RETRY_SECONDS = 60.0
@@ -915,13 +917,37 @@ def get_xau_stream_candles(timeframe: str, limit: int = 200) -> dict[str, Any]:
     }
 
 
-def _next_retry_delay(previous_seconds: float, close_reason: str | None) -> float:
-    """Back off more after max_connections; the occupied provider slot may belong to a predecessor."""
+def _next_retry_delay(
+    previous_seconds: float,
+    close_reason: str | None,
+    connection_uptime_seconds: float = 0.0,
+) -> float:
+    """Retry quickly after a stable session drops; back off repeated short failures."""
     previous = max(1.0, float(previous_seconds))
+    if connection_uptime_seconds >= STABLE_CONNECTION_BACKOFF_RESET_SECONDS:
+        previous = 1.0
     reason = str(close_reason or "").lower().replace("_", " ")
     if "max connections" in reason:
         return min(max(previous * 2, 15.0), MAX_CONNECTION_RETRY_SECONDS)
     return min(previous * 2, 30.0)
+
+
+def _connection_uptime_seconds(state: dict[str, Any]) -> float:
+    """Measure the just-ended transport lifetime from its open/close callbacks."""
+    opened = state.get("last_connected_at")
+    closed = state.get("last_disconnected_at")
+    if not isinstance(opened, str) or not isinstance(closed, str):
+        return 0.0
+    try:
+        opened_at = datetime.fromisoformat(opened.replace("Z", "+00:00"))
+        closed_at = datetime.fromisoformat(closed.replace("Z", "+00:00"))
+    except ValueError:
+        return 0.0
+    if opened_at.tzinfo is None or opened_at.utcoffset() is None:
+        return 0.0
+    if closed_at.tzinfo is None or closed_at.utcoffset() is None:
+        return 0.0
+    return max(0.0, (closed_at - opened_at).total_seconds())
 
 
 def _provider_frame_is_recent(now: datetime | None = None) -> bool:
@@ -1396,6 +1422,9 @@ def _run() -> None:
             on_ping=_guard_websocket_callback("on_ping", _on_ping),
             on_pong=_guard_websocket_callback("on_pong", _on_pong),
         )
+        # Do not let a previous socket's timestamps make a failed new attempt
+        # look like a stable session when calculating reconnect backoff.
+        _set_state(last_connected_at=None, last_disconnected_at=None)
         with _lock:
             _ws = app
         try:
@@ -1414,10 +1443,15 @@ def _run() -> None:
                     _ws = None
         state = get_xau_stream_status()
         close_reason = str(state.get("last_close_reason") or state.get("last_error") or "")
-        retry_seconds = _next_retry_delay(retry_seconds, close_reason)
+        connection_uptime_seconds = _connection_uptime_seconds(state)
+        retry_seconds = _next_retry_delay(
+            retry_seconds,
+            close_reason,
+            connection_uptime_seconds=connection_uptime_seconds,
+        )
         LOGGER.warning(
-            "SiftingIO XAUUSD reconnect scheduled in %.1fs after close reason=%s",
-            retry_seconds, close_reason[:120] or "unknown",
+            "SiftingIO XAUUSD reconnect scheduled in %.1fs after %.1fs connection; close reason=%s",
+            retry_seconds, connection_uptime_seconds, close_reason[:120] or "unknown",
         )
         if _stop_event.wait(retry_seconds):
             break
