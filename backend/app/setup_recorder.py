@@ -289,9 +289,13 @@ async def _poll_once(scan_timeframes: list[str] | None = None) -> None:
     global _scan_diagnostics_last_poll, _demo_batch_duration_seconds
     from app.main import (
         clear_scanner_market_batch_cache,
+        scanner_demo_management_market,
         scanner_market,
     )
-    from app.demo_trading import process_demo_market_batch
+    from app.demo_trading import (
+        get_demo_management_symbols,
+        process_demo_market_batch,
+    )
 
     poll_started = datetime.now(timezone.utc)
     _last_poll_started_at = poll_started.isoformat()
@@ -337,6 +341,7 @@ async def _poll_once(scan_timeframes: list[str] | None = None) -> None:
     outcome_tasks: list[tuple[dict[str, Any], asyncio.Task, tuple[str, str], int]] = []
     demo_batch_items: list[tuple[str, str, dict[str, Any], bool]] = []
     demo_diagnostic_pairs: list[tuple[dict[str, Any], dict[str, Any], str, str]] = []
+    candle_management_symbols: set[str] = set()
     processed_selected_setups: set[tuple[str, str, str, str]] = set()
     _poll_progress.update({"phase": "SCANNING_AND_PROCESSING", "symbol": None, "timeframe": None})
     for symbol in symbols:
@@ -352,6 +357,8 @@ async def _poll_once(scan_timeframes: list[str] | None = None) -> None:
                 if scan_error is not None:
                     raise scan_error
                 if isinstance(result, dict):
+                    if timeframe == "5m":
+                        candle_management_symbols.add(symbol)
                     effective_timeframe = str(result.get("timeframe") or timeframe)
                     if effective_timeframe not in {"5m", "15m", "30m", "1h", "4h"}:
                         effective_timeframe = timeframe
@@ -528,6 +535,40 @@ async def _poll_once(scan_timeframes: list[str] | None = None) -> None:
                 scan_diagnostics.append(diagnostic)
             finally:
                 _poll_progress["completed_scans"] = int(_poll_progress["completed_scans"]) + 1
+    # Reuse the completed 5m candles already fetched by this scan for any
+    # currently active demo symbols. This preserves TP/SL candle catch-up
+    # without running demo/database logic across all eleven instruments.
+    if "5m" in timeframes and candle_management_symbols:
+        try:
+            active_symbols = await asyncio.to_thread(get_demo_management_symbols)
+            for active_symbol in active_symbols:
+                if active_symbol not in candle_management_symbols:
+                    continue
+                market_data = scanner_demo_management_market(active_symbol)
+                if not isinstance(market_data, dict):
+                    continue
+                diagnostic = {
+                    "symbol": active_symbol,
+                    "timeframe": "5m",
+                    "provider": str(market_data.get("provider") or "unknown")[:80],
+                    "market_status": str(market_data.get("status") or "UNKNOWN")[:40],
+                    "signal_status": "POSITION MANAGEMENT",
+                    "signal_fresh": None,
+                    "signal_age_seconds": None,
+                    "demo_status": "BATCH_PENDING",
+                    "demo_reason": "Catching up active position outcomes from completed 5m candles.",
+                    "scan_duration_seconds": 0.0,
+                    "setup_persist_duration_seconds": 0.0,
+                    "demo_processing_duration_seconds": None,
+                    "outcome_refresh_duration_seconds": 0.0,
+                }
+                scan_diagnostics.append(diagnostic)
+                demo_batch_items.append((active_symbol, "5m", market_data, False))
+                demo_diagnostic_pairs.append((market_data, diagnostic, active_symbol, "5m"))
+        except Exception as exc:
+            errors.append(f"demo active-symbol lookup: {type(exc).__name__}")
+            logger.warning("Unable to load active demo symbols for candle outcome catch-up: %s", type(exc).__name__)
+
     _poll_progress.update({"phase": "DEMO_BATCH", "symbol": None, "timeframe": None})
     if demo_batch_items:
         batch_started = perf_counter()
