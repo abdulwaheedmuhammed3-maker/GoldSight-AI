@@ -26,7 +26,8 @@ def _stream_url_for_key(key: str) -> str:
     """Build the provider URL without allowing reserved key characters to alter its query."""
     return f"{STREAM_URL}?{urlencode({'key': key})}"
 APPLICATION_PING_INTERVAL_SECONDS = 30.0
-APPLICATION_PONG_TIMEOUT_SECONDS = 20.0
+APPLICATION_PONG_TIMEOUT_SECONDS = 45.0
+APPLICATION_FRAME_GRACE_SECONDS = 60.0
 STARTUP_STAGGER_SECONDS = 15.0
 RELAY_IDLE_SHUTDOWN_GRACE_SECONDS = 60.0
 MAX_CONNECTION_RETRY_SECONDS = 60.0
@@ -920,8 +921,25 @@ def _next_retry_delay(previous_seconds: float, close_reason: str | None) -> floa
     return min(previous * 2, 30.0)
 
 
+def _provider_frame_is_recent(now: datetime | None = None) -> bool:
+    """Treat recent provider traffic as proof that the upstream socket is still active."""
+    current = now or datetime.now(timezone.utc)
+    with _lock:
+        raw_timestamp = _state.get("last_provider_frame_at")
+    if not isinstance(raw_timestamp, str) or not raw_timestamp:
+        return False
+    try:
+        frame_time = datetime.fromisoformat(raw_timestamp.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if frame_time.tzinfo is None or frame_time.utcoffset() is None:
+        return False
+    age_seconds = (current - frame_time).total_seconds()
+    return -FUTURE_TOLERANCE_SECONDS <= age_seconds <= APPLICATION_FRAME_GRACE_SECONDS
+
+
 def _send_application_pings(ws: websocket.WebSocketApp) -> None:
-    """Send provider JSON heartbeats and require a matching application-level pong."""
+    """Send JSON heartbeats; only close when both pong and provider traffic go quiet."""
     while not _stop_event.wait(APPLICATION_PING_INTERVAL_SECONDS):
         try:
             _application_pong_event.clear()
@@ -947,10 +965,17 @@ def _send_application_pings(ws: websocket.WebSocketApp) -> None:
         if not _application_pong_event.wait(APPLICATION_PONG_TIMEOUT_SECONDS):
             if _stop_event.is_set() or ws is not _ws:
                 return
+            if _provider_frame_is_recent():
+                LOGGER.warning(
+                    "SIFTING_DIAGNOSTIC application_pong_missing_but_provider_active frame_grace_seconds=%.1f",
+                    APPLICATION_FRAME_GRACE_SECONDS,
+                )
+                continue
             LOGGER.warning(
-                "SIFTING_DIAGNOSTIC application_heartbeat_timeout interval_seconds=%.1f timeout_seconds=%.1f",
+                "SIFTING_DIAGNOSTIC application_heartbeat_timeout interval_seconds=%.1f timeout_seconds=%.1f frame_grace_seconds=%.1f",
                 APPLICATION_PING_INTERVAL_SECONDS,
                 APPLICATION_PONG_TIMEOUT_SECONDS,
+                APPLICATION_FRAME_GRACE_SECONDS,
             )
             _broadcast_relay_event({
                 "f": "status",

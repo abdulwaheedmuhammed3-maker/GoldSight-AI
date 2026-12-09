@@ -170,7 +170,8 @@ describe("V2 SiftingIO rate-limit fallback", () => {
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(statuses).toContain("ERROR");
+    expect(statuses).toContain("CONNECTING");
+    expect(statuses).not.toContain("ERROR");
     expect(fetchCalls.some((url) => url.includes("/snapshot/forex"))).toBe(false);
     expect(MockRelayWebSocket.latest).toBeNull();
 
