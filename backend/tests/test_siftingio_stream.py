@@ -98,6 +98,7 @@ def test_websocket_waits_for_auth_ack_before_subscribing(monkeypatch):
 
     monkeypatch.setattr(stream.threading, "Thread", FakeThread)
     ws = FakeWS()
+    monkeypatch.setattr(stream, "_ws", ws)
 
     stream._on_open(ws)
     assert sent == []
@@ -189,6 +190,7 @@ def test_application_heartbeat_uses_twenty_second_json_ping(monkeypatch):
 
     stop_event = FakeStopEvent()
     ws = FakeWS()
+    monkeypatch.setattr(stream, "_ws", ws)
     monkeypatch.setattr(stream, "_stop_event", stop_event)
 
     stream._send_application_pings(ws)
@@ -343,6 +345,7 @@ def test_backend_one_connection_subscribes_gold_and_fx_after_auth_ack(monkeypatc
 
     monkeypatch.setattr(stream.threading, "Thread", FakeThread)
     ws = FakeWS()
+    monkeypatch.setattr(stream, "_ws", ws)
     stream._on_open(ws)
     stream._on_message(
         ws,
@@ -559,6 +562,7 @@ def test_symbol_selected_again_during_unsubscribe_is_resubscribed_after_ack(monk
             sent.append(json.loads(payload))
 
     ws = FakeWS()
+    monkeypatch.setattr(stream, "_ws", ws)
     # The previous session has just gone away, so an unsubscribe is issued.
     stream._send_provider_subscription_diff(ws)
     assert sent == [{"op": "unsubscribe", "product": "fx", "symbols": ["EURUSD"]}]
