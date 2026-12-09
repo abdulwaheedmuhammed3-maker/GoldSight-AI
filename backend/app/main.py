@@ -94,29 +94,56 @@ def _require_demo_write_token(supplied_token: str | None) -> None:
 # The public batch endpoint remains uncached so the dashboard always requests
 # a fresh, complete snapshot; the short TTL only removes duplicate scanner work.
 _MARKET_SCAN_BATCH_CACHE_TTL_SECONDS = 20.0
+_SCANNER_MARKET_BATCH_CACHE_TTL_SECONDS = 600.0
 _MARKET_SCAN_BATCH_CACHE: dict[str, tuple[float, dict]] = {}
 _MARKET_SCAN_BATCH_LOCKS: dict[str, Lock] = {}
 _MARKET_SCAN_BATCH_LOCKS_GUARD = Lock()
 
 
-def _cached_market_scan_batch(symbol: str) -> dict:
+def _cached_market_scan_batch(symbol: str, scanner_mode: bool = False) -> dict:
     normalized = symbol.upper()
+    cache_key = f"{normalized}:scanner" if scanner_mode else normalized
+    cache_ttl = (
+        _SCANNER_MARKET_BATCH_CACHE_TTL_SECONDS
+        if scanner_mode else _MARKET_SCAN_BATCH_CACHE_TTL_SECONDS
+    )
     with _MARKET_SCAN_BATCH_LOCKS_GUARD:
-        symbol_lock = _MARKET_SCAN_BATCH_LOCKS.setdefault(normalized, Lock())
+        symbol_lock = _MARKET_SCAN_BATCH_LOCKS.setdefault(cache_key, Lock())
     with symbol_lock:
-        cached = _MARKET_SCAN_BATCH_CACHE.get(normalized)
+        cached = _MARKET_SCAN_BATCH_CACHE.get(cache_key)
         now = monotonic()
-        if cached is not None and now - cached[0] < _MARKET_SCAN_BATCH_CACHE_TTL_SECONDS:
+        if cached is not None and now - cached[0] < cache_ttl:
             return deepcopy(cached[1])
-        fresh = market_batch(normalized)
+        fresh = (
+            market_batch(normalized, scanner_mode=True)
+            if scanner_mode else market_batch(normalized)
+        )
         if isinstance(fresh, dict):
-            _MARKET_SCAN_BATCH_CACHE[normalized] = (monotonic(), deepcopy(fresh))
+            _MARKET_SCAN_BATCH_CACHE[cache_key] = (monotonic(), deepcopy(fresh))
         return deepcopy(fresh)
+
+
+def _cached_scanner_market_batch(symbol: str) -> dict:
+    return _cached_market_scan_batch(symbol, scanner_mode=True)
+
+
+def clear_scanner_market_batch_cache() -> None:
+    """Force one fresh scanner snapshot per recorder poll without clearing chart cache."""
+    with _MARKET_SCAN_BATCH_LOCKS_GUARD:
+        scanner_keys = [
+            key for key in _MARKET_SCAN_BATCH_CACHE
+            if key.endswith(":scanner")
+        ]
+        for key in scanner_keys:
+            _MARKET_SCAN_BATCH_CACHE.pop(key, None)
 
 # Lower-timeframe setup scans use higher timeframes only as directional context.
 # Cache those candle snapshots until shortly after their next expected close so
 # eleven instruments do not refetch the same 15m/1h/4h history on every poll.
 CONTEXT_TIMEFRAMES = ("1M", "1w", "1d", "4h")
+# The background scanner needs context plus its five setup-confirmation frames.
+# Public charts retain EXECUTION_TIMEFRAMES, including every chart-only interval.
+SCANNER_TIMEFRAMES = ("1M", "1w", "1d", "4h", "1h", "15m", "5m")
 EXECUTION_TIMEFRAMES = ("1M", "1w", "1d", "4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m")
 TRADE_TIMEFRAMES = ("4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m")
 
@@ -124,8 +151,18 @@ def timeframe_display_label(timeframe: str) -> str:
     return timeframe if timeframe.endswith("m") else timeframe.upper()
 _CONTEXT_FRAME_CACHE_TTL_SECONDS = {
     "1M": 3600.0, "1w": 3600.0, "1d": 300.0, "4h": 600.0,
+    # Reuse completed execution-context candles until their normal refresh window.
+    # TTLs remain within the signal freshness allowance for those intervals.
+    "1h": 900.0, "15m": 600.0,
 }
-_CONTEXT_FRAME_SECONDS = {frame: TIMEFRAME_SECONDS[frame] for frame in CONTEXT_TIMEFRAMES}
+FETCH_CACHE_TIMEFRAMES = tuple(_CONTEXT_FRAME_CACHE_TTL_SECONDS)
+_FETCH_CACHE_FRAME_SECONDS = {
+    frame: TIMEFRAME_SECONDS[frame] for frame in FETCH_CACHE_TIMEFRAMES
+}
+# Trend diagnostics apply only to the original four context frames.
+_CONTEXT_FRAME_SECONDS = {
+    frame: TIMEFRAME_SECONDS[frame] for frame in CONTEXT_TIMEFRAMES
+}
 _CONTEXT_FRAME_MAX_AGE_SECONDS = {
     "1M": 3888000, "1w": 864000, "1d": 172800, "4h": 28800,
 }
@@ -252,7 +289,7 @@ def _fetch_cached_context_market(symbol: str, timeframe: str) -> dict:
     key = (symbol.upper(), timeframe)
     now_mono = monotonic()
     now_epoch = datetime.now(timezone.utc).timestamp()
-    seconds = _CONTEXT_FRAME_SECONDS[timeframe]
+    seconds = _FETCH_CACHE_FRAME_SECONDS[timeframe]
 
     with _CONTEXT_FRAME_CACHE_LOCK:
         cached = _CONTEXT_FRAME_MARKET_CACHE.get(key)
@@ -2715,8 +2752,8 @@ def market_session(symbol: str):
     return {"symbol": symbol, **instrument_market_status(symbol, provider=provider)}
 
 
-def market_batch(symbol: str):
-    """Return chart candles and independently evaluated setup candidates for all supported frames."""
+def market_batch(symbol: str, scanner_mode: bool = False):
+    """Return chart candles or a narrower internal scanner snapshot for one symbol."""
     symbol = symbol.upper()
     if symbol not in {"XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "USDNGN", "EURGBP"}:
         raise HTTPException(status_code=404, detail="Unsupported market symbol.")
@@ -2727,9 +2764,9 @@ def market_batch(symbol: str):
     if preflight_session["market_status"] == "MARKET_CLOSED":
         return _closed_market_batch(symbol, preflight_session, preflight_quote)
 
-    # Every chart timeframe is scanned independently. Only 1M/1W/1D/4H
-    # supply the higher-timeframe trend context used to validate candidates.
-    timeframes = EXECUTION_TIMEFRAMES
+    # The public path keeps every chart interval. The recorder omits chart-only
+    # 2H/45M/30M/1m fetches; its five-frame quality gate and other context remain.
+    timeframes = SCANNER_TIMEFRAMES if scanner_mode else EXECUTION_TIMEFRAMES
     context_timeframes = CONTEXT_TIMEFRAMES
     fetched: dict[str, dict] = {}
     errors: dict[str, str] = {}
@@ -2738,12 +2775,13 @@ def market_batch(symbol: str):
     batch_route_started = batch_fetch_started
     analysis_timings_ms: dict[str, float] = {}
 
+    fetch_cache_timeframes = FETCH_CACHE_TIMEFRAMES if scanner_mode else CONTEXT_TIMEFRAMES
     with ThreadPoolExecutor(max_workers=6) as executor:
         pending = {}
         fetch_started = {}
         for tf in timeframes:
             fetch_started[tf] = perf_counter()
-            fetcher = _fetch_cached_context_market if tf in context_timeframes else fetch_timeframe_market
+            fetcher = _fetch_cached_context_market if tf in fetch_cache_timeframes else fetch_timeframe_market
             pending[executor.submit(fetcher, symbol, tf)] = tf
         for future in as_completed(pending):
             tf = pending[future]
@@ -3141,9 +3179,29 @@ def market_batch_endpoint(symbol: str):
 
 @app.get("/api/v1/market/{symbol}")
 def market(symbol: str, timeframe: str = Query("15m", pattern="^(5m|15m|30m|1h|4h)$"), scan_setups: bool = True):
-    """Return one highest confirmed setup from the symbol-wide timeframe scan."""
+    """Return one highest confirmed setup from the public symbol-wide chart scan."""
     symbol = symbol.upper()
-    batch = _cached_market_batch(symbol)
+    return _market_response_from_batch(
+        symbol, timeframe, scan_setups, _cached_market_batch(symbol),
+    )
+
+
+def scanner_market(symbol: str, timeframe: str, scan_setups: bool = True):
+    """Internal recorder entry point; reuse one scanner batch across scheduled frames."""
+    normalized = symbol.upper()
+    return _market_response_from_batch(
+        normalized, timeframe, scan_setups,
+        _cached_scanner_market_batch(normalized),
+    )
+
+
+def _market_response_from_batch(
+    symbol: str,
+    timeframe: str,
+    scan_setups: bool,
+    batch: dict,
+):
+    """Build the same V1 signal response from either public or scanner batch data."""
     if symbol == "XAUUSD" and timeframe == "5m" and scan_setups:
         try:
             from app.gis_gci_shadow import (

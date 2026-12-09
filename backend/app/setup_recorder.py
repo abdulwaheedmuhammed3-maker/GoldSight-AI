@@ -253,7 +253,10 @@ async def _poll_once(
     global _no_setup_last_poll, _cooldown_skips_last_poll, _signal_reasons_last_poll
     global _demo_entry_statuses_last_poll, _demo_entry_reasons_last_poll
     global _scan_diagnostics_last_poll, _demo_batch_duration_seconds
-    from app.main import market
+    from app.main import (
+        clear_scanner_market_batch_cache,
+        scanner_market,
+    )
     from app.demo_trading import process_demo_market_batch
 
     poll_started = datetime.now(timezone.utc)
@@ -283,7 +286,11 @@ async def _poll_once(
         "Scanner poll started: symbols=%s timeframes=%s concurrency=%s",
         len(symbols), ",".join(timeframes), SCAN_CONCURRENCY,
     )
-    scan_tasks = _start_scan_batch(scan_requests, market)
+    # A poll can request multiple trigger frames, but those frames are all
+    # evaluated from one scanner snapshot per instrument. Invalidate only the
+    # scanner cache here; public chart requests retain their independent cache.
+    clear_scanner_market_batch_cache()
+    scan_tasks = _start_scan_batch(scan_requests, scanner_market)
     # Persist each result as soon as its fetch finishes. These writes can overlap
     # while demo entry processing below remains strictly ordered and sequential.
     persistence_semaphore = asyncio.Semaphore(2)

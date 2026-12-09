@@ -914,6 +914,46 @@ def test_internal_market_batch_cache_coalesces_concurrent_scans_and_returns_copi
     assert results[1]["timeframes"]["5m"]["status"] == "LIVE"
 
 
+def test_scanner_batch_cache_is_separate_from_chart_cache_and_can_refresh(monkeypatch) -> None:
+    from app import main
+
+    main._MARKET_SCAN_BATCH_CACHE.clear()
+    main._MARKET_SCAN_BATCH_LOCKS.clear()
+    calls = []
+
+    def fake_market_batch(symbol, scanner_mode=False):
+        calls.append((symbol, scanner_mode))
+        return {"symbol": symbol, "scanner_mode": scanner_mode}
+
+    monkeypatch.setattr(main, "market_batch", fake_market_batch)
+
+    chart = main._cached_market_scan_batch("eurusd")
+    first_scan = main._cached_market_scan_batch("eurusd", scanner_mode=True)
+    second_scan = main._cached_market_scan_batch("eurusd", scanner_mode=True)
+
+    assert chart["scanner_mode"] is False
+    assert first_scan == second_scan
+    assert first_scan["scanner_mode"] is True
+    assert calls == [("EURUSD", False), ("EURUSD", True)]
+
+    main.clear_scanner_market_batch_cache()
+    main._cached_market_scan_batch("eurusd", scanner_mode=True)
+    assert calls[-1] == ("EURUSD", True)
+    assert len(calls) == 3
+
+
+def test_scanner_timeframes_include_all_entry_gates_and_context_only() -> None:
+    from app import main
+
+    assert main.SCANNER_TIMEFRAMES == ("1M", "1w", "1d", "4h", "1h", "15m", "5m")
+    assert {"1w", "4h", "1h", "15m", "5m"}.issubset(main.SCANNER_TIMEFRAMES)
+    assert set(main.SCANNER_TIMEFRAMES).issubset(main.EXECUTION_TIMEFRAMES)
+    assert len(main.SCANNER_TIMEFRAMES) < len(main.EXECUTION_TIMEFRAMES)
+    assert "1m" not in main.SCANNER_TIMEFRAMES
+    assert set(main.FETCH_CACHE_TIMEFRAMES) == set(main.CONTEXT_TIMEFRAMES) | {"1h", "15m"}
+    assert set(main._CONTEXT_FRAME_SECONDS) == set(main.CONTEXT_TIMEFRAMES)
+
+
 def test_instrument_market_sessions_distinguish_crypto_forex_and_weekend_closure() -> None:
     from datetime import datetime, timezone
     from app.market_hours import instrument_market_status
