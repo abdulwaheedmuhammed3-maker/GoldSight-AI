@@ -147,10 +147,16 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
         _status["last_tick_at"] = datetime.now(timezone.utc).isoformat()
         was_connected = bool(_status.get("connected"))
     _broadcast(tick)
-    # A valid event proves the upstream stream is working; client UI turns LIVE
-    # only after it independently validates and ingests this tick.
+    # Update backend diagnostics without sending a status frame after the tick.
+    # The V2 client marks LIVE only after it validates and ingests that tick.
     if not was_connected:
-        _set_status("CONNECTED", "Fresh validated Binance BTCUSDT ticker received.")
+        with _lock:
+            _status.update({
+                "status": "CONNECTED",
+                "detail": "Fresh validated Binance BTCUSDT ticker received.",
+                "connected": True,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            })
 
 
 def _on_error(ws: websocket.WebSocketApp, error: Any) -> None:
@@ -181,7 +187,7 @@ def _run_upstream() -> None:
             LOGGER.info("BINANCE_RELAY connecting host=%s", url.split("/")[2])
             # Binance sends regular ticker frames and accepts standard control
             # pings. websocket-client automatically replies to server PING frames.
-            app.run_forever(ping_interval=30, ping_timeout=15)
+            app.run_forever(ping_interval=0)
         except Exception as exc:
             LOGGER.warning("BINANCE_RELAY upstream loop failed type=%s", type(exc).__name__)
         finally:
