@@ -29,8 +29,10 @@ def _stream_url_for_key(key: str) -> str:
 # application ping cadence below that limit even when a pong is delayed.
 # SiftingIO recommends an application ping at least once every 60 seconds.
 # Leave room for provider latency while keeping the worst-case cadence under 60s.
-APPLICATION_PING_INTERVAL_SECONDS = 30.0
-APPLICATION_PONG_TIMEOUT_SECONDS = 20.0
+# Send application pings more frequently than the provider's 60s ceiling.
+# The next send is deadline-based, so a delayed/missing pong cannot extend cadence.
+APPLICATION_PING_INTERVAL_SECONDS = 15.0
+APPLICATION_PONG_TIMEOUT_SECONDS = 8.0
 APPLICATION_FRAME_GRACE_SECONDS = 60.0
 STABLE_CONNECTION_BACKOFF_RESET_SECONDS = 30.0
 STARTUP_STAGGER_SECONDS = 15.0
@@ -968,8 +970,14 @@ def _provider_frame_is_recent(now: datetime | None = None) -> bool:
 
 
 def _send_application_pings(ws: websocket.WebSocketApp) -> None:
-    """Send frequent JSON heartbeats without letting a missing pong stretch the cadence."""
-    while not _stop_event.wait(APPLICATION_PING_INTERVAL_SECONDS):
+    """Send application pings on fixed deadlines, independent of pong latency."""
+    next_ping_at = time.monotonic() + APPLICATION_PING_INTERVAL_SECONDS
+    while not _stop_event.is_set():
+        # Keep a fixed send cadence. Waiting for a pong must not add another
+        # full ping interval and allow SiftingIO's own ping watchdog to expire.
+        wait_seconds = max(0.0, next_ping_at - time.monotonic())
+        if _stop_event.wait(wait_seconds):
+            return
         try:
             _application_pong_event.clear()
             with _provider_send_lock:
@@ -996,26 +1004,36 @@ def _send_application_pings(ws: websocket.WebSocketApp) -> None:
                 return
             if _provider_frame_is_recent():
                 LOGGER.warning(
-                    "SIFTING_DIAGNOSTIC application_pong_missing_but_provider_active frame_grace_seconds=%.1f",
+                    "SIFTING_DIAGNOSTIC application_pong_missing_but_provider_active "
+                    "next_ping_in_seconds=%.1f frame_grace_seconds=%.1f",
+                    max(0.0, next_ping_at + APPLICATION_PING_INTERVAL_SECONDS - time.monotonic()),
                     APPLICATION_FRAME_GRACE_SECONDS,
                 )
-                continue
-            LOGGER.warning(
-                "SIFTING_DIAGNOSTIC application_heartbeat_timeout interval_seconds=%.1f timeout_seconds=%.1f frame_grace_seconds=%.1f",
-                APPLICATION_PING_INTERVAL_SECONDS,
-                APPLICATION_PONG_TIMEOUT_SECONDS,
-                APPLICATION_FRAME_GRACE_SECONDS,
-            )
-            _broadcast_relay_event({
-                "f": "status",
-                "status": "ERROR",
-                "detail": "SiftingIO heartbeat response timed out; reconnecting the shared stream.",
-            })
-            try:
-                ws.close()
-            except Exception:
-                LOGGER.debug("SiftingIO transport was already closed after heartbeat timeout")
-            return
+            else:
+                LOGGER.warning(
+                    "SIFTING_DIAGNOSTIC application_heartbeat_timeout interval_seconds=%.1f "
+                    "timeout_seconds=%.1f frame_grace_seconds=%.1f",
+                    APPLICATION_PING_INTERVAL_SECONDS,
+                    APPLICATION_PONG_TIMEOUT_SECONDS,
+                    APPLICATION_FRAME_GRACE_SECONDS,
+                )
+                _broadcast_relay_event({
+                    "f": "status",
+                    "status": "ERROR",
+                    "detail": "SiftingIO heartbeat response timed out; reconnecting the shared stream.",
+                })
+                try:
+                    ws.close()
+                except Exception:
+                    LOGGER.debug("SiftingIO transport was already closed after heartbeat timeout")
+                return
+
+        # Advance the original deadline, not "now + interval". When a pong is
+        # delayed or missing, the next ping still goes out at the 15s cadence.
+        next_ping_at += APPLICATION_PING_INTERVAL_SECONDS
+        now = time.monotonic()
+        if next_ping_at <= now:
+            next_ping_at = now + APPLICATION_PING_INTERVAL_SECONDS
 
 
 def _on_open(ws: websocket.WebSocketApp) -> None:
