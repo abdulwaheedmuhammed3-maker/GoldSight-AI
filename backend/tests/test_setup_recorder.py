@@ -8,6 +8,7 @@ def test_recorder_reports_non_dict_market_responses(monkeypatch):
 
     monkeypatch.setattr(setup_recorder, "SYMBOLS", ("XAUUSD", "EURUSD"))
     monkeypatch.setattr(setup_recorder, "_instrument_session_open", lambda symbol: True)
+    monkeypatch.setattr("app.demo_trading.get_demo_management_symbols", lambda: [])
     monkeypatch.setattr(setup_recorder, "record_setup", lambda *args, **kwargs: False)
     monkeypatch.setattr(setup_recorder, "refresh_setup_outcomes", lambda *args, **kwargs: None)
     demo_batch_seen = []
@@ -143,6 +144,7 @@ def test_outcome_history_refresh_skips_unchanged_completed_candle(monkeypatch):
 
     monkeypatch.setattr(setup_recorder, "SYMBOLS", ("EURUSD",))
     monkeypatch.setattr(setup_recorder, "_instrument_session_open", lambda symbol: True)
+    monkeypatch.setattr("app.demo_trading.get_demo_management_symbols", lambda: [])
     monkeypatch.setattr(setup_recorder, "_last_outcome_refresh_candle", {})
     monkeypatch.setattr(setup_recorder, "refresh_setup_outcomes", lambda *args, **kwargs: None)
     was_recorded_values = iter([False, False, True])
@@ -252,6 +254,7 @@ def test_scan_exception_is_reported_and_existing_demo_positions_remain_manageabl
 
     monkeypatch.setattr(setup_recorder, "SYMBOLS", ("AUDUSD",))
     monkeypatch.setattr(setup_recorder, "_instrument_session_open", lambda symbol: True)
+    monkeypatch.setattr("app.demo_trading.get_demo_management_symbols", lambda: [])
     monkeypatch.setattr(setup_recorder, "record_setup", lambda *args, **kwargs: False)
     diagnostic_items = []
 
