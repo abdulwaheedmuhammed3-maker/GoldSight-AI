@@ -32,6 +32,8 @@ _REST_URLS = (
 )
 _REST_TIMEOUT_SECONDS = 3.0
 _REST_CACHE_SECONDS = 5.0
+_BINANCE_WS_PING_INTERVAL_SECONDS = 20
+_BINANCE_WS_PING_TIMEOUT_SECONDS = 10
 _MAX_CLIENTS = 6
 _CLIENT_QUEUE_SIZE = 64
 _lock = threading.RLock()
@@ -50,6 +52,8 @@ _status: dict[str, Any] = {
     "updated_at": None,
     "last_tick_at": None,
     "ticks_received": 0,
+    "last_attempt_at": None,
+    "last_attempt_host": None,
 }
 
 
@@ -127,6 +131,7 @@ def _set_status(status: str, detail: str) -> None:
 
 
 def _on_open(ws: websocket.WebSocketApp) -> None:
+    LOGGER.warning("BINANCE_RELAY upstream_open")
     _set_status("CONNECTING", "Connected to Binance; waiting for the first validated BTCUSDT ticker.")
 
 
@@ -160,11 +165,14 @@ def _on_message(ws: websocket.WebSocketApp, raw: str) -> None:
 
 
 def _on_error(ws: websocket.WebSocketApp, error: Any) -> None:
-    _set_status("ERROR", "Binance upstream WebSocket error: " + type(error).__name__ + ".")
+    error_type = type(error).__name__
+    LOGGER.warning("BINANCE_RELAY upstream_error type=%s", error_type)
+    _set_status("ERROR", "Binance upstream WebSocket error: " + error_type + ".")
 
 
 def _on_close(ws: websocket.WebSocketApp, code: Any, reason: Any) -> None:
     detail = str(reason or "Binance WebSocket closed.")[:180]
+    LOGGER.warning("BINANCE_RELAY upstream_closed code=%s", code)
     _set_status("DISCONNECTED", detail)
 
 
@@ -181,13 +189,19 @@ def _run_upstream() -> None:
             on_error=_on_error,
             on_close=_on_close,
         )
+        host = url.split("/")[2]
         with _lock:
             _upstream_socket = app
+            _status["last_attempt_at"] = datetime.now(timezone.utc).isoformat()
+            _status["last_attempt_host"] = host
         try:
-            LOGGER.info("BINANCE_RELAY connecting host=%s", url.split("/")[2])
-            # Binance sends regular ticker frames and accepts standard control
-            # pings. websocket-client automatically replies to server PING frames.
-            app.run_forever(ping_interval=0)
+            LOGGER.warning("BINANCE_RELAY connecting host=%s", host)
+            # Keep the upstream transport alive and detect half-open sockets.
+            # The V2 client still requires a validated ticker event before LIVE.
+            app.run_forever(
+                ping_interval=_BINANCE_WS_PING_INTERVAL_SECONDS,
+                ping_timeout=_BINANCE_WS_PING_TIMEOUT_SECONDS,
+            )
         except Exception as exc:
             LOGGER.warning("BINANCE_RELAY upstream loop failed type=%s", type(exc).__name__)
         finally:
@@ -343,6 +357,24 @@ def _fetch_rest_quote() -> dict[str, str]:
 def btc_quote() -> dict[str, str]:
     """Return a display-only latest BTC price snapshot through the backend."""
     return _fetch_rest_quote()
+
+
+@router.get("/status")
+def btc_stream_status() -> dict[str, Any]:
+    """Expose non-sensitive relay diagnostics for deployment verification."""
+    with _lock:
+        return {
+            "symbol": _SYMBOL,
+            "status": _status.get("status", "STOPPED"),
+            "connected": bool(_status.get("connected")),
+            "detail": str(_status.get("detail") or ""),
+            "last_attempt_at": _status.get("last_attempt_at"),
+            "last_attempt_host": _status.get("last_attempt_host"),
+            "last_tick_at": _status.get("last_tick_at"),
+            "ticks_received": int(_status.get("ticks_received", 0)),
+            "active_clients": len(_clients),
+            "worker_running": bool(_worker_thread and _worker_thread.is_alive()),
+        }
 
 
 def stop_binance_relay() -> None:
