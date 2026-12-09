@@ -4,6 +4,7 @@ export interface BackgroundMarketBridge {
   getSiftingIoKey(): string | null;
   notifyTradeEvent(title: string, body: string, eventId: string): void;
   reportWorkerStatus(status: string): void;
+  reportWorkerHeartbeat(): void;
 }
 
 declare global {
