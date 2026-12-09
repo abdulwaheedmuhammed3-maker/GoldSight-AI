@@ -12,7 +12,9 @@ import android.content.res.AssetManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
@@ -52,13 +54,52 @@ public final class MarketMonitorService extends Service {
     private static final String PREF_STARTED_AT = "started_at";
     private static final String PREF_STOP_REASON = "stop_reason";
     private static final String PREF_WORKER_RUNNING = "worker_running";
+    private static final String PREF_WORKER_ENABLED = "worker_enabled";
     private static final String PREF_WORKER_STATUS = "worker_status";
+    private static final long WORKER_HEARTBEAT_INTERVAL_MS = 15_000L;
+    private static final long WORKER_HEARTBEAT_TIMEOUT_MS = 45_000L;
+    private static final long WORKER_STARTUP_TIMEOUT_MS = 90_000L;
+    private static final long WORKER_RESTART_BASE_DELAY_MS = 2_000L;
+    private static final long WORKER_RESTART_MAX_DELAY_MS = 30_000L;
     private static final String CREDENTIAL_PREFS = "tradesight_secure_credentials";
     private static final String CREDENTIAL_KEY = "siftingio_api_key";
     private static final String KEY_ALIAS = "com.tradesight.mobile.siftingio.aes";
 
     private PowerManager.WakeLock wakeLock;
     private WebView workerWebView;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private volatile long workerStartedAtMs = 0L;
+    private volatile long workerLastHeartbeatAtMs = 0L;
+    private int workerRestartAttempt = 0;
+    private Runnable workerRestartRunnable;
+    private final Runnable workerWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (!serviceRunning || !isWorkerEnabled()) return;
+            if (workerWebView == null) {
+                scheduleWorkerRestart("WORKER_MISSING");
+                return;
+            }
+
+            String workerStatus = getWorkerStatus(MarketMonitorService.this);
+            boolean initialized = "RUNNING".equals(workerStatus);
+            long referenceAt = initialized ? workerLastHeartbeatAtMs : workerStartedAtMs;
+            long allowedSilenceMs = initialized
+                ? WORKER_HEARTBEAT_TIMEOUT_MS
+                : WORKER_STARTUP_TIMEOUT_MS;
+            long now = System.currentTimeMillis();
+
+            if (referenceAt <= 0L || now - referenceAt > allowedSilenceMs) {
+                WebView stale = workerWebView;
+                workerWebView = null;
+                destroyWorkerWebView(stale);
+                scheduleWorkerRestart("HEARTBEAT_TIMEOUT");
+                return;
+            }
+
+            mainHandler.postDelayed(this, WORKER_HEARTBEAT_INTERVAL_MS);
+        }
+    };
     private static volatile boolean serviceRunning = false;
     private static volatile MarketMonitorService instance;
 
@@ -72,12 +113,63 @@ public final class MarketMonitorService extends Service {
 
     /** Called by the Capacitor plugin on the main thread for an acknowledged handoff. */
     public void startWorkerNow() {
-        if (serviceRunning) startBackgroundWorker();
+        if (!serviceRunning) return;
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putBoolean(PREF_WORKER_ENABLED, true)
+            .apply();
+        startBackgroundWorker();
     }
 
     /** Destroys the background WebView before the Activity reconnects its provider feeds. */
     public void stopWorkerNow() {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putBoolean(PREF_WORKER_ENABLED, false)
+            .apply();
         stopBackgroundWorker("STOPPED");
+    }
+
+    private boolean isWorkerEnabled() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_WORKER_ENABLED, false);
+    }
+
+    private void setWorkerStatus(String status) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putBoolean(PREF_WORKER_RUNNING, "RUNNING".equals(status))
+            .putString(PREF_WORKER_STATUS, status)
+            .apply();
+    }
+
+    private void scheduleWorkerRestart(String reason) {
+        if (!serviceRunning || !isWorkerEnabled() || workerRestartRunnable != null) return;
+        setWorkerStatus(reason);
+        int exponent = Math.min(workerRestartAttempt, 4);
+        long delayMs = Math.min(
+            WORKER_RESTART_MAX_DELAY_MS,
+            WORKER_RESTART_BASE_DELAY_MS * (1L << exponent)
+        );
+        workerRestartAttempt = Math.min(workerRestartAttempt + 1, 8);
+        workerRestartRunnable = () -> {
+            workerRestartRunnable = null;
+            if (serviceRunning && isWorkerEnabled() && workerWebView == null) {
+                startBackgroundWorker();
+            }
+        };
+        mainHandler.postDelayed(workerRestartRunnable, delayMs);
+    }
+
+    private void destroyWorkerWebView(WebView webView) {
+        if (webView == null) return;
+        try {
+            webView.stopLoading();
+            webView.removeJavascriptInterface("TradeSightBackground");
+        } catch (RuntimeException ignored) {
+            // Continue and attempt destruction even if the renderer is already gone.
+        }
+        try {
+            webView.destroy();
+        } catch (RuntimeException ignored) {
+            // Android may already have reclaimed the renderer.
+        }
     }
 
     public static long getStartedAt(Context context) {
@@ -111,13 +203,20 @@ public final class MarketMonitorService extends Service {
             return START_NOT_STICKY;
         }
 
-        boolean restoreWorker = intent == null &&
-            getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(PREF_WORKER_RUNNING, false);
+        boolean restoreWorker = isWorkerEnabled();
         if (!ensureForeground(intent)) return START_NOT_STICKY;
-        if (ACTION_START_WORKER.equals(action) || restoreWorker) {
+        if (ACTION_START_WORKER.equals(action)) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean(PREF_WORKER_ENABLED, true)
+                .apply();
             startBackgroundWorker();
         } else if (ACTION_STOP_WORKER.equals(action)) {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean(PREF_WORKER_ENABLED, false)
+                .apply();
             stopBackgroundWorker("STOPPED");
+        } else if (restoreWorker) {
+            startBackgroundWorker();
         }
         return START_STICKY;
     }
@@ -214,11 +313,15 @@ public final class MarketMonitorService extends Service {
     }
 
     private void startBackgroundWorker() {
-        if (workerWebView != null) return;
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-            .putBoolean(PREF_WORKER_RUNNING, false)
-            .putString(PREF_WORKER_STATUS, "STARTING")
-            .apply();
+        if (!serviceRunning || !isWorkerEnabled() || workerWebView != null) return;
+        if (workerRestartRunnable != null) {
+            mainHandler.removeCallbacks(workerRestartRunnable);
+            workerRestartRunnable = null;
+        }
+        mainHandler.removeCallbacks(workerWatchdog);
+        workerStartedAtMs = System.currentTimeMillis();
+        workerLastHeartbeatAtMs = workerStartedAtMs;
+        setWorkerStatus("STARTING");
 
         try {
             WebView webView = new WebView(getApplicationContext());
@@ -256,8 +359,10 @@ public final class MarketMonitorService extends Service {
 
                 @Override
                 public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
-                    if (request.isForMainFrame()) {
-                        reportWorkerStatus("FAILED");
+                    if (request.isForMainFrame() && workerWebView == view) {
+                        workerWebView = null;
+                        destroyWorkerWebView(view);
+                        scheduleWorkerRestart("MAIN_FRAME_LOAD_FAILED");
                     }
                 }
 
@@ -265,19 +370,19 @@ public final class MarketMonitorService extends Service {
                 public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                     if (workerWebView == view) {
                         workerWebView = null;
-                        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                            .putBoolean(PREF_WORKER_RUNNING, false)
-                            .putString(PREF_WORKER_STATUS, "RENDERER_STOPPED")
-                            .apply();
-                        view.destroy();
+                        setWorkerStatus("RENDERER_STOPPED");
+                        destroyWorkerWebView(view);
+                        scheduleWorkerRestart("RENDERER_STOPPED");
                     }
                     return true;
                 }
             });
             webView.resumeTimers();
             webView.loadUrl("https://localhost/background-monitor.html");
+            mainHandler.postDelayed(workerWatchdog, WORKER_HEARTBEAT_INTERVAL_MS);
         } catch (RuntimeException error) {
             stopBackgroundWorker("FAILED");
+            scheduleWorkerRestart("WORKER_START_FAILED");
         }
     }
 
@@ -320,22 +425,18 @@ public final class MarketMonitorService extends Service {
     }
 
     private void stopBackgroundWorker(String status) {
+        mainHandler.removeCallbacks(workerWatchdog);
+        if (workerRestartRunnable != null) {
+            mainHandler.removeCallbacks(workerRestartRunnable);
+            workerRestartRunnable = null;
+        }
         WebView webView = workerWebView;
         workerWebView = null;
-        if (webView != null) {
-            try {
-                webView.stopLoading();
-                webView.removeJavascriptInterface("TradeSightBackground");
-                webView.loadUrl("about:blank");
-                webView.destroy();
-            } catch (RuntimeException ignored) {
-                // The renderer may already have been reclaimed by Android.
-            }
-        }
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-            .putBoolean(PREF_WORKER_RUNNING, false)
-            .putString(PREF_WORKER_STATUS, status)
-            .apply();
+        destroyWorkerWebView(webView);
+        workerStartedAtMs = 0L;
+        workerLastHeartbeatAtMs = 0L;
+        workerRestartAttempt = 0;
+        setWorkerStatus(status);
     }
 
     private void releaseWakeLock() {
@@ -344,6 +445,9 @@ public final class MarketMonitorService extends Service {
     }
 
     private void stopMonitoring(String reason) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putBoolean(PREF_WORKER_ENABLED, false)
+            .apply();
         stopBackgroundWorker("STOPPED");
         serviceRunning = false;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -351,17 +455,42 @@ public final class MarketMonitorService extends Service {
             .putString(PREF_STOP_REASON, reason)
             .apply();
         releaseWakeLock();
+        mainHandler.removeCallbacks(workerWatchdog);
+        if (workerRestartRunnable != null) {
+            mainHandler.removeCallbacks(workerRestartRunnable);
+            workerRestartRunnable = null;
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) stopForeground(STOP_FOREGROUND_REMOVE);
         else stopForeground(true);
         stopSelf();
     }
 
     private void reportWorkerStatus(String status) {
-        boolean running = "RUNNING".equals(status);
-        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-            .putBoolean(PREF_WORKER_RUNNING, running)
-            .putString(PREF_WORKER_STATUS, status)
-            .apply();
+        if (status == null) return;
+        mainHandler.post(() -> {
+            setWorkerStatus(status);
+            if ("RUNNING".equals(status)) {
+                workerLastHeartbeatAtMs = System.currentTimeMillis();
+                workerRestartAttempt = 0;
+                mainHandler.removeCallbacks(workerWatchdog);
+                mainHandler.postDelayed(workerWatchdog, WORKER_HEARTBEAT_INTERVAL_MS);
+                return;
+            }
+            if ("FAILED".equals(status) || "ERROR".equals(status)) {
+                WebView failed = workerWebView;
+                workerWebView = null;
+                destroyWorkerWebView(failed);
+                scheduleWorkerRestart(status);
+            }
+        });
+    }
+
+    private void reportWorkerHeartbeat() {
+        mainHandler.post(() -> {
+            if (workerWebView != null && "RUNNING".equals(getWorkerStatus(this))) {
+                workerLastHeartbeatAtMs = System.currentTimeMillis();
+            }
+        });
     }
 
     private String readSiftingIoKey() {
@@ -465,6 +594,11 @@ public final class MarketMonitorService extends Service {
         public void reportWorkerStatus(String status) {
             if (status == null) return;
             service.reportWorkerStatus(status);
+        }
+
+        @JavascriptInterface
+        public void reportWorkerHeartbeat() {
+            service.reportWorkerHeartbeat();
         }
     }
 }

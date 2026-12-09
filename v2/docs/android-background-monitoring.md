@@ -18,7 +18,7 @@ The user must start the foreground monitoring service from the visible app. The 
 
 On Android 15 / API 35 and later, `dataSync` foreground services have a shared six-hour total allowance per 24-hour period. The service handles Android's timeout callback and stops cleanly before its wake lock expires. Bringing TradeSight back to the foreground resets the Android allowance. This is not a 24/7 guarantee: force-stop, process reclamation, exhausted foreground-service quota, network loss, manufacturer battery restrictions and provider outages can interrupt monitoring.
 
-The background WebView is isolated from the visible Activity WebView, but its JavaScript/network runtime still depends on Android WebView and the device remaining available. The app reports the worker lifecycle separately from the foreground-service lifecycle; a running notification alone is not treated as proof that the V2 scanner is running.
+The background WebView is isolated from the visible Activity WebView, but its JavaScript/network runtime still depends on Android WebView and the device remaining available. While RUNNING, it sends a native heartbeat every 10 seconds. The service restarts the worker with bounded backoff if the renderer exits, the local page fails to load, or the heartbeat is missing for 45 seconds (90 seconds during initial startup). The worker's feed adapters continue their own WebSocket retry/backoff while the worker is alive. The app reports the worker lifecycle separately from the foreground-service lifecycle; a running notification alone is not treated as proof that the V2 scanner is running.
 
 ## APK preparation
 
