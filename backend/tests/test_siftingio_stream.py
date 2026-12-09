@@ -234,7 +234,7 @@ def test_application_heartbeat_keeps_recent_provider_traffic_alive_without_pong(
             self.intervals = []
         def wait(self, interval):
             self.intervals.append(interval)
-            return len(self.intervals) > 1
+            return len(self.intervals) > 2
         def is_set(self):
             return False
 
