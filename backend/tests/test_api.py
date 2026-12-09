@@ -949,6 +949,7 @@ def test_scanner_timeframes_include_all_entry_gates_and_context_only() -> None:
     assert {"1w", "4h", "1h", "15m", "5m"}.issubset(main.SCANNER_TIMEFRAMES)
     assert set(main.SCANNER_TIMEFRAMES).issubset(main.EXECUTION_TIMEFRAMES)
     assert len(main.SCANNER_TIMEFRAMES) < len(main.EXECUTION_TIMEFRAMES)
+    assert "1m" not in main.SCANNER_TIMEFRAMES
     assert set(main.FETCH_CACHE_TIMEFRAMES) == set(main.CONTEXT_TIMEFRAMES) | {"1h", "15m"}
     assert set(main._CONTEXT_FRAME_SECONDS) == set(main.CONTEXT_TIMEFRAMES)
 
