@@ -162,7 +162,10 @@ public final class MarketMonitorService extends Service {
         try {
             webView.stopLoading();
             webView.removeJavascriptInterface("TradeSightBackground");
-            webView.loadUrl("about:blank");
+        } catch (RuntimeException ignored) {
+            // Continue and attempt destruction even if the renderer is already gone.
+        }
+        try {
             webView.destroy();
         } catch (RuntimeException ignored) {
             // Android may already have reclaimed the renderer.
@@ -200,7 +203,7 @@ public final class MarketMonitorService extends Service {
             return START_NOT_STICKY;
         }
 
-        boolean restoreWorker = intent == null && isWorkerEnabled();
+        boolean restoreWorker = isWorkerEnabled();
         if (!ensureForeground(intent)) return START_NOT_STICKY;
         if (ACTION_START_WORKER.equals(action)) {
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
