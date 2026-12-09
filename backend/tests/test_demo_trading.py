@@ -1357,3 +1357,73 @@ def test_demo_aggregate_open_risk_ceiling_respects_remaining_staged_volume():
     assert _effective_demo_risk_pct(account, 29_500) == 0
     assert MAX_TOTAL_OPEN_RISK_PCT == 10.0
 
+
+
+
+def test_demo_quote_management_batch_only_processes_open_or_pending_symbols(monkeypatch):
+    from app.demo_trading import process_demo_quote_management_batch
+
+    class FakeResult:
+        def fetchall(self):
+            return [{"symbol": "XAUUSD"}, {"symbol": "BTCUSD"}]
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, query, params=None):
+            assert "status='OPEN'" in query
+            assert "status='PENDING'" in query
+            return FakeResult()
+
+    connection = FakeConnection()
+    processed = []
+    monkeypatch.setattr("app.demo_trading.database_configured", lambda: True)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test:test@localhost/test")
+    monkeypatch.setattr("app.demo_trading.psycopg.connect", lambda *args, **kwargs: connection)
+
+    def fake_process(symbol, timeframe, market_data, allow_new_entries=True,
+                     _connection=None, _queue_state=None):
+        processed.append((symbol, timeframe, market_data["status"], allow_new_entries, _connection))
+        market_data["demo_entry_diagnostics"] = {"status": "WAITING_FOR_SOURCE_MATCH"}
+
+    monkeypatch.setattr("app.demo_trading.process_demo_market", fake_process)
+    metrics = process_demo_quote_management_batch()
+
+    assert [item[:4] for item in processed] == [
+        ("BTCUSD", "5m", "OFFLINE", False),
+        ("XAUUSD", "5m", "OFFLINE", False),
+    ]
+    assert all(item[4] is connection for item in processed)
+    assert metrics["symbols"] == ["BTCUSD", "XAUUSD"]
+    assert metrics["status"] == "MANAGED"
+
+
+def test_demo_quote_management_batch_is_idle_without_open_or_pending_symbols(monkeypatch):
+    from app.demo_trading import process_demo_quote_management_batch
+
+    class FakeResult:
+        def fetchall(self):
+            return []
+
+    class FakeConnection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def execute(self, query, params=None):
+            return FakeResult()
+
+    monkeypatch.setattr("app.demo_trading.database_configured", lambda: True)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://test:test@localhost/test")
+    monkeypatch.setattr("app.demo_trading.psycopg.connect", lambda *args, **kwargs: FakeConnection())
+    metrics = process_demo_quote_management_batch()
+
+    assert metrics["symbols"] == []
+    assert metrics["status"] == "IDLE"
+    assert metrics["duration_seconds"] >= 0
