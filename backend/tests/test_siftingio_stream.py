@@ -108,13 +108,11 @@ def test_websocket_waits_for_auth_ack_before_subscribing(monkeypatch):
     assert state["status"] == "AUTHENTICATING"
 
     stream._on_message(ws, '{"f":"ack","op":"auth","tier":"free","max_conn":1,"max_subs":5,"active_conn":1}')
-    assert len(sent) == 2
+    assert len(sent) == 1
     assert __import__("json").loads(sent[0]) == {
         "op": "subscribe", "product": "com", "symbols": ["XAUUSD"]
     }
-    assert __import__("json").loads(sent[1]) == {"op": "ping"}
-    assert state["application_pings_sent"] == 1
-    assert state["last_application_ping_at"]
+    assert "application_pings_sent" not in state
     assert state["authenticated"] is True
     assert state["max_connections"] == 1
     assert state["active_connections"] == 1
@@ -123,7 +121,7 @@ def test_websocket_waits_for_auth_ack_before_subscribing(monkeypatch):
 
     # A duplicate auth acknowledgement must not duplicate subscriptions or pingers.
     stream._on_message(ws, '{"f":"ack","op":"auth","tier":"free","max_conn":1,"max_subs":5}')
-    assert len(sent) == 2
+    assert len(sent) == 1
     assert len(started_threads) == 1
 
     stream._on_message(ws, '{"f":"ack","op":"subscribe","symbols":["XAUUSD"]}')
@@ -389,11 +387,11 @@ def test_backend_one_connection_subscribes_gold_and_fx_after_auth_ack(monkeypatc
         '{"f":"ack","op":"auth","tier":"free","max_conn":1,"max_subs":5,"active_conn":1}',
     )
 
-    assert sent[:2] == [
+    assert sent == [
         {"op": "subscribe", "product": "com", "symbols": ["XAUUSD"]},
         {"op": "subscribe", "product": "fx", "symbols": ["EURUSD", "GBPUSD", "USDJPY", "EURGBP"]},
     ]
-    assert sent[2] == {"op": "ping"}
+    assert "application_pings_sent" not in state
     assert state["authenticated"] is True
     assert state["max_connections"] == 1
     assert state["active_connections"] == 1
