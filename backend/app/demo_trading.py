@@ -811,8 +811,9 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                     d.setup_id IS NULL AND h.symbol=d.symbol AND h.timeframe=d.timeframe
                     AND h.side=d.side AND EXTRACT(EPOCH FROM h.signal_time)::BIGINT=d.signal_candle_time
                  )
-               WHERE d.status='OPEN'
-               ORDER BY d.opened_at"""
+               WHERE d.status='OPEN' AND d.symbol=%s
+               ORDER BY d.opened_at""",
+            (symbol.upper(),),
         ).fetchall()
         for trade in open_trades:
             if trade["symbol"] != symbol:
@@ -1699,7 +1700,10 @@ def process_demo_market(
 
 
 
-def process_demo_market_batch(items: list[tuple[str, str, dict[str, Any], bool]]) -> dict[str, Any]:
+def process_demo_market_batch(
+    items: list[tuple[str, str, dict[str, Any], bool]],
+    _connection=None,
+) -> dict[str, Any]:
     """Process one recorder cycle on one PostgreSQL connection.
 
     Items are deliberately evaluated in recorder order. Setup History remains
@@ -1722,7 +1726,11 @@ def process_demo_market_batch(items: list[tuple[str, str, dict[str, Any], bool]]
         return {"duration_seconds": 0.0, "item_durations_seconds": item_durations}
 
     queue_state: dict[str, Any] = {"drained": False, "remaining": 0}
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+    connection_context = (
+        psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row)
+        if _connection is None else nullcontext(_connection)
+    )
+    with connection_context as conn:
         for symbol, timeframe, market_data, allow_new_entries in items:
             item_started = perf_counter()
             try:
@@ -1748,6 +1756,58 @@ def process_demo_market_batch(items: list[tuple[str, str, dict[str, Any], bool]]
         "duration_seconds": round(perf_counter() - batch_started, 3),
         "item_durations_seconds": item_durations,
     }
+
+
+def process_demo_quote_management_batch() -> dict[str, Any]:
+    """Manage open demo positions and queued entries from fresh tracked quotes."""
+    from time import perf_counter
+
+    batch_started = perf_counter()
+    if not database_configured():
+        return {
+            "duration_seconds": 0.0,
+            "item_durations_seconds": [],
+            "symbols": [],
+            "status": "DISABLED",
+        }
+
+    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+        rows = conn.execute(
+            """SELECT symbol FROM goldsight_demo_trades WHERE status='OPEN'
+               UNION
+               SELECT symbol FROM goldsight_demo_pending_orders WHERE status='PENDING'
+               ORDER BY symbol"""
+        ).fetchall()
+        symbols = sorted({
+            str(row.get("symbol") or "").upper()
+            for row in rows
+            if str(row.get("symbol") or "").upper() in DEMO_SUPPORTED_SYMBOLS
+        })
+        if not symbols:
+            return {
+                "duration_seconds": round(perf_counter() - batch_started, 3),
+                "item_durations_seconds": [],
+                "symbols": [],
+                "status": "IDLE",
+            }
+
+        items = [
+            (
+                symbol,
+                "5m",
+                {
+                    "symbol": symbol,
+                    "timeframe": "5m",
+                    "status": "OFFLINE",
+                    "candles": [],
+                    "signal": {"status": "NO SETUP"},
+                },
+                False,
+            )
+            for symbol in symbols
+        ]
+        metrics = process_demo_market_batch(items, _connection=conn)
+        return {**metrics, "symbols": symbols, "status": "MANAGED"}
 
 
 def take_demo_setup(setup_id: int) -> dict[str, Any]:
