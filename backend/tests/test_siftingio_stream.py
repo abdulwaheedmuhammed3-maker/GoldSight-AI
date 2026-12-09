@@ -4,10 +4,13 @@ from app import siftingio_stream as stream
 
 
 def test_provider_application_keepalive_runs_well_before_upstream_idle_timeout():
-    assert stream.APPLICATION_PING_INTERVAL_SECONDS == 20.0
+    assert stream.APPLICATION_PING_INTERVAL_SECONDS == 30.0
     assert stream.APPLICATION_PING_INTERVAL_SECONDS < 60.0
-    assert stream.APPLICATION_PONG_TIMEOUT_SECONDS == 5.0
-    assert stream.APPLICATION_PONG_TIMEOUT_SECONDS < stream.APPLICATION_PING_INTERVAL_SECONDS
+    assert stream.APPLICATION_PONG_TIMEOUT_SECONDS == 20.0
+    assert (
+        stream.APPLICATION_PING_INTERVAL_SECONDS + stream.APPLICATION_PONG_TIMEOUT_SECONDS
+        < 60.0
+    )
     assert stream.APPLICATION_FRAME_GRACE_SECONDS == 60.0
 
 
@@ -215,8 +218,8 @@ def test_application_heartbeat_sends_json_ping_and_closes_when_provider_is_silen
 
     stream._send_application_pings(ws)
 
-    assert stop_event.intervals == [20.0, 20.0]
-    assert pong_event.waited == [5.0]
+    assert stop_event.intervals == [30.0, 30.0]
+    assert pong_event.waited == [20.0]
     assert ws.sent == ['{"op": "ping"}']
     assert ws.closed is True
     assert state["application_pings_sent"] == 1
@@ -270,8 +273,8 @@ def test_application_heartbeat_keeps_recent_provider_traffic_alive_without_pong(
 
     # The provider is still delivering ticks, so a missed pong must not
     # block the next ping or cause the shared socket to be discarded.
-    assert stop_event.intervals == [20.0, 20.0, 20.0]
-    assert pong_event.waited == [5.0, 5.0]
+    assert stop_event.intervals == [30.0, 30.0, 30.0]
+    assert pong_event.waited == [20.0, 20.0]
     assert ws.sent == ['{"op": "ping"}', '{"op": "ping"}']
     assert ws.closed is False
 
@@ -320,6 +323,19 @@ def test_max_connections_uses_longer_bounded_retry_backoff():
     assert stream._next_retry_delay(15.0, "1000: max connections") == 30.0
     assert stream._next_retry_delay(30.0, "max_connections") == 60.0
     assert stream._next_retry_delay(60.0, "max connections") == 60.0
+
+
+def test_stable_connection_resets_retry_backoff_after_remote_drop():
+    assert stream._next_retry_delay(
+        30.0,
+        "Connection closed by SiftingIO",
+        connection_uptime_seconds=95.0,
+    ) == 2.0
+    assert stream._next_retry_delay(
+        30.0,
+        "Connection closed by SiftingIO",
+        connection_uptime_seconds=29.9,
+    ) == 30.0
 
 
 def test_other_disconnects_keep_standard_retry_backoff():
