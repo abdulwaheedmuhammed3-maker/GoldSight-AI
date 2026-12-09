@@ -229,7 +229,6 @@ def test_scan_batch_times_out_one_slow_instrument_without_stopping_other_scans(m
 
     try:
         results = asyncio.run(run())
-        by_symbol = {result[0].get("symbol") if result[0] else "AUDUSD": result for result in results}
         slow = next(result for result in results if isinstance(result[2], TimeoutError))
         fast = next(result for result in results if result[2] is None)
         assert "timed out after 0.02s" in str(slow[2])
