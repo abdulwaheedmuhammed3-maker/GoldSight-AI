@@ -1412,3 +1412,12 @@ def test_completed_candle_diagnostics_are_not_confused_with_a_forming_signal():
     assert result["signal"]["last_completed_candle_time"] == result["last_completed_candle_time"]
     assert result["signal"]["signal_time"] == "1970-01-01T00:21:40+00:00"
     assert result["signal"]["setup_state"] == "FORMING"
+
+def test_scanner_skips_non_gold_liquidity_delivery_but_public_charts_keep_it() -> None:
+    from app import main
+
+    assert main._should_compute_liquidity_delivery("XAUUSD", scanner_mode=True)
+    assert not main._should_compute_liquidity_delivery("BTCUSD", scanner_mode=True)
+    assert not main._should_compute_liquidity_delivery("EURUSD", scanner_mode=True)
+    assert main._should_compute_liquidity_delivery("BTCUSD", scanner_mode=False)
+    assert main._should_compute_liquidity_delivery("EURUSD", scanner_mode=False)
