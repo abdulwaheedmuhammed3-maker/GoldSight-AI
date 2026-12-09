@@ -670,9 +670,11 @@ def test_demo_position_management_fast_path_skips_legacy_entry_queries(monkeypat
     class FakeConnection:
         def __init__(self):
             self.queries = []
+            self.parameters = []
 
         def execute(self, query, params=None):
             self.queries.append(query)
+            self.parameters.append(params)
             return FakeCursor()
 
     connection = FakeConnection()
@@ -698,7 +700,8 @@ def test_demo_position_management_fast_path_skips_legacy_entry_queries(monkeypat
     assert len(connection.queries) == 1
     assert "SELECT d.*, h.provider AS setup_provider" in connection.queries[0]
     assert "LEFT JOIN goldsight_setup_history h" in connection.queries[0]
-    assert "WHERE d.status='OPEN'" in connection.queries[0]
+    assert "WHERE d.status='OPEN' AND d.symbol=%s" in connection.queries[0]
+    assert connection.parameters[0] == ("EURUSD",)
 
 
 def test_demo_pending_result_reports_rejection_and_expiry_reasons() -> None:
