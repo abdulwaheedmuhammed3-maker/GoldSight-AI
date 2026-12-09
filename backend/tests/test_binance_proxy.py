@@ -59,3 +59,28 @@ def test_quote_returns_cached_rest_snapshot_without_second_provider_call(monkeyp
     monkeypatch.setattr(binance_proxy.urllib.request, "urlopen", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("cached quote should be used")))
 
     assert binance_proxy.btc_quote() == {"symbol": "BTCUSDT", "price": "74500.12"}
+
+
+
+def test_btc_stream_status_exposes_safe_diagnostics_without_client_identifiers(monkeypatch):
+    monkeypatch.setattr(binance_proxy, "_status", {
+        "status": "CONNECTED",
+        "connected": True,
+        "detail": "Fresh validated Binance BTCUSDT ticker received.",
+        "last_attempt_at": "2026-12-09T18:00:00+00:00",
+        "last_attempt_host": "stream.binance.com:9443",
+        "last_tick_at": "2026-12-09T18:00:01+00:00",
+        "ticks_received": 42,
+    })
+    monkeypatch.setattr(binance_proxy, "_clients", {"private-client-token": {}})
+    monkeypatch.setattr(binance_proxy, "_worker_thread", None)
+
+    status = binance_proxy.btc_stream_status()
+
+    assert status["symbol"] == "BTCUSDT"
+    assert status["status"] == "CONNECTED"
+    assert status["connected"] is True
+    assert status["ticks_received"] == 42
+    assert status["active_clients"] == 1
+    assert status["worker_running"] is False
+    assert "private-client-token" not in repr(status)
