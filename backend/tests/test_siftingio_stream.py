@@ -218,7 +218,7 @@ def test_application_heartbeat_sends_json_ping_and_closes_when_provider_is_silen
 
     stream._send_application_pings(ws)
 
-    assert stop_event.intervals == [30.0, 30.0]
+    assert stop_event.intervals == [30.0]
     assert pong_event.waited == [20.0]
     assert ws.sent == ['{"op": "ping"}']
     assert ws.closed is True
@@ -336,6 +336,18 @@ def test_stable_connection_resets_retry_backoff_after_remote_drop():
         "Connection closed by SiftingIO",
         connection_uptime_seconds=29.9,
     ) == 30.0
+
+
+def test_connection_uptime_seconds_uses_current_open_close_pair():
+    state = {
+        "last_connected_at": "2026-12-09T20:00:00+00:00",
+        "last_disconnected_at": "2026-12-09T20:01:35+00:00",
+    }
+    assert stream._connection_uptime_seconds(state) == 95.0
+    assert stream._connection_uptime_seconds({
+        "last_connected_at": None,
+        "last_disconnected_at": None,
+    }) == 0.0
 
 
 def test_other_disconnects_keep_standard_retry_backoff():
