@@ -2765,7 +2765,7 @@ def market_batch(symbol: str, scanner_mode: bool = False):
         return _closed_market_batch(symbol, preflight_session, preflight_quote)
 
     # The public path keeps every chart interval. The recorder omits chart-only
-    # 2H/45M/30M/1M fetches; its five-frame quality gate and other context remain.
+    # 2H/45M/30M/1m fetches; its five-frame quality gate and other context remain.
     timeframes = SCANNER_TIMEFRAMES if scanner_mode else EXECUTION_TIMEFRAMES
     context_timeframes = CONTEXT_TIMEFRAMES
     fetched: dict[str, dict] = {}
