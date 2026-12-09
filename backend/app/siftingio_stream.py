@@ -27,6 +27,7 @@ def _stream_url_for_key(key: str) -> str:
     return f"{STREAM_URL}?{urlencode({'key': key})}"
 APPLICATION_PING_INTERVAL_SECONDS = 20.0
 STARTUP_STAGGER_SECONDS = 15.0
+RELAY_IDLE_SHUTDOWN_GRACE_SECONDS = 60.0
 MAX_CONNECTION_RETRY_SECONDS = 60.0
 STALE_AFTER_SECONDS = 30.0
 FUTURE_TOLERANCE_SECONDS = 5.0
@@ -43,6 +44,8 @@ except (TypeError, ValueError):
     ACTIVE_CANDLE_PERSIST_INTERVAL_SECONDS = 15.0
 
 _lock = threading.RLock()
+# Serialize upstream writes from subscription changes and the heartbeat thread.
+_provider_send_lock = threading.Lock()
 _stop_event = threading.Event()
 _thread: threading.Thread | None = None
 _active_persist_thread: threading.Thread | None = None
@@ -83,6 +86,7 @@ RELAY_SUPPORTED_SYMBOLS = frozenset({
 RELAY_MAX_SUBSCRIPTIONS = 5
 RELAY_TICKET_TTL_SECONDS = 60
 _relay_sessions: dict[str, dict[str, Any]] = {}
+_relay_idle_shutdown_timer: threading.Timer | None = None
 _internal_xau_required = False
 _provider_subscribed_symbols: set[str] = set()
 _provider_pending_symbols: set[str] = set()
@@ -345,16 +349,105 @@ def _send_provider_subscription_diff(ws: websocket.WebSocketApp | None = None) -
         _provider_initial_ticks_pending.update(added)
         _provider_initial_ticks_pending.difference_update(removed)
     try:
-        for product, symbols in _group_symbols(removed).items():
-            if symbols:
-                socket.send(json.dumps({"op": "unsubscribe", "product": product, "symbols": symbols}))
-        for product, symbols in _group_symbols(added).items():
-            if symbols:
-                socket.send(json.dumps({"op": "subscribe", "product": product, "symbols": symbols}))
-    except Exception:
+        # The application heartbeat shares this socket. Serialize every write so
+        # a subscription update cannot interleave with a keepalive frame.
+        with _provider_send_lock:
+            if socket is not _ws or _stop_event.is_set():
+                return
+            for product, symbols in _group_symbols(removed).items():
+                if symbols:
+                    socket.send(json.dumps({"op": "unsubscribe", "product": product, "symbols": symbols}))
+            for product, symbols in _group_symbols(added).items():
+                if symbols:
+                    socket.send(json.dumps({"op": "subscribe", "product": product, "symbols": symbols}))
+    except Exception as exc:
+        error_type = type(exc).__name__
         with _lock:
             _provider_pending_symbols.difference_update(added)
-        LOGGER.exception("SiftingIO relay could not update upstream subscriptions")
+            _provider_pending_unsubscribe.difference_update(removed)
+            _provider_initial_ticks_pending.difference_update(added)
+            is_current_socket = socket is _ws
+            if is_current_socket:
+                _state.update({
+                    "connected": False,
+                    "status": "ERROR",
+                    "last_error": f"Subscription write failed: {error_type}",
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                })
+        LOGGER.exception(
+            "SiftingIO relay subscription write failed; closing unhealthy transport type=%s",
+            error_type,
+        )
+        if is_current_socket:
+            _broadcast_relay_event({
+                "f": "status",
+                "status": "ERROR",
+                "detail": "SiftingIO upstream subscription transport failed; reconnecting.",
+            })
+            # A failed TLS/socket write means the transport can no longer be
+            # trusted, even when websocket-client has not fired on_error yet.
+            try:
+                socket.close()
+            except Exception:
+                LOGGER.debug("SiftingIO transport was already closed after subscription write failure")
+
+
+def _cancel_relay_idle_shutdown() -> None:
+    global _relay_idle_shutdown_timer
+    with _lock:
+        timer = _relay_idle_shutdown_timer
+        _relay_idle_shutdown_timer = None
+    if timer is not None:
+        timer.cancel()
+
+
+def _stop_relay_upstream_if_idle() -> None:
+    global _relay_idle_shutdown_timer
+    with _lock:
+        _relay_idle_shutdown_timer = None
+        _clean_relay_sessions_locked()
+        if _internal_xau_required or any(
+            bool(session.get("claimed")) for session in _relay_sessions.values()
+        ):
+            return
+        pending_expiries = [
+            int(session.get("expires_at_ms", 0))
+            for session in _relay_sessions.values()
+            if not session.get("claimed")
+        ]
+    if pending_expiries:
+        _schedule_relay_idle_shutdown()
+        return
+    LOGGER.info("SiftingIO relay idle grace expired; stopping unused upstream connection")
+    stop_xau_stream()
+
+
+def _schedule_relay_idle_shutdown() -> None:
+    global _relay_idle_shutdown_timer
+    with _lock:
+        _clean_relay_sessions_locked()
+        if _internal_xau_required or any(
+            bool(session.get("claimed")) for session in _relay_sessions.values()
+        ):
+            return
+        now_ms = int(time.time() * 1000)
+        pending_expiries = [
+            int(session.get("expires_at_ms", 0))
+            for session in _relay_sessions.values()
+            if not session.get("claimed")
+        ]
+        pending_wait_seconds = (
+            max(0.0, (max(pending_expiries) - now_ms) / 1000.0)
+            if pending_expiries else 0.0
+        )
+        delay = max(RELAY_IDLE_SHUTDOWN_GRACE_SECONDS, pending_wait_seconds)
+        previous = _relay_idle_shutdown_timer
+        timer = threading.Timer(delay, _stop_relay_upstream_if_idle)
+        timer.daemon = True
+        _relay_idle_shutdown_timer = timer
+        if previous is not None:
+            previous.cancel()
+        timer.start()
 
 
 def set_internal_xau_required(required: bool) -> None:
@@ -363,8 +456,13 @@ def set_internal_xau_required(required: bool) -> None:
     with _lock:
         changed = _internal_xau_required != bool(required)
         _internal_xau_required = bool(required)
-    if changed:
-        _send_provider_subscription_diff()
+    if not changed:
+        return
+    if required:
+        _cancel_relay_idle_shutdown()
+    _send_provider_subscription_diff()
+    if not required:
+        _schedule_relay_idle_shutdown()
 
 
 def create_v2_relay_session(
@@ -470,6 +568,7 @@ def claim_v2_relay_session(ticket: str) -> dict[str, Any] | None:
 
     # The WebSocket is now actually in use; only now does it affect upstream
     # subscriptions or the one-connection provider allowance.
+    _cancel_relay_idle_shutdown()
     start_xau_stream()
     _send_provider_subscription_diff()
     return result
@@ -478,13 +577,17 @@ def claim_v2_relay_session(ticket: str) -> dict[str, Any] | None:
 def release_v2_relay_session(ticket: str) -> None:
     with _lock:
         _relay_sessions.pop(ticket, None)
-        keep_stream = _internal_xau_required or bool(_relay_sessions)
+        keep_stream = _internal_xau_required or any(
+            bool(session.get("claimed")) for session in _relay_sessions.values()
+        )
     if keep_stream:
+        _cancel_relay_idle_shutdown()
         _send_provider_subscription_diff()
     else:
-        # Do not leave the provider's one-connection allowance occupied by
-        # an idle TradeSight socket after the final V2 client disconnects.
-        stop_xau_stream()
+        # Keep the one provider connection warm briefly. Android/WebView can
+        # drop and recreate its relay during network handovers or app resume;
+        # a grace period avoids needless upstream auth/connection churn.
+        _schedule_relay_idle_shutdown()
 
 
 def _reject_tick(reason: str) -> None:
@@ -819,12 +922,23 @@ def _send_application_pings(ws: websocket.WebSocketApp) -> None:
     """Send SiftingIO's JSON heartbeat without assuming it supports client control pings."""
     while not _stop_event.wait(APPLICATION_PING_INTERVAL_SECONDS):
         try:
-            ws.send(json.dumps({"op": "ping"}))
+            with _provider_send_lock:
+                if _stop_event.is_set() or ws is not _ws:
+                    return
+                ws.send(json.dumps({"op": "ping"}))
             _set_state(
                 application_pings_sent=int(_state.get("application_pings_sent", 0)) + 1,
                 last_application_ping_at=datetime.now(timezone.utc).isoformat(),
             )
-        except Exception:
+        except Exception as exc:
+            LOGGER.warning(
+                "SiftingIO application heartbeat write failed type=%s; closing transport",
+                type(exc).__name__,
+            )
+            try:
+                ws.close()
+            except Exception:
+                LOGGER.debug("SiftingIO transport was already closed after heartbeat write failure")
             return
 
 
@@ -1291,6 +1405,7 @@ def start_xau_stream() -> None:
 
 def stop_xau_stream() -> None:
     global _thread, _ws, _active_persist_thread
+    _cancel_relay_idle_shutdown()
     _stop_event.set()
     _clear_all_subscription_retries()
     with _lock:
