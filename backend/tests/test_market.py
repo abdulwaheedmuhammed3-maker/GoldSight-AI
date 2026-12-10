@@ -130,7 +130,18 @@ def test_local_ema_conflict_is_a_penalty_not_an_automatic_confidence_failure(mon
         "distance_atr": 0.5,
     }
     _patch_signal_candidate(monkeypatch, context)
-    local_bearish = _candles_with_trend(60, 1_800_000_000, 900, rising=False)
+    local_bearish = []
+    for index in range(60):
+        close = 220.0 - index * 1.5
+        opening = close + 0.2
+        local_bearish.append({
+            "time": 1_800_000_000 + index * 900,
+            "open": opening,
+            "high": opening + 0.3,
+            "low": close - 0.3,
+            "close": close,
+            "volume": 100,
+        })
     higher_bullish = _candles_with_trend(60, 1_800_000_000, 3600, rising=True)
     local_bearish[-1].update({"open": 110.1, "high": 111.0, "low": 110.0, "close": 110.9})
     result = analyze(
