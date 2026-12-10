@@ -1,5 +1,5 @@
 import { Capacitor } from '@capacitor/core'
-import { readDemoWriteToken, saveDemoWriteToken, clearDemoWriteToken } from './market-data/secure-credentials'
+import { readDemoWriteToken, saveDemoWriteToken, clearDemoWriteToken, disableBiometricUnlock } from './market-data/secure-credentials'
 
 export const API_BASE_URL = 'https://goldsight-ai-api.onrender.com'
 const SESSION_KEY = 'tradesight-user-session-v1'
@@ -115,6 +115,7 @@ export async function clearAuthSession(): Promise<void> {
   activeUser = null
   activeWorkspaceId = null
   if (isAndroidSecureStore()) {
+    try { await disableBiometricUnlock() } catch {}
     try { await clearDemoWriteToken() } catch {}
   } else {
     try { window.sessionStorage.removeItem(SESSION_KEY) } catch {}
