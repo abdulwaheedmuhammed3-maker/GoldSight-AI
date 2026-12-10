@@ -543,11 +543,13 @@ def test_demo_auto_execution_obeys_settings_toggle() -> None:
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
     process = code[code.index("def process_demo_market("):code.index("\ndef process_demo_market_batch(")]
-    assert 'if side in {"BUY", "SELL"} and not account.get("auto_trade")' in process
-    assert 'elif account.get("auto_trade") and side in {"BUY", "SELL"}' in process
+    assert "Every generated signal is looked up in Setup History" in process
+    assert 'elif not account.get("auto_trade")' in process
     assert 'if should_drain_queue and account.get("auto_trade")' in process
     assert "MANUAL_APPROVAL_REQUIRED" in process
     assert "SETUP_NOT_PERSISTED" in process
+    assert "UPDATE goldsight_setup_history" in process
+    assert "demo_execution_status" in process
     assert "Auto Trade is OFF" in process
     assert 'account["auto_trade"]' not in process
     assert "get_tracked_quote" not in process
