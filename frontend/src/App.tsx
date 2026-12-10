@@ -2462,6 +2462,11 @@ export default function App() {
       const json = await response.json()
       if (!response.ok) throw new Error(json.detail || 'Could not reset trading account.')
       acceptDemoAccountSnapshot(json)
+      setHistory([])
+      setTradeHistory([])
+      setTradeHistoryStatus('No executed demo trades yet.')
+      setHistoryStatus('Server history is empty.')
+      try { window.localStorage.setItem('goldsight-setup-history-cache', '[]') } catch {}
       setDemoStatus('Trading history cleared. Balance restored to ₦300,000.')
     } catch (error) {
       setDemoStatus(error instanceof Error ? error.message : 'Account reset failed.')
@@ -2476,6 +2481,7 @@ export default function App() {
       const json = await response.json();
       if (!response.ok) throw new Error(json.detail || 'Could not open this demo trade.');
       acceptDemoAccountSnapshot(json);
+      try { setTradeHistory(await fetchCompleteServerTradeHistory()) } catch {}
       setDemoStatus('Setup opened in the demo account. No broker order was sent.');
       try {
         const refreshedHistory = await fetchCompleteServerHistory();
@@ -2502,6 +2508,7 @@ export default function App() {
       const json = await response.json();
       if (!response.ok) throw new Error(json.detail || 'Could not exit this demo trade.');
       acceptDemoAccountSnapshot(json);
+      try { setTradeHistory(await fetchCompleteServerTradeHistory()) } catch {}
       setDemoStatus('Demo trade exited. No broker order was sent.');
     } catch (error) {
       setDemoStatus(error instanceof Error ? error.message : 'Could not exit this demo trade.');
