@@ -1624,7 +1624,7 @@ def process_demo_market(
                     diagnostics.update(status="SKIPPED", reason="The BUY/SELL signal timestamp is invalid.")
                 if signal_key:
                     setup = conn.execute(
-                        """SELECT id, signal_key, symbol, timeframe, side, entry
+                        """SELECT id, signal_key, symbol, timeframe, side, entry, status AS setup_status
                            FROM goldsight_setup_history
                            WHERE signal_key=%s AND UPPER(symbol)=UPPER(%s)
                              AND LOWER(timeframe)=LOWER(%s) AND UPPER(side)=UPPER(%s)""",
@@ -1638,6 +1638,11 @@ def process_demo_market(
                                 "The generated BUY/SELL signal could not be found in Setup History "
                                 f"({symbol} {timeframe} at {signal_time})."
                             ),
+                        )
+                    elif str(setup.get("setup_status") or "").upper() == "CAPACITY_BLOCKED":
+                        diagnostics.update(
+                            status="SKIPPED",
+                            reason="The signal was retained in Setup History but blocked by the per-instrument setup capacity.",
                         )
                     elif not account.get("auto_trade"):
                         diagnostics.update(
@@ -2376,10 +2381,10 @@ def get_demo_account() -> dict[str, Any]:
 
 
 def initialize_clean_v1_demo_history() -> dict[str, Any]:
-    """Apply the one-time, scoped V1 clean-start migration.
+    """Archive prior V1 trading records, then start with empty setup/trade ledgers.
 
-    Only V1 setup history and demo trading records are removed. The shared
-    demo account's risk and automation preferences are deliberately preserved.
+    Market configuration and credentials remain intact. Risk preferences are
+    preserved, while Auto Trade is disabled until the clean release is verified.
     """
     if not database_configured():
         raise RuntimeError("V1 clean-history initialization requires DATABASE_URL.")
