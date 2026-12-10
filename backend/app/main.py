@@ -1220,11 +1220,8 @@ async def start_setup_history_recorder():
             return False
 
     logger.info("STARTUP_BEGIN service=GoldSight AI API")
-    def initialize_v1_clean_demo_history():
-        from app.demo_trading import initialize_clean_v1_demo_history
-        return initialize_clean_v1_demo_history()
-
-    await run_stage("v1_clean_demo_history", initialize_v1_clean_demo_history, threaded=True)
+    # Preserve existing V1 demo balances, open positions and trade history.
+    # The former clean-history startup migration is intentionally not run.
     await run_stage("stock_portfolio_store", initialize_portfolio_store, threaded=True)
     await run_stage("xau_candle_store", initialize_xau_candle_store, threaded=True)
     await run_stage("xau_candle_restore", _restore_xau_stream_candles_if_selected, threaded=True)
