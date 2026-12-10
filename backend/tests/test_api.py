@@ -808,6 +808,7 @@ def test_single_instrument_mci_endpoint_returns_only_requested_symbol(monkeypatc
     ("method", "path"),
     [
         ("GET", "/api/v1/demo/account"),
+        ("GET", "/api/v1/demo/trades/history"),
         ("POST", "/api/v1/demo/automation?enabled=true"),
         ("POST", "/api/v1/demo/risk?risk_pct=1"),
         ("POST", "/api/v1/demo/trades/1/take"),
@@ -849,6 +850,29 @@ def test_shared_demo_route_accepts_configured_write_key(monkeypatch) -> None:
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
+
+
+
+def test_demo_trade_history_route_returns_paginated_rows(monkeypatch) -> None:
+    from app import demo_trading
+
+    write_token = "test-demo-write-token-with-more-than-24-chars"
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
+    expected = {
+        "status": "ok", "count": 3,
+        "items": [{"id": 3, "symbol": "XAUUSD", "status": "CLOSED"}],
+        "limit": 2, "offset": 2,
+    }
+    monkeypatch.setattr(
+        demo_trading, "list_demo_trade_history",
+        lambda limit, offset: {**expected, "limit": limit, "offset": offset},
+    )
+    response = client.get(
+        "/api/v1/demo/trades/history?limit=2&offset=2",
+        headers={"X-Demo-Write-Token": write_token},
+    )
+    assert response.status_code == 200
+    assert response.json() == expected
 
 
 def test_demo_sizing_preview_accepts_configured_write_key(monkeypatch) -> None:
