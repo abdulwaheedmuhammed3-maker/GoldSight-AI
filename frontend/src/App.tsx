@@ -134,6 +134,7 @@ type SetupHistoryEntry = {
   confidence: number | null; trend?: string; reasons: string[]; invalidation?: string; provider?: string;
   trade_type?: string; entry_style?: string; status?: string; outcomeAt?: string | null;
   outcomePrice?: number | null; enteredAt?: string | null; reachedTarget?: number | null; targetsHit?: number[];
+  demoExecutionStatus?: string; demoExecutionReason?: string | null; demoExecutionUpdatedAt?: string | null;
 };
 
 const mapSetupHistoryItem = (item: any): SetupHistoryEntry => {
@@ -166,6 +167,9 @@ const mapSetupHistoryItem = (item: any): SetupHistoryEntry => {
     enteredAt: item.entered_at || item.enteredAt || null,
     reachedTarget: typeof item.reached_target === 'number' ? item.reached_target : (typeof item.reachedTarget === 'number' ? item.reachedTarget : null),
     targetsHit: Array.isArray(item.targets_hit) ? item.targets_hit.map(Number).filter(Number.isInteger) : (Array.isArray(item.targetsHit) ? item.targetsHit.map(Number).filter(Number.isInteger) : []),
+    demoExecutionStatus: typeof item.demo_execution_status === 'string' ? item.demo_execution_status : 'NOT_EVALUATED',
+    demoExecutionReason: typeof item.demo_execution_reason === 'string' ? item.demo_execution_reason : null,
+    demoExecutionUpdatedAt: item.demo_execution_updated_at || null,
   };
 };
 
@@ -2415,8 +2419,20 @@ export default function App() {
       if (!response.ok) throw new Error(json.detail || 'Could not open this demo trade.');
       acceptDemoAccountSnapshot(json);
       setDemoStatus('Setup opened in the demo account. No broker order was sent.');
+      try {
+        const refreshedHistory = await fetchCompleteServerHistory();
+        setHistory(previous => {
+          const merged = mergeSetupHistory(refreshedHistory, previous);
+          try { window.localStorage.setItem('goldsight-setup-history-cache', JSON.stringify(merged)); } catch {}
+          return merged;
+        });
+      } catch {}
     } catch (error) {
       setDemoStatus(error instanceof Error ? error.message : 'Could not open this demo trade.');
+      try {
+        const refreshedHistory = await fetchCompleteServerHistory();
+        setHistory(previous => mergeSetupHistory(refreshedHistory, previous));
+      } catch {}
     } finally { setDemoBusy(false); }
   };
 
@@ -3840,155 +3856,180 @@ export default function App() {
     </section></CollapsibleSection>
 
 
-    <CollapsibleSection title="Setup history" visible={activeTab === 'trade'}><section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-      <div className="panel-head"><div><p className="eyebrow">PAST SETUPS · PRICE-TRACKED</p><h2>Setup History</h2></div><span className="history-count">{history.length} saved</span></div>
-      <div className="news-filters history-status-filters">{[{id:'ALL',label:'All'},{id:'ACTIVE',label:'Active'},{id:'VOID',label:'Void'},{id:'SL_HIT',label:'SL hit'},{id:'TP_HIT',label:'TP hit'}].map(filter => <button key={filter.id} className={historyFilter===filter.id?'selected':''} onClick={() => {setHistoryFilter(filter.id as typeof historyFilter);setShowAllHistory(false)}}>{filter.label}</button>)}</div>
-      {history.length ? (() => {
-        const matchesFilter = (item: typeof history[number]) =>
-          historyFilter === 'ALL' ||
-          (historyFilter === 'ACTIVE' ? ['DETECTED','ACTIVE'].includes(item.status || 'DETECTED') :
-          historyFilter === 'TP_HIT' ? ((item.targetsHit?.length || 0) > 0 || (item.status || '').startsWith('TP')) :
-          item.status === historyFilter);
-        const sorted = [...history].filter(matchesFilter).sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
-        const visible = showAllHistory ? sorted : sorted.slice(0, 5);
-        const groups = visible.reduce<Record<string, typeof visible>>((acc, item) => {
-          const parsed = new Date(item.time);
-          const dateKey = Number.isNaN(parsed.getTime()) ? 'Unknown date' : new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit' }).format(parsed);
-          (acc[dateKey] ||= []).push(item);
-          return acc;
-        }, {});
-        const todayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-        const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
-        const yesterdayKey = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit' }).format(yesterday);
-        return <><div className="history-groups">
-          {Object.entries(groups).map(([dateKey, items]) => {
-            const heading = dateKey === todayKey ? 'Today' : dateKey === yesterdayKey ? 'Yesterday' : dateKey === 'Unknown date' ? dateKey : new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', dateStyle: 'full' }).format(new Date(dateKey + 'T12:00:00+01:00'));
-            return <section className="history-day" key={dateKey}>
-              <h3>{heading}<span>{items.length} {items.length === 1 ? 'setup' : 'setups'}</span></h3>
-              {items.map(item => {
-                const linkedTrade = (demoAccount?.trades || []).find((trade: any) => {
-                  if (item.id != null && Number(trade.setup_id) === Number(item.id)) return true;
-                  if (trade.setup_id != null || !item.candleTime) return false;
-                  const candleSeconds = Math.floor(Date.parse(String(item.candleTime)) / 1000);
-                  return Number.isFinite(candleSeconds) &&
-                    String(trade.symbol || '').toUpperCase() === item.symbol &&
-                    String(trade.timeframe || '').toLowerCase() === String(item.tf || '').toLowerCase() &&
-                    String(trade.side || '').toUpperCase() === item.side &&
-                    Number(trade.signal_candle_time) === candleSeconds;
-                });
-                const linkedEvents = Array.isArray(linkedTrade?.tp_events) ? linkedTrade.tp_events : [];
-                const linkedEventTypes = linkedEvents.map((event: any) => String(event.event_type || '').toUpperCase());
-                const status = String(item.status || 'DETECTED').toUpperCase();
-                const statusTarget = status.match(/^TP([1-4])_HIT$/);
-                const linkedTargetNumbers = linkedEventTypes.flatMap((type: string) => {
-                  const match = type.match(/^TP([1-4])$/);
-                  return match ? [Number(match[1])] : [];
-                });
-                const targetNumbers = new Set<number>([
-                  ...(item.targetsHit || []).filter(Number.isInteger).map(index => Number(index) + 1),
-                  ...(Number(item.reachedTarget || 0) > 0 ? [Number(item.reachedTarget)] : []),
-                  ...(statusTarget ? [Number(statusTarget[1])] : []),
-                  ...linkedTargetNumbers,
-                ].filter(value => value >= 1 && value <= 4));
-                const highestTarget = targetNumbers.size ? Math.max(...targetNumbers) : 0;
-                const stopLossHit = status === 'SL_HIT' || linkedEventTypes.includes('SL') ||
-                  String(linkedTrade?.close_reason || '').toUpperCase() === 'SL';
-                const combinedOutcome = stopLossHit && highestTarget > 0;
-                const outcomeLabel = combinedOutcome ? `TP${highestTarget} + SL` :
-                  stopLossHit ? 'STOP LOSS' :
-                  highestTarget > 0 ? `TP${highestTarget} HIT` : historyProgressLabel(item);
-                const tradePnlValue = linkedTrade?.status === 'CLOSED'
-                  ? Number(linkedTrade.pnl ?? linkedTrade.partial_pnl)
-                  : Number.NaN;
-                const hasTradePnl = Number.isFinite(tradePnlValue);
-                const tradePnlTone = demoPnlTone(hasTradePnl ? tradePnlValue : null);
-                const tradePnlText = hasTradePnl
-                  ? (tradePnlValue > 0 ? '+' : tradePnlValue < 0 ? '−' : '') + '₦' + fmt(Math.abs(tradePnlValue), 2)
-                  : '—';
-                const riskBudgetValue = Number(linkedTrade?.risk_amount);
-                const riskBudgetText = Number.isFinite(riskBudgetValue) && riskBudgetValue >= 0
-                  ? '₦' + fmt(riskBudgetValue, 2)
-                  : '—';
-                const outcomeTone = combinedOutcome ? tradePnlTone :
-                  stopLossHit ? 'stop-loss' :
-                  highestTarget > 0 ? 'profit' :
-                  status === 'VOID' ? 'neutral' : 'open';
-                const targets = [1, 2, 3, 4];
-                const canTakeTrade = !linkedTrade && (item.side === 'BUY' || item.side === 'SELL') &&
-                  Number.isInteger(item.id) && ['DETECTED','ACTIVE'].includes(status);
-                return <article className="history-row demo-trade-card history-trade-card" key={item.key}>
-                  <div className="demo-trade-card-header">
-                    <div className="demo-trade-card-identity">
-                      <strong>{item.symbol}</strong>
-                      <span className={'demo-trade-card-side ' + String(item.side).toLowerCase()}>{item.side} · {formatTimeframeLabel(item.tf)}{item.entry_style === 'SNIPER' ? ' · SNIPER' : ''}</span>
-                    </div>
-                    <div className="demo-trade-card-status-group">
-                      <span className={'demo-trade-card-status ' + outcomeTone}>{outcomeLabel}</span>
-                      {linkedTrade && <span className="demo-trade-card-status taken" title="The demo trading account already took this setup.">TAKEN BY TRADING ACCOUNT</span>}
-                    </div>
+    <CollapsibleSection title="Setup history" visible={activeTab === 'trade'}>
+      <section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+        <div className="panel-head">
+          <div><p className="eyebrow">EVERY GENERATED V1 SIGNAL</p><h2>Setup History</h2></div>
+          <span className="history-count">{history.length} saved</span>
+        </div>
+        <p className="muted">This ledger records every valid setup generated by V1, whether demo execution accepts, rejects, skips or never takes it.</p>
+        <div className="news-filters history-status-filters">
+          {[{id:'ALL',label:'All'},{id:'ACTIVE',label:'Active'},{id:'VOID',label:'Void'},{id:'SL_HIT',label:'SL hit'},{id:'TP_HIT',label:'TP hit'}].map(filter =>
+            <button key={filter.id} className={historyFilter===filter.id?'selected':''}
+              onClick={() => {setHistoryFilter(filter.id as typeof historyFilter);setShowAllHistory(false)}}>{filter.label}</button>
+          )}
+        </div>
+        {history.length ? (() => {
+          const matchesFilter = (item: typeof history[number]) =>
+            historyFilter === 'ALL' ||
+            (historyFilter === 'ACTIVE' ? ['DETECTED','ACTIVE'].includes(item.status || 'DETECTED') :
+            historyFilter === 'TP_HIT' ? ((item.targetsHit?.length || 0) > 0 || (item.status || '').startsWith('TP')) :
+            item.status === historyFilter);
+          const sorted = [...history].filter(matchesFilter).sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
+          const visible = showAllHistory ? sorted : sorted.slice(0, 10);
+          const demoStatusLabel = (value: string) => ({
+            NOT_EVALUATED: 'NOT EVALUATED',
+            MANUAL_APPROVAL_REQUIRED: 'WAITING FOR MANUAL APPROVAL',
+            QUEUED: 'QUEUED FOR DEMO',
+            ALREADY_QUEUED: 'ALREADY QUEUED',
+            OPENED: 'TAKEN BY DEMO',
+            ALREADY_EXECUTED: 'ALREADY EXECUTED',
+            REJECTED: 'DEMO REJECTED',
+            EXPIRED: 'DEMO EXPIRED',
+            WAITING_FOR_CAPACITY: 'WAITING FOR DEMO CAPACITY',
+            WAITING_FOR_SYMBOL: 'WAITING FOR SYMBOL',
+            TRIGGERED: 'DEMO ORDER TRIGGERED',
+            SETUP_NOT_PERSISTED: 'SETUP LINK ERROR',
+            CAPACITY_BLOCKED: 'SCANNER CAPACITY BLOCKED',
+            ERROR: 'DEMO PROCESSING ERROR',
+            DISABLED: 'DEMO DISABLED',
+            SKIPPED: 'DEMO SKIPPED',
+          } as Record<string, string>)[value] || value.replace(/_/g, ' ');
+          return <div className="history-groups">
+            {visible.map(item => {
+              const status = String(item.status || 'DETECTED').toUpperCase();
+              const demoStatus = String(item.demoExecutionStatus || 'NOT_EVALUATED').toUpperCase();
+              const targetMatch = status.match(/^TP([1-4])_HIT$/);
+              const targetNumbers = new Set<number>([
+                ...(item.targetsHit || []).filter(Number.isInteger).map(index => Number(index) + 1),
+                ...(Number(item.reachedTarget || 0) > 0 ? [Number(item.reachedTarget)] : []),
+                ...(targetMatch ? [Number(targetMatch[1])] : []),
+              ].filter(value => value >= 1 && value <= 4));
+              const highestTarget = targetNumbers.size ? Math.max(...targetNumbers) : 0;
+              const outcomeLabel = status === 'SL_HIT' ? 'STOP LOSS' :
+                highestTarget ? `TP${highestTarget} HIT` :
+                status === 'CAPACITY_BLOCKED' ? 'CAPACITY BLOCKED' :
+                status === 'VOID' ? 'INVALIDATED' : historyProgressLabel(item);
+              const outcomeTone = status === 'SL_HIT' ? 'stop-loss' :
+                highestTarget ? 'profit' : status === 'VOID' || status === 'CAPACITY_BLOCKED' ? 'neutral' : 'open';
+              const demoTone = ['OPENED','ALREADY_EXECUTED','TRIGGERED'].includes(demoStatus) ? 'taken' :
+                ['REJECTED','EXPIRED','ERROR','SETUP_NOT_PERSISTED'].includes(demoStatus) ? 'stop-loss' : 'open';
+              const canTakeTrade = !demoAccount?.auto_trade &&
+                (item.side === 'BUY' || item.side === 'SELL') &&
+                Number.isInteger(item.id) &&
+                ['DETECTED','ACTIVE'].includes(status) &&
+                !['OPENED','ALREADY_EXECUTED'].includes(demoStatus);
+              return <article className="history-row demo-trade-card history-trade-card" key={item.key}>
+                <div className="demo-trade-card-header">
+                  <div className="demo-trade-card-identity">
+                    <strong>{item.symbol}</strong>
+                    <span className={'demo-trade-card-side ' + String(item.side).toLowerCase()}>
+                      {item.side} · {formatTimeframeLabel(item.tf)}{item.entry_style === 'SNIPER' ? ' · SNIPER' : ''}
+                    </span>
                   </div>
-                  <div className="demo-trade-card-metrics">
-                    <div><span>ENTRY</span><strong>{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</strong></div>
-                    <div><span>STOP LOSS</span><strong>{item.stop_loss == null ? '—' : fmt(item.stop_loss, priceDigitsFor(item.symbol))}</strong></div>
-                    <div><span>RISK BUDGET</span><strong>{riskBudgetText}</strong></div>
-                  </div>
-                  <div className="demo-trade-card-targets history-trade-targets" aria-label="Historical take-profit progress">
-                    {targets.map(target => {
-                      const hit = targetNumbers.has(target);
-                      const level = item.take_profits[target - 1];
-                      return <span key={target} className={hit ? 'hit' : 'pending'}>
-                        <b>TP{target}{hit ? ' ✓' : ''}</b>
-                        <small>{level == null ? '—' : fmt(level, priceDigitsFor(item.symbol))}</small>
-                      </span>;
-                    })}
-                  </div>
-                  <div className="demo-trade-card-footer">
-                    <span>{combinedOutcome ? `TP${highestTarget} secured · Remaining position stopped` : outcomeLabel}</span>
-                    <div className="history-trade-pnl"><small>NET P/L</small><strong className={tradePnlTone}>{tradePnlText}</strong></div>
-                  </div>
-                  <div className="history-trade-meta">
-                    <time>{dateFmt(item.outcomeAt || item.time)}</time>
-                  </div>
-                  {canTakeTrade && <div className="demo-trade-card-actions">
-                    {demoAccount?.auto_trade
-                      ? <span className="muted">Auto Trade is ON</span>
-                      : <button type="button" className="refresh demo-summary-exit" disabled={demoBusy} onClick={() => void takeDemoSetup(item.id!)}>{demoBusy ? 'Processing…' : 'Take This Trade'}</button>}
-                  </div>}
-                </article>;
-              })}
-            </section>;
+                  <span className={'demo-trade-card-status ' + outcomeTone}>{outcomeLabel}</span>
+                </div>
+                <div className="demo-trade-card-metrics">
+                  <div><span>ENTRY</span><strong>{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</strong></div>
+                  <div><span>STOP LOSS</span><strong>{item.stop_loss == null ? '—' : fmt(item.stop_loss, priceDigitsFor(item.symbol))}</strong></div>
+                  <div><span>CONFIDENCE</span><strong>{item.confidence == null ? '—' : `${Math.round(item.confidence)}%`}</strong></div>
+                </div>
+                <div className="demo-trade-card-targets history-trade-targets" aria-label="Generated setup targets">
+                  {[1,2,3,4].map(target => {
+                    const hit = targetNumbers.has(target);
+                    const level = item.take_profits[target - 1];
+                    return <span key={target} className={hit ? 'hit' : 'pending'}>
+                      <b>TP{target}{hit ? ' ✓' : ''}</b>
+                      <small>{level == null ? '—' : fmt(level, priceDigitsFor(item.symbol))}</small>
+                    </span>;
+                  })}
+                </div>
+                <div className="demo-trade-card-footer">
+                  <span className={'demo-trade-card-status ' + demoTone}>{demoStatusLabel(demoStatus)}</span>
+                  <span className="muted">{dateFmt(item.time)}</span>
+                </div>
+                {item.demoExecutionReason &&
+                  <p className="chart-foot">Demo decision: {item.demoExecutionReason}</p>}
+                {canTakeTrade && <div className="demo-trade-card-actions">
+                  <button type="button" className="refresh demo-summary-exit" disabled={demoBusy}
+                    onClick={() => void takeDemoSetup(item.id!)}>{demoBusy ? 'Processing…' : 'Take This Trade'}</button>
+                </div>}
+              </article>;
+            })}
+          </div>;
+        })() : <div className="history-empty">No generated setups saved yet. {historyStatus}</div>}
+        {history.length > 10 && <button className="refresh history-toggle" onClick={() => setShowAllHistory(value => !value)}>
+          {showAllHistory ? 'Show less' : 'View more setups'}
+        </button>}
+        <p className="chart-foot">{historyStatus}</p>
+      </section>
+    </CollapsibleSection>
+
+    <CollapsibleSection title="Trade history" visible={activeTab === 'trade'}>
+      <section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+        <div className="panel-head">
+          <div><p className="eyebrow">POSITIONS ACTUALLY OPENED BY THE DEMO</p><h2>Trade History</h2></div>
+          <span className="history-count">{(demoAccount?.trades || []).length} trades</span>
+        </div>
+        <p className="muted">Only executed demo positions appear here. Rejected, skipped and unfilled setups remain exclusively in Setup History.</p>
+        {(demoAccount?.trades || []).length ? <div className="history-groups">
+          {[...(demoAccount?.trades || [])].sort((a: any,b: any) => Date.parse(b.opened_at || '') - Date.parse(a.opened_at || '')).map((trade: any) => {
+            let targets: number[] = [];
+            try {
+              const raw = Array.isArray(trade.target_levels) ? trade.target_levels : JSON.parse(trade.target_levels || '[]');
+              targets = Array.isArray(raw) ? raw.map(Number).filter(Number.isFinite) : [];
+            } catch {}
+            const reached = new Set<number>([
+              ...(trade.tp1_done ? [1] : []), ...(trade.tp2_done ? [2] : []), ...(trade.tp3_done ? [3] : []),
+              ...(trade.tp_events || []).flatMap((event: any) => {
+                const match = String(event.event_type || '').toUpperCase().match(/^TP([1-4])$/);
+                return match ? [Number(match[1])] : [];
+              }),
+            ]);
+            const status = String(trade.status || '').toUpperCase();
+            const closeReason = String(trade.close_reason || '').toUpperCase();
+            const pnl = Number(trade.pnl ?? trade.partial_pnl ?? 0);
+            const hasPnl = Number.isFinite(pnl) && (status === 'CLOSED' || Number(trade.partial_pnl || 0) !== 0);
+            const tone = status === 'OPEN' ? 'open' : demoPnlTone(hasPnl ? pnl : null);
+            const resultLabel = status === 'OPEN' ? 'OPEN' :
+              closeReason.startsWith('TP') ? closeReason.replace(/_/g, ' ') :
+              closeReason === 'MANUAL' ? 'MANUAL EXIT' :
+              closeReason === 'SL' ? 'STOP LOSS' : closeReason.replace(/_/g, ' ') || 'CLOSED';
+            const signedPnl = hasPnl ? (pnl > 0 ? '+' : pnl < 0 ? '−' : '') + '₦' + fmt(Math.abs(pnl), 2) : '—';
+            return <article className="history-row demo-trade-card" key={trade.id}>
+              <div className="demo-trade-card-header">
+                <div className="demo-trade-card-identity">
+                  <strong>{trade.symbol}</strong>
+                  <span className={'demo-trade-card-side ' + String(trade.side).toLowerCase()}>
+                    {trade.side} · {formatTimeframeLabel(String(trade.timeframe || ''))}
+                  </span>
+                </div>
+                <span className={'demo-trade-card-status ' + tone}>{resultLabel}</span>
+              </div>
+              <div className="demo-trade-card-metrics">
+                <div><span>EXECUTED ENTRY</span><strong>{fmt(Number(trade.entry), priceDigitsFor(trade.symbol))}</strong></div>
+                <div><span>STOP LOSS</span><strong>{fmt(Number(trade.stop_loss), priceDigitsFor(trade.symbol))}</strong></div>
+                <div><span>LOT SIZE</span><strong>{trade.lot_size == null ? '—' : fmt(Number(trade.lot_size), 2)}</strong></div>
+              </div>
+              <div className="demo-trade-card-targets" aria-label="Executed trade target progress">
+                {[1,2,3,4].map(target => <span key={target} className={reached.has(target) ? 'hit' : 'pending'}>
+                  TP{target}{reached.has(target) ? ' ✓' : ''}
+                </span>)}
+              </div>
+              <div className="demo-trade-card-footer">
+                <span>{status === 'OPEN' ? 'Opened ' + dateFmt(trade.opened_at || null) : 'Closed ' + dateFmt(trade.closed_at || null)}</span>
+                <strong className={tone}>{signedPnl}</strong>
+              </div>
+              <div className="history-trade-meta">
+                <small>Trade #{trade.id}{trade.setup_id ? ' · Setup #' + trade.setup_id : ''}</small>
+                {status === 'OPEN' && <button type="button" className="refresh demo-summary-exit" disabled={demoBusy}
+                  onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit trade'}</button>}
+              </div>
+            </article>;
           })}
-        </div></>;
-      })() : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
-      {history.length > 5 && <button className="refresh history-toggle" onClick={() => setShowAllHistory(value => !value)}>{showAllHistory ? 'Show less' : 'View more'}</button>}
-      {serverHistoryCount !== null && history.length > serverHistoryCount && <div className="history-sync-notice">
-        <span>{history.length - serverHistoryCount} setups are still only on this device. Back them up so other phones can access them.</span>
-        <button type="button" className="refresh history-toggle" disabled={historySyncBusy} onClick={async () => {
-          const token = window.prompt('Enter the GOLDSIGHT_AUDIT_TOKEN configured in the TradeSight API environment. This token is used only for this one-time backup.');
-          if (!token) return;
-          setHistorySyncBusy(true);
-          try {
-            const response = await fetch(`${API}/api/v1/admin/setup-history/import-local`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'X-GoldSight-Audit-Token': token },
-              body: JSON.stringify({ items: history }),
-            });
-            const json = await response.json();
-            if (!response.ok) throw new Error(json.detail || `History backup failed (${response.status})`);
-            const serverSnapshot = await fetchCompleteServerHistory();
-            setHistory(serverSnapshot);
-            setServerHistoryCount(serverSnapshot.length);
-            try { window.localStorage.setItem('goldsight-setup-history-cache', JSON.stringify(serverSnapshot)) } catch {}
-            setHistoryStatus(`Backup complete · ${serverSnapshot.length} setups now available from the server`);
-          } catch (error) {
-            setHistoryStatus(error instanceof Error ? error.message : 'Could not back up local setup history.');
-          } finally {
-            setHistorySyncBusy(false);
-          }
-        }}>{historySyncBusy ? 'Backing up…' : 'Back up local setups to server'}</button>
-      </div>}
-      <p className="chart-foot">{historyStatus}</p>
-    </section></CollapsibleSection>
+        </div> : <div className="history-empty">No demo trades have been executed yet. Generated and rejected setups do not appear here.</div>}
+      </section>
+    </CollapsibleSection>
 
 
     <CollapsibleSection title="Trading tools" visible={activeTab === 'trade'}><div className="tools-tab" style={{display: activeTab === 'trade' ? 'block' : 'none'}}><div className="tab-hero tools-hero"><p className="eyebrow">PLAN BEFORE YOU TRADE</p><h2>Trading tools</h2></div><PositionSizer symbol={symbol} /><PipCalculator symbol={symbol} /><CurrencyConverter /></div></CollapsibleSection>
