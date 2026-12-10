@@ -2418,7 +2418,7 @@ export default function App() {
           if (refreshVersionAtStart === demoAccountRefreshVersionRef.current) {
             recordDemoTradeSnapshot(json)
             setDemoAccount(json)
-            writeAppCache('goldsight-demo-account-snapshot-v1', json)
+            writeAppCache(demoAccountCacheKey, json)
             setDemoStatus('Trading account · server-side position management')
           }
           if (recorderResponse?.ok) {
