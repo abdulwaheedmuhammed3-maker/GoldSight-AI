@@ -1921,6 +1921,53 @@ def process_demo_market_batch(
 
 
 
+def get_demo_management_symbols(_connection=None, device_id: str | None = None) -> list[str]:
+    """Return instruments with open positions or pending entries.
+
+    With no device_id, aggregate the registered installations. A device_id
+    limits the result to one installation, which is useful for diagnostics.
+    """
+    if not database_configured():
+        return []
+    context = (
+        psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row)
+        if _connection is None else nullcontext(_connection)
+    )
+    with context as conn:
+        if device_id:
+            _set_device_scope(conn, normalize_demo_device_id(device_id))
+            rows = conn.execute(
+                """SELECT symbol FROM goldsight_demo_trades WHERE status='OPEN'
+                   UNION
+                   SELECT symbol FROM goldsight_demo_pending_orders WHERE status='PENDING'
+                   ORDER BY symbol"""
+            ).fetchall()
+            return sorted({
+                str(row.get("symbol") or "").upper()
+                for row in rows
+                if str(row.get("symbol") or "").upper() in DEMO_SUPPORTED_SYMBOLS
+            })
+
+        rows_by_symbol: set[str] = set()
+        devices = conn.execute(
+            "SELECT device_id FROM goldsight_demo_devices ORDER BY created_at,device_id"
+        ).fetchall()
+        for device in devices:
+            _set_device_scope(conn, str(device["device_id"]))
+            rows = conn.execute(
+                """SELECT symbol FROM goldsight_demo_trades WHERE status='OPEN'
+                   UNION
+                   SELECT symbol FROM goldsight_demo_pending_orders WHERE status='PENDING'
+                   ORDER BY symbol"""
+            ).fetchall()
+            rows_by_symbol.update(
+                str(row.get("symbol") or "").upper()
+                for row in rows
+                if str(row.get("symbol") or "").upper() in DEMO_SUPPORTED_SYMBOLS
+            )
+        return sorted(rows_by_symbol)
+
+
 def process_demo_quote_management_batch() -> dict[str, Any]:
     """Manage every device's open simulated positions from fresh tracked quotes."""
     from time import perf_counter
