@@ -95,6 +95,25 @@ def test_v1_setup_is_not_suppressed_when_only_two_timeframes_align():
     assert diagnostics["checks"]["liquidity_sweep"]["passed"] is True
 
 
+def test_v1_setup_is_not_suppressed_when_no_timeframes_align():
+    results, context = _candidate_results(
+        aligned_trends={"1h": "BEARISH", "15m": "BEARISH", "5m": "BEARISH"}
+    )
+    context["1w"]["trend"] = "BEARISH"
+    _apply_v1_trade_quality_gates(results, context)
+
+    signal = results["15m"]["signal"]
+    assert signal["status"] == "BUY"
+    assert signal["side"] == "BUY"
+    assert signal["entry"] == 4050.0
+    assert signal["timeframe_confluence"]["aligned_count"] == 0
+    assert signal["timeframe_confluence"]["minimum_required"] == 0
+    assert signal["timeframe_confluence"]["required"] is False
+    assert signal["timeframe_confluence"]["role"] == "CONTEXT_ONLY"
+    assert signal["quality_gate_diagnostics"]["passed"] is True
+    assert signal["quality_gate_diagnostics"]["blockers"] == []
+
+
 def test_v1_gate_requires_directional_liquidity_sweep_and_bos_or_choch():
     for structure, sweep, expected_text in (
         (False, True, "BOS or CHoCH"),
