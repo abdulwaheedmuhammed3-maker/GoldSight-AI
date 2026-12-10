@@ -1228,6 +1228,11 @@ async def start_setup_history_recorder():
             return False
 
     logger.info("STARTUP_BEGIN service=GoldSight AI API")
+    def initialize_v1_workspace_demo_store():
+        from app.demo_trading import initialize_demo_store
+        return initialize_demo_store()
+
+    await run_stage("workspace_demo_store", initialize_v1_workspace_demo_store, threaded=True)
     await run_stage("auth_store", initialize_auth_store, threaded=True)
     await run_stage("stock_portfolio_store", initialize_portfolio_store, threaded=True)
     await run_stage("xau_candle_store", initialize_xau_candle_store, threaded=True)
