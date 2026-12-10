@@ -3174,7 +3174,7 @@ export default function App() {
     try {
       if (Capacitor.isNativePlatform()) {
         if (!fcmTokenRef.current) throw new Error('This Android device has not registered with Firebase yet. Tap Connect notifications first.')
-        const response = await fetch(`${API}/api/v1/push/fcm/test`, {
+        const response = await demoApiFetch(`${API}/api/v1/push/fcm/test`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: fcmTokenRef.current })
         })
