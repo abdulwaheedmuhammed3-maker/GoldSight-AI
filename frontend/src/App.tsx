@@ -197,6 +197,22 @@ const fetchCompleteServerHistory = async (): Promise<SetupHistoryEntry[]> => {
     if (offset > 100000) throw new Error('History pagination safety limit reached.');
   }
 };
+
+const fetchCompleteServerTradeHistory = async (): Promise<any[]> => {
+  const collected: any[] = [];
+  let offset = 0;
+  while (true) {
+    const response = await demoApiFetch(`${API}/api/v1/demo/trades/history?limit=200&offset=${offset}`, { cache: 'no-store' });
+    const json = await response.json();
+    if (!response.ok) throw new Error(json.detail || `Trade history API error ${response.status}`);
+    if (!Array.isArray(json.items)) throw new Error('Trade history API returned an invalid response.');
+    collected.push(...json.items);
+    if (json.items.length < 200) return collected;
+    offset += json.items.length;
+    if (offset > 100000) throw new Error('Trade history pagination safety limit reached.');
+  }
+};
+
 type Symbol = 'XAUUSD' | 'BTCUSD' | 'EURUSD' | 'GBPUSD' | 'USDJPY' | 'AUDUSD' | 'USDCAD' | 'USDCHF' | 'NZDUSD' | 'USDNGN' | 'EURGBP'
 type Candle = CandlestickData<Time> & { volume?: number; closed?: boolean }
 type ZoneMarketContext = {
@@ -1122,6 +1138,8 @@ export default function App() {
   const [, setLastError] = useState('')
   const [history, setHistory] = useState<SetupHistoryEntry[]>(() => { try { const cached = JSON.parse(window.localStorage.getItem('goldsight-setup-history-cache') || '[]'); return Array.isArray(cached) ? cached.map(mapSetupHistoryItem) : [] } catch { return [] } })
   const [, setServerHistoryCount] = useState<number | null>(null)
+  const [tradeHistory, setTradeHistory] = useState<any[]>([])
+  const [tradeHistoryStatus, setTradeHistoryStatus] = useState('Loading executed demo trades…')
   const [selectedSetup, setSelectedSetup] = useState<any>(null)
   const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
   const [showAllHistory, setShowAllHistory] = useState(false)
@@ -1937,6 +1955,47 @@ export default function App() {
     }
     const stop = () => {
       if (id !== undefined) { window.clearInterval(id); id = undefined }
+    }
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') start()
+      else stop()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    start()
+    return () => {
+      cancelled = true
+      stop()
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [])
+
+
+  useEffect(() => {
+    let cancelled = false
+    let inFlight = false
+    let timer: number | undefined
+    const loadTradeHistory = async () => {
+      if (cancelled || inFlight || document.visibilityState !== 'visible') return
+      inFlight = true
+      try {
+        const items = await fetchCompleteServerTradeHistory()
+        if (!cancelled) {
+          setTradeHistory(items)
+          setTradeHistoryStatus(items.length ? `${items.length} executed demo trades loaded` : 'No executed demo trades yet.')
+        }
+      } catch (error) {
+        if (!cancelled) setTradeHistoryStatus(error instanceof Error ? error.message : 'Trade history unavailable.')
+      } finally {
+        inFlight = false
+      }
+    }
+    const start = () => {
+      if (document.visibilityState !== 'visible' || timer !== undefined) return
+      void loadTradeHistory()
+      timer = window.setInterval(() => { void loadTradeHistory() }, 60000)
+    }
+    const stop = () => {
+      if (timer !== undefined) { window.clearInterval(timer); timer = undefined }
     }
     const onVisibilityChange = () => {
       if (document.visibilityState === 'visible') start()
@@ -3968,11 +4027,11 @@ export default function App() {
       <section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
         <div className="panel-head">
           <div><p className="eyebrow">POSITIONS ACTUALLY OPENED BY THE DEMO</p><h2>Trade History</h2></div>
-          <span className="history-count">{(demoAccount?.trades || []).length} trades</span>
+          <span className="history-count">{tradeHistory.length} trades</span>
         </div>
         <p className="muted">Only executed demo positions appear here. Rejected, skipped and unfilled setups remain exclusively in Setup History.</p>
-        {(demoAccount?.trades || []).length ? <div className="history-groups">
-          {[...(demoAccount?.trades || [])].sort((a: any,b: any) => Date.parse(b.opened_at || '') - Date.parse(a.opened_at || '')).map((trade: any) => {
+        {tradeHistory.length ? <div className="history-groups">
+          {[...tradeHistory].map((trade: any) => {
             const reached = new Set<number>([
               ...(trade.tp1_done ? [1] : []), ...(trade.tp2_done ? [2] : []), ...(trade.tp3_done ? [3] : []),
               ...(trade.tp_events || []).flatMap((event: any) => {
@@ -4021,7 +4080,7 @@ export default function App() {
               </div>
             </article>;
           })}
-        </div> : <div className="history-empty">No demo trades have been executed yet. Generated and rejected setups do not appear here.</div>}
+        </div> : <div className="history-empty">No demo trades have been executed yet. Generated and rejected setups do not appear here. {tradeHistoryStatus}</div>}
       </section>
     </CollapsibleSection>
 
