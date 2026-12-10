@@ -157,9 +157,12 @@ export async function restoreAuthSession(): Promise<{ user: TradeSightUser; work
     headers: { 'X-Demo-Write-Token': token },
     cache: 'no-store',
   })
-  if (!response.ok) {
+  if (response.status === 401) {
     await clearAuthSession()
     return null
+  }
+  if (!response.ok) {
+    throw new Error('TradeSight could not verify your saved session. Check your connection and try again.')
   }
   const payload = await response.json()
   const user = payload.user as TradeSightUser
