@@ -7,7 +7,7 @@ import {
 } from './market-data/secure-credentials'
 import {
   authJson, restoreAuthSession, saveAuthSession, logoutTradeSight,
-  hasKnownTradeSightUser,
+  hasKnownTradeSightUser, markReturningUserLaunch,
   type TradeSightUser, type TradeSightWorkspace,
 } from './authClient'
 
@@ -110,6 +110,7 @@ export default function AuthGate({ children }: Props) {
         setSignedIn(true)
       } else {
         const result = await authJson('/api/v1/auth/login', { name: name.trim(), pin })
+        markReturningUserLaunch()
         await saveAuthSession(result)
         setUser(result.user)
         setWorkspaces(result.workspaces || [])
@@ -123,9 +124,10 @@ export default function AuthGate({ children }: Props) {
   }
 
   if (!ready) {
-    // Returning installs restore their secure session silently. Do not replay
-    // either the text loader or the branded launch screen on every app open.
-    if (hasKnownTradeSightUser()) return null
+    // Native installs should restore their secure session without flashing a
+    // text loader. This also covers upgrades whose known-user marker is first
+    // written after the saved token is successfully validated.
+    if (Capacitor.isNativePlatform() || hasKnownTradeSightUser()) return null
     return <main style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: '#07111d', color: '#cbd5e1' }}>Loading TradeSight…</main>
   }
 
