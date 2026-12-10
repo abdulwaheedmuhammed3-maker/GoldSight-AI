@@ -7,7 +7,7 @@ import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, use
 import { createChart, CandlestickSeries, type IChartApi, type CandlestickData, type Time } from 'lightweight-charts'
 import CurrencyConverter from './CurrencyConverter'
 import WorkspaceManager from './WorkspaceManager'
-import { SignOutButton } from './AuthGate'
+import { SignOutButton, BiometricUnlockControl } from './AuthGate'
 import { getActiveWorkspaceId, workspaceChangedEventName } from './authClient'
 import { demoApiFetch } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
@@ -4173,6 +4173,7 @@ export default function App() {
       <div className="profile-settings-divider"></div>
       <div className="profile-account-subsection"><p className="eyebrow">WORKSPACE</p></div>
             <WorkspaceManager demoRiskPct={Number(demoAccount?.risk_per_trade_pct ?? 1)} maxOpenTrades={Number(demoAccount?.max_open_trades ?? 3)} demoAutoTradeEnabled={Boolean(demoAccount?.auto_trade)} demoAutoTradeBusy={demoBusy} demoAutoTradeCanToggle={Boolean(demoAccount)} demoAutoTradeMessage={demoAutoTradeMessage} onToggleDemoAutoTrade={toggleDemoAutoTrade} onSaveDemoRisk={saveDemoRisk} onSaveMaxOpenTrades={saveDemoMaxOpenTrades} />
+      <BiometricUnlockControl />
       <div className="settings-group"><span>Account access</span><p className="muted">Your workspaces and demo-trading histories are tied to your signed-in name.</p><SignOutButton /></div>
       <div className="settings-group"><span>Appearance</span><div className="settings-actions"><button type="button" className={themePreference === 'system' ? 'selected' : ''} aria-pressed={themePreference === 'system'} onClick={() => setThemePreference('system')}>🖥️ System</button><button type="button" className={themePreference === 'light' ? 'selected' : ''} aria-pressed={themePreference === 'light'} onClick={() => setThemePreference('light')}>☀️ Light mode</button><button type="button" className={themePreference === 'dark' ? 'selected' : ''} aria-pressed={themePreference === 'dark'} onClick={() => setThemePreference('dark')}>🌙 Dark mode</button></div><p className="muted">{themePreference === 'system' ? 'Follows your phone’s system appearance and updates automatically.' : 'Your theme choice is saved on this device and applied across every tab.'}</p></div>
       <div className="settings-group"><span>Default market</span><div className="settings-actions"><button className={symbol === 'XAUUSD' ? 'selected' : ''} onClick={() => switchMarket('XAUUSD')}>Gold · XAUUSD</button><button className={symbol === 'BTCUSD' ? 'selected' : ''} onClick={() => switchMarket('BTCUSD')}>Bitcoin · BTCUSD</button><button className={symbol === 'EURUSD' ? 'selected' : ''} onClick={() => switchMarket('EURUSD')}>EUR/USD</button><button className={symbol === 'GBPUSD' ? 'selected' : ''} onClick={() => switchMarket('GBPUSD')}>GBP/USD</button><button className={symbol === 'EURGBP' ? 'selected' : ''} onClick={() => switchMarket('EURGBP')}>EUR/GBP</button><button className={symbol === 'USDNGN' ? 'selected' : ''} onClick={() => switchMarket('USDNGN')}>USD/NGN</button></div></div>
