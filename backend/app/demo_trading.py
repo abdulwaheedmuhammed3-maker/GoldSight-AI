@@ -2,6 +2,8 @@
 from __future__ import annotations
 import json
 import logging
+from contextvars import ContextVar, Token
+from contextlib import contextmanager
 import math
 import os
 from contextlib import nullcontext
@@ -42,6 +44,71 @@ DEMO_MAX_DYNAMIC_LOT = 1000.0
 DEMO_VOLUME_STEP = 0.01
 
 logger = logging.getLogger(__name__)
+
+# Every demo database connection is scoped to one authenticated workspace.
+# "legacy" is retained for the first account on upgraded installs.
+_CURRENT_WORKSPACE_ID: ContextVar[str] = ContextVar("tradesight_demo_workspace", default="legacy")
+
+
+@contextmanager
+def demo_workspace_scope(workspace_id: str):
+    value = str(workspace_id or "").strip()
+    if not value or len(value) > 80 or not (value == "legacy" or all(ch.isalnum() or ch in "-_" for ch in value)):
+        raise ValueError("Invalid demo workspace.")
+    token: Token = _CURRENT_WORKSPACE_ID.set(value)
+    try:
+        yield
+    finally:
+        _CURRENT_WORKSPACE_ID.reset(token)
+
+
+def _connect(*, row_factory=None):
+    kwargs = {"connect_timeout": 8}
+    if row_factory is not None:
+        kwargs["row_factory"] = row_factory
+    conn = psycopg.connect(_database_url(), **kwargs)
+    try:
+        conn.execute(
+            "SELECT set_config('tradesight.workspace_id', %s, false)",
+            (_CURRENT_WORKSPACE_ID.get(),),
+        )
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
+def create_demo_account(starting_balance: Any) -> dict[str, Any]:
+    """Create a fresh workspace demo account without overwriting an existing one."""
+    try:
+        balance = float(starting_balance)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Enter a valid starting balance in NGN.")
+    if not math.isfinite(balance) or balance <= 0 or balance > 1_000_000_000_000:
+        raise ValueError("Starting balance must be greater than ₦0 and no more than ₦1 trillion.")
+    if not database_configured():
+        raise RuntimeError("Demo trading requires DATABASE_URL.")
+    initialize_demo_store()
+    now = datetime.now(timezone.utc)
+    with _connect(row_factory=dict_row) as conn:
+        conn.execute(
+            """INSERT INTO goldsight_demo_account
+               (id,balance,starting_balance,auto_trade,risk_per_trade_pct,max_open_trades,created_at,updated_at)
+               VALUES (1,%s,%s,FALSE,1.0,3,%s,%s)
+               ON CONFLICT (workspace_id,id) DO NOTHING""",
+            (balance, balance, now, now),
+        )
+        conn.commit()
+    return get_demo_account()
+
+
+def demo_account_exists() -> bool:
+    if not database_configured():
+        return False
+    initialize_demo_store()
+    with _connect(row_factory=dict_row) as conn:
+        row = conn.execute("SELECT 1 FROM goldsight_demo_account WHERE id=1").fetchone()
+    return bool(row)
 
 
 def _has_margin_capacity(balance: float, used_margin: float, new_margin: float) -> bool:
@@ -632,7 +699,7 @@ def demo_sizing_preview(
 def initialize_demo_store() -> None:
     if not database_configured():
         return
-    with psycopg.connect(_database_url(), connect_timeout=8) as conn:
+    with _connect() as conn:
         conn.execute("""
           CREATE TABLE IF NOT EXISTS goldsight_demo_account (
             id INTEGER PRIMARY KEY CHECK (id=1),
@@ -724,6 +791,46 @@ def initialize_demo_store() -> None:
         """)
         conn.execute("""CREATE TABLE IF NOT EXISTS goldsight_demo_pending_orders (id BIGSERIAL PRIMARY KEY, signal_key TEXT NOT NULL UNIQUE, setup_id BIGINT NOT NULL, symbol TEXT NOT NULL, timeframe TEXT NOT NULL, side TEXT NOT NULL, order_type TEXT NOT NULL, entry DOUBLE PRECISION NOT NULL, created_at TIMESTAMPTZ NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING', triggered_at TIMESTAMPTZ, reason TEXT)""")
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_pending_status_idx ON goldsight_demo_pending_orders (status,symbol,timeframe)")
+
+        # Tenant keys plus PostgreSQL row-level security isolate the ledgers.
+        # Existing rows receive workspace_id='legacy' and stay with the first
+        # registered owner; new writes inherit the authenticated workspace GUC.
+        for table in (
+            "goldsight_demo_account", "goldsight_demo_trades",
+            "goldsight_demo_trade_events", "goldsight_demo_pending_orders",
+        ):
+            conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'legacy'"
+            )
+            conn.execute(
+                f"ALTER TABLE {table} ALTER COLUMN workspace_id SET DEFAULT NULLIF(current_setting('tradesight.workspace_id', true), '')"
+            )
+
+        conn.execute("ALTER TABLE goldsight_demo_account DROP CONSTRAINT IF EXISTS goldsight_demo_account_pkey")
+        conn.execute(
+            "ALTER TABLE goldsight_demo_account ADD CONSTRAINT goldsight_demo_account_pkey PRIMARY KEY (workspace_id,id)"
+        )
+        conn.execute("ALTER TABLE goldsight_demo_trades DROP CONSTRAINT IF EXISTS goldsight_demo_trades_signal_key_key")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS goldsight_demo_trades_workspace_signal_uq ON goldsight_demo_trades(workspace_id,signal_key)"
+        )
+        conn.execute("ALTER TABLE goldsight_demo_pending_orders DROP CONSTRAINT IF EXISTS goldsight_demo_pending_orders_signal_key_key")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS goldsight_demo_pending_workspace_signal_uq ON goldsight_demo_pending_orders(workspace_id,signal_key)"
+        )
+        for table in (
+            "goldsight_demo_account", "goldsight_demo_trades",
+            "goldsight_demo_trade_events", "goldsight_demo_pending_orders",
+        ):
+            conn.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+            conn.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+            conn.execute(f"DROP POLICY IF EXISTS tradesight_workspace_isolation ON {table}")
+            conn.execute(
+                f"""CREATE POLICY tradesight_workspace_isolation ON {table}
+                    USING (workspace_id = COALESCE(NULLIF(current_setting('tradesight.workspace_id', true), ''), 'legacy'))
+                    WITH CHECK (workspace_id = COALESCE(NULLIF(current_setting('tradesight.workspace_id', true), ''), 'legacy'))"""
+            )
+
         now = datetime.now(timezone.utc)
         conn.execute("""INSERT INTO goldsight_demo_account
           (id,balance,starting_balance,auto_trade,created_at,updated_at)
@@ -794,7 +901,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
     except (TypeError, ValueError, OverflowError):
         quote_fresh = False
     trade_state_changed = False
-    connection_context = psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) if connection is None else nullcontext(connection)
+    connection_context = _connect(row_factory=dict_row) if connection is None else nullcontext(connection)
     with connection_context as conn:
         # The normal recorder path already holds the account lock in
         # process_demo_market. Keep the legacy lock only for direct entry mode.
@@ -1591,7 +1698,7 @@ def process_demo_market(
     remaining = 0
     now = datetime.now(timezone.utc)
 
-    connection_context = psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) if _connection is None else nullcontext(_connection)
+    connection_context = _connect(row_factory=dict_row) if _connection is None else nullcontext(_connection)
     with connection_context as conn:
         # Hold the singleton account lock across position management and queue
         # processing, then refresh its balance only when an exit changed it.
@@ -1751,7 +1858,7 @@ def process_demo_market_batch(
 
     queue_state: dict[str, Any] = {"drained": False, "remaining": 0}
     connection_context = (
-        psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row)
+        _connect(row_factory=dict_row)
         if _connection is None else nullcontext(_connection)
     )
     with connection_context as conn:
@@ -1787,7 +1894,7 @@ def get_demo_management_symbols(_connection=None) -> list[str]:
     if not database_configured():
         return []
     connection_context = (
-        psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row)
+        _connect(row_factory=dict_row)
         if _connection is None else nullcontext(_connection)
     )
     with connection_context as conn:
@@ -1817,7 +1924,7 @@ def process_demo_quote_management_batch() -> dict[str, Any]:
             "status": "DISABLED",
         }
 
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+    with _connect(row_factory=dict_row) as conn:
         symbols = get_demo_management_symbols(_connection=conn)
         if not symbols:
             return {
@@ -1852,7 +1959,7 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
     now = datetime.now(timezone.utc)
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+    with _connect(row_factory=dict_row) as conn:
         account = _account(conn, for_update=True)
         setup = conn.execute(
             "SELECT * FROM goldsight_setup_history WHERE id=%s FOR SHARE", (setup_id,)
@@ -1981,7 +2088,7 @@ def close_demo_trade(trade_id: int) -> dict[str, Any]:
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
     now = datetime.now(timezone.utc)
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+    with _connect(row_factory=dict_row) as conn:
         account = _account(conn, for_update=True)
         trade = conn.execute("SELECT * FROM goldsight_demo_trades WHERE id=%s FOR UPDATE", (trade_id,)).fetchone()
         if not trade or trade.get("status") != "OPEN":
@@ -2044,7 +2151,7 @@ def set_demo_risk(risk_pct: Any) -> dict[str, Any]:
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
     now = datetime.now(timezone.utc)
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+    with _connect(row_factory=dict_row) as conn:
         _account(conn, for_update=True)
         conn.execute(
             "UPDATE goldsight_demo_account SET risk_per_trade_pct=%s, updated_at=%s WHERE id=1",
@@ -2061,7 +2168,7 @@ def set_demo_max_open_trades(max_open_trades: Any) -> dict[str, Any]:
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
     now = datetime.now(timezone.utc)
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+    with _connect(row_factory=dict_row) as conn:
         _account(conn, for_update=True)
         conn.execute(
             "UPDATE goldsight_demo_account SET max_open_trades=%s, updated_at=%s WHERE id=1",
@@ -2076,7 +2183,7 @@ def set_demo_automation(enabled: bool) -> dict[str, Any]:
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
-    with psycopg.connect(_database_url(), connect_timeout=8) as conn:
+    with _connect() as conn:
         updated = conn.execute(
             "UPDATE goldsight_demo_account SET auto_trade=%s, updated_at=%s WHERE id=1",
             (bool(enabled), datetime.now(timezone.utc)),
@@ -2285,7 +2392,7 @@ def get_demo_account() -> dict[str, Any]:
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+    with _connect(row_factory=dict_row) as conn:
         # One-time recovery for positions affected by the retired break-even
         # rule. Restore only OPEN trades from their exact saved setup; never
         # rewrite completed trade history or infer an outcome from current price.
@@ -2388,7 +2495,7 @@ def list_demo_trade_history(limit: int = 200, offset: int = 0) -> dict[str, Any]
     if not database_configured():
         raise RuntimeError("Demo trade history requires DATABASE_URL.")
     initialize_demo_store()
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+    with _connect(row_factory=dict_row) as conn:
         total = int(conn.execute(
             "SELECT COUNT(*) AS total FROM goldsight_demo_trades"
         ).fetchone()["total"] or 0)
@@ -2447,7 +2554,7 @@ def initialize_clean_v1_demo_history() -> dict[str, Any]:
 
     now = datetime.now(timezone.utc)
     initialized = False
-    with psycopg.connect(_database_url(), connect_timeout=8) as conn:
+    with _connect() as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS goldsight_app_migrations (
                 migration_id TEXT PRIMARY KEY,
