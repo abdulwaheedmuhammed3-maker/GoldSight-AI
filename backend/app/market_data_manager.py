@@ -25,6 +25,22 @@ SUPPORTED_SYMBOLS = ("XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
 SYMBOLS = SUPPORTED_SYMBOLS
 POLL_SECONDS = max(15, int(os.getenv("MARKET_QUOTE_POLL_SECONDS", "30")))
 STALE_AFTER_SECONDS = 60
+QUOTE_TRACKER_MAX_CONCURRENCY = 2
+_QUOTE_TRACKER_FETCH_SEMAPHORE = asyncio.Semaphore(QUOTE_TRACKER_MAX_CONCURRENCY)
+
+
+def quote_tracker_initial_delay(symbol: str) -> float:
+    """Spread first quote checks evenly across the configured polling window."""
+    try:
+        index = SYMBOLS.index(symbol)
+    except ValueError:
+        return 0.0
+    if len(SYMBOLS) <= 1:
+        return 0.0
+    return min(
+        float(POLL_SECONDS),
+        (float(POLL_SECONDS) * index) / len(SYMBOLS),
+    )
 
 _tasks: dict[str, asyncio.Task] = {}
 _quotes: dict[str, dict[str, Any]] = {
@@ -177,6 +193,11 @@ def _offline(symbol: str, detail: str, last_quote: dict[str, Any] | None = None)
 
 
 async def _track_symbol(symbol: str) -> None:
+    # Avoid waking all instrument providers at once after deploys or restarts.
+    initial_delay = quote_tracker_initial_delay(symbol)
+    if initial_delay:
+        await asyncio.sleep(initial_delay)
+
     # Per-symbol backoff prevents a persistent Cloudflare/provider 429 from
     # generating repeated handshakes every polling cycle.
     retry_delay = POLL_SECONDS
@@ -187,7 +208,8 @@ async def _track_symbol(symbol: str) -> None:
                 # calling providers during weekends and scheduled maintenance.
                 await asyncio.sleep(POLL_SECONDS)
                 continue
-            quote = await asyncio.to_thread(fetch_live_quote, symbol)
+            async with _QUOTE_TRACKER_FETCH_SEMAPHORE:
+                quote = await asyncio.to_thread(fetch_live_quote, symbol)
             quote = dict(quote)
             quote["tracker"] = "independent"
             quote["tracker_updated_at"] = datetime.now(timezone.utc).isoformat()

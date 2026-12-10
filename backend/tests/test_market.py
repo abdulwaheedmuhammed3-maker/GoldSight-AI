@@ -1985,3 +1985,83 @@ def test_biquote_market_returns_real_history_when_live_quote_is_unavailable(monk
     assert len(result["candles"]) == 45
     assert result["provider"] == "BiQuote REST OHLC · historical candles"
 
+
+
+def test_v1_market_provider_and_batch_concurrency_are_bounded():
+    from app import main, market
+
+    assert 1 <= main.MARKET_BATCH_FETCH_CONCURRENCY <= 3
+    assert 1 <= market.MARKET_FETCH_MAX_CONCURRENCY <= 4
+
+
+def test_twelvedata_usdngn_returns_fresh_reference_candles_without_broker_spread(monkeypatch):
+    from datetime import datetime, timezone
+    from urllib.parse import parse_qs, urlparse
+    from app import market
+
+    monkeypatch.setenv("TWELVE_DATA_API_KEY", "test-twelve-data-key")
+    now = datetime.now(timezone.utc).timestamp()
+    newest_open = int(now // 300) * 300 - 300
+    values = []
+    for index in range(45):
+        stamp = datetime.fromtimestamp(newest_open - index * 300, timezone.utc)
+        base = 1450.0 + index * 0.1
+        values.append({
+            "datetime": stamp.strftime("%Y-%m-%d %H:%M:%S"),
+            "open": str(base),
+            "high": str(base + 0.5),
+            "low": str(base - 0.5),
+            "close": str(base + 0.1),
+        })
+
+    requests = []
+    monkeypatch.setattr(market, "_http_json", lambda url: requests.append(url) or {
+        "meta": {"symbol": "USD/NGN", "interval": "5min"},
+        "values": values,
+    })
+
+    result = market.twelvedata_usdngn_market("5m", limit=45)
+    query = parse_qs(urlparse(requests[0]).query)
+
+    assert query["symbol"] == ["USD/NGN"]
+    assert query["interval"] == ["5min"]
+    assert query["timezone"] == ["UTC"]
+    assert query["apikey"] == ["test-twelve-data-key"]
+    assert result["status"] == "LIVE"
+    assert result["quote_status"] == "OFFLINE"
+    assert result["history_only"] is True
+    assert result["bid"] is None
+    assert result["ask"] is None
+    assert result["spread"] is None
+    assert len(result["candles"]) == 45
+    assert result["provider"] == "Twelve Data REST · USDNGN reference candles"
+    assert "test-twelve-data-key" not in str(result)
+
+
+def test_twelvedata_usdngn_fallback_is_explicit_and_never_used_as_a_quote(monkeypatch):
+    from app import market
+
+    monkeypatch.setenv("TWELVE_DATA_API_KEY", "test-twelve-data-key")
+    monkeypatch.setenv("MARKET_DATA_FALLBACK_PROVIDER_USDNGN", "twelvedata")
+
+    assert market._fallback_provider("USDNGN") == "twelvedata"
+    assert market._fallback_quote_provider("USDNGN") == ""
+
+    monkeypatch.delenv("TWELVE_DATA_API_KEY")
+    assert market._fallback_provider("USDNGN") == ""
+
+
+def test_twelvedata_usdngn_rejects_provider_error_without_leaking_api_key(monkeypatch):
+    from app import market
+
+    api_key = "test-twelve-data-key"
+    monkeypatch.setenv("TWELVE_DATA_API_KEY", api_key)
+    monkeypatch.setattr(market, "_http_json", lambda url: {
+        "code": 429, "message": "API credits exhausted."
+    })
+
+    with pytest.raises(market.MarketUnavailable) as exc:
+        market.twelvedata_usdngn_market("5m")
+
+    assert "429" in str(exc.value)
+    assert api_key not in str(exc.value)

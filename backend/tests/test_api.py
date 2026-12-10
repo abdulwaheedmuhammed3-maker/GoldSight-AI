@@ -813,6 +813,12 @@ def test_single_instrument_mci_endpoint_returns_only_requested_symbol(monkeypatc
         ("POST", "/api/v1/demo/trades/1/take"),
         ("POST", "/api/v1/demo/trades/1/exit"),
         ("GET", "/api/v1/demo/sizing-preview?symbol=XAUUSD&side=BUY&entry=4200&stop_loss=4190"),
+        ("POST", "/api/v1/push/subscribe"),
+        ("POST", "/api/v1/push/test"),
+        ("DELETE", "/api/v1/push/subscribe"),
+        ("POST", "/api/v1/push/fcm/register"),
+        ("POST", "/api/v1/push/fcm/test"),
+        ("GET", "/api/v1/notifications"),
         ("GET", "/api/v1/setups/history"),
         ("GET", "/api/v1/setups/performance"),
     ],
@@ -823,7 +829,8 @@ def test_shared_demo_and_private_setup_routes_reject_missing_access_key(
     monkeypatch.setenv("DEMO_WRITE_TOKEN", "test-demo-write-token-with-more-than-24-chars")
     monkeypatch.delenv("DEMO_RESET_TOKEN", raising=False)
 
-    response = client.request(method, path)
+    body = {} if path.startswith("/api/v1/push/") else None
+    response = client.request(method, path, json=body)
 
     assert response.status_code == 403
     assert response.json()["detail"] == "Demo write authorization failed."

@@ -94,6 +94,17 @@ def _require_demo_write_token(supplied_token: str | None) -> None:
 # The public batch endpoint remains uncached so the dashboard always requests
 # a fresh, complete snapshot; the short TTL only removes duplicate scanner work.
 _MARKET_SCAN_BATCH_CACHE_TTL_SECONDS = 20.0
+
+# Bound per-symbol timeframe fan-out on the small production CPU allocation.
+try:
+    _configured_market_batch_fetch_concurrency = int(
+        os.getenv("MARKET_BATCH_FETCH_CONCURRENCY", "2")
+    )
+except ValueError:
+    _configured_market_batch_fetch_concurrency = 2
+MARKET_BATCH_FETCH_CONCURRENCY = max(
+    1, min(3, _configured_market_batch_fetch_concurrency)
+)
 _SCANNER_MARKET_BATCH_CACHE_TTL_SECONDS = 600.0
 _MARKET_SCAN_BATCH_CACHE: dict[str, tuple[float, dict]] = {}
 _MARKET_SCAN_BATCH_LOCKS: dict[str, Lock] = {}
@@ -1370,7 +1381,11 @@ def push_public_key():
 
 
 @app.post("/api/v1/push/subscribe")
-def push_subscribe(subscription: dict):
+def push_subscribe(
+    subscription: dict,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    _require_demo_write_token(x_demo_write_token)
     from app.push_notifications import save_subscription
     try:
         save_subscription(subscription)
@@ -1382,8 +1397,12 @@ def push_subscribe(subscription: dict):
 
 
 @app.post("/api/v1/push/test")
-def push_test(subscription: dict):
+def push_test(
+    subscription: dict,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
     """Send a test notification only to this already-subscribed device."""
+    _require_demo_write_token(x_demo_write_token)
     from app.push_notifications import send_test_notification
     try:
         send_test_notification(subscription)
@@ -1397,7 +1416,11 @@ def push_test(subscription: dict):
 
 
 @app.delete("/api/v1/push/subscribe")
-def push_unsubscribe(payload: dict):
+def push_unsubscribe(
+    payload: dict,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    _require_demo_write_token(x_demo_write_token)
     from app.push_notifications import remove_subscription
     endpoint = payload.get("endpoint")
     if not isinstance(endpoint, str):
@@ -1407,7 +1430,11 @@ def push_unsubscribe(payload: dict):
 
 
 @app.post("/api/v1/push/fcm/register")
-def push_fcm_register(payload: dict):
+def push_fcm_register(
+    payload: dict,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    _require_demo_write_token(x_demo_write_token)
     from app.fcm_notifications import register_device
     try:
         register_device(payload)
@@ -1419,7 +1446,11 @@ def push_fcm_register(payload: dict):
 
 
 @app.post("/api/v1/push/fcm/test")
-def push_fcm_test(payload: dict):
+def push_fcm_test(
+    payload: dict,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    _require_demo_write_token(x_demo_write_token)
     from app.fcm_notifications import send_test
     try:
         send_test(payload.get("token"))
@@ -1433,7 +1464,11 @@ def push_fcm_test(payload: dict):
 
 
 @app.get("/api/v1/notifications")
-def notification_history(limit: int = Query(50, ge=1, le=100)):
+def notification_history(
+    limit: int = Query(50, ge=1, le=100),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    _require_demo_write_token(x_demo_write_token)
     from app.push_notifications import list_notifications
     if not database_configured():
         raise HTTPException(status_code=503, detail="Notification history requires DATABASE_URL.")
@@ -2564,7 +2599,7 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
     errors: dict[str, str] = {}
     fetch_timings_ms: dict[str, float] = {}
     batch_fetch_started = perf_counter()
-    with ThreadPoolExecutor(max_workers=6) as executor:
+    with ThreadPoolExecutor(max_workers=MARKET_BATCH_FETCH_CONCURRENCY) as executor:
         pending = {}
         fetch_started = {}
         for timeframe in frame_names:
@@ -2848,7 +2883,7 @@ def market_batch(symbol: str, scanner_mode: bool = False):
     analysis_timings_ms: dict[str, float] = {}
 
     fetch_cache_timeframes = FETCH_CACHE_TIMEFRAMES if scanner_mode else CONTEXT_TIMEFRAMES
-    with ThreadPoolExecutor(max_workers=6) as executor:
+    with ThreadPoolExecutor(max_workers=MARKET_BATCH_FETCH_CONCURRENCY) as executor:
         pending = {}
         fetch_started = {}
         for tf in timeframes:
@@ -3008,7 +3043,8 @@ def market_batch(symbol: str, scanner_mode: bool = False):
             signal["news_context"] = None
             signal["news_context_status"] = "NO_ACTIVE_SETUP"
 
-        data["quote_status"] = data.get("status")
+        # Preserve explicit quote health separately from the verified candle feed.
+        data["quote_status"] = data.get("quote_status") or data.get("status")
         data["market_status"] = session["market_status"]
         data["market_phase"] = session["market_phase"]
         data["next_open_at"] = session["next_open_at"]

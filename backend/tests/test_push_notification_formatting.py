@@ -117,3 +117,41 @@ def test_setup_sent_notification_is_distinct_from_entry_triggered_notification()
     assert trigger_key == "trade-outcome:902:TRIGGERED"
     assert trigger_title == "EURUSD · BUY SETUP TRIGGERED · 15m"
     assert "entry triggered" in trigger_body
+
+
+def test_vapid_service_status_detects_a_mismatched_public_private_key_pair(monkeypatch):
+    import app.push_notifications as notifications
+
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", "public-test-key")
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "private-test-key")
+    monkeypatch.setenv("VAPID_CLAIMS_EMAIL", "mailto:alerts@example.com")
+    monkeypatch.setattr(notifications, "database_configured", lambda: True)
+
+    def mismatch():
+        raise RuntimeError("VAPID_PUBLIC_KEY does not match VAPID_PRIVATE_KEY.")
+
+    monkeypatch.setattr(notifications, "_load_vapid_key", mismatch)
+    status = notifications.service_status()
+
+    assert status["checks"]["public_key"] is True
+    assert status["checks"]["private_key"] is True
+    assert status["checks"]["private_public_key_match"] is False
+    assert status["enabled"] is False
+    assert "private-test-key" not in str(status)
+    assert "alerts@example.com" not in str(status)
+
+
+def test_vapid_service_status_accepts_only_a_matching_key_pair(monkeypatch):
+    import app.push_notifications as notifications
+
+    monkeypatch.setenv("VAPID_PUBLIC_KEY", "public-test-key")
+    monkeypatch.setenv("VAPID_PRIVATE_KEY", "private-test-key")
+    monkeypatch.setenv("VAPID_CLAIMS_EMAIL", "mailto:alerts@example.com")
+    monkeypatch.setattr(notifications, "database_configured", lambda: True)
+    monkeypatch.setattr(notifications, "_load_vapid_key", lambda: object())
+
+    status = notifications.service_status()
+
+    assert status["checks"]["private_public_key_match"] is True
+    assert status["checks"]["claims_email"] is True
+    assert status["enabled"] is status["checks"]["delivery_library"]

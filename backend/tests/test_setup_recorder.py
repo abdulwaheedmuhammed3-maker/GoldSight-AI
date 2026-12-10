@@ -285,3 +285,10 @@ def test_scan_exception_is_reported_and_existing_demo_positions_remain_manageabl
     assert "timed out" in status["scan_diagnostics_last_poll"][0]["error"]
     assert status["scan_diagnostics_last_poll"][0]["demo_status"] == "SKIPPED_SCAN_UNAVAILABLE"
     assert diagnostic_items == []
+
+
+def test_recorder_scan_concurrency_is_bounded_for_small_render_instance():
+    from app import setup_recorder
+
+    assert 1 <= setup_recorder.SCAN_CONCURRENCY <= 2
+    assert setup_recorder.POLL_SECONDS == 30

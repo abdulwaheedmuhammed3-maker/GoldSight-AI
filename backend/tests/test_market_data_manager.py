@@ -214,3 +214,17 @@ def test_persisted_quote_restoration_is_symbol_scoped():
 def test_quote_tracker_interval_matches_scanner_cadence():
     assert manager.POLL_SECONDS == 30
     assert manager.STALE_AFTER_SECONDS >= manager.POLL_SECONDS * 2
+
+
+def test_quote_tracker_initial_delays_spread_symbols_across_poll_window():
+    delays = [manager.quote_tracker_initial_delay(symbol) for symbol in manager.SYMBOLS]
+
+    assert delays[0] == 0.0
+    assert delays == sorted(delays)
+    assert delays[-1] < manager.POLL_SECONDS
+    assert delays[-1] - delays[0] >= manager.POLL_SECONDS * 0.8
+    assert manager.QUOTE_TRACKER_MAX_CONCURRENCY == 2
+
+
+def test_quote_tracker_unknown_symbol_has_no_initial_delay():
+    assert manager.quote_tracker_initial_delay("UNKNOWN") == 0.0

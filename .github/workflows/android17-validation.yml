@@ -1,0 +1,304 @@
+name: TradeSight V1 Android 17 Validation
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'frontend/**'
+      - '.github/workflows/android17-validation.yml'
+      - '.github/workflows/ci.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tradesight-v1-android17-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-17-debug:
+    name: Build and inspect V1 Android 17 debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout V1 source
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package.json
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android 17 SDK
+        run: |
+          sdkmanager --licenses
+          # API 37 is published through Android's preview SDK channel.
+          sdkmanager --channel=3 "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Install V1 dependencies
+        working-directory: frontend
+        run: npm install --no-audit --no-fund
+
+      - name: Run V1 frontend tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Build V1 web assets
+        working-directory: frontend
+        env:
+          VITE_API_BASE_URL: https://goldsight-ai-api.onrender.com
+        run: npm run build
+
+      - name: Generate Capacitor Android project
+        working-directory: frontend
+        run: npx cap add android
+
+      - name: Add non-production Firebase build config
+        working-directory: frontend
+        run: |
+          mkdir -p android/app
+          cat > android/app/google-services.json <<'JSON'
+          {
+            "project_info": {
+              "project_number": "123456789012",
+              "project_id": "tradesight-v1-ci",
+              "storage_bucket": "tradesight-v1-ci.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:123456789012:android:0123456789abcdef",
+                  "android_client_info": {
+                    "package_name": "com.tradesight.app"
+                  }
+                },
+                "oauth_client": [],
+                "api_key": [
+                  {
+                    "current_key": "AIzaSyDUMMYKEYFORBUILDVALIDATIONONLY000000000"
+                  }
+                ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": []
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          JSON
+
+      - name: Prepare TradeSight icons and native plugins
+        working-directory: frontend
+        run: |
+          python -m pip install --disable-pip-version-check Pillow
+          python scripts/prepare-android.py
+          python scripts/configure-android-overlay.py
+
+      - name: Sync Capacitor plugins
+        working-directory: frontend
+        run: npx cap sync android
+
+      - name: Enforce Capacitor 9 Gradle wrapper
+        working-directory: frontend/android
+        run: |
+          set -euo pipefail
+          WRAPPER_PROPS="gradle/wrapper/gradle-wrapper.properties"
+          test -f "$WRAPPER_PROPS"
+          sed -i 's#^distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-9.8.2-bin.zip#' "$WRAPPER_PROPS"
+          grep '^distributionUrl=' "$WRAPPER_PROPS"
+
+      - name: Prefer resilient Maven Central mirrors for Android dependencies
+        working-directory: frontend/android
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+
+          mirrors = '''maven {
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+                  maven {
+                      url = uri("https://maven.aliyun.com/repository/central")
+                  }
+                  mavenCentral()'''
+
+          groovy_files = list(Path(".").rglob("*.gradle"))
+          kotlin_files = list(Path(".").rglob("*.gradle.kts"))
+          replacements = 0
+
+          for path in groovy_files:
+              text = path.read_text(encoding="utf-8")
+              count = text.count("mavenCentral()")
+              if count:
+                  path.write_text(text.replace("mavenCentral()", mirrors), encoding="utf-8")
+                  replacements += count
+
+          kotlin_mirrors = '''maven {
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+                  maven {
+                      url = uri("https://maven.aliyun.com/repository/central")
+                  }
+                  mavenCentral()'''
+          for path in kotlin_files:
+              text = path.read_text(encoding="utf-8")
+              count = text.count("mavenCentral()")
+              if count:
+                  path.write_text(text.replace("mavenCentral()", kotlin_mirrors), encoding="utf-8")
+                  replacements += count
+
+          if replacements == 0:
+              raise SystemExit("No Maven Central repositories found to mirror in generated Android Gradle files.")
+          print(f"Configured Google-hosted and Aliyun Maven Central mirrors in {replacements} repository declaration(s).")
+          PY
+
+      - name: Build Android 17 debug APK
+        working-directory: frontend/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 assembleDebug
+
+      - name: Verify Android package, API levels and native services
+        working-directory: frontend/android
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          APKANALYZER="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          APP_ID="$("$APKANALYZER" manifest application-id "$APK")"
+          VERSION_CODE="$("$APKANALYZER" manifest version-code "$APK")"
+          TARGET_SDK="$("$APKANALYZER" manifest target-sdk "$APK")"
+          MIN_SDK="$("$APKANALYZER" manifest min-sdk "$APK")"
+          MANIFEST="$("$APKANALYZER" manifest print "$APK")"
+          echo "Application ID: $APP_ID"
+          echo "Version code: $VERSION_CODE"
+          echo "Target SDK: $TARGET_SDK"
+          echo "Minimum SDK: $MIN_SDK"
+          test "$APP_ID" = "com.tradesight.app"
+          test "$TARGET_SDK" -eq 37
+          test "$MIN_SDK" -ge 26
+          for native_service in TradeSightOverlayService; do
+            if ! grep -q "$native_service" <<< "$MANIFEST"; then
+              echo "Required native service is missing from APK manifest: $native_service"
+              exit 1
+            fi
+          done
+          MAIN_ACTIVITY="$(find app/src/main/java -name MainActivity.java -print -quit)"
+          test -n "$MAIN_ACTIVITY"
+          for native_plugin in TradeSightBackgroundMonitorPlugin TradeSightOverlayPlugin SecureCredentialsPlugin; do
+            if ! grep -Fq "registerPlugin($native_plugin.class);" "$MAIN_ACTIVITY"; then
+              echo "Required Capacitor native plugin is not registered: $native_plugin"
+              exit 1
+            fi
+          done
+          if grep -q "TradeSightBackgroundMonitorService" <<< "$MANIFEST"; then
+            echo "The retired long-running data-sync service must not be packaged."
+            exit 1
+          fi
+          for permission in FOREGROUND_SERVICE FOREGROUND_SERVICE_SPECIAL_USE SYSTEM_ALERT_WINDOW POST_NOTIFICATIONS; do
+            if ! grep -q "$permission" <<< "$MANIFEST"; then
+              echo "Required Android permission is missing from APK: $permission"
+              exit 1
+            fi
+          done
+
+      - name: Configure a temporary CI-only release keystore
+        working-directory: frontend
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ci-only-password
+          ANDROID_KEY_ALIAS: tradesight-ci
+          ANDROID_KEY_PASSWORD: ci-only-password
+          ANDROID_VERSION_CODE: 1800000123
+          ANDROID_VERSION_NAME: 1.0.9999-ci
+        run: |
+          set -euo pipefail
+          keytool -genkeypair -noprompt -v \
+            -keystore android/ci-release-key.jks \
+            -storetype JKS \
+            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+            -alias "$ANDROID_KEY_ALIAS" \
+            -keypass "$ANDROID_KEY_PASSWORD" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=TradeSight CI Only, OU=Build Validation, O=TradeSight, C=NG"
+          export ANDROID_KEYSTORE_PATH="$PWD/android/ci-release-key.jks"
+          python scripts/configure-android-signing.py
+
+      - name: Build signed release variant with CI-only key
+        working-directory: frontend/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ github.workspace }}/frontend/android/ci-release-key.jks
+          ANDROID_KEYSTORE_PASSWORD: ci-only-password
+          ANDROID_KEY_ALIAS: tradesight-ci
+          ANDROID_KEY_PASSWORD: ci-only-password
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 assembleRelease
+
+      - name: Verify signed release APK and production manifest settings
+        working-directory: frontend/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ci-only-password
+          ANDROID_KEY_ALIAS: tradesight-ci
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          KEYSTORE="$GITHUB_WORKSPACE/frontend/android/ci-release-key.jks"
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
+          test -s "$APK"
+          "$APKSIGNER" verify --verbose "$APK"
+          # Hash the DER certificate directly instead of parsing keytool's localized display output.
+          EXPECTED_CERT="$(keytool -exportcert -keystore "$KEYSTORE" -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" | sha256sum | awk '{print $1}')"
+          SIGNER_INFO="$("$APKSIGNER" verify --print-certs "$APK")"
+          ACTUAL_CERT="$(printf '%s\\n' "$SIGNER_INFO" | awk '/certificate SHA-256 digest:/ {print $NF; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          EXPECTED_CERT="$(printf '%s' "$EXPECTED_CERT" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$EXPECTED_CERT" ] || [ -z "$ACTUAL_CERT" ]; then
+            echo "Could not read the signing certificate fingerprint."
+            printf '%s\\n' "$SIGNER_INFO"
+            exit 1
+          fi
+          if [ "$EXPECTED_CERT" != "$ACTUAL_CERT" ]; then
+            echo "APK signing certificate mismatch."
+            echo "Expected SHA-256: $EXPECTED_CERT"
+            echo "Actual SHA-256:   $ACTUAL_CERT"
+            exit 1
+          fi
+          echo "Verified: release APK is signed by the configured CI keystore."
+          APKANALYZER="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          APP_ID="$("$APKANALYZER" manifest application-id "$APK")"
+          VERSION_CODE="$("$APKANALYZER" manifest version-code "$APK")"
+          TARGET_SDK="$("$APKANALYZER" manifest target-sdk "$APK")"
+          MIN_SDK="$("$APKANALYZER" manifest min-sdk "$APK")"
+          MANIFEST="$("$APKANALYZER" manifest print "$APK")"
+          echo "Release application ID: $APP_ID"
+          echo "Release version code: $VERSION_CODE"
+          echo "Release target SDK: $TARGET_SDK"
+          echo "Release minimum SDK: $MIN_SDK"
+          test "$APP_ID" = "com.tradesight.app"
+          test "$VERSION_CODE" -eq 1800000123
+          test "$TARGET_SDK" -eq 37
+          test "$MIN_SDK" -ge 26
+          for native_service in TradeSightOverlayService; do
+            grep -q "$native_service" <<< "$MANIFEST"
+          done
+
+      - name: Upload Android 17 debug APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: TradeSight-V1-Android-17-debug
+          path: frontend/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
