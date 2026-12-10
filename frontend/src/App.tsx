@@ -917,7 +917,7 @@ export default function App() {
   const [unreadTabs, setUnreadTabs] = useState<NavTab[]>(() => {
     try {
       const saved = JSON.parse(window.localStorage.getItem('tradesight-unread-tabs-v1') || '[]')
-      return Array.isArray(saved) ? saved.filter((tab: string) => ['home','market','forecast','news','trade'].includes(tab)) as NavTab[] : []
+      return Array.isArray(saved) ? saved.filter((tab: string) => ['news','trade'].includes(tab)) as NavTab[] : []
     } catch { return [] }
   })
   const markTabViewed = (tab: NavTab) => {
@@ -930,11 +930,12 @@ export default function App() {
     setActiveTab(tab)
   }
   const markNotificationUnread = (type: unknown) => {
-    const normalized = String(type || '').toUpperCase()
-    const tab: NavTab = normalized === 'SETUP' || normalized === 'SIGNAL' ? 'forecast'
-      : normalized === 'STOCK' || normalized === 'MARKET' ? 'market'
-      : normalized === 'CAREER' || normalized === 'TECH' || normalized === 'WEB' ? 'news'
-      : 'home'
+    const normalized = String(type || '').trim().toUpperCase()
+    // Only genuine news alerts may badge News. A demo trade is badged when
+    // its new trade ID is detected in the account snapshot; TP/SL outcomes,
+    // setup alerts, stock alerts and opportunities do not badge other tabs.
+    const tab: NavTab | null = normalized === 'NEWS' ? 'news' : null
+    if (!tab) return
     setUnreadTabs(current => {
       const next = current.includes(tab) ? current : [...current, tab]
       try { window.localStorage.setItem('tradesight-unread-tabs-v1', JSON.stringify(next)) } catch {}
@@ -1221,9 +1222,27 @@ export default function App() {
   const [, setNgxStatus] = useState(() => ngxData ? 'Showing saved market data while fresh data loads…' : 'Loading NGX market data…')
   const [, setUpdatedAt] = useState<string | null>(null)
   const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
+  const demoTradeSnapshotInitializedRef = useRef(Array.isArray(demoAccount?.trades))
+  const seenDemoTradeIdsRef = useRef<Set<string>>(new Set(
+    (Array.isArray(demoAccount?.trades) ? demoAccount.trades : [])
+      .map((trade: any) => String(trade?.id ?? ''))
+      .filter((id: string) => id.length > 0),
+  ))
+  const recordDemoTradeSnapshot = (account: any) => {
+    if (!Array.isArray(account?.trades)) return
+    const tradeIds = account.trades
+      .map((trade: any) => String(trade?.id ?? ''))
+      .filter((id: string) => id.length > 0)
+    const hasNewTrade = demoTradeSnapshotInitializedRef.current &&
+      tradeIds.some((id: string) => !seenDemoTradeIdsRef.current.has(id))
+    if (hasNewTrade) markNotificationUnread('TRADE')
+    tradeIds.forEach((id: string) => seenDemoTradeIdsRef.current.add(id))
+    demoTradeSnapshotInitializedRef.current = true
+  }
   const demoAccountRefreshVersionRef = useRef(0);
   const acceptDemoAccountSnapshot = (account: any) => {
     demoAccountRefreshVersionRef.current += 1;
+    recordDemoTradeSnapshot(account)
     setDemoAccount(account);
     writeAppCache('goldsight-demo-account-snapshot-v1', account);
   };
@@ -2366,6 +2385,7 @@ export default function App() {
         if (!response.ok) throw new Error(json.detail || 'Trading account unavailable.')
         if (!cancelled) {
           if (refreshVersionAtStart === demoAccountRefreshVersionRef.current) {
+            recordDemoTradeSnapshot(json)
             setDemoAccount(json)
             writeAppCache('goldsight-demo-account-snapshot-v1', json)
             setDemoStatus('Trading account · server-side position management')
@@ -2481,6 +2501,7 @@ export default function App() {
       const json = await response.json();
       if (!response.ok) throw new Error(json.detail || 'Could not open this demo trade.');
       acceptDemoAccountSnapshot(json);
+      markNotificationUnread('TRADE')
       try { setTradeHistory(await fetchCompleteServerTradeHistory()) } catch {}
       setDemoStatus('Setup opened in the demo account. No broker order was sent.');
       try {
@@ -3010,6 +3031,7 @@ export default function App() {
           }).catch(error => setPushStatus(`Notification arrived, but Android could not display it: ${String(error)}`))
         }),
         PushNotifications.addListener('pushNotificationActionPerformed', action => {
+          markNotificationUnread(action.notification.data?.type)
           openNotificationTarget(action.notification.data?.url)
         }),
         // Foreground FCM messages are re-presented as local notifications above;
@@ -3352,7 +3374,7 @@ export default function App() {
         setActiveTab('forecast')
         setSelectedSetup(match)
       } else {
-        setActiveTab('trade')
+        markTabViewed('trade')
         setHistoryFilter('ALL')
         setShowAllHistory(true)
       }
@@ -3416,7 +3438,7 @@ export default function App() {
           <span>Floating P/L <b className={demoPnlTone(demoPnlSummary.floatingPnl) === 'profit' ? 'positive' : demoPnlTone(demoPnlSummary.floatingPnl) === 'loss' ? 'negative' : ''}>{demoPnlText(demoPnlSummary.floatingPnl)}</b></span>
           <span>Open positions <b>{demoAccount?.open_count ?? demoOpenTrades.length}</b></span>
         </div>
-        <button className="dashboard-account-connect" type="button" onClick={() => { setActiveTab('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>View trading account</button>
+        <button className="dashboard-account-connect" type="button" onClick={() => { markTabViewed('trade'); window.scrollTo({ top: 0, behavior: 'smooth' }) }}>View trading account</button>
       </section>
       </div>
       <section className="dashboard-quick-actions" aria-label="Quick access">
@@ -3426,10 +3448,10 @@ export default function App() {
         <button type="button" onClick={() => setActiveTab("forecast")}>
           <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 18h16M6 15l4-5 3 3 5-7M17 6h1v1" /></svg></span><b>Trade setups</b><small>Analysis & entry levels</small>
         </button>
-        <button type="button" onClick={() => setActiveTab("trade")}>
+        <button type="button" onClick={() => markTabViewed('trade')}>
           <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h16v13H4zM8 7V4h8v3M8 12h8M8 16h5" /></svg></span><b>Trading account</b><small>Positions & performance</small>
         </button>
-        <button type="button" onClick={() => setActiveTab("news")}>
+        <button type="button" onClick={() => markTabViewed('news')}>
           <span className="dashboard-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5" /></svg></span><b>Market news</b><small>Nigeria, Africa & global</small>
         </button>
       </section>
@@ -3455,21 +3477,21 @@ export default function App() {
       </section>
       <section className="panel history-panel home-signal-history">
         <div className="panel-head"><div><p className="eyebrow">RECENT SETUPS · PRICE-TRACKED</p><h2>Setup history</h2></div><span className="history-count">{history.length} saved</span></div>
-        {history.length ? <div className="home-history-list">{[...history].sort((a,b)=>new Date(b.time).getTime()-new Date(a.time).getTime()).slice(0,5).map(item => <button type="button" className="home-history-row" key={item.key} onClick={() => { setHistoryFilter('ALL'); setShowAllHistory(true); setActiveTab('trade') }}>
+        {history.length ? <div className="home-history-list">{[...history].sort((a,b)=>new Date(b.time).getTime()-new Date(a.time).getTime()).slice(0,5).map(item => <button type="button" className="home-history-row" key={item.key} onClick={() => { setHistoryFilter('ALL'); setShowAllHistory(true); markTabViewed('trade') }}>
           <span className={item.side === 'BUY' ? 'buy' : 'sell'}>{item.side}</span>
           <b className="home-history-symbol">{item.symbol}</b>
           <span className="home-history-entry">{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</span>
           <span className={`history-outcome outcome-${(item.status || 'DETECTED').toLowerCase()}`}>{historyProgressLabel(item)}</span>
           <span className="home-history-meta">{formatTimeframeLabel(item.tf)} · {dateFmt(item.time)} <span>View history ↗</span></span>
         </button>)}</div> : <div className="history-empty">No saved setups yet. {historyStatus}</div>}
-        {history.length > 5 && <button className="refresh history-toggle" onClick={() => setActiveTab('trade')}>View all</button>}
+        {history.length > 5 && <button className="refresh history-toggle" onClick={() => markTabViewed('trade')}>View all</button>}
       </section>
     {activeTab === 'forecast' && <Suspense fallback={<p className="muted">Loading learning resources…</p>}><Education /></Suspense>}
 </section>
     <nav className="market-tabs" aria-label="Markets" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}>{marketOrder.map(market => <button key={market} data-market-symbol={market} className={symbol === market ? 'active' : ''} onClick={() => switchMarket(market)}>{marketLabels[market]} <small>{market}</small></button>)}<button className="refresh" onClick={() => void load(true)}>↻ Refresh</button></nav>
     <section className="reference-trade-heading" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}>
       <div><p className="eyebrow">MARKET OVERVIEW</p><h1>{symbol}</h1><p>{marketLabels[symbol]}</p></div>
-      <button type="button" className="reference-icon-button" onClick={() => setActiveTab('trade')} aria-label="Open trading account">⇄</button>
+      <button type="button" className="reference-icon-button" onClick={() => markTabViewed('trade')} aria-label="Open trading account">⇄</button>
     </section>
     <section className="intro" style={{display: activeTab === 'forecast' ? 'flex' : 'none'}}><div><p className="eyebrow">MARKET OVERVIEW / {symbol}</p><h1>Trade the evidence.<br/><em>Not the impulse.</em></h1><p className="muted">Confirmed-candle analysis with transparent entry, risk and invalidation levels.</p></div></section>
     <section className="metrics" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}>
