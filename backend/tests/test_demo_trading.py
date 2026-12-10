@@ -1431,6 +1431,8 @@ def test_demo_quote_management_batch_aggregates_open_or_pending_symbols_across_d
         def fetchall(self):
             return self.rows
 
+    scoped_devices = []
+
     class FakeConnection:
         def __enter__(self):
             return self
@@ -1439,6 +1441,9 @@ def test_demo_quote_management_batch_aggregates_open_or_pending_symbols_across_d
             return False
 
         def execute(self, query, params=None):
+            if "set_config('tradesight.device_id'" in query:
+                scoped_devices.append(params[0])
+                return FakeResult([])
             if "FROM goldsight_demo_devices" in query:
                 return FakeResult(devices)
             assert "status='OPEN'" in query
@@ -1470,6 +1475,7 @@ def test_demo_quote_management_batch_aggregates_open_or_pending_symbols_across_d
     ]
     assert all(item[4] is connection for item in processed)
     assert {item[5] for item in processed} == {row["device_id"] for row in devices}
+    assert scoped_devices == [row["device_id"] for row in devices]
     assert metrics["symbols"] == ["BTCUSD", "XAUUSD"]
     assert metrics["status"] == "MANAGED"
 
