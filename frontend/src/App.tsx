@@ -7,6 +7,8 @@ import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, use
 import { createChart, CandlestickSeries, type IChartApi, type CandlestickData, type Time } from 'lightweight-charts'
 import CurrencyConverter from './CurrencyConverter'
 import WorkspaceManager from './WorkspaceManager'
+import { SignOutButton } from './AuthGate'
+import { getActiveWorkspaceId, workspaceChangedEventName } from './authClient'
 import { demoApiFetch } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
 import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
@@ -881,6 +883,12 @@ function TradeSetupChart({ setup, onClose, theme }: { setup: any; onClose: () =>
 }
 
 export default function App() {
+  const [activeWorkspaceId, setActiveWorkspaceIdState] = useState<string>(() => getActiveWorkspaceId() || '')
+  useEffect(() => {
+    const refreshWorkspace = () => setActiveWorkspaceIdState(getActiveWorkspaceId() || '')
+    window.addEventListener(workspaceChangedEventName(), refreshWorkspace)
+    return () => window.removeEventListener(workspaceChangedEventName(), refreshWorkspace)
+  }, [])
   const [greetingNow, setGreetingNow] = useState(() => new Date())
   useEffect(() => {
     const refreshGreeting = () => setGreetingNow(new Date())
@@ -1223,7 +1231,12 @@ export default function App() {
   })
   const [, setNgxStatus] = useState(() => ngxData ? 'Showing saved market data while fresh data loads…' : 'Loading NGX market data…')
   const [, setUpdatedAt] = useState<string | null>(null)
-  const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
+  const demoAccountCacheKey = activeWorkspaceId
+    ? 'goldsight-demo-account-snapshot-v1:' + activeWorkspaceId
+    : 'goldsight-demo-account-snapshot-v1:unselected'
+  const [demoAccount, setDemoAccount] = useState<any>(() =>
+    activeWorkspaceId ? readAppCache<any>(demoAccountCacheKey, null) : null
+  )
   const demoTradeSnapshotInitializedRef = useRef(Array.isArray(demoAccount?.trades))
   const seenDemoTradeIdsRef = useRef<Set<string>>(new Set(
     (Array.isArray(demoAccount?.trades) ? demoAccount.trades : [])
@@ -1246,9 +1259,9 @@ export default function App() {
     demoAccountRefreshVersionRef.current += 1;
     recordDemoTradeSnapshot(account)
     setDemoAccount(account);
-    writeAppCache('goldsight-demo-account-snapshot-v1', account);
+    writeAppCache(demoAccountCacheKey, account);
   };
-  const [, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
+  const [, setDemoStatus] = useState('Loading trading account…')
   const [demoAutoTradeMessage, setDemoAutoTradeMessage] = useState('')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
   const [demoBusy, setDemoBusy] = useState(false)
@@ -1303,7 +1316,21 @@ export default function App() {
     const matchesCountry = saved && (saved.country === stockCountry || (stockCountry === 'NG' && !saved.country))
     setNgxData(matchesCountry ? { ...saved, country: stockCountry, status: 'OFFLINE', note: 'Showing the last saved market snapshot while fresh data loads.' } : null)
   }, [stockCountry])
-  useEffect(() => { if (demoAccount) writeAppCache('goldsight-demo-account-snapshot-v1', demoAccount) }, [demoAccount])
+  useEffect(() => {
+    const cached = activeWorkspaceId ? readAppCache<any>(demoAccountCacheKey, null) : null
+    setDemoAccount(cached)
+    demoTradeSnapshotInitializedRef.current = Array.isArray(cached?.trades)
+    seenDemoTradeIdsRef.current = new Set(
+      (Array.isArray(cached?.trades) ? cached.trades : [])
+        .map((trade: any) => String(trade?.id ?? ''))
+        .filter((id: string) => id.length > 0),
+    )
+    demoAccountRefreshVersionRef.current += 1
+    setDemoStatus(activeWorkspaceId ? 'Loading this workspace trading account…' : 'Select a workspace.')
+  }, [activeWorkspaceId])
+  useEffect(() => {
+    if (demoAccount && activeWorkspaceId) writeAppCache(demoAccountCacheKey, demoAccount)
+  }, [demoAccount, activeWorkspaceId, demoAccountCacheKey])
 
   const handleNigeriaFxSummaryChange = useCallback((summary: { rate: number | null; date: string | null; cacheFallback: boolean }) => {
     setNigeriaFxSummary(current =>
@@ -1992,6 +2019,8 @@ export default function App() {
 
 
   useEffect(() => {
+    setTradeHistory([])
+    setTradeHistoryStatus('Loading this workspace trade history…')
     let cancelled = false
     let inFlight = false
     let timer: number | undefined
@@ -2029,7 +2058,7 @@ export default function App() {
       stop()
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [])
+  }, [activeWorkspaceId])
 
   useEffect(() => {
     // News is event-driven: backend scans publisher feeds and emits SSE updates.
@@ -2422,7 +2451,7 @@ export default function App() {
       stopPolling()
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [overlayEnabled])
+  }, [overlayEnabled, activeWorkspaceId])
 
   const saveDemoRisk = async (riskPct: number): Promise<number> => {
     const response = await demoApiFetch(API + '/api/v1/demo/risk?risk_pct=' + encodeURIComponent(riskPct), { method: 'POST' })
@@ -4144,6 +4173,7 @@ export default function App() {
       <div className="profile-settings-divider"></div>
       <div className="profile-account-subsection"><p className="eyebrow">WORKSPACE</p></div>
             <WorkspaceManager demoRiskPct={Number(demoAccount?.risk_per_trade_pct ?? 1)} maxOpenTrades={Number(demoAccount?.max_open_trades ?? 3)} demoAutoTradeEnabled={Boolean(demoAccount?.auto_trade)} demoAutoTradeBusy={demoBusy} demoAutoTradeCanToggle={Boolean(demoAccount)} demoAutoTradeMessage={demoAutoTradeMessage} onToggleDemoAutoTrade={toggleDemoAutoTrade} onSaveDemoRisk={saveDemoRisk} onSaveMaxOpenTrades={saveDemoMaxOpenTrades} />
+      <div className="settings-group"><span>Account access</span><p className="muted">Your workspaces and demo-trading histories are tied to your signed-in name.</p><SignOutButton /></div>
       <div className="settings-group"><span>Appearance</span><div className="settings-actions"><button type="button" className={themePreference === 'system' ? 'selected' : ''} aria-pressed={themePreference === 'system'} onClick={() => setThemePreference('system')}>🖥️ System</button><button type="button" className={themePreference === 'light' ? 'selected' : ''} aria-pressed={themePreference === 'light'} onClick={() => setThemePreference('light')}>☀️ Light mode</button><button type="button" className={themePreference === 'dark' ? 'selected' : ''} aria-pressed={themePreference === 'dark'} onClick={() => setThemePreference('dark')}>🌙 Dark mode</button></div><p className="muted">{themePreference === 'system' ? 'Follows your phone’s system appearance and updates automatically.' : 'Your theme choice is saved on this device and applied across every tab.'}</p></div>
       <div className="settings-group"><span>Default market</span><div className="settings-actions"><button className={symbol === 'XAUUSD' ? 'selected' : ''} onClick={() => switchMarket('XAUUSD')}>Gold · XAUUSD</button><button className={symbol === 'BTCUSD' ? 'selected' : ''} onClick={() => switchMarket('BTCUSD')}>Bitcoin · BTCUSD</button><button className={symbol === 'EURUSD' ? 'selected' : ''} onClick={() => switchMarket('EURUSD')}>EUR/USD</button><button className={symbol === 'GBPUSD' ? 'selected' : ''} onClick={() => switchMarket('GBPUSD')}>GBP/USD</button><button className={symbol === 'EURGBP' ? 'selected' : ''} onClick={() => switchMarket('EURGBP')}>EUR/GBP</button><button className={symbol === 'USDNGN' ? 'selected' : ''} onClick={() => switchMarket('USDNGN')}>USD/NGN</button></div></div>
       <div className="settings-group"><span>Analysis timeframe</span><div className="settings-actions">{(['5m','15m','1h','4h'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{formatTimeframeLabel(tf)}</button>)}</div></div>
