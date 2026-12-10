@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from app.setup_history import database_configured, _database_url, same_provider_source
 
 STARTING_BALANCE = 300_000.0
-V1_CLEAN_HISTORY_MIGRATION_ID = "tradesight-v1-clean-demo-history-2026-12-06"
+V1_CLEAN_HISTORY_MIGRATION_ID = "tradesight-v1-separated-ledgers-clean-start-2026-12-10"
 RISK_FRACTION = 0.01
 DEFAULT_RISK_PCT = RISK_FRACTION * 100
 MIN_RISK_PCT = 0.25
@@ -1606,15 +1606,12 @@ def process_demo_market(
         if managed_changed:
             account = _account(conn)
 
-        # Setup History is the durable source for exact levels and deduplication.
+        # Every generated signal is looked up in Setup History whether or not
+        # Auto Trade is enabled, so its execution decision is auditable.
         signal_key = None
         matched_setup = False
-        if side in {"BUY", "SELL"} and not account.get("auto_trade"):
-            diagnostics.update(
-                status="MANUAL_APPROVAL_REQUIRED",
-                reason="Auto Trade is OFF. Select Take This Trade to open this setup.",
-            )
-        elif account.get("auto_trade") and side in {"BUY", "SELL"}:
+        setup = None
+        if side in {"BUY", "SELL"}:
             if not signal_time:
                 diagnostics.update(
                     status="SKIPPED",
@@ -1629,11 +1626,25 @@ def process_demo_market(
                     setup = conn.execute(
                         """SELECT id, signal_key, symbol, timeframe, side, entry
                            FROM goldsight_setup_history
-                           WHERE signal_key=%s AND symbol=%s AND timeframe=%s AND side=%s""",
-                        (signal_key, symbol.upper(), timeframe.lower(), side),
+                           WHERE signal_key=%s AND UPPER(symbol)=UPPER(%s)
+                             AND LOWER(timeframe)=LOWER(%s) AND UPPER(side)=UPPER(%s)""",
+                        (signal_key, symbol, timeframe, side),
                     ).fetchone()
-                    if setup:
-                        matched_setup = True
+                    matched_setup = setup is not None
+                    if not setup:
+                        diagnostics.update(
+                            status="SETUP_NOT_PERSISTED",
+                            reason=(
+                                "The generated BUY/SELL signal could not be found in Setup History "
+                                f"({symbol} {timeframe} at {signal_time})."
+                            ),
+                        )
+                    elif not account.get("auto_trade"):
+                        diagnostics.update(
+                            status="MANUAL_APPROVAL_REQUIRED",
+                            reason="Auto Trade is OFF. The setup remains in Setup History and waits for manual approval.",
+                        )
+                    else:
                         result = conn.execute(
                             """INSERT INTO goldsight_demo_pending_orders
                                (signal_key,setup_id,symbol,timeframe,side,order_type,entry,created_at,status)
@@ -1648,14 +1659,8 @@ def process_demo_market(
                         queued_this_signal = result is not None
                         if result:
                             diagnostics.update(status="QUEUED", reason="Setup accepted for automatic demo execution.")
-                    else:
-                        diagnostics.update(
-                            status="SETUP_NOT_PERSISTED",
-                            reason=(
-                                "No Setup History record matched this exact signal "
-                                f"({symbol} {timeframe} {side} at {signal_time})."
-                            ),
-                        )
+                        else:
+                            diagnostics.update(status="ALREADY_QUEUED", reason="This setup already has a demo execution request; duplicate queueing was prevented.")
 
         should_drain_queue = (
             _queue_state is None
@@ -1671,7 +1676,7 @@ def process_demo_market(
         else:
             opened = 0
             remaining = int(_queue_state.get("remaining") or 0)
-        if signal_key and matched_setup:
+        if signal_key and matched_setup and account.get("auto_trade"):
             trade_row = conn.execute(
                 "SELECT id, status FROM goldsight_demo_trades WHERE signal_key=%s",
                 (signal_key,),
@@ -1690,6 +1695,18 @@ def process_demo_market(
             resolved = _demo_pending_result(trade_row, pending_row, open_count, same_symbol_open, _demo_open_trade_limit(account))
             if resolved:
                 diagnostics.update(status=resolved[0], reason=resolved[1])
+
+        if signal_key and matched_setup:
+            conn.execute(
+                """UPDATE goldsight_setup_history
+                   SET demo_execution_status=%s, demo_execution_reason=%s,
+                       demo_execution_updated_at=%s WHERE signal_key=%s""",
+                (
+                    str(diagnostics.get("status") or "NOT_EVALUATED")[:40],
+                    str(diagnostics.get("reason") or "")[:500] or None,
+                    now, signal_key,
+                ),
+            )
         elif side not in {"BUY", "SELL"} and diagnostics["status"] == "NOT_EVALUATED":
             diagnostics.update(status="NO_NEW_SETUP", reason="No BUY/SELL setup was supplied by this market scan.")
 
@@ -1938,6 +1955,13 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
                 contract_size, json.dumps([float(value) for value in targets[:4]]),
                 float(setup.get("confidence") or 0), True, execution_entry, 0.0, 0.0, 50.0,
             ),
+        )
+        conn.execute(
+            """UPDATE goldsight_setup_history
+               SET demo_execution_status='OPENED',
+                   demo_execution_reason='Demo trade opened manually after live quote, risk and margin validation.',
+                   demo_execution_updated_at=%s WHERE id=%s""",
+            (now, setup["id"]),
         )
         conn.commit()
     return get_demo_account()
@@ -2293,7 +2317,7 @@ def get_demo_account() -> dict[str, Any]:
                     d.setup_id IS NULL AND h.symbol=d.symbol AND h.timeframe=d.timeframe
                     AND h.side=d.side AND EXTRACT(EPOCH FROM h.signal_time)::BIGINT=d.signal_candle_time
                  )
-               ORDER BY d.opened_at DESC LIMIT 100"""
+               ORDER BY d.opened_at DESC LIMIT 200"""
         ).fetchall()
         pending_orders = conn.execute("SELECT * FROM goldsight_demo_pending_orders WHERE status='PENDING' ORDER BY created_at DESC LIMIT 100").fetchall()
         local_now = datetime.now(ZoneInfo("Africa/Lagos"))
@@ -2375,7 +2399,7 @@ def initialize_clean_v1_demo_history() -> dict[str, Any]:
         """)
         # Multiple API workers may start together. The advisory transaction
         # lock guarantees that this release migration can apply only once.
-        conn.execute("SELECT pg_advisory_xact_lock(20261206, 1)")
+        conn.execute("SELECT pg_advisory_xact_lock(20261210, 1)")
         applied = conn.execute(
             "SELECT migration_id FROM goldsight_app_migrations WHERE migration_id=%s",
             (V1_CLEAN_HISTORY_MIGRATION_ID,),
@@ -2386,10 +2410,41 @@ def initialize_clean_v1_demo_history() -> dict[str, Any]:
             conn.execute("SELECT id FROM goldsight_demo_account WHERE id=1 FOR UPDATE")
             conn.execute("LOCK TABLE goldsight_setup_history IN ACCESS EXCLUSIVE MODE")
 
-            # These are the only data stores reset by this migration.
-            # Trade-event rows are removed by the trade_id ON DELETE CASCADE FK.
-            # Remove only legacy setup and trade-outcome inbox entries.
-            # News and other non-trading notifications remain available.
+            # Preserve an immutable snapshot before the new V1 ledger starts.
+            # Archive tables are not read by the live app and remain available
+            # for root-cause comparison after the clean start.
+            archive_sources = (
+                ("tradesight_v1_archive_20261210_setup_history", "goldsight_setup_history"),
+                ("tradesight_v1_archive_20261210_demo_trades", "goldsight_demo_trades"),
+                ("tradesight_v1_archive_20261210_demo_trade_events", "goldsight_demo_trade_events"),
+                ("tradesight_v1_archive_20261210_pending_orders", "goldsight_demo_pending_orders"),
+                ("tradesight_v1_archive_20261210_trading_notifications", "goldsight_notifications"),
+            )
+            for archive_table, source_table in archive_sources:
+                conn.execute(
+                    f"CREATE TABLE IF NOT EXISTS {archive_table} AS SELECT * FROM {source_table} WHERE FALSE"
+                )
+                if source_table == "goldsight_notifications":
+                    conn.execute(
+                        f"""INSERT INTO {archive_table}
+                            SELECT * FROM {source_table}
+                            WHERE payload ? 'order_type'
+                               OR COALESCE(payload->>'type', '') = 'TRADE_OUTCOME'"""
+                    )
+                else:
+                    conn.execute(f"INSERT INTO {archive_table} SELECT * FROM {source_table}")
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS tradesight_v1_archive_20261210_demo_account
+                AS SELECT * FROM goldsight_demo_account WHERE FALSE
+            """)
+            conn.execute(
+                """INSERT INTO tradesight_v1_archive_20261210_demo_account
+                   SELECT * FROM goldsight_demo_account"""
+            )
+
+            # Clear only setup and demo records. Keep market data configuration,
+            # provider credentials, push subscriptions and non-trading alerts.
             conn.execute("""
                 DELETE FROM goldsight_notifications
                 WHERE payload ? 'order_type'
@@ -2399,10 +2454,12 @@ def initialize_clean_v1_demo_history() -> dict[str, Any]:
             conn.execute("DELETE FROM goldsight_demo_trades")
             conn.execute("DELETE FROM goldsight_setup_history")
 
-            # Preserve auto_trade and risk_per_trade_pct: they are user settings.
+            # Start with Auto Trade OFF so no positions open before the fresh
+            # release has been checked. Keep risk and max-position preferences.
             conn.execute(
-                "UPDATE goldsight_demo_account "
-                "SET balance=%s, starting_balance=%s, updated_at=%s WHERE id=1",
+                """UPDATE goldsight_demo_account
+                   SET balance=%s, starting_balance=%s, auto_trade=FALSE, updated_at=%s
+                   WHERE id=1""",
                 (STARTING_BALANCE, STARTING_BALANCE, now),
             )
             conn.execute(
@@ -2418,6 +2475,7 @@ def initialize_clean_v1_demo_history() -> dict[str, Any]:
         "migration_id": V1_CLEAN_HISTORY_MIGRATION_ID,
         "initialized": initialized,
         "starting_balance": STARTING_BALANCE,
+        "archived": True,
     }
 
 
