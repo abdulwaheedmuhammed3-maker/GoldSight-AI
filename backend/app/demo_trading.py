@@ -832,10 +832,11 @@ def initialize_demo_store() -> None:
             )
 
         now = datetime.now(timezone.utc)
-        conn.execute("""INSERT INTO goldsight_demo_account
-          (id,balance,starting_balance,auto_trade,created_at,updated_at)
-          VALUES (1,%s,%s,FALSE,%s,%s) ON CONFLICT (id) DO NOTHING
-        """, (STARTING_BALANCE, STARTING_BALANCE, now, now))
+        if _CURRENT_WORKSPACE_ID.get() == "legacy":
+            conn.execute("""INSERT INTO goldsight_demo_account
+              (id,balance,starting_balance,auto_trade,created_at,updated_at)
+              VALUES (1,%s,%s,FALSE,%s,%s) ON CONFLICT (workspace_id,id) DO NOTHING
+            """, (STARTING_BALANCE, STARTING_BALANCE, now, now))
         # Upgrade a legacy ₦100,000 account when it has no active or
         # settled trades. RESET rows are retained as audit history and must
         # not prevent the one-time starting-balance migration.
@@ -1345,7 +1346,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 if order_type != market_type:
                     conn.execute("""INSERT INTO goldsight_demo_pending_orders
                       (signal_key,setup_id,symbol,timeframe,side,order_type,entry,created_at,status)
-                      VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'PENDING') ON CONFLICT (signal_key) DO NOTHING""",
+                      VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'PENDING') ON CONFLICT (workspace_id,signal_key) DO NOTHING""",
                       (saved_setup['signal_key'],saved_setup['id'],symbol,timeframe,saved_setup['side'],order_type,float(saved_setup['entry']),now))
                     queued_pending = True
                     diagnostics.update(status='PENDING', reason=order_type + ' placed; waiting for live price to reach entry.', order_type=order_type, entry=float(saved_setup['entry']))
@@ -1447,7 +1448,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                         signal_candle_time = int(signal_dt.timestamp())
                         conn.execute("""INSERT INTO goldsight_demo_trades
                           (setup_id,signal_key,symbol,timeframe,side,entry,stop_loss,take_profit,risk_amount,status,opened_at,signal_candle_time,lot_size,estimated_margin,quote_to_account_rate,contract_size,target_levels,confidence,staged_management,last_mark_price,tp1_close_pct,tp2_close_pct,tp3_close_pct)
-                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (signal_key) DO NOTHING""",
+                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (workspace_id,signal_key) DO NOTHING""",
                           (saved_setup["id"], key, symbol, timeframe, side, float(entry), float(stop), float(targets[0]),
                            float(sizing["estimated_loss"]), now, signal_candle_time,
                            float(sizing["recommended_lot"]), float(sizing["estimated_margin"]), fx_rate, contract_size,
@@ -1633,7 +1634,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
                 estimated_margin,quote_to_account_rate,contract_size,target_levels,
                 confidence,staged_management,last_mark_price,tp1_close_pct,tp2_close_pct,tp3_close_pct)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-               ON CONFLICT (signal_key) DO NOTHING
+               ON CONFLICT (workspace_id,signal_key) DO NOTHING
                RETURNING id""",
             (
                 queued["setup_id"], queued["signal_key"], symbol, timeframe, side,
@@ -1761,7 +1762,7 @@ def process_demo_market(
                             """INSERT INTO goldsight_demo_pending_orders
                                (signal_key,setup_id,symbol,timeframe,side,order_type,entry,created_at,status)
                                VALUES (%s,%s,%s,%s,%s,'AUTO',%s,%s,'PENDING')
-                               ON CONFLICT (signal_key) DO NOTHING
+                               ON CONFLICT (workspace_id,signal_key) DO NOTHING
                                RETURNING id""",
                             (
                                 setup["signal_key"], setup["id"], setup["symbol"],
@@ -1834,6 +1835,7 @@ def process_demo_market(
 def process_demo_market_batch(
     items: list[tuple[str, str, dict[str, Any], bool]],
     _connection=None,
+    _workspace_dispatch: bool = True,
 ) -> dict[str, Any]:
     """Process one recorder cycle on one PostgreSQL connection.
 
@@ -1844,6 +1846,30 @@ def process_demo_market_batch(
     from time import perf_counter
 
     batch_started = perf_counter()
+    if _workspace_dispatch and _connection is None and _CURRENT_WORKSPACE_ID.get() == "legacy":
+        try:
+            from app.auth import list_workspace_ids
+            workspace_ids = list_workspace_ids()
+        except Exception:
+            logger.exception("Could not enumerate user workspaces for demo scanning.")
+            workspace_ids = []
+        if workspace_ids:
+            durations = []
+            item_durations = [0.0] * len(items)
+            for workspace_id in workspace_ids:
+                with demo_workspace_scope(workspace_id):
+                    metrics = process_demo_market_batch(
+                        items, _workspace_dispatch=False,
+                    )
+                durations.append(float(metrics.get("duration_seconds") or 0.0))
+                for index, duration in enumerate(metrics.get("item_durations_seconds") or []):
+                    if index < len(item_durations):
+                        item_durations[index] += float(duration or 0.0)
+            return {
+                "duration_seconds": round(perf_counter() - batch_started, 3),
+                "item_durations_seconds": [round(value, 3) for value in item_durations],
+                "workspaces_processed": len(workspace_ids),
+            }
     item_durations: list[float] = []
     if not items:
         return {"duration_seconds": 0.0, "item_durations_seconds": []}
@@ -1911,11 +1937,33 @@ def get_demo_management_symbols(_connection=None) -> list[str]:
     })
 
 
-def process_demo_quote_management_batch() -> dict[str, Any]:
+def process_demo_quote_management_batch(_workspace_dispatch: bool = True) -> dict[str, Any]:
     """Manage open demo positions and queued entries from fresh tracked quotes."""
     from time import perf_counter
 
     batch_started = perf_counter()
+    if _workspace_dispatch and _CURRENT_WORKSPACE_ID.get() == "legacy":
+        try:
+            from app.auth import list_workspace_ids
+            workspace_ids = list_workspace_ids()
+        except Exception:
+            logger.exception("Could not enumerate user workspaces for quote management.")
+            workspace_ids = []
+        if workspace_ids:
+            results = []
+            for workspace_id in workspace_ids:
+                with demo_workspace_scope(workspace_id):
+                    results.append(process_demo_quote_management_batch(_workspace_dispatch=False))
+            active_symbols = sorted({symbol for result in results for symbol in result.get("symbols", [])})
+            return {
+                "duration_seconds": round(perf_counter() - batch_started, 3),
+                "item_durations_seconds": [
+                    float(value) for result in results for value in result.get("item_durations_seconds", [])
+                ],
+                "symbols": active_symbols,
+                "status": "MANAGED" if active_symbols else "IDLE",
+                "workspaces_processed": len(workspace_ids),
+            }
     if not database_configured():
         return {
             "duration_seconds": 0.0,
