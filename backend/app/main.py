@@ -51,7 +51,7 @@ import logging
 
 from app.auth import (
     initialize_auth_store, register_user, login_user, authenticate_session,
-    logout_session, list_workspaces, get_workspace, create_workspace, delete_workspace,
+    logout_session, list_workspaces, get_workspace, create_workspace, update_workspace, delete_workspace,
 )
 
 LOGGER = logging.getLogger("tradesight.market_data")
@@ -84,6 +84,13 @@ class AuthRegisterRequest(AuthRequest):
 class WorkspaceCreateRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=48)
     starting_balance: float = Field(default=300000, gt=0, le=1_000_000_000_000)
+
+
+class WorkspaceUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=48)
+    broker: str | None = None
+    accountType: str | None = None
+    symbols: list[str] | None = None
 
 
 class DemoAccountCreateRequest(BaseModel):
@@ -1577,6 +1584,26 @@ def auth_create_workspace(
     except Exception as exc:
         logger.exception("Could not create workspace.")
         raise HTTPException(status_code=503, detail="Could not create the workspace trading account.") from exc
+
+
+@app.patch("/api/v1/auth/workspaces/{workspace_id}")
+def auth_update_workspace(
+    workspace_id: str,
+    payload: WorkspaceUpdateRequest,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    user = _read_authenticated_user(x_demo_write_token)
+    try:
+        item = update_workspace(user["id"], workspace_id, payload.model_dump(exclude_unset=True))
+        if not item:
+            raise HTTPException(status_code=404, detail="Workspace not found.")
+        return {
+            "id": item["id"], "name": item["name"], "broker": item["broker"],
+            "accountType": item["account_type"], "symbols": item["symbols"],
+            "createdAt": item["created_at"].isoformat(),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.delete("/api/v1/auth/workspaces/{workspace_id}")
