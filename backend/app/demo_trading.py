@@ -2041,11 +2041,11 @@ def take_demo_setup(setup_id: int, device_id: str) -> dict[str, Any]:
         )
         # Shared Setup History cannot represent execution state for several devices.
         conn.commit()
-    return get_demo_account()
+    return get_demo_account(device_id)
 
 
 
-def close_demo_trade(trade_id: int) -> dict[str, Any]:
+def close_demo_trade(trade_id: int, device_id: str) -> dict[str, Any]:
     """Manually close an open paper position at the latest available demo mark."""
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
@@ -2158,7 +2158,7 @@ def set_demo_automation(enabled: bool, device_id: str) -> dict[str, Any]:
         if not updated:
             raise RuntimeError("Demo account is not initialized.")
         conn.commit()
-    return get_demo_account()
+    return get_demo_account(device_id)
 
 def _recover_legacy_break_even_demo_trades(conn) -> int:
     """Reconcile legacy break-even exits against the exact linked setup history.
