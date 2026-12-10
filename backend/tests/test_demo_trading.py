@@ -22,7 +22,23 @@ def test_demo_open_trade_limit_is_configurable_from_one_to_three() -> None:
         raise AssertionError(f"Invalid open-trade limit should be rejected: {invalid!r}")
 
 
-def test_demo_account_uses_nigerian_retail_starting_balance() -> None:
+def test_new_demo_accounts_use_a_user_selected_balance_not_a_shared_default() -> None:
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    initialization = code[
+        code.index("def initialize_demo_store("):
+        code.index("\ndef create_demo_account(")
+    ]
+    creator = code[
+        code.index("def create_demo_account("):
+        code.index("\ndef _account(")
+    ]
+    assert "INSERT INTO goldsight_demo_account" not in initialization
+    assert "starting_balance: Any" in creator
+    assert "balance,starting_balance" in creator
+    # The 300k constant is retained only for the already-recorded legacy cleanup.
     assert STARTING_BALANCE == 300_000.0
 
 
