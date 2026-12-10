@@ -112,7 +112,7 @@ for permission in ("android.permission.USE_BIOMETRIC", "android.permission.USE_F
         application_index = manifest_text.find("<application")
         if application_index < 0:
             raise SystemExit("AndroidManifest.xml has no application element.")
-        manifest_text = manifest_text[:application_index] + "    " + marker + "\\n    " + manifest_text[application_index:]
+        manifest_text = manifest_text[:application_index] + "    " + marker + "\n    " + manifest_text[application_index:]
 manifest_text = re.sub(r'android:icon="[^"]+"', 'android:icon="@mipmap/ic_launcher"', manifest_text)
 # Route background Firebase notification payloads to the same high-importance
 # channel created by the Capacitor app at startup. Keep this id in sync with App.tsx.
