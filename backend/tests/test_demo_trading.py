@@ -151,13 +151,18 @@ def test_v1_clean_history_migration_is_one_time_and_preserves_preferences() -> N
     assert 'DELETE FROM goldsight_demo_pending_orders' in migration
     assert 'DELETE FROM goldsight_demo_trades' in migration
     assert 'DELETE FROM goldsight_setup_history' in migration
+    assert "tradesight_v1_archive_20261210_setup_history" in migration
+    assert "tradesight_v1_archive_20261210_demo_trades" in migration
+    assert "tradesight_v1_archive_20261210_demo_trade_events" in migration
+    assert "tradesight_v1_archive_20261210_demo_account" in migration
     assert "DELETE FROM goldsight_notifications" in migration
     assert "payload ? 'order_type'" in migration
     assert "TRADE_OUTCOME" in migration
     assert 'ON DELETE CASCADE' in source
     assert 'SET balance=%s, starting_balance=%s, updated_at=%s WHERE id=1' in migration
-    assert 'auto_trade=' not in migration
+    assert 'auto_trade=FALSE' in migration
     assert 'risk_per_trade_pct=' not in migration
+    assert 'SET balance=%s, starting_balance=%s, auto_trade=FALSE, updated_at=%s' in migration
 
     startup = (root / "app" / "main.py").read_text(encoding="utf-8")
     assert 'run_stage("v1_clean_demo_history", initialize_v1_clean_demo_history, threaded=True)' in startup
@@ -172,7 +177,7 @@ def test_v1_client_clean_start_removes_only_history_and_demo_snapshot_caches() -
 
     assert "goldsight-setup-history-cache" in helper
     assert "goldsight-demo-account-snapshot-v1" in helper
-    assert "tradesight-v1-clean-demo-history-2026-12-06" in helper
+    assert "tradesight-v1-separated-ledgers-clean-start-2026-12-10" in helper
     assert "localStorage.clear(" not in helper
     assert "deleteDatabase(" not in helper
     assert "initializeV1CleanHistoryClientCaches()" in entrypoint
