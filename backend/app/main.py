@@ -1481,6 +1481,18 @@ def notification_history(
 
 
 
+def _require_tradesight_device_id(raw_device_id: str | None) -> str:
+    """Validate the persistent UUID sent by this V1 app installation."""
+    import uuid
+    try:
+        value = str(raw_device_id or "").strip().lower()
+        if str(uuid.UUID(value)) != value:
+            raise ValueError("Non-canonical UUID")
+        return value
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(status_code=400, detail="A valid TradeSight device ID is required. Update and reopen the V1 app.")
+
+
 @app.get("/api/v1/demo/sizing-preview")
 def demo_sizing_preview_endpoint(
     symbol: str = Query(..., min_length=3, max_length=8),
@@ -1489,33 +1501,31 @@ def demo_sizing_preview_endpoint(
     stop_loss: float = Query(..., gt=0),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
     x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
 ):
-    """Read-only preview of fixed demo lot risk, NGN conversion and margin capacity."""
+    """Read-only preview using this device's own demo account and risk budget."""
     _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    device_id = _require_tradesight_device_id(x_tradesight_device_id)
     from app.demo_trading import get_demo_account, demo_sizing_preview
     try:
-        account = get_demo_account()
-        used_margin = sum(
-            float(trade.get("estimated_margin") or 0)
-            for trade in account.get("trades", [])
-            if trade.get("status") == "OPEN"
-        )
+        account = get_demo_account(device_id)
+        if not account.get("account_exists"):
+            raise HTTPException(status_code=409, detail="Create this device's demo account before previewing trade risk.")
+        used_margin = sum(float(trade.get("estimated_margin") or 0) for trade in account.get("trades", []) if trade.get("status") == "OPEN")
         preview = demo_sizing_preview(
             symbol=symbol, side=side, entry=entry, stop_loss=stop_loss,
             balance=float(account["balance"]), used_margin=used_margin,
             risk_pct=float(account.get("risk_per_trade_pct") or 1.0),
         )
         return {
-            "status": "ok",
-            "account_currency": account.get("currency", "NGN"),
-            "account_balance_ngn": account["balance"],
-            "open_positions": account["open_count"],
-            "max_open_positions": account["max_open_trades"],
-            "risk_per_trade_pct": account["risk_per_trade_pct"],
-            "max_margin_utilization_pct": account["max_margin_utilization_pct"],
-            "preview": preview,
+            "status": "ok", "account_currency": account.get("currency", "NGN"),
+            "account_balance_ngn": account["balance"], "open_positions": account["open_count"],
+            "max_open_positions": account["max_open_trades"], "risk_per_trade_pct": account["risk_per_trade_pct"],
+            "max_margin_utilization_pct": account["max_margin_utilization_pct"], "preview": preview,
             "note": "Read-only estimate; no demo position is opened. Market spread, commission, swap and slippage are not modeled.",
         }
+    except HTTPException:
+        raise
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -1523,13 +1533,37 @@ def demo_sizing_preview_endpoint(
 
 
 @app.get("/api/v1/demo/account")
-def demo_account(x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+def demo_account(
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+):
     _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    device_id = _require_tradesight_device_id(x_tradesight_device_id)
     from app.demo_trading import get_demo_account
     try:
-        return get_demo_account()
+        return get_demo_account(device_id)
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Demo account unavailable: {exc}") from exc
+
+
+@app.post("/api/v1/demo/account")
+def create_demo_account_endpoint(
+    starting_balance: float = Query(..., gt=0, le=1_000_000_000_000),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+):
+    """Create this installation's paper account using the amount entered by its user."""
+    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    device_id = _require_tradesight_device_id(x_tradesight_device_id)
+    from app.demo_trading import create_demo_account
+    try:
+        return create_demo_account(device_id, starting_balance)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not create this device's demo account.") from exc
 
 
 @app.get("/api/v1/demo/trades/history")
@@ -1538,42 +1572,47 @@ def demo_trade_history(
     offset: int = Query(0, ge=0),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
     x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
 ):
     _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    device_id = _require_tradesight_device_id(x_tradesight_device_id)
     from app.demo_trading import list_demo_trade_history
     try:
-        return list_demo_trade_history(limit=limit, offset=offset)
+        return list_demo_trade_history(limit=limit, offset=offset, device_id=device_id)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Demo trade history is unavailable.") from exc
 
 
 @app.post("/api/v1/demo/trades/{setup_id}/take")
-def take_demo_trade(setup_id: int, x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+def take_demo_trade(
+    setup_id: int,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+):
     _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    device_id = _require_tradesight_device_id(x_tradesight_device_id)
     from app.demo_trading import take_demo_setup
     try:
-        return take_demo_setup(setup_id)
+        return take_demo_setup(setup_id, device_id)
     except ValueError as exc:
-        # Manual rejection stays attached to the generated signal; it never
-        # becomes a row in Trade History because no demo position was opened.
-        try:
-            from app.setup_history import update_setup_demo_execution_by_id
-            reason = str(exc)
-            state = "ALREADY_EXECUTED" if "already been taken" in reason.lower() else "REJECTED"
-            update_setup_demo_execution_by_id(setup_id, state, reason)
-        except Exception:
-            logger.exception("Could not persist manual demo rejection for setup %s.", setup_id)
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not open the selected demo trade.") from exc
 
 
 @app.post("/api/v1/demo/trades/{trade_id}/exit")
-def exit_demo_trade(trade_id: int, x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+def exit_demo_trade(
+    trade_id: int,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+):
     _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    device_id = _require_tradesight_device_id(x_tradesight_device_id)
     from app.demo_trading import close_demo_trade
     try:
-        return close_demo_trade(trade_id)
+        return close_demo_trade(trade_id, device_id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
@@ -1581,12 +1620,17 @@ def exit_demo_trade(trade_id: int, x_demo_write_token: str | None = Header(defau
 
 
 @app.post("/api/v1/demo/risk")
-def demo_risk(risk_pct: float = Query(..., ge=0.25, le=5.0), x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+def demo_risk(
+    risk_pct: float = Query(..., ge=0.25, le=5.0),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+):
     _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    """Update the account-wide demo risk cap; this never sends broker orders."""
+    device_id = _require_tradesight_device_id(x_tradesight_device_id)
     from app.demo_trading import set_demo_risk
     try:
-        return set_demo_risk(risk_pct)
+        return set_demo_risk(risk_pct, device_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -1598,12 +1642,13 @@ def demo_max_open_trades(
     max_open_trades: int = Query(..., ge=1, le=3),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
     x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
 ):
     _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    """Update the account-wide demo concurrent position cap; no broker orders are sent."""
+    device_id = _require_tradesight_device_id(x_tradesight_device_id)
     from app.demo_trading import set_demo_max_open_trades
     try:
-        return set_demo_max_open_trades(max_open_trades)
+        return set_demo_max_open_trades(max_open_trades, device_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
@@ -1611,29 +1656,34 @@ def demo_max_open_trades(
 
 
 @app.post("/api/v1/demo/automation")
-def demo_automation(enabled: bool = Query(...), x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
+def demo_automation(
+    enabled: bool = Query(...),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+):
     _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    """Turn demo auto-execution on or off; this never sends broker orders."""
+    device_id = _require_tradesight_device_id(x_tradesight_device_id)
     from app.demo_trading import set_demo_automation
     try:
-        return set_demo_automation(enabled)
+        return set_demo_automation(enabled, device_id)
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Could not update demo automation: {exc}") from exc
 
 
 @app.post("/api/v1/demo/reset")
-def demo_reset(x_demo_reset_token: str | None = Header(default=None, alias="X-Demo-Reset-Token")):
-    # The demo account is shared at database level. Never expose a public reset.
-    configured_token = os.getenv("DEMO_RESET_TOKEN", "")
-    if len(configured_token) < 24:
-        raise HTTPException(status_code=503, detail="Demo reset is locked. Configure a strong DEMO_RESET_TOKEN in the backend environment.")
-    if not x_demo_reset_token or not hmac.compare_digest(x_demo_reset_token, configured_token):
-        raise HTTPException(status_code=403, detail="Demo reset authorization failed.")
+def demo_reset(
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+):
+    """Reset only the requesting device's account, never any other device."""
+    _require_demo_write_token(x_demo_write_token)
+    device_id = _require_tradesight_device_id(x_tradesight_device_id)
     from app.demo_trading import reset_demo_account
     try:
-        return reset_demo_account()
+        return reset_demo_account(device_id)
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Demo account reset failed: {exc}") from exc
+        raise HTTPException(status_code=503, detail="This device's demo account could not be reset.") from exc
 
 
 @app.get("/api/v1/risk/profile")
