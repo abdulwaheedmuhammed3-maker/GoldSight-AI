@@ -1504,12 +1504,16 @@ def demo_sizing_preview_endpoint(
     stop_loss: float = Query(..., gt=0),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
     x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
 ):
-    """Read-only preview of fixed demo lot risk, NGN conversion and margin capacity."""
+    """Read-only preview of this device's demo risk, NGN conversion and margin capacity."""
     _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    device_id = _require_demo_device_id(x_tradesight_device_id)
     from app.demo_trading import get_demo_account, demo_sizing_preview
     try:
-        account = get_demo_account()
+        account = get_demo_account(device_id)
+        if account.get("status") != "ok":
+            raise ValueError("Create this device's demo account before previewing trade risk.")
         used_margin = sum(
             float(trade.get("estimated_margin") or 0)
             for trade in account.get("trades", [])
