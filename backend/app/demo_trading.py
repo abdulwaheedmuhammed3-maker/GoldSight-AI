@@ -818,6 +818,26 @@ def initialize_demo_store() -> None:
                 f"ALTER TABLE {table} ALTER COLUMN workspace_id SET DEFAULT NULLIF(current_setting('tradesight.workspace_id', true), '')"
             )
 
+        # Preserve every account created by the former device-scoped release.
+        # The first registered owner will receive one workspace per imported device
+        # ledger; the reserved legacy account remains the primary Personal Trading workspace.
+        for table in (
+            "goldsight_demo_account", "goldsight_demo_trades",
+            "goldsight_demo_pending_orders",
+        ):
+            conn.execute(
+                f"""UPDATE {table}
+                    SET workspace_id='legacy-device-' || device_id
+                    WHERE device_id IS NOT NULL AND device_id <> '__legacy__'
+                      AND workspace_id='legacy'"""
+            )
+        conn.execute("""
+            UPDATE goldsight_demo_trade_events e
+            SET workspace_id=d.workspace_id
+            FROM goldsight_demo_trades d
+            WHERE e.trade_id=d.id AND e.workspace_id='legacy'
+              AND d.workspace_id <> 'legacy'
+        """)
         conn.execute("ALTER TABLE goldsight_demo_account DROP CONSTRAINT IF EXISTS goldsight_demo_account_pkey")
         conn.execute(
             "ALTER TABLE goldsight_demo_account ADD CONSTRAINT goldsight_demo_account_pkey PRIMARY KEY (workspace_id,id)"
