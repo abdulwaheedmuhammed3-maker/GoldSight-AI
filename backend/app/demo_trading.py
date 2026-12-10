@@ -797,6 +797,7 @@ def initialize_demo_store() -> None:
             "goldsight_demo_account", "goldsight_demo_trades",
             "goldsight_demo_trade_events", "goldsight_demo_pending_orders",
         ):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS device_id TEXT")
             conn.execute(f"DROP POLICY IF EXISTS {table}_device_isolation ON {table}")
             conn.execute(f"ALTER TABLE {table} ALTER COLUMN device_id DROP NOT NULL")
             conn.execute(f"ALTER TABLE {table} ALTER COLUMN device_id DROP DEFAULT")
