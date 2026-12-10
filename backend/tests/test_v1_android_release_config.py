@@ -66,6 +66,12 @@ def test_v1_android_session_uses_keystore_backed_encryption_and_pin_fallback() -
     assert "window.localStorage.setItem(LEGACY_TOKEN_KEY" not in demo_api
     assert "PIN" in auth_gate
     assert "authenticateBiometricUnlock" in auth_gate
+    assert "android.hardware.biometrics.BiometricManager" in plugin
+    assert "BiometricManager.Authenticators.BIOMETRIC_STRONG" in plugin
+    assert "android.hardware.fingerprint.FingerprintManager" not in plugin
+    android_prepare = (REPOSITORY_ROOT / "frontend/scripts/prepare-android.py").read_text(encoding="utf-8")
+    assert "android.permission.USE_BIOMETRIC" in android_prepare
+    assert "android.permission.USE_FINGERPRINT" not in android_prepare
 
 
 def test_v1_private_push_routes_require_the_shared_demo_access_key() -> None:
