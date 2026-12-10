@@ -6,6 +6,7 @@ from contextvars import ContextVar, Token
 from contextlib import contextmanager
 import math
 import os
+import threading
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -44,6 +45,11 @@ DEMO_MAX_DYNAMIC_LOT = 1000.0
 DEMO_VOLUME_STEP = 0.01
 
 logger = logging.getLogger(__name__)
+
+# The demo schema migration is expensive and belongs to startup, not user requests.
+# Guard it across recorder, startup, and account-creation calls in this process.
+_DEMO_STORE_INIT_LOCK = threading.Lock()
+_DEMO_STORE_INITIALIZED = False
 
 # Every demo database connection is scoped to one authenticated workspace.
 # "legacy" is retained for the first account on upgraded installs.
@@ -697,6 +703,24 @@ def demo_sizing_preview(
     }
 
 def initialize_demo_store() -> None:
+    """Initialize the demo schema once per API process.
+
+    Startup calls this before serving requests. Account creation and the
+    background recorder may also call it defensively; after the first
+    successful migration those calls must be an O(1) no-op, not replay DDL,
+    rebuild indexes, or reacquire table locks during a user's signup.
+    """
+    global _DEMO_STORE_INITIALIZED
+    if _DEMO_STORE_INITIALIZED or not database_configured():
+        return
+    with _DEMO_STORE_INIT_LOCK:
+        if _DEMO_STORE_INITIALIZED or not database_configured():
+            return
+        _initialize_demo_store_schema()
+        _DEMO_STORE_INITIALIZED = True
+
+
+def _initialize_demo_store_schema() -> None:
     if not database_configured():
         return
     with _connect() as conn:
