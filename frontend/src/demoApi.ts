@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core'
 import { Dialog } from '@capacitor/dialog'
 import { readDemoWriteToken, saveDemoWriteToken, clearDemoWriteToken } from './market-data/secure-credentials'
 
-const V1_CLEAN_HISTORY_CACHE_MARKER = 'tradesight-v1-clean-demo-history-2026-12-06';
+const V1_CLEAN_HISTORY_CACHE_MARKER = 'tradesight-v1-separated-ledgers-clean-start-2026-12-10';
 
 /**
  * Drop only V1's cached setup list and cached demo-account snapshot on the
