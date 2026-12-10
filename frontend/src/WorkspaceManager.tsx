@@ -213,7 +213,7 @@ export default function WorkspaceManager({ demoRiskPct, maxOpenTrades, demoAutoT
       <input className="workspace-risk-slider" id="workspace-risk" aria-label="Demo risk per trade" type="range" min="0.25" max="5" step="0.25" value={riskDraft} onChange={event => { setRiskDraft(Number(event.target.value)); setRiskDirty(true) }} />
       <div className="workspace-range-labels"><span>0.25% · Conservative</span><span>5% · Maximum</span></div>
       <p className="workspace-helper">Choose a risk, then tap Apply to save it to the shared trading account. The Trade dashboard and new automatic/manual entries use the saved value. Forex lot sizes are calculated within this budget; fixed XAUUSD 0.01 and BTCUSD 0.03 volumes are rejected when they exceed it.</p>
-      <button type="button" className="workspace-create-button" disabled={riskSaving || !riskDirty} onClick={() => void saveDemoRisk()}>{riskSaving ? 'Applying…' : riskDirty ? 'Apply ' + formatRisk(riskDraft) + '% risk setting' : 'Risk saved · ' + formatRisk(demoRiskPct) + '%'}</button>
+      <button type="button" className="workspace-create-button" disabled={riskSaving || !riskDirty || !demoAutoTradeCanToggle} onClick={() => void saveDemoRisk()}>{riskSaving ? 'Applying…' : riskDirty ? 'Apply ' + formatRisk(riskDraft) + '% risk setting' : 'Risk saved · ' + formatRisk(demoRiskPct) + '%'}</button>
     </section>
 
     <section className="workspace-section" aria-label="Maximum open demo trades">
@@ -228,7 +228,7 @@ export default function WorkspaceManager({ demoRiskPct, maxOpenTrades, demoAutoT
       <input className="workspace-risk-slider" id="workspace-max-open-trades" aria-label="Maximum open demo trades" type="range" min="1" max="3" step="1" value={maxOpenDraft} onChange={event => { setMaxOpenDraft(Number(event.target.value)); setMaxOpenDirty(true) }} />
       <div className="workspace-range-labels"><span>1 · One position</span><span>3 · Maximum</span></div>
       <p className="workspace-helper">TradeSight will not open more than this number of simultaneous demo positions. Existing positions are not closed if you lower the limit; new entries wait until open positions fall below the selected limit.</p>
-      <button type="button" className="workspace-create-button" disabled={maxOpenSaving || !maxOpenDirty} onClick={() => void saveMaxOpenTrades()}>{maxOpenSaving ? 'Applying…' : maxOpenDirty ? 'Apply ' + maxOpenDraft + ' open-trade limit' : 'Limit saved · ' + maxOpenTrades}</button>
+      <button type="button" className="workspace-create-button" disabled={maxOpenSaving || !maxOpenDirty || !demoAutoTradeCanToggle} onClick={() => void saveMaxOpenTrades()}>{maxOpenSaving ? 'Applying…' : maxOpenDirty ? 'Apply ' + maxOpenDraft + ' open-trade limit' : 'Limit saved · ' + maxOpenTrades}</button>
     </section>
 
     <section className="workspace-section" aria-label="Markets">
