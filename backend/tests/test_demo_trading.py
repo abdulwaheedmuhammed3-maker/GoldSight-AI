@@ -308,13 +308,12 @@ def test_demo_entry_uses_persisted_setup_levels_and_signal_identity() -> None:
     assert 'setup["id"]' in process
     assert 'setup["entry"]' in process
     assert "INSERT INTO goldsight_demo_pending_orders" in process
-    assert "ON CONFLICT (signal_key) DO NOTHING" in process
-    # Auto Trade OFF and automatic rejection decisions are written against the
-    # original setup; they never create a demo trade row.
+    assert "ON CONFLICT (workspace_id,signal_key) DO NOTHING" in process
+    # Auto Trade OFF and automatic rejection decisions are stored in the active
+    # workspace overlay, not written onto shared market-signal history.
     assert "MANUAL_APPROVAL_REQUIRED" in process
-    assert "demo_execution_status" in process
-    assert "demo_execution_reason" in process
-    assert "UPDATE goldsight_setup_history" in process
+    assert "save_workspace_setup_execution(" in process
+    assert "UPDATE goldsight_setup_history" not in process
 
 
 def test_demo_entry_queue_enforces_expiry_risk_margin_and_position_limits() -> None:
@@ -526,8 +525,8 @@ def test_demo_auto_execution_obeys_settings_toggle() -> None:
     assert 'if should_drain_queue and account.get("auto_trade")' in process
     assert "MANUAL_APPROVAL_REQUIRED" in process
     assert "SETUP_NOT_PERSISTED" in process
-    assert "UPDATE goldsight_setup_history" in process
-    assert "demo_execution_status" in process
+    assert "save_workspace_setup_execution(" in process
+    assert "UPDATE goldsight_setup_history" not in process
     assert "Auto Trade is OFF" in process
     assert 'account["auto_trade"]' not in process
     assert "get_tracked_quote" not in process
