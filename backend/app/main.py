@@ -49,6 +49,11 @@ from app.binance_proxy import router as binance_direct_feed_router, stop_binance
 
 import logging
 
+from app.auth import (
+    initialize_auth_store, register_user, login_user, authenticate_session,
+    logout_session, list_workspaces, get_workspace, create_workspace, delete_workspace,
+)
+
 LOGGER = logging.getLogger("tradesight.market_data")
 _CLOSED_HISTORY_ERROR_LOCK = Lock()
 _CLOSED_HISTORY_LAST_ERRORS: dict[tuple[str, str], str] = {}
@@ -67,27 +72,61 @@ def _log_closed_market_history_failure(symbol: str, timeframe: str, detail: str)
     )
 
 
+class AuthRequest(BaseModel):
+    name: str = Field(..., min_length=3, max_length=40)
+    pin: str = Field(..., pattern=r"^\d{4}$")
+
+
+class AuthRegisterRequest(AuthRequest):
+    starting_balance: float = Field(default=300000, gt=0, le=1_000_000_000_000)
+
+
+class WorkspaceCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=48)
+    starting_balance: float = Field(default=300000, gt=0, le=1_000_000_000_000)
+
+
+class DemoAccountCreateRequest(BaseModel):
+    starting_balance: float = Field(..., gt=0, le=1_000_000_000_000)
+
+
+def _require_workspace_demo_scope(session_token: str | None, workspace_id: str | None):
+    """Authenticate a real user and prove ownership of the requested workspace."""
+    try:
+        user = authenticate_session(session_token)
+    except (PermissionError, RuntimeError) as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    if not workspace_id:
+        raise HTTPException(status_code=400, detail="Select a workspace before opening its trading account.")
+    workspace = get_workspace(user["id"], workspace_id)
+    if not workspace:
+        raise HTTPException(status_code=403, detail="You do not own this workspace.")
+    from app.demo_trading import demo_workspace_scope
+    return user, workspace, demo_workspace_scope(workspace_id)
+
+
+def _read_authenticated_user(session_token: str | None):
+    try:
+        return authenticate_session(session_token)
+    except (PermissionError, RuntimeError) as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
 LIVE_QUOTE_MAX_AGE_SECONDS = 60
 
 DEMO_WRITE_TOKEN_MIN_LENGTH = 24
 
 
-def _require_demo_write_token(supplied_token: str | None) -> None:
-    """Protect shared demo-account state and private setup history.
-
-    DEMO_WRITE_TOKEN is the dedicated key for shared demo reads and writes.
-    DEMO_RESET_TOKEN remains a separate key for destructive account resets.
-    DEMO_API_TOKEN is intentionally not accepted as a fallback.
-    """
-    # The write key must never grant permission to reset the account.
+def _require_demo_write_token(supplied_token: str | None) -> dict | None:
+    """Accept a valid user session; retain the old server key for admin/legacy tooling."""
+    try:
+        return authenticate_session(supplied_token)
+    except (PermissionError, RuntimeError):
+        pass
     configured_token = os.getenv("DEMO_WRITE_TOKEN", "").strip()
-    if len(configured_token) < DEMO_WRITE_TOKEN_MIN_LENGTH:
-        raise HTTPException(
-            status_code=503,
-            detail="Shared demo access is locked. Configure DEMO_WRITE_TOKEN in the backend environment.",
-        )
-    if not supplied_token or not hmac.compare_digest(supplied_token, configured_token):
-        raise HTTPException(status_code=403, detail="Demo write authorization failed.")
+    if len(configured_token) >= DEMO_WRITE_TOKEN_MIN_LENGTH and supplied_token and hmac.compare_digest(supplied_token, configured_token):
+        return None
+    raise HTTPException(status_code=401, detail="Sign in with your TradeSight name and PIN.")
 
 
 # Coalesce concurrent internal V1 scanner requests for the same instrument.
@@ -1461,6 +1500,97 @@ def push_fcm_test(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+
+
+@app.post("/api/v1/auth/register")
+def auth_register(payload: AuthRegisterRequest):
+    try:
+        initialize_auth_store()
+        result = register_user(payload.name, payload.pin)
+        from app.demo_trading import demo_workspace_scope, demo_account_exists, create_demo_account, get_demo_account
+        with demo_workspace_scope(result["active_workspace_id"]):
+            if not demo_account_exists():
+                create_demo_account(payload.starting_balance)
+            result["account"] = get_demo_account()
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("TradeSight registration failed.")
+        raise HTTPException(status_code=503, detail="Could not create your TradeSight account. Please try again.") from exc
+
+
+@app.post("/api/v1/auth/login")
+def auth_login(payload: AuthRequest):
+    try:
+        initialize_auth_store()
+        result = login_user(payload.name, payload.pin)
+        workspaces = result.get("workspaces") or []
+        if not workspaces:
+            raise HTTPException(status_code=403, detail="This account has no active workspace.")
+        result["active_workspace_id"] = workspaces[0]["id"]
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("TradeSight sign-in failed.")
+        raise HTTPException(status_code=503, detail="Could not sign in right now. Please try again.") from exc
+
+
+@app.get("/api/v1/auth/me")
+def auth_me(x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token")):
+    user = _read_authenticated_user(x_demo_write_token)
+    workspaces = list_workspaces(user["id"])
+    return {"user": user, "workspaces": workspaces}
+
+
+@app.post("/api/v1/auth/logout")
+def auth_logout(x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token")):
+    logout_session(x_demo_write_token)
+    return {"status": "ok"}
+
+
+@app.get("/api/v1/auth/workspaces")
+def auth_list_workspaces(x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token")):
+    user = _read_authenticated_user(x_demo_write_token)
+    return {"items": list_workspaces(user["id"])}
+
+
+@app.post("/api/v1/auth/workspaces")
+def auth_create_workspace(
+    payload: WorkspaceCreateRequest,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    user = _read_authenticated_user(x_demo_write_token)
+    try:
+        item = create_workspace(user["id"], payload.name)
+        from app.demo_trading import demo_workspace_scope, create_demo_account
+        with demo_workspace_scope(item["id"]):
+            item["account"] = create_demo_account(payload.starting_balance)
+        return item
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Could not create workspace.")
+        raise HTTPException(status_code=503, detail="Could not create the workspace trading account.") from exc
+
+
+@app.delete("/api/v1/auth/workspaces/{workspace_id}")
+def auth_delete_workspace(
+    workspace_id: str,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    user = _read_authenticated_user(x_demo_write_token)
+    try:
+        if not delete_workspace(user["id"], workspace_id):
+            raise HTTPException(status_code=404, detail="Workspace not found.")
+        return {"status": "deleted"}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/api/v1/notifications")
