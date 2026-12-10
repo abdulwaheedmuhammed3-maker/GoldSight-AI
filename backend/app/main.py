@@ -876,6 +876,8 @@ def _apply_v1_zone_quality_eligibility(
         side = str(candidate.get("candidate_side") or candidate.get("status") or "").upper()
         quality = _zone_candidate_quality_score(candidate)
         candidate["quality_score"] = quality
+        signal["quality_score"] = quality
+        signal["tradeable"] = False
         candidate["tradeable"] = False
         candidate["eligibility_reason"] = (
             f"Zone quality must be greater than {V1_ZONE_QUALITY_THRESHOLD}."
@@ -905,12 +907,18 @@ def _apply_v1_zone_quality_eligibility(
             continue
         if capacity_blocked:
             candidate["eligibility_reason"] = "The per-instrument active-setup limit is currently full."
+            signal["eligibility_reason"] = candidate["eligibility_reason"]
+            market_data["signal"] = signal
             continue
         if str(market_data.get("candle_status") or market_data.get("status") or "").upper() != "LIVE":
             candidate["eligibility_reason"] = "Fresh completed candles are required."
+            signal["eligibility_reason"] = candidate["eligibility_reason"]
+            market_data["signal"] = signal
             continue
         if signal.get("signal_fresh") is not True:
             candidate["eligibility_reason"] = "The completed-candle signal is stale."
+            signal["eligibility_reason"] = candidate["eligibility_reason"]
+            market_data["signal"] = signal
             continue
 
         if str(signal.get("status") or signal.get("side") or "").upper() in {"BUY", "SELL"}:
@@ -938,6 +946,7 @@ def _apply_v1_zone_quality_eligibility(
         if plan.get("status") != "READY":
             reason = str(plan.get("reason") or "The trade plan failed validation.")
             candidate["eligibility_reason"] = reason
+            signal["eligibility_reason"] = reason
             signal["pending_conditions"] = [reason]
             signal["reasons"] = list(signal.get("reasons") or []) + [reason]
             market_data["signal"] = signal
@@ -3495,9 +3504,10 @@ def market_batch(symbol: str, scanner_mode: bool = False):
     _apply_v1_zone_quality_eligibility(
         results, timeframe_candidates, capacity_blocked=capacity_blocked,
     )
-    for candidate_market in results.values():
+    for candidate_timeframe, candidate_market in results.items():
         if isinstance(candidate_market, dict):
             candidate_market["timeframe_candidates"] = timeframe_candidates
+            candidate_market["market_intelligence"] = _market_intelligence(candidate_market, candidate_timeframe)
     candle_states = [results[tf].get("candle_status", "OFFLINE") for tf in timeframes]
     candle_status = _batch_candle_feed_status(candle_states, session_closed=session_closed)
 
@@ -3703,7 +3713,7 @@ def _market_response_from_batch(
         except Exception as exc:
             logger.warning("GIS/GCI shadow observation failed safely: %s", type(exc).__name__)
     selected_timeframe = batch.get("selected_trade_timeframe")
-    chosen_timeframe = selected_timeframe or timeframe
+    chosen_timeframe = timeframe if background_scanner else (selected_timeframe or timeframe)
     frames = batch.get("timeframes") or {}
     timeframe_candidates = []
     for candidate_timeframe in EXECUTION_TIMEFRAMES:
@@ -3735,8 +3745,14 @@ def _market_response_from_batch(
             "reasons": list(candidate_signal.get("reasons") or []),
             "signal_time": candidate_signal.get("signal_time"),
             "trend": candidate_signal.get("trend"),
-            "higher_timeframe_trend": candidate_signal.get("higher_timeframe_trend"),
             "is_confirmed": candidate_status in {"BUY", "SELL"},
+            "quality_score": candidate_signal.get("quality_score"),
+            "tradeable": candidate_signal.get("tradeable", candidate_status in {"BUY", "SELL"}),
+            "eligibility_reason": candidate_signal.get("eligibility_reason"),
+            "entry": candidate_signal.get("entry"),
+            "stop_loss": candidate_signal.get("stop_loss"),
+            "take_profits": list(candidate_signal.get("take_profits") or []),
+            "rr": list(candidate_signal.get("rr") or []),
         })
 
     if selected_timeframe is None and timeframe == "30m":
