@@ -14,6 +14,7 @@ from typing import Any
 import psycopg
 from psycopg.rows import dict_row
 from app.setup_history import database_configured, _database_url, same_provider_source
+from app.signal_rules import MIN_ACTIONABLE_SIGNAL_SCORE, is_actionable_signal_score
 
 STARTING_BALANCE = 300_000.0
 V1_CLEAN_HISTORY_MIGRATION_ID = "tradesight-v1-separated-ledgers-clean-start-2026-12-10"
@@ -1695,6 +1696,15 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
         symbol = str(queued.get("symbol") or "").upper()
         side = str(queued.get("side") or "").upper()
         timeframe = str(queued.get("timeframe") or "").lower()
+        if not is_actionable_signal_score(queued.get("confidence")):
+            conn.execute(
+                "UPDATE goldsight_demo_pending_orders SET status='REJECTED', reason=%s WHERE id=%s",
+                (
+                    f"Saved setup score must be above {MIN_ACTIONABLE_SIGNAL_SCORE:g} before demo execution.",
+                    queued["pending_id"],
+                ),
+            )
+            continue
         if (
             symbol not in DEMO_SUPPORTED_SYMBOLS
             or side not in {"BUY", "SELL"}
@@ -2188,6 +2198,10 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
         side = str(setup.get("side") or "").upper()
         symbol = str(setup.get("symbol") or "").upper()
         timeframe = str(setup.get("timeframe") or "15m").lower()
+        if not is_actionable_signal_score(setup.get("confidence")):
+            raise ValueError(
+                f"This setup's signal score must be above {MIN_ACTIONABLE_SIGNAL_SCORE:g} to enter the V1 Trading Account."
+            )
         planned_entry = float(setup.get("entry") or 0)
         stop = float(setup.get("stop_loss") or 0)
         targets = setup.get("take_profits") or []

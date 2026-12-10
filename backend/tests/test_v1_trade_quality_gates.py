@@ -1,7 +1,7 @@
 from app.main import _apply_v1_trade_quality_gates
 
 
-def _candidate_results(*, aligned_trends=None, structure=True, sweep=True, confidence=72):
+def _candidate_results(*, aligned_trends=None, structure=True, sweep=True, confidence=84):
     aligned_trends = aligned_trends or {
         "1h": "BULLISH",
         "15m": "BULLISH",
@@ -68,7 +68,10 @@ def test_v1_timeframe_alignment_is_context_only_not_an_entry_gate():
     assert alignment["minimum_required"] == 0
     assert diagnostics["checks"]["liquidity_sweep"]["passed"] is True
     assert diagnostics["checks"]["structure_shift"]["passed"] is True
-    assert diagnostics["checks"]["minimum_confidence"]["score"] == 72
+    assert diagnostics["checks"]["minimum_confidence"]["score"] == 84
+    assert diagnostics["checks"]["minimum_confidence"]["minimum_required"] == 80
+    assert diagnostics["checks"]["minimum_confidence"]["comparison_operator"] == ">"
+    assert list(diagnostics["readings"]) == ["1w", "4h", "1h", "15m", "5m"]
 
 
 def test_v1_setup_is_not_suppressed_when_only_two_timeframes_align():
@@ -133,15 +136,26 @@ def test_v1_gate_requires_directional_liquidity_sweep_and_bos_or_choch():
             assert diagnostics["checks"]["liquidity_sweep"]["passed"] is False
 
 
-def test_v1_gate_rejects_rule_alignment_score_below_minimum():
-    results, context = _candidate_results(confidence=64)
+def test_v1_gate_rejects_score_of_exactly_80():
+    results, context = _candidate_results(confidence=80)
     _apply_v1_trade_quality_gates(results, context)
     signal = results["15m"]["signal"]
     assert signal["status"] == "NO SETUP"
-    assert any("minimum required score of 65" in item for item in signal["pending_conditions"])
+    assert any("must be above 80" in item for item in signal["pending_conditions"])
     diagnostics = signal["quality_gate_diagnostics"]
     assert diagnostics["checks"]["minimum_confidence"]["passed"] is False
-    assert diagnostics["checks"]["minimum_confidence"]["score"] == 64
+    assert diagnostics["checks"]["minimum_confidence"]["score"] == 80
+    assert diagnostics["checks"]["minimum_confidence"]["minimum_required"] == 80
+    assert diagnostics["checks"]["minimum_confidence"]["comparison_operator"] == ">"
+
+
+def test_v1_gate_accepts_fractional_score_above_80():
+    results, context = _candidate_results(confidence=80.5)
+    _apply_v1_trade_quality_gates(results, context)
+    signal = results["15m"]["signal"]
+    assert signal["status"] == "BUY"
+    assert signal["quality_gate_diagnostics"]["passed"] is True
+    assert signal["quality_gate_diagnostics"]["checks"]["minimum_confidence"]["passed"] is True
 
 
 def test_v1_gate_does_not_count_stale_or_offline_timeframes():

@@ -1444,3 +1444,22 @@ def test_demo_schema_initialization_runs_once_per_process(monkeypatch):
     demo_trading.initialize_demo_store()
 
     assert calls == ["initialized"]
+
+
+def test_v1_demo_execution_requires_signal_score_strictly_above_80() -> None:
+    from pathlib import Path
+    from app.signal_rules import is_actionable_signal_score
+
+    assert not is_actionable_signal_score(80)
+    assert not is_actionable_signal_score(80.0)
+    assert is_actionable_signal_score(80.01)
+    assert is_actionable_signal_score(81)
+    assert is_actionable_signal_score(100)
+    for invalid in (None, True, False, "bad", float("nan"), float("inf")):
+        assert not is_actionable_signal_score(invalid)
+
+    source = (Path(__file__).parents[1] / "app" / "demo_trading.py").read_text(encoding="utf-8")
+    manual = source[source.index("def take_demo_setup("):source.index("\ndef close_demo_trade(")]
+    queue = source[source.index("def _drain_demo_setup_queue("):source.index("\ndef process_demo_market(")]
+    assert "is_actionable_signal_score(setup.get(\"confidence\"))" in manual
+    assert "is_actionable_signal_score(queued.get(\"confidence\"))" in queue
