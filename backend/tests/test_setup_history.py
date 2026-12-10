@@ -49,12 +49,12 @@ def test_offline_market_is_not_recorded(monkeypatch):
     assert record_setup("XAUUSD", "15m", market) is False
 
 
-def test_two_active_setups_allowed_per_symbol_but_a_third_is_blocked(monkeypatch):
+def test_three_active_setups_allowed_per_symbol_but_a_fourth_is_blocked(monkeypatch):
     import app.setup_history as history
 
     monkeypatch.setenv("DATABASE_URL", "postgresql://test")
     statements = []
-    inserted_ids = iter([(101,), (102,), (103,)])
+    inserted_ids = iter([(101,), (102,), (103,), (104,)])
     saved_symbols = []
     saved_keys = set()
 
@@ -105,23 +105,31 @@ def test_two_active_setups_allowed_per_symbol_but_a_third_is_blocked(monkeypatch
     # Same instrument and side, but independent timeframe setups.
     fifteen_minute["signal"]["signal_time"] = five_minute["signal"]["signal_time"]
 
+    assert history.MAX_ACTIVE_SETUPS_PER_SYMBOL == 3
     assert record_setup("XAUUSD", "5m", five_minute) is True
     assert record_setup("XAUUSD", "15m", fifteen_minute) is True
 
-    # A third unresolved setup for Gold is rejected, even on a new timeframe/candle.
+    # A third unresolved setup is allowed for Gold on a new timeframe/candle.
     third_gold = _valid_market()
     from datetime import timedelta
     third_gold["signal"]["signal_time"] = (
         datetime.fromisoformat(five_minute["signal"]["signal_time"]) + timedelta(minutes=5)
     ).isoformat()
-    assert record_setup("XAUUSD", "1h", third_gold) is False
+    assert record_setup("XAUUSD", "1h", third_gold) is True
 
-    # Capacity is per instrument, not global: another symbol can still use its two slots.
+    # The fourth unresolved setup is blocked; capacity remains per instrument.
+    fourth_gold = _valid_market()
+    fourth_gold["signal"]["signal_time"] = (
+        datetime.fromisoformat(five_minute["signal"]["signal_time"]) + timedelta(minutes=10)
+    ).isoformat()
+    assert record_setup("XAUUSD", "4h", fourth_gold) is False
+
+    # Another symbol can still use its own three slots independently.
     first_eurusd = _valid_market()
     assert record_setup("EURUSD", "5m", first_eurusd) is True
 
     inserts = [item for item in statements if "INSERT INTO goldsight_setup_history" in item[0]]
-    assert len(inserts) == 3
+    assert len(inserts) == 4
     assert all("ON CONFLICT (signal_key) DO NOTHING" in sql for sql, _ in inserts)
     signal_keys = [params[0] for _, params in inserts]
     assert signal_keys[0] != signal_keys[1]
@@ -131,14 +139,15 @@ def test_two_active_setups_allowed_per_symbol_but_a_third_is_blocked(monkeypatch
     # Saving a validated setup emits one SETUP_SENT alert. Entry-trigger
     # alerts remain a separate event emitted only when live price reaches entry.
     outbox_inserts = [item for item in statements if "INSERT INTO goldsight_notifications" in item[0]]
-    assert len(outbox_inserts) == 3
+    assert len(outbox_inserts) == 4
     assert [params[0] for _, params in outbox_inserts] == [
         "trade-outcome:101:SETUP_SENT",
         "trade-outcome:102:SETUP_SENT",
         "trade-outcome:103:SETUP_SENT",
+        "trade-outcome:104:SETUP_SENT",
     ]
-    assert [event["event_type"] for event in sent_events] == ["SETUP_SENT"] * 3
-    assert [event["setup_id"] for event in sent_events] == [101, 102, 103]
+    assert [event["event_type"] for event in sent_events] == ["SETUP_SENT"] * 4
+    assert [event["setup_id"] for event in sent_events] == [101, 102, 103, 104]
     assert all(
         "INSERT INTO goldsight_notifications" in statements[index + 1][0]
         and statements[index + 2][0] == "COMMIT"

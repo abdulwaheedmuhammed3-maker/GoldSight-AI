@@ -23,7 +23,7 @@ SUPPORTED_SETUP_TIMEFRAMES = frozenset({
     "1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M",
 })
 
-MAX_ACTIVE_SETUPS_PER_SYMBOL = 2
+MAX_ACTIVE_SETUPS_PER_SYMBOL = 3
 ACTIVE_SETUP_STATUSES = ("DETECTED", "ACTIVE", "TP1_HIT", "TP2_HIT")
 
 
@@ -281,7 +281,7 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
     setup_sent_event = None
     with _get_pool().connection() as conn:
         # Serialize admissions by instrument. Parallel timeframe scans for the
-        # same symbol must observe one shared two-slot capacity.
+        # same symbol must observe one shared three-slot capacity.
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (symbol.upper(),))
         existing = conn.execute(
             "SELECT 1 FROM goldsight_setup_history WHERE signal_key=%s LIMIT 1",
