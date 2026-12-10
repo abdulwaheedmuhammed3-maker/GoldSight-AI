@@ -48,44 +48,49 @@ def _candidate_results(*, aligned_trends=None, structure=True, sweep=True, confi
     return results, context
 
 
-def test_v1_gate_requires_three_of_five_fresh_timeframes_and_structure_liquidity():
+def test_v1_timeframe_alignment_is_context_only_not_an_entry_gate():
     results, context = _candidate_results()
     _apply_v1_trade_quality_gates(results, context)
 
     signal = results["15m"]["signal"]
     assert signal["status"] == "BUY"
     assert signal["timeframe_confluence"]["aligned_count"] == 3
-    assert signal["timeframe_confluence"]["minimum_required"] == 3
+    assert signal["timeframe_confluence"]["minimum_required"] == 0
     assert signal["timeframe_confluence"]["aligned_timeframes"] == ["1w", "1h", "15m"]
-    assert signal["timeframe_confluence"]["passed"] is True
+    assert signal["timeframe_confluence"]["required"] is False
+    assert signal["timeframe_confluence"]["role"] == "CONTEXT_ONLY"
+    assert signal["timeframe_confluence"]["passed"] is False  # 4H context disagrees; not a veto.
     diagnostics = signal["quality_gate_diagnostics"]
     assert diagnostics["passed"] is True
-    assert diagnostics["checks"]["timeframe_alignment"]["passed"] is True
+    alignment = diagnostics["checks"]["timeframe_alignment"]
+    assert alignment["required"] is False
+    assert alignment["role"] == "CONTEXT_ONLY"
+    assert alignment["minimum_required"] == 0
     assert diagnostics["checks"]["liquidity_sweep"]["passed"] is True
     assert diagnostics["checks"]["structure_shift"]["passed"] is True
     assert diagnostics["checks"]["minimum_confidence"]["score"] == 72
 
 
-def test_v1_gate_suppresses_setup_when_only_two_timeframes_align():
+def test_v1_setup_is_not_suppressed_when_only_two_timeframes_align():
     results, context = _candidate_results(
         aligned_trends={"1h": "BEARISH", "15m": "BULLISH", "5m": "BEARISH"}
     )
     _apply_v1_trade_quality_gates(results, context)
 
     signal = results["15m"]["signal"]
-    assert signal["status"] == "NO SETUP"
-    assert signal["side"] == "NO SETUP"
-    assert signal["candidate_side"] == "BUY"
-    assert signal["entry"] is None
+    assert signal["status"] == "BUY"
+    assert signal["side"] == "BUY"
+    assert signal["entry"] == 4050.0
     assert signal["timeframe_confluence"]["aligned_count"] == 2
+    assert signal["timeframe_confluence"]["minimum_required"] == 0
+    assert signal["timeframe_confluence"]["required"] is False
     assert signal["quality_gate_diagnostics"]["readings"]["1w"]["counted_as_aligned"] is True
     assert signal["quality_gate_diagnostics"]["readings"]["1w"]["status"] == "LIVE"
     assert signal["quality_gate_diagnostics"]["readings"]["1h"]["counted_as_aligned"] is False
-    assert signal["timeframe_confluence"]["passed"] is False
-    assert any("at least 3" in item for item in signal["pending_conditions"])
+    assert signal["pending_conditions"] == []
     diagnostics = signal["quality_gate_diagnostics"]
-    assert diagnostics["passed"] is False
-    assert diagnostics["checks"]["timeframe_alignment"]["passed"] is False
+    assert diagnostics["passed"] is True
+    assert diagnostics["checks"]["timeframe_alignment"]["required"] is False
     assert diagnostics["checks"]["timeframe_alignment"]["aligned_count"] == 2
     assert diagnostics["checks"]["liquidity_sweep"]["passed"] is True
 
@@ -128,7 +133,9 @@ def test_v1_gate_does_not_count_stale_or_offline_timeframes():
     results["1h"]["candle_status"] = "OFFLINE"
     _apply_v1_trade_quality_gates(results, context)
     signal = results["15m"]["signal"]
-    assert signal["status"] == "NO SETUP"
+    assert signal["status"] == "BUY"
+    assert signal["entry"] == 4050.0
     assert signal["timeframe_confluence"]["aligned_count"] == 2
     assert signal["quality_gate_diagnostics"]["readings"]["1w"]["counted_as_aligned"] is False
     assert signal["quality_gate_diagnostics"]["readings"]["1w"]["status"] == "STALE"
+    assert signal["quality_gate_diagnostics"]["passed"] is True
