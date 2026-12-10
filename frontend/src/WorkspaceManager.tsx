@@ -50,7 +50,7 @@ export default function WorkspaceManager({
     const items = Array.isArray(result.items) ? result.items as Workspace[] : []
     if (!items.length) throw new Error('No workspace is attached to this account.')
     setWorkspaces(items)
-    const saved = getActiveWorkspaceId()
+    const saved = getActiveWorkspaceId() || ''
     const selected = items.some(item => item.id === saved) ? saved : items[0].id
     setActiveId(selected)
     if (selected !== saved) setActiveWorkspaceId(selected)
