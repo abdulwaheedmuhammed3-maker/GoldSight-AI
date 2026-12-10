@@ -133,7 +133,11 @@ export default function AuthGate({ children }: Props) {
             setMessage(error instanceof Error ? error.message : 'Fingerprint unlock failed.')
           } finally { setBusy(false) }
         }}>{busy ? 'Verifying…' : 'Unlock with fingerprint'}</button>
-        <button type="button" onClick={() => { setBiometricLocked(false); setMessage('Sign in with your name and PIN.') }} style={{ marginTop: 12, width: '100%', minHeight: 44, border: '1px solid #334155', borderRadius: 12, background: 'transparent', color: '#cbd5e1', fontWeight: 700 }}>Use PIN instead</button>
+        <button type="button" onClick={async () => {
+          try { await disableBiometricUnlock() } catch {}
+          setBiometricLocked(false)
+          setMessage('Fingerprint unlock disabled on this device. Sign in with your name and PIN.')
+        }} style={{ marginTop: 12, width: '100%', minHeight: 44, border: '1px solid #334155', borderRadius: 12, background: 'transparent', color: '#cbd5e1', fontWeight: 700 }}>Use PIN instead</button>
         {message ? <p role="status" style={{ color: '#fbbf24', fontSize: 13 }}>{message}</p> : null}
       </section>
     </main>
