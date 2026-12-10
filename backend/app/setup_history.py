@@ -384,7 +384,7 @@ def update_setup_demo_execution_by_id(setup_id: int, status: str, reason: str | 
     allowed = {
         "NOT_EVALUATED", "MANUAL_APPROVAL_REQUIRED", "QUEUED", "OPENED",
         "ALREADY_EXECUTED", "REJECTED", "EXPIRED", "WAITING_FOR_CAPACITY",
-        "WAITING_FOR_SYMBOL", "TRIGGERED", "SETUP_NOT_PERSISTED", "ERROR",
+        "WAITING_FOR_SYMBOL", "TRIGGERED", "ALREADY_QUEUED", "SETUP_NOT_PERSISTED", "ERROR",
         "DISABLED", "SKIPPED",
     }
     normalized = str(status or "ERROR").strip().upper()[:40]
@@ -395,7 +395,9 @@ def update_setup_demo_execution_by_id(setup_id: int, status: str, reason: str | 
             """UPDATE goldsight_setup_history
                SET demo_execution_status=%s, demo_execution_reason=%s,
                    demo_execution_updated_at=%s
-               WHERE id=%s RETURNING id""",
+               WHERE id=%s
+                 AND COALESCE(demo_execution_status, '') NOT IN ('OPENED', 'ALREADY_EXECUTED')
+               RETURNING id""",
             (normalized, str(reason or "")[:500] or None, datetime.now(timezone.utc), int(setup_id)),
         )
         updated = result.fetchone() is not None
