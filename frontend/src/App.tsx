@@ -1250,7 +1250,7 @@ export default function App() {
     setDemoAccount(account);
     writeAppCache('goldsight-demo-account-snapshot-v1', account);
   };
-  const [, setDemoStatus] = useState('Loading this device\'s trading account…')
+  const [demoStatus, setDemoStatus] = useState('Loading this device\'s trading account…')
   const [demoAutoTradeMessage, setDemoAutoTradeMessage] = useState('')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
   const [demoBusy, setDemoBusy] = useState(false)
