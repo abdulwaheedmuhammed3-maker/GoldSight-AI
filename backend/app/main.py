@@ -1756,10 +1756,11 @@ def take_demo_trade(
             return take_demo_setup(setup_id)
     except ValueError as exc:
         try:
-            from app.setup_history import update_setup_demo_execution_by_id
+            from app.demo_trading import update_workspace_setup_execution_by_id, demo_workspace_scope
             reason = str(exc)
             state = "ALREADY_EXECUTED" if "already been taken" in reason.lower() else "REJECTED"
-            update_setup_demo_execution_by_id(setup_id, state, reason)
+            with demo_workspace_scope(_workspace["id"]):
+                update_workspace_setup_execution_by_id(setup_id, state, reason)
         except Exception:
             logger.exception("Could not persist manual demo rejection for setup %s.", setup_id)
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -1850,18 +1851,23 @@ def reset_workspace_demo_account(
 
 
 @app.post("/api/v1/demo/reset")
-def demo_reset(x_demo_reset_token: str | None = Header(default=None, alias="X-Demo-Reset-Token")):
-    # The demo account is shared at database level. Never expose a public reset.
+def demo_reset(
+    x_demo_reset_token: str | None = Header(default=None, alias="X-Demo-Reset-Token"),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
+):
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     configured_token = os.getenv("DEMO_RESET_TOKEN", "")
     if len(configured_token) < 24:
         raise HTTPException(status_code=503, detail="Demo reset is locked. Configure a strong DEMO_RESET_TOKEN in the backend environment.")
     if not x_demo_reset_token or not hmac.compare_digest(x_demo_reset_token, configured_token):
         raise HTTPException(status_code=403, detail="Demo reset authorization failed.")
-    from app.demo_trading import reset_demo_account
+    from app.demo_trading import reset_demo_workspace_account
     try:
-        return reset_demo_account()
+        with scope:
+            return reset_demo_workspace_account()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Demo account reset failed: {exc}") from exc
+        raise HTTPException(status_code=503, detail="Workspace demo account reset failed.") from exc
 
 
 @app.get("/api/v1/risk/profile")
@@ -1956,13 +1962,31 @@ def setup_recorder_status():
 def setup_history(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     if not database_configured():
-        raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
+        raise HTTPException(status_code=503, detail="Persistent setup history is not configured.")
     try:
-        items = list_setups(limit, offset)
+        with scope:
+            items = list_setups(limit, offset)
+            from app.demo_trading import list_workspace_setup_execution
+            states = list_workspace_setup_execution([
+                int(item["id"]) for item in items if item.get("id") is not None
+            ])
+            for item in items:
+                # Signal/outcome fields are global market facts. Execution state is
+                # private to this workspace and must never leak from another account.
+                item["demo_execution_status"] = states.get(int(item["id"]), {}).get(
+                    "demo_execution_status", "NOT_EVALUATED"
+                ) if item.get("id") is not None else "NOT_EVALUATED"
+                item["demo_execution_reason"] = states.get(int(item["id"]), {}).get(
+                    "demo_execution_reason"
+                ) if item.get("id") is not None else None
+                item["demo_execution_updated_at"] = states.get(int(item["id"]), {}).get(
+                    "demo_execution_updated_at"
+                ) if item.get("id") is not None else None
         return {"status": "ok", "count": len(items), "items": items, "limit": limit, "offset": offset}
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Setup history database is unavailable.") from exc
@@ -2020,19 +2044,21 @@ def export_exness_setup_audit_candles(
 @app.get("/api/v1/setups/performance")
 def setup_performance(
     limit: int = Query(200, ge=1, le=200),
-    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    """Summarize tracked TP/SL outcomes among the most recent saved setups."""
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    """Summarize shared market outcomes for the authenticated workspace."""
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     if not database_configured():
-        raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
+        raise HTTPException(status_code=503, detail="Persistent setup history is not configured.")
     try:
-        items = list_setups(limit)
+        with scope:
+            items = list_setups(limit)
         summary = summarize_setup_performance(items)
         return {
             "status": "ok",
             "records_scanned": len(items),
-            "scope": "Most recent saved setup records; bounded by limit.",
+            "scope": "Most recent saved market setups; outcome records are shared market facts.",
             **summary,
         }
     except Exception as exc:
