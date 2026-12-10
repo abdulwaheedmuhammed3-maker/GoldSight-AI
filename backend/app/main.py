@@ -3043,7 +3043,8 @@ def market_batch(symbol: str, scanner_mode: bool = False):
             signal["news_context"] = None
             signal["news_context_status"] = "NO_ACTIVE_SETUP"
 
-        data["quote_status"] = data.get("status")
+        # Preserve explicit quote health separately from the verified candle feed.
+        data["quote_status"] = data.get("quote_status") or data.get("status")
         data["market_status"] = session["market_status"]
         data["market_phase"] = session["market_phase"]
         data["next_open_at"] = session["next_open_at"]
