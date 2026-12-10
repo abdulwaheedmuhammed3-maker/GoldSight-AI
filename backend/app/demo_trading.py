@@ -803,7 +803,8 @@ def initialize_demo_store() -> None:
             # of all old installation rows while FORCE RLS remains enabled.
             conn.execute(f"DROP POLICY IF EXISTS tradesight_schema_migration_access ON {table}")
             conn.execute(f"CREATE POLICY tradesight_schema_migration_access ON {table} USING (true) WITH CHECK (true)")
-            conn.execute(f"ALTER TABLE {table} ALTER COLUMN device_id DROP NOT NULL")
+            # Remove the installation default now; NOT NULL is dropped only after
+            # the account's old (device_id,id) primary key has been rebuilt below.
             conn.execute(f"ALTER TABLE {table} ALTER COLUMN device_id DROP DEFAULT")
 
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_pending_status_idx ON goldsight_demo_pending_orders (status,symbol,timeframe)")
@@ -846,6 +847,11 @@ def initialize_demo_store() -> None:
         conn.execute(
             "ALTER TABLE goldsight_demo_account ADD CONSTRAINT goldsight_demo_account_pkey PRIMARY KEY (workspace_id,id)"
         )
+        for table in (
+            "goldsight_demo_account", "goldsight_demo_trades",
+            "goldsight_demo_trade_events", "goldsight_demo_pending_orders",
+        ):
+            conn.execute(f"ALTER TABLE {table} ALTER COLUMN device_id DROP NOT NULL")
         conn.execute("ALTER TABLE goldsight_demo_trades DROP CONSTRAINT IF EXISTS goldsight_demo_trades_signal_key_key")
         conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS goldsight_demo_trades_workspace_signal_uq ON goldsight_demo_trades(workspace_id,signal_key)"
