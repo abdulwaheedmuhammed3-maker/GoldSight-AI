@@ -126,20 +126,53 @@ def remove_subscription(endpoint: str) -> None:
         conn.commit()
 
 
-def list_notifications(limit: int = 50) -> list[dict[str, Any]]:
+def list_notifications(limit: int = 50, workspace_id: str | None = None) -> list[dict[str, Any]]:
+    """List shared market/news alerts plus trade outcomes belonging to one workspace."""
     if not database_configured():
         return []
     with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
+        workspace_setup_ids: set[int] = set()
+        workspace_signal_keys: set[str] = set()
+        if workspace_id:
+            conn.execute(
+                "SELECT set_config('tradesight.workspace_id', %s, false)",
+                (str(workspace_id),),
+            )
+            # Demo ledgers use FORCE RLS. These queries can only see the selected
+            # workspace, so a trade outcome from another workspace is not exposed.
+            for row in conn.execute(
+                """SELECT setup_id,signal_key FROM goldsight_demo_trades
+                   UNION ALL
+                   SELECT setup_id,signal_key FROM goldsight_demo_pending_orders"""
+            ).fetchall():
+                if row.get("setup_id") is not None:
+                    workspace_setup_ids.add(int(row["setup_id"]))
+                if row.get("signal_key"):
+                    workspace_signal_keys.add(str(row["signal_key"]))
         rows = conn.execute("""
             SELECT id, event_key, title, body, payload, created_at
             FROM goldsight_notifications
             WHERE COALESCE(payload->>'event_type','') <> 'ACTIVE'
               AND NOT (payload ? 'order_type')
             ORDER BY created_at DESC LIMIT %s
-        """, (max(1, min(limit, 100)),)).fetchall()
+        """, (500 if workspace_id else max(1, min(limit, 100)),)).fetchall()
+    filtered = []
     for row in rows:
+        payload = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+        if str(payload.get("type") or "").upper() == "TRADE_OUTCOME" and workspace_id:
+            setup_id = payload.get("setup_id")
+            try:
+                setup_id = int(setup_id) if setup_id is not None else None
+            except (TypeError, ValueError, OverflowError):
+                setup_id = None
+            signal_key = str(payload.get("signal_key") or "")
+            if setup_id not in workspace_setup_ids and (not signal_key or signal_key not in workspace_signal_keys):
+                continue
         row["created_at"] = row["created_at"].isoformat()
-    return rows
+        filtered.append(row)
+        if len(filtered) >= max(1, min(limit, 100)):
+            break
+    return filtered
 
 
 def _format_notification_price(symbol: str, value: Any) -> str:
