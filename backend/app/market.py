@@ -2328,16 +2328,22 @@ def _rule_alignment_components(
     retest_evidence: dict[str, Any] | None = None,
 ) -> dict[str, int]:
     """Return a readable weighted evidence breakdown; values are points, not probabilities."""
-    if side not in {"BUY", "SELL"} or trend != ("BULLISH" if side == "BUY" else "BEARISH"):
+    if side not in {"BUY", "SELL"}:
         return {"base": 0, "higher_timeframe": 0, "structure": 0, "candle": 0,
                 "zone_strength": 0, "zone_proximity": 0, "liquidity_sweep": 0,
                 "spread_buffer": 0, "score": 0}
+
+    # The zone reaction determines the candidate side. Local EMA disagreement is
+    # a bounded penalty in analyze(), not a reason to erase every evidence point.
+    # Higher-timeframe alignment must be measured against the candidate side,
+    # not against a possibly opposing local EMA trend.
+    expected_trend = "BULLISH" if side == "BUY" else "BEARISH"
     components: dict[str, int] = {"base": 35, "higher_timeframe": 0, "structure": 0,
         "candle": 0, "zone_strength": 0, "zone_proximity": 0,
         "liquidity_sweep": 0, "spread_buffer": 0}
     if timeframe == "4h":
         components["higher_timeframe"] = 10
-    elif higher_trend == trend:
+    elif higher_trend == expected_trend:
         components["higher_timeframe"] = 15
     aligned_bos = structure.get("bullish_bos" if side == "BUY" else "bearish_bos")
     aligned_choch = structure.get("bullish_choch" if side == "BUY" else "bearish_choch")
@@ -2573,14 +2579,27 @@ def analyze(
         )
 
     selected_retest = bullish_retest if side == "BUY" else bearish_retest
-    confidence = _rule_alignment_score(
+    confidence_components = _rule_alignment_components(
         side, timeframe, trend, higher_trend, structure, sweep_evidence,
         last, zone_context, risk, spread, selected_retest,
     )
-    if trend != ("BULLISH" if side == "BUY" else "BEARISH"):
-        confidence = max(45, confidence - 8)
-    if higher_trend not in {"NOT_REQUIRED", "BULLISH" if side == "BUY" else "BEARISH"}:
-        confidence = max(45, confidence - 6)
+    expected_trend = "BULLISH" if side == "BUY" else "BEARISH"
+    local_trend_adjustment = 0 if trend == expected_trend else -8
+    higher_timeframe_adjustment = (
+        0 if higher_trend in {"NOT_REQUIRED", expected_trend} else -6
+    )
+    confidence_before_adjustments = confidence_components["score"]
+    confidence = max(
+        45,
+        min(85, confidence_before_adjustments + local_trend_adjustment + higher_timeframe_adjustment),
+    )
+    confidence_breakdown = {
+        **confidence_components,
+        "score_before_adjustments": confidence_before_adjustments,
+        "local_trend_adjustment": local_trend_adjustment,
+        "higher_timeframe_conflict_adjustment": higher_timeframe_adjustment,
+        "score": confidence,
+    }
 
     candle_range = max(float(last["high"]) - float(last["low"]), 1e-12)
     candle_body_ratio = abs(float(last["close"]) - float(last["open"])) / candle_range
@@ -2623,6 +2642,7 @@ def analyze(
         "entry": price, "stop_loss": sl,
         "take_profits": [tp1, tp2, tp3, tp4], "rr": [1.0, 2.0, 3.0, 4.0],
         "confidence": confidence,
+        "confidence_breakdown": confidence_breakdown,
         "confidence_label": "Rule-alignment score; not win probability",
         "reasons": reasons,
         "invalidation": (
