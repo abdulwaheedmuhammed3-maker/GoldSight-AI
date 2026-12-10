@@ -829,7 +829,8 @@ def test_shared_demo_and_private_setup_routes_reject_missing_access_key(
     monkeypatch.setenv("DEMO_WRITE_TOKEN", "test-demo-write-token-with-more-than-24-chars")
     monkeypatch.delenv("DEMO_RESET_TOKEN", raising=False)
 
-    response = client.request(method, path)
+    body = {} if path.startswith("/api/v1/push/") else None
+    response = client.request(method, path, json=body)
 
     assert response.status_code == 403
     assert response.json()["detail"] == "Demo write authorization failed."
