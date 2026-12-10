@@ -2634,106 +2634,21 @@ def delete_demo_workspace_data(workspace_id: str) -> None:
 
 
 def initialize_clean_v1_demo_history() -> dict[str, Any]:
-    """Archive prior V1 trading records, then start with empty setup/trade ledgers.
+    """Deprecated compatibility shim: preserve all existing V1 trading records.
 
-    Market configuration and credentials remain intact. Risk preferences are
-    preserved, while Auto Trade is disabled until the clean release is verified.
+    Older deployments called this during startup to archive and clear trading
+    history. That behavior is intentionally retired; authentication/workspace
+    rollout must never reset a user's balance, positions or history.
     """
     if not database_configured():
-        raise RuntimeError("V1 clean-history initialization requires DATABASE_URL.")
-
+        raise RuntimeError("V1 demo persistence requires DATABASE_URL.")
     initialize_demo_store()
-    from app.setup_history import initialize_history_store
-    initialize_history_store()
-
-    now = datetime.now(timezone.utc)
-    initialized = False
-    with _connect() as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS goldsight_app_migrations (
-                migration_id TEXT PRIMARY KEY,
-                applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
-        # Multiple API workers may start together. The advisory transaction
-        # lock guarantees that this release migration can apply only once.
-        conn.execute("SELECT pg_advisory_xact_lock(20261210, 1)")
-        applied = conn.execute(
-            "SELECT migration_id FROM goldsight_app_migrations WHERE migration_id=%s",
-            (V1_CLEAN_HISTORY_MIGRATION_ID,),
-        ).fetchone()
-
-        if not applied:
-            # Match the normal demo-processing lock order to avoid deadlocks.
-            conn.execute("SELECT id FROM goldsight_demo_account WHERE id=1 FOR UPDATE")
-            conn.execute("LOCK TABLE goldsight_setup_history IN ACCESS EXCLUSIVE MODE")
-
-            # Preserve an immutable snapshot before the new V1 ledger starts.
-            # Archive tables are not read by the live app and remain available
-            # for root-cause comparison after the clean start.
-            archive_sources = (
-                ("tradesight_v1_archive_20261210_setup_history", "goldsight_setup_history"),
-                ("tradesight_v1_archive_20261210_demo_trades", "goldsight_demo_trades"),
-                ("tradesight_v1_archive_20261210_demo_trade_events", "goldsight_demo_trade_events"),
-                ("tradesight_v1_archive_20261210_pending_orders", "goldsight_demo_pending_orders"),
-                ("tradesight_v1_archive_20261210_trading_notifications", "goldsight_notifications"),
-            )
-            for archive_table, source_table in archive_sources:
-                conn.execute(
-                    f"CREATE TABLE IF NOT EXISTS {archive_table} AS SELECT * FROM {source_table} WHERE FALSE"
-                )
-                if source_table == "goldsight_notifications":
-                    conn.execute(
-                        f"""INSERT INTO {archive_table}
-                            SELECT * FROM {source_table}
-                            WHERE payload ? 'order_type'
-                               OR COALESCE(payload->>'type', '') = 'TRADE_OUTCOME'"""
-                    )
-                else:
-                    conn.execute(f"INSERT INTO {archive_table} SELECT * FROM {source_table}")
-
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS tradesight_v1_archive_20261210_demo_account
-                AS SELECT * FROM goldsight_demo_account WHERE FALSE
-            """)
-            conn.execute(
-                """INSERT INTO tradesight_v1_archive_20261210_demo_account
-                   SELECT * FROM goldsight_demo_account"""
-            )
-
-            # Clear only setup and demo records. Keep market data configuration,
-            # provider credentials, push subscriptions and non-trading alerts.
-            conn.execute("""
-                DELETE FROM goldsight_notifications
-                WHERE payload ? 'order_type'
-                   OR COALESCE(payload->>'type', '') = 'TRADE_OUTCOME'
-            """)
-            conn.execute("DELETE FROM goldsight_demo_pending_orders")
-            conn.execute("DELETE FROM goldsight_demo_trades")
-            conn.execute("DELETE FROM goldsight_setup_history")
-
-            # Start with Auto Trade OFF so no positions open before the fresh
-            # release has been checked. Keep risk and max-position preferences.
-            conn.execute(
-                """UPDATE goldsight_demo_account
-                   SET balance=%s, starting_balance=%s, auto_trade=FALSE, updated_at=%s
-                   WHERE id=1""",
-                (STARTING_BALANCE, STARTING_BALANCE, now),
-            )
-            conn.execute(
-                "INSERT INTO goldsight_app_migrations (migration_id, applied_at) VALUES (%s, %s)",
-                (V1_CLEAN_HISTORY_MIGRATION_ID, now),
-            )
-            initialized = True
-
-        conn.commit()
-
     return {
         "status": "ok",
         "migration_id": V1_CLEAN_HISTORY_MIGRATION_ID,
-        "initialized": initialized,
-        "starting_balance": STARTING_BALANCE,
-        "archived": True,
+        "initialized": False,
+        "archived": False,
+        "preserved": True,
     }
 
 
