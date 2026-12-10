@@ -1293,7 +1293,7 @@ def test_market_endpoint_exposes_zone_candidates_for_all_eleven_timeframes(monke
         "setup_capacity": {
             "maximum_per_instrument": 3,
             "active_count": 1,
-            "available_slots": 1,
+            "available_slots": 2,
             "blocked": False,
             "scope": "PER_INSTRUMENT",
         },
@@ -1316,6 +1316,8 @@ def test_market_endpoint_exposes_zone_candidates_for_all_eleven_timeframes(monke
     assert len(payload["timeframe_candidates"]) == 11
     assert [item["timeframe"] for item in payload["developing_zone_opportunities"]] == ["1h"]
     assert payload["setup_capacity"]["maximum_per_instrument"] == 3
+    assert payload["setup_capacity"]["active_count"] == 1
+    assert payload["setup_capacity"]["available_slots"] == 2
     assert payload["setup_capacity"]["scope"] == "PER_INSTRUMENT"
     candidate = next(item for item in payload["timeframe_candidates"] if item["timeframe"] == "1h")
     assert candidate["candidate_side"] == "SELL"
