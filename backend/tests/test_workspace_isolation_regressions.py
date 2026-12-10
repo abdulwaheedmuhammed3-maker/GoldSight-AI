@@ -16,6 +16,8 @@ def test_demo_ledger_migrates_old_device_accounts_without_merging_them():
     assert "DROP POLICY IF EXISTS tradesight_workspace_isolation" in code
     assert "PRIMARY KEY (workspace_id,id)" in code
     assert "goldsight_demo_trades_workspace_signal_uq" in code
+    migration = code[code.index("# Retire the previous per-installation tenant guard"):code.index("# Do not seed an anonymous legacy account here.")]
+    assert migration.index("ALTER TABLE goldsight_demo_account DROP CONSTRAINT") < migration.index("ALTER TABLE {table} ALTER COLUMN device_id DROP NOT NULL")
 
 
 def test_setup_execution_state_is_stored_outside_shared_market_history():
