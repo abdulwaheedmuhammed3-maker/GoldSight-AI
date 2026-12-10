@@ -331,6 +331,12 @@ def test_demo_entry_uses_persisted_setup_levels_and_signal_identity() -> None:
     assert 'setup["entry"]' in process
     assert "INSERT INTO goldsight_demo_pending_orders" in process
     assert "ON CONFLICT (signal_key) DO NOTHING" in process
+    # Auto Trade OFF and automatic rejection decisions are written against the
+    # original setup; they never create a demo trade row.
+    assert "MANUAL_APPROVAL_REQUIRED" in process
+    assert "demo_execution_status" in process
+    assert "demo_execution_reason" in process
+    assert "UPDATE goldsight_setup_history" in process
 
 
 def test_demo_entry_queue_enforces_expiry_risk_margin_and_position_limits() -> None:
