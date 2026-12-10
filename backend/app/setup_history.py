@@ -281,7 +281,7 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
     setup_sent_event = None
     with _get_pool().connection() as conn:
         # Serialize admissions by instrument. Parallel timeframe scans for the
-        # same symbol must observe one shared two-slot capacity.
+        # same symbol must observe one shared three-slot capacity.
         conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (symbol.upper(),))
         existing = conn.execute(
             "SELECT 1 FROM goldsight_setup_history WHERE signal_key=%s LIMIT 1",
