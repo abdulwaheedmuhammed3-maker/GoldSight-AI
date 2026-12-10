@@ -134,7 +134,7 @@ def test_global_demo_reset_deletes_trades_and_signal_history_before_balance_rese
 
 
 
-def test_v1_clean_history_migration_archives_then_resets_ledgers() -> None:
+def test_v1_auth_rollout_preserves_existing_demo_and_setup_history() -> None:
     from pathlib import Path
 
     root = Path(__file__).parents[1]
@@ -143,46 +143,24 @@ def test_v1_clean_history_migration_archives_then_resets_ledgers() -> None:
         source.index("def initialize_clean_v1_demo_history()"):
         source.index("def reset_demo_account()")
     ]
-
-    assert 'CREATE TABLE IF NOT EXISTS goldsight_app_migrations' in migration
-    assert 'pg_advisory_xact_lock(20261210, 1)' in migration
-    assert 'WHERE migration_id=%s' in migration
-    assert 'if not applied:' in migration
-    assert 'DELETE FROM goldsight_demo_pending_orders' in migration
-    assert 'DELETE FROM goldsight_demo_trades' in migration
-    assert 'DELETE FROM goldsight_setup_history' in migration
-    assert "tradesight_v1_archive_20261210_setup_history" in migration
-    assert "tradesight_v1_archive_20261210_demo_trades" in migration
-    assert "tradesight_v1_archive_20261210_demo_trade_events" in migration
-    assert "tradesight_v1_archive_20261210_demo_account" in migration
-    assert "DELETE FROM goldsight_notifications" in migration
-    assert "payload ? 'order_type'" in migration
-    assert "TRADE_OUTCOME" in migration
-    assert 'ON DELETE CASCADE' in source
-    assert 'SET balance=%s, starting_balance=%s, auto_trade=FALSE, updated_at=%s' in migration
-    assert 'auto_trade=FALSE' in migration
-    assert 'risk_per_trade_pct=' not in migration
-    assert 'SET balance=%s, starting_balance=%s, auto_trade=FALSE, updated_at=%s' in migration
+    assert "preserved" in migration
+    assert "DELETE FROM goldsight_demo_trades" not in migration
+    assert "DELETE FROM goldsight_setup_history" not in migration
+    assert "SET balance=%s, starting_balance=%s, auto_trade=FALSE" not in migration
 
     startup = (root / "app" / "main.py").read_text(encoding="utf-8")
-    assert 'run_stage("v1_clean_demo_history", initialize_v1_clean_demo_history, threaded=True)' in startup
+    assert 'run_stage("v1_clean_demo_history"' not in startup
 
 
-def test_v1_client_clean_start_removes_only_history_and_demo_snapshot_caches() -> None:
+def test_v1_client_does_not_clear_history_or_demo_account_caches() -> None:
     from pathlib import Path
 
     frontend = Path(__file__).parents[2] / "frontend"
     helper = (frontend / "src" / "demoApi.ts").read_text(encoding="utf-8")
     entrypoint = (frontend / "src" / "main.tsx").read_text(encoding="utf-8")
 
-    assert "goldsight-setup-history-cache" in helper
-    assert "goldsight-demo-account-snapshot-v1" in helper
-    assert "tradesight-v1-separated-ledgers-clean-start-2026-12-10" in helper
-    assert "localStorage.clear(" not in helper
-    assert "deleteDatabase(" not in helper
-    assert "initializeV1CleanHistoryClientCaches()" in entrypoint
-    assert entrypoint.index("initializeV1CleanHistoryClientCaches()") < entrypoint.index("startMarketDataRuntime()")
-    assert entrypoint.index("initializeV1CleanHistoryClientCaches()") < entrypoint.index("createRoot(")
+    assert "localStorage.removeItem(" not in helper
+    assert "initializeV1CleanHistoryClientCaches()" not in entrypoint
 
 
 
