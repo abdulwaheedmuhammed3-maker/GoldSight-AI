@@ -2382,6 +2382,56 @@ def get_demo_account() -> dict[str, Any]:
         }
 
 
+
+def list_demo_trade_history(limit: int = 200, offset: int = 0) -> dict[str, Any]:
+    """Return the complete executed-demo ledger in stable, paginated order."""
+    if not database_configured():
+        raise RuntimeError("Demo trade history requires DATABASE_URL.")
+    initialize_demo_store()
+    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
+        total = int(conn.execute(
+            "SELECT COUNT(*) AS total FROM goldsight_demo_trades"
+        ).fetchone()["total"] or 0)
+        trades = conn.execute(
+            """SELECT d.*, h.provider AS setup_provider
+               FROM goldsight_demo_trades d
+               LEFT JOIN goldsight_setup_history h
+                 ON h.id=d.setup_id OR (
+                    d.setup_id IS NULL AND h.symbol=d.symbol AND h.timeframe=d.timeframe
+                    AND h.side=d.side AND EXTRACT(EPOCH FROM h.signal_time)::BIGINT=d.signal_candle_time
+                 )
+               ORDER BY d.opened_at DESC, d.id DESC
+               LIMIT %s OFFSET %s""",
+            (limit, offset),
+        ).fetchall()
+        trade_ids = [int(trade["id"]) for trade in trades]
+        events = conn.execute(
+            """SELECT trade_id,event_type,price,volume_closed,pnl,occurred_at
+               FROM goldsight_demo_trade_events
+               WHERE trade_id = ANY(%s) AND event_type <> 'HISTORICAL_CLOSE'
+               ORDER BY occurred_at,id""",
+            (trade_ids,),
+        ).fetchall() if trade_ids else []
+        events_by_trade: dict[int, list[dict[str, Any]]] = {}
+        for event in events:
+            events_by_trade.setdefault(int(event["trade_id"]), []).append({
+                "event_type": event["event_type"],
+                "price": float(event["price"]) if event["price"] is not None else None,
+                "volume_closed": float(event["volume_closed"]) if event["volume_closed"] is not None else None,
+                "pnl": round(float(event["pnl"] or 0), 2),
+                "occurred_at": event["occurred_at"].isoformat(),
+            })
+        items = []
+        for trade in trades:
+            item = dict(trade)
+            item["tp_events"] = events_by_trade.get(int(trade["id"]), [])
+            for field in ("opened_at", "closed_at", "last_mark_at"):
+                if item.get(field) is not None:
+                    item[field] = item[field].isoformat()
+            items.append(item)
+        return {"status": "ok", "count": total, "items": items, "limit": limit, "offset": offset}
+
+
 def initialize_clean_v1_demo_history() -> dict[str, Any]:
     """Archive prior V1 trading records, then start with empty setup/trade ledgers.
 
