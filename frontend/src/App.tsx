@@ -934,7 +934,9 @@ export default function App() {
     // Only genuine news alerts may badge News. A demo trade is badged when
     // its new trade ID is detected in the account snapshot; TP/SL outcomes,
     // setup alerts, stock alerts and opportunities do not badge other tabs.
-    const tab: NavTab | null = normalized === 'NEWS' ? 'news' : null
+    const tab: NavTab | null = normalized === 'NEWS' ? 'news'
+      : ['TRADE', 'DEMO_TRADE', 'DEMO_TRADE_OPENED'].includes(normalized) ? 'trade'
+      : null
     if (!tab) return
     setUnreadTabs(current => {
       const next = current.includes(tab) ? current : [...current, tab]
