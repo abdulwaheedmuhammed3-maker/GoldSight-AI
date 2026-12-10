@@ -68,10 +68,16 @@ export default function AuthGate({ children }: Props) {
         setUser(null); setWorkspaces([]); setSignedIn(false); setMessage('You have signed out.')
       })
     }
+    const handleExpired = () => {
+      setUser(null); setWorkspaces([]); setSignedIn(false)
+      setMessage('Your session expired. Sign in again with your name and PIN.')
+    }
     window.addEventListener('tradesight-sign-out', handleSignOut)
+    window.addEventListener('tradesight-auth-expired', handleExpired)
     return () => {
       mounted = false
       window.removeEventListener('tradesight-sign-out', handleSignOut)
+      window.removeEventListener('tradesight-auth-expired', handleExpired)
     }
   }, [])
 
