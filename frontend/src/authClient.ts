@@ -132,6 +132,7 @@ export async function authenticatedFetch(input: RequestInfo | URL, init: Request
   const response = await fetch(input, { ...init, headers })
   if (response.status === 401) {
     await clearAuthSession()
+    window.dispatchEvent(new Event('tradesight-auth-expired'))
   }
   return response
 }
