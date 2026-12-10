@@ -10,6 +10,7 @@ import hmac
 import re
 import secrets
 import uuid
+from threading import Lock
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -21,6 +22,8 @@ from app.setup_history import database_configured, _database_url
 SESSION_DAYS = 30
 MAX_PIN_FAILURES = 5
 PIN_LOCK_MINUTES = 15
+_AUTH_READY = False
+_AUTH_LOCK = Lock()
 _NAME_RE = re.compile(r"^[\w][\w .'-]{1,38}[\w.]$", re.UNICODE)
 _PIN_RE = re.compile(r"^\d{4}$")
 
@@ -67,7 +70,13 @@ def _verify_pin(pin: str, encoded: str) -> bool:
 
 
 def initialize_auth_store() -> None:
-    with _connect() as conn:
+    global _AUTH_READY
+    if _AUTH_READY:
+        return
+    with _AUTH_LOCK:
+        if _AUTH_READY:
+            return
+        with _connect() as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS tradesight_users (
                 id UUID PRIMARY KEY,
@@ -100,8 +109,9 @@ def initialize_auth_store() -> None:
                 UNIQUE(user_id, name)
             )
         """)
-        conn.execute("CREATE INDEX IF NOT EXISTS tradesight_workspaces_user_idx ON tradesight_workspaces(user_id, created_at)")
-        conn.commit()
+            conn.execute("CREATE INDEX IF NOT EXISTS tradesight_workspaces_user_idx ON tradesight_workspaces(user_id, created_at)")
+            conn.commit()
+        _AUTH_READY = True
 
 
 def _issue_session(conn, user_id: uuid.UUID) -> str:
@@ -117,6 +127,7 @@ def _issue_session(conn, user_id: uuid.UUID) -> str:
 
 
 def register_user(name: str, pin: str) -> dict[str, Any]:
+    initialize_auth_store()
     display_name, normalized = _normalize_name(name)
     pin = _validate_pin(pin)
     pin_hash = _hash_pin(pin)
@@ -153,6 +164,7 @@ def register_user(name: str, pin: str) -> dict[str, Any]:
 
 
 def login_user(name: str, pin: str) -> dict[str, Any]:
+    initialize_auth_store()
     _, normalized = _normalize_name(name)
     pin = _validate_pin(pin)
     now = datetime.now(timezone.utc)
@@ -188,6 +200,7 @@ def login_user(name: str, pin: str) -> dict[str, Any]:
 
 
 def authenticate_session(token: str | None) -> dict[str, Any]:
+    initialize_auth_store()
     if not isinstance(token, str) or len(token) < 32 or len(token) > 512:
         raise PermissionError("Sign in to continue.")
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -205,6 +218,7 @@ def authenticate_session(token: str | None) -> dict[str, Any]:
 
 
 def logout_session(token: str | None) -> None:
+    initialize_auth_store()
     if not isinstance(token, str) or not token:
         return
     token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
@@ -214,6 +228,7 @@ def logout_session(token: str | None) -> None:
 
 
 def list_workspaces(user_id: str | uuid.UUID) -> list[dict[str, Any]]:
+    initialize_auth_store()
     with _connect() as conn:
         rows = conn.execute(
             """SELECT id,name,broker,account_type,symbols,created_at
@@ -231,6 +246,7 @@ def list_workspaces(user_id: str | uuid.UUID) -> list[dict[str, Any]]:
 
 
 def get_workspace(user_id: str | uuid.UUID, workspace_id: str) -> dict[str, Any] | None:
+    initialize_auth_store()
     with _connect() as conn:
         return conn.execute(
             """SELECT id,name,broker,account_type,symbols,created_at
@@ -240,6 +256,7 @@ def get_workspace(user_id: str | uuid.UUID, workspace_id: str) -> dict[str, Any]
 
 
 def create_workspace(user_id: str | uuid.UUID, name: str) -> dict[str, Any]:
+    initialize_auth_store()
     clean = " ".join(str(name or "").strip().split())
     if not 2 <= len(clean) <= 48:
         raise ValueError("Workspace name must contain 2–48 characters.")
@@ -262,6 +279,7 @@ def create_workspace(user_id: str | uuid.UUID, name: str) -> dict[str, Any]:
 
 
 def delete_workspace(user_id: str | uuid.UUID, workspace_id: str) -> bool:
+    initialize_auth_store()
     with _connect() as conn:
         count = int(conn.execute(
             "SELECT COUNT(*) AS n FROM tradesight_workspaces WHERE user_id=%s",
@@ -278,6 +296,7 @@ def delete_workspace(user_id: str | uuid.UUID, workspace_id: str) -> bool:
 
 
 def list_workspace_ids() -> list[str]:
+    initialize_auth_store()
     """Workspace IDs for the backend's account-management worker."""
     with _connect() as conn:
         rows = conn.execute("SELECT id FROM tradesight_workspaces ORDER BY created_at,id").fetchall()
