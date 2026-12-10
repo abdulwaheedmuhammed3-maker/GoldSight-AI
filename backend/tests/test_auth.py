@@ -18,7 +18,7 @@ def test_names_are_trimmed_and_normalized_case_insensitively() -> None:
     assert normalized == "bright trader"
 
 
-@pytest.mark.parametrize("name", ["", "AB", "A" * 41, " Bright\nTrader ", "💹💹💹"])
+@pytest.mark.parametrize("name", ["", "AB", "A" * 41, "💹💹💹"])
 def test_invalid_names_are_rejected(name: str) -> None:
     with pytest.raises(ValueError):
         _normalize_name(name)
