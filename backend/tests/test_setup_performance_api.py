@@ -4,11 +4,31 @@ from app.main import app
 
 
 client = TestClient(app)
-DEMO_WRITE_TOKEN = "test-demo-write-token-with-more-than-24-chars"
+SESSION_TOKEN = "test-workspace-session-token-for-performance-tests"
+
+
+def _enable_workspace_auth(monkeypatch):
+    from contextlib import nullcontext
+    from app import main as main_module
+
+    def allow_workspace(token, workspace_id):
+        assert token == SESSION_TOKEN
+        assert workspace_id == "workspace-test"
+        return (
+            {"id": "user-test", "name": "Test"},
+            {"id": workspace_id, "name": "Test Workspace"},
+            nullcontext(),
+        )
+
+    monkeypatch.setattr(main_module, "_require_workspace_demo_scope", allow_workspace)
+    return {
+        "X-Demo-Write-Token": SESSION_TOKEN,
+        "X-TradeSight-Workspace": "workspace-test",
+    }
 
 
 def test_setup_performance_endpoint_returns_summary(monkeypatch):
-    monkeypatch.setenv("DEMO_WRITE_TOKEN", DEMO_WRITE_TOKEN)
+    headers = _enable_workspace_auth(monkeypatch)
     monkeypatch.setattr("app.main.database_configured", lambda: True)
     monkeypatch.setattr(
         "app.main.list_setups",
@@ -19,7 +39,7 @@ def test_setup_performance_endpoint_returns_summary(monkeypatch):
         ],
     )
 
-    response = client.get("/api/v1/setups/performance?limit=10", headers={"X-Demo-Write-Token": DEMO_WRITE_TOKEN})
+    response = client.get("/api/v1/setups/performance?limit=10", headers=headers)
 
     assert response.status_code == 200
     payload = response.json()
@@ -35,17 +55,17 @@ def test_setup_performance_endpoint_returns_summary(monkeypatch):
 
 
 def test_setup_performance_endpoint_requires_persistent_database(monkeypatch):
-    monkeypatch.setenv("DEMO_WRITE_TOKEN", DEMO_WRITE_TOKEN)
+    headers = _enable_workspace_auth(monkeypatch)
     monkeypatch.setattr("app.main.database_configured", lambda: False)
 
-    response = client.get("/api/v1/setups/performance", headers={"X-Demo-Write-Token": DEMO_WRITE_TOKEN})
+    response = client.get("/api/v1/setups/performance", headers=headers)
 
     assert response.status_code == 503
     assert "DATABASE_URL" in response.json()["detail"]
 
 
 def test_setup_performance_endpoint_handles_database_error(monkeypatch):
-    monkeypatch.setenv("DEMO_WRITE_TOKEN", DEMO_WRITE_TOKEN)
+    headers = _enable_workspace_auth(monkeypatch)
     monkeypatch.setattr("app.main.database_configured", lambda: True)
 
     def fail_list(limit):
@@ -53,7 +73,7 @@ def test_setup_performance_endpoint_handles_database_error(monkeypatch):
 
     monkeypatch.setattr("app.main.list_setups", fail_list)
 
-    response = client.get("/api/v1/setups/performance", headers={"X-Demo-Write-Token": DEMO_WRITE_TOKEN})
+    response = client.get("/api/v1/setups/performance", headers=headers)
 
     assert response.status_code == 503
     assert response.json()["detail"] == "Setup performance database is unavailable."

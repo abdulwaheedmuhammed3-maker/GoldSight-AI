@@ -22,23 +22,7 @@ def test_demo_open_trade_limit_is_configurable_from_one_to_three() -> None:
         raise AssertionError(f"Invalid open-trade limit should be rejected: {invalid!r}")
 
 
-def test_new_demo_accounts_use_a_user_selected_balance_not_a_shared_default() -> None:
-    from pathlib import Path
-
-    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
-    code = source.read_text(encoding="utf-8")
-    initialization = code[
-        code.index("def initialize_demo_store("):
-        code.index("\ndef create_demo_account(")
-    ]
-    creator = code[
-        code.index("def create_demo_account("):
-        code.index("\ndef _account(")
-    ]
-    assert "INSERT INTO goldsight_demo_account" not in initialization
-    assert "starting_balance: Any" in creator
-    assert "balance,starting_balance" in creator
-    # The 300k constant is retained only for the already-recorded legacy cleanup.
+def test_demo_account_uses_nigerian_retail_starting_balance() -> None:
     assert STARTING_BALANCE == 300_000.0
 
 
@@ -133,72 +117,50 @@ def test_account_row_lock_is_opt_in_and_uses_for_update() -> None:
 
 
 
-def test_device_demo_reset_is_scoped_and_restores_the_selected_starting_balance() -> None:
+def test_global_demo_reset_deletes_trades_and_signal_history_before_balance_reset() -> None:
     from pathlib import Path
 
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
-    reset = code[code.index("def reset_demo_account("):]
-    scope = reset.index("_set_device_scope(conn, device_id)")
-    account_lock = reset.index("_account(conn, for_update=True)")
+    reset = code[code.index("def reset_demo_account()") :]
+    lock = reset.index("SELECT id FROM goldsight_demo_account WHERE id=1 FOR UPDATE")
+    history_lock = reset.index("LOCK TABLE goldsight_setup_history IN ACCESS EXCLUSIVE MODE")
     trade_delete = reset.index("DELETE FROM goldsight_demo_trades")
-    balance = reset.index('starting_balance = float(account["starting_balance"])')
-    update = reset.index("SET balance=%s, auto_trade=FALSE, updated_at=%s")
-    assert scope < account_lock < balance < trade_delete < update
-    assert "DELETE FROM goldsight_demo_pending_orders" in reset
-    assert "DELETE FROM goldsight_demo_trade_events" in reset
-    assert "DELETE FROM goldsight_setup_history" not in reset
+    history_delete = reset.index("DELETE FROM goldsight_setup_history")
+    balance_update = reset.index("UPDATE goldsight_demo_account SET balance=")
+    assert lock < history_lock < trade_delete < history_delete < balance_update
+    assert "status='RESET'" not in reset
     assert "auto_trade=FALSE" in reset
 
-def test_v1_clean_history_migration_archives_then_resets_ledgers() -> None:
+
+
+def test_v1_auth_rollout_preserves_existing_demo_and_setup_history() -> None:
     from pathlib import Path
 
     root = Path(__file__).parents[1]
     source = (root / "app" / "demo_trading.py").read_text(encoding="utf-8")
     migration = source[
         source.index("def initialize_clean_v1_demo_history()"):
-        source.index("def reset_demo_account(")
+        source.index("def reset_demo_account()")
     ]
-
-    assert 'CREATE TABLE IF NOT EXISTS goldsight_app_migrations' in migration
-    assert 'pg_advisory_xact_lock(20261210, 1)' in migration
-    assert 'WHERE migration_id=%s' in migration
-    assert 'if not applied:' in migration
-    assert 'DELETE FROM goldsight_demo_pending_orders' in migration
-    assert 'DELETE FROM goldsight_demo_trades' in migration
-    assert 'DELETE FROM goldsight_setup_history' in migration
-    assert "tradesight_v1_archive_20261210_setup_history" in migration
-    assert "tradesight_v1_archive_20261210_demo_trades" in migration
-    assert "tradesight_v1_archive_20261210_demo_trade_events" in migration
-    assert "tradesight_v1_archive_20261210_demo_account" in migration
-    assert "DELETE FROM goldsight_notifications" in migration
-    assert "payload ? 'order_type'" in migration
-    assert "TRADE_OUTCOME" in migration
-    assert 'ON DELETE CASCADE' in source
-    assert 'SET balance=%s, starting_balance=%s, auto_trade=FALSE, updated_at=%s' in migration
-    assert 'auto_trade=FALSE' in migration
-    assert 'risk_per_trade_pct=' not in migration
-    assert 'SET balance=%s, starting_balance=%s, auto_trade=FALSE, updated_at=%s' in migration
+    assert "preserved" in migration
+    assert "DELETE FROM goldsight_demo_trades" not in migration
+    assert "DELETE FROM goldsight_setup_history" not in migration
+    assert "SET balance=%s, starting_balance=%s, auto_trade=FALSE" not in migration
 
     startup = (root / "app" / "main.py").read_text(encoding="utf-8")
-    assert 'run_stage("v1_clean_demo_history", initialize_v1_clean_demo_history, threaded=True)' in startup
+    assert 'run_stage("v1_clean_demo_history"' not in startup
 
 
-def test_v1_client_clean_start_removes_only_history_and_demo_snapshot_caches() -> None:
+def test_v1_client_does_not_clear_history_or_demo_account_caches() -> None:
     from pathlib import Path
 
     frontend = Path(__file__).parents[2] / "frontend"
     helper = (frontend / "src" / "demoApi.ts").read_text(encoding="utf-8")
     entrypoint = (frontend / "src" / "main.tsx").read_text(encoding="utf-8")
 
-    assert "goldsight-setup-history-cache" in helper
-    assert "goldsight-demo-account-snapshot-v1" in helper
-    assert "tradesight-v1-device-demo-accounts-2026-12-10" in helper
-    assert "localStorage.clear(" not in helper
-    assert "deleteDatabase(" not in helper
-    assert "initializeV1CleanHistoryClientCaches()" in entrypoint
-    assert entrypoint.index("initializeV1CleanHistoryClientCaches()") < entrypoint.index("startMarketDataRuntime()")
-    assert entrypoint.index("initializeV1CleanHistoryClientCaches()") < entrypoint.index("createRoot(")
+    assert "localStorage.removeItem(" not in helper
+    assert "initializeV1CleanHistoryClientCaches()" not in entrypoint
 
 
 
@@ -346,13 +308,12 @@ def test_demo_entry_uses_persisted_setup_levels_and_signal_identity() -> None:
     assert 'setup["id"]' in process
     assert 'setup["entry"]' in process
     assert "INSERT INTO goldsight_demo_pending_orders" in process
-    assert "ON CONFLICT (device_id, signal_key) DO NOTHING" in process
-    # Auto Trade OFF and automatic rejection decisions are written against the
-    # original setup; they never create a demo trade row.
+    assert "ON CONFLICT (workspace_id,signal_key) DO NOTHING" in process
+    # Auto Trade OFF and automatic rejection decisions are stored in the active
+    # workspace overlay, not written onto shared market-signal history.
     assert "MANUAL_APPROVAL_REQUIRED" in process
-    assert "demo_execution_status" in process
-    assert "demo_execution_reason" in process
-    assert "UPDATE goldsight_setup_history" in process
+    assert "save_workspace_setup_execution(" in process
+    assert "UPDATE goldsight_setup_history" not in process
 
 
 def test_demo_entry_queue_enforces_expiry_risk_margin_and_position_limits() -> None:
@@ -564,8 +525,8 @@ def test_demo_auto_execution_obeys_settings_toggle() -> None:
     assert 'if should_drain_queue and account.get("auto_trade")' in process
     assert "MANUAL_APPROVAL_REQUIRED" in process
     assert "SETUP_NOT_PERSISTED" in process
-    assert "UPDATE goldsight_setup_history" in process
-    assert "demo_execution_status" in process
+    assert "save_workspace_setup_execution(" in process
+    assert "UPDATE goldsight_setup_history" not in process
     assert "Auto Trade is OFF" in process
     assert 'account["auto_trade"]' not in process
     assert "get_tracked_quote" not in process
@@ -583,7 +544,7 @@ def test_demo_setup_queue_opens_only_after_fixed_lot_risk_and_margin_pass() -> N
     queue = code[code.index("def _drain_demo_setup_queue("):code.index("\ndef process_demo_market(")]
     assert 'float(queued["entry"])' in queue
     assert "estimated_margin" in queue
-    assert "ON CONFLICT (device_id, signal_key) DO NOTHING" in queue
+    assert "ON CONFLICT (workspace_id,signal_key) DO NOTHING" in queue
     assert "demo_sizing_preview(" in queue
     assert 'if sizing.get("status") != "PASS"' in queue
     assert "risk_amount = float(sizing[\"estimated_loss_ngn\"])" in queue
@@ -634,48 +595,32 @@ def test_auto_trade_preference_persists_explicit_boolean_value() -> None:
     assert "(bool(enabled)" in setter
 
 
-def test_demo_batch_reuses_one_database_connection_and_isolates_each_registered_device(monkeypatch) -> None:
+def test_demo_batch_reuses_one_database_connection_in_recorder_order(monkeypatch) -> None:
     from app.demo_trading import process_demo_market_batch
 
-    devices = [
-        {"device_id": "2af81a9e-4b1d-4f63-8a12-57cde3958d21"},
-        {"device_id": "4b190b2f-6f59-4ab3-a84e-cfa4ac859fb1"},
-    ]
-
-    class FakeResult:
-        def fetchall(self):
-            return devices
-
     class FakeConnection:
-        def __init__(self):
-            self.queries = []
-
         def __enter__(self):
             return self
 
         def __exit__(self, exc_type, exc, traceback):
             return False
 
-        def execute(self, query, params=None):
-            self.queries.append((query, params))
-            return FakeResult()
-
-        def rollback(self):
-            pass
-
     connection = FakeConnection()
     calls = []
+
     monkeypatch.setattr("app.demo_trading.database_configured", lambda: True)
     monkeypatch.setenv("DATABASE_URL", "postgresql://test:test@localhost/test")
     monkeypatch.setattr("app.demo_trading.psycopg.connect", lambda *args, **kwargs: connection)
 
     queue_states = []
 
-    def fake_process(symbol, timeframe, market_data, allow_new_entries=True,
-                     _connection=None, _queue_state=None, device_id=None):
-        calls.append((symbol, device_id, _connection))
+    def fake_process(symbol, timeframe, market_data, allow_new_entries=True, _connection=None, _queue_state=None):
+        calls.append((symbol, _connection))
         queue_states.append(_queue_state)
-        market_data["demo_entry_diagnostics"] = {"status": "NO_NEW_SETUP"}
+        market_data["demo_entry_diagnostics"] = {
+            "status": "NO_NEW_SETUP",
+            "reason": "No persisted setup for this test.",
+        }
 
     monkeypatch.setattr("app.demo_trading.process_demo_market", fake_process)
     items = [
@@ -684,22 +629,17 @@ def test_demo_batch_reuses_one_database_connection_and_isolates_each_registered_
         ("EURUSD", "5m", {}, True),
     ]
 
-    metrics = process_demo_market_batch(items)
+    metrics = process_demo_market_batch(
+        items, _connection=connection, _workspace_dispatch=False,
+    )
 
-    assert [(symbol, device_id) for symbol, device_id, _ in calls] == [
-        ("XAUUSD", devices[0]["device_id"]),
-        ("BTCUSD", devices[0]["device_id"]),
-        ("EURUSD", devices[0]["device_id"]),
-        ("XAUUSD", devices[1]["device_id"]),
-        ("BTCUSD", devices[1]["device_id"]),
-        ("EURUSD", devices[1]["device_id"]),
-    ]
-    assert all(shared is connection for _, _, shared in calls)
-    assert queue_states[0] is queue_states[1] is queue_states[2]
-    assert queue_states[3] is queue_states[4] is queue_states[5]
-    assert queue_states[0] is not queue_states[3]
-    assert len(metrics["item_durations_seconds"]) == 6
+    assert [symbol for symbol, _ in calls] == ["XAUUSD", "BTCUSD", "EURUSD"]
+    assert all(shared is connection for _, shared in calls)
+    assert all(state is queue_states[0] for state in queue_states)
+    assert queue_states[0] == {"drained": False, "remaining": 0}
+    assert len(metrics["item_durations_seconds"]) == 3
     assert metrics["duration_seconds"] >= 0
+
 
 def test_demo_batch_keeps_existing_global_open_trade_limit() -> None:
     from app.demo_trading import MAX_OPEN_TRADES
@@ -1416,22 +1356,12 @@ def test_demo_aggregate_open_risk_ceiling_respects_remaining_staged_volume():
 
 
 
-def test_demo_quote_management_batch_aggregates_open_or_pending_symbols_across_devices(monkeypatch):
+def test_demo_quote_management_batch_only_processes_open_or_pending_symbols(monkeypatch):
     from app.demo_trading import process_demo_quote_management_batch
 
-    devices = [
-        {"device_id": "2af81a9e-4b1d-4f63-8a12-57cde3958d21"},
-        {"device_id": "4b190b2f-6f59-4ab3-a84e-cfa4ac859fb1"},
-    ]
-
     class FakeResult:
-        def __init__(self, rows):
-            self.rows = rows
-
         def fetchall(self):
-            return self.rows
-
-    scoped_devices = []
+            return [{"symbol": "XAUUSD"}, {"symbol": "BTCUSD"}]
 
     class FakeConnection:
         def __enter__(self):
@@ -1441,17 +1371,11 @@ def test_demo_quote_management_batch_aggregates_open_or_pending_symbols_across_d
             return False
 
         def execute(self, query, params=None):
-            if "set_config('tradesight.device_id'" in query:
-                scoped_devices.append(params[0])
-                return FakeResult([])
-            if "FROM goldsight_demo_devices" in query:
-                return FakeResult(devices)
+            if "set_config('tradesight.workspace_id'" in query:
+                return FakeResult()
             assert "status='OPEN'" in query
             assert "status='PENDING'" in query
-            return FakeResult([{"symbol": "XAUUSD"}, {"symbol": "BTCUSD"}])
-
-        def rollback(self):
-            pass
+            return FakeResult()
 
     connection = FakeConnection()
     processed = []
@@ -1460,24 +1384,21 @@ def test_demo_quote_management_batch_aggregates_open_or_pending_symbols_across_d
     monkeypatch.setattr("app.demo_trading.psycopg.connect", lambda *args, **kwargs: connection)
 
     def fake_process(symbol, timeframe, market_data, allow_new_entries=True,
-                     _connection=None, _queue_state=None, device_id=None):
-        processed.append((symbol, timeframe, market_data["status"], allow_new_entries, _connection, device_id))
+                     _connection=None, _queue_state=None):
+        processed.append((symbol, timeframe, market_data["status"], allow_new_entries, _connection))
         market_data["demo_entry_diagnostics"] = {"status": "WAITING_FOR_SOURCE_MATCH"}
 
     monkeypatch.setattr("app.demo_trading.process_demo_market", fake_process)
-    metrics = process_demo_quote_management_batch()
+    metrics = process_demo_quote_management_batch(_workspace_dispatch=False)
 
     assert [item[:4] for item in processed] == [
         ("BTCUSD", "5m", "OFFLINE", False),
         ("XAUUSD", "5m", "OFFLINE", False),
-        ("BTCUSD", "5m", "OFFLINE", False),
-        ("XAUUSD", "5m", "OFFLINE", False),
     ]
     assert all(item[4] is connection for item in processed)
-    assert {item[5] for item in processed} == {row["device_id"] for row in devices}
-    assert scoped_devices == [row["device_id"] for row in devices]
     assert metrics["symbols"] == ["BTCUSD", "XAUUSD"]
     assert metrics["status"] == "MANAGED"
+
 
 def test_demo_quote_management_batch_is_idle_without_open_or_pending_symbols(monkeypatch):
     from app.demo_trading import process_demo_quote_management_batch
@@ -1499,53 +1420,8 @@ def test_demo_quote_management_batch_is_idle_without_open_or_pending_symbols(mon
     monkeypatch.setattr("app.demo_trading.database_configured", lambda: True)
     monkeypatch.setenv("DATABASE_URL", "postgresql://test:test@localhost/test")
     monkeypatch.setattr("app.demo_trading.psycopg.connect", lambda *args, **kwargs: FakeConnection())
-    metrics = process_demo_quote_management_batch()
+    metrics = process_demo_quote_management_batch(_workspace_dispatch=False)
 
     assert metrics["symbols"] == []
     assert metrics["status"] == "IDLE"
     assert metrics["duration_seconds"] >= 0
-
-
-def test_demo_account_creation_requires_a_valid_device_id_and_positive_ngn_starting_balance(monkeypatch) -> None:
-    from app.demo_trading import create_demo_account, normalize_demo_device_id
-
-    device_id = "2af81a9e-4b1d-4f63-8a12-57cde3958d21"
-    assert normalize_demo_device_id(device_id) == device_id
-    for invalid in ("", "not-a-uuid", "2af81a9e4b1d4f638a1257cde3958d21"):
-        try:
-            normalize_demo_device_id(invalid)
-        except ValueError:
-            continue
-        raise AssertionError("Invalid device identity must be rejected.")
-
-    monkeypatch.setattr("app.demo_trading.database_configured", lambda: False)
-    for amount in (0, -1, float("nan"), float("inf"), True):
-        try:
-            create_demo_account(device_id, amount)
-        except ValueError:
-            continue
-        raise AssertionError(f"Invalid starting balance must be rejected: {amount!r}")
-
-
-def test_demo_ledger_uses_postgres_row_level_security_and_device_scoped_keys() -> None:
-    from pathlib import Path
-
-    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
-    code = source.read_text(encoding="utf-8")
-    assert "ENABLE ROW LEVEL SECURITY" in code
-    assert "FORCE ROW LEVEL SECURITY" in code
-    assert "current_setting('tradesight.device_id', true)" in code
-    assert "UNIQUE (device_id,signal_key)" in code
-    assert "PRIMARY KEY (device_id,id)" in code
-    assert "def create_demo_account(device_id: str, starting_balance: Any)" in code
-    assert "def get_demo_account(device_id: str)" in code
-
-
-def test_v1_client_sends_persistent_installation_id_with_demo_requests() -> None:
-    from pathlib import Path
-
-    helper = (Path(__file__).parents[2] / "frontend" / "src" / "demoApi.ts").read_text(encoding="utf-8")
-    assert "tradesight-v1-demo-device-id" in helper
-    assert "cryptoApi.getRandomValues(bytes)" in helper
-    assert "X-TradeSight-Device-ID" in helper
-

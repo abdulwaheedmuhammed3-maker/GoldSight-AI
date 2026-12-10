@@ -1,6 +1,10 @@
 package com.tradesight.app;
 
 import android.content.Context;
+import android.os.Build;
+import android.os.CancellationSignal;
+import android.hardware.biometrics.BiometricPrompt;
+import android.hardware.biometrics.BiometricManager;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -28,6 +32,90 @@ public final class SecureCredentialsPlugin extends Plugin {
     private static final String DEMO_IV = "demo_write_token_iv_v1";
     private static final String DEMO_KEY_ALIAS = "com.tradesight.app.demo.write.aes.v1";
     private static final String ANDROID_KEYSTORE = "AndroidKeyStore";
+    private static final String BIOMETRIC_ENABLED = "tradesight_biometric_unlock_enabled_v1";
+    private volatile boolean biometricAuthenticated = false;
+
+    private boolean hasAvailableBiometricAuthenticator() {
+        // FingerprintManager was removed from current Android SDK surfaces.
+        // BiometricManager is the platform-supported availability API from Android 10.
+        if (Build.VERSION.SDK_INT < 29) return false;
+        BiometricManager manager = getContext().getSystemService(BiometricManager.class);
+        if (manager == null) return false;
+        if (Build.VERSION.SDK_INT >= 30) {
+            return manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                == BiometricManager.BIOMETRIC_SUCCESS;
+        }
+        return manager.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS;
+    }
+
+    @PluginMethod
+    public void isBiometricUnlockEnabled(PluginCall call) {
+        boolean enabled = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getBoolean(BIOMETRIC_ENABLED, false);
+        JSObject result = new JSObject();
+        result.put("enabled", enabled);
+        result.put("available", Build.VERSION.SDK_INT >= 29 && hasAvailableBiometricAuthenticator());
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void setBiometricUnlockEnabled(PluginCall call) {
+        boolean enabled = call.getBoolean("enabled", false);
+        if (enabled && (Build.VERSION.SDK_INT < 29 || !hasAvailableBiometricAuthenticator())) {
+            call.reject("This device does not have an enrolled fingerprint supported by TradeSight.");
+            return;
+        }
+        boolean saved = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(BIOMETRIC_ENABLED, enabled).commit();
+        if (!saved) {
+            call.reject("TradeSight could not save the fingerprint preference.");
+            return;
+        }
+        if (!enabled) biometricAuthenticated = false;
+        JSObject result = new JSObject();
+        result.put("enabled", enabled);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void authenticateBiometric(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 29 || !hasAvailableBiometricAuthenticator()) {
+            call.reject("No enrolled fingerprint is available on this Android device.");
+            return;
+        }
+        try {
+            BiometricPrompt prompt = new BiometricPrompt.Builder(getContext())
+                .setTitle("Unlock TradeSight")
+                .setSubtitle("Confirm your identity with your fingerprint")
+                .setDescription("Your PIN remains available as a fallback.")
+                .setNegativeButton("Use PIN", getContext().getMainExecutor(),
+                    (dialog, which) -> {
+                        biometricAuthenticated = false;
+                        call.reject("Fingerprint unlock was cancelled.");
+                    })
+                .build();
+            CancellationSignal cancellation = new CancellationSignal();
+            prompt.authenticate(cancellation, getContext().getMainExecutor(),
+                new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        biometricAuthenticated = true;
+                        JSObject response = new JSObject();
+                        response.put("authenticated", true);
+                        call.resolve(response);
+                    }
+
+                    @Override
+                    public void onAuthenticationError(int errorCode, CharSequence errString) {
+                        biometricAuthenticated = false;
+                        call.reject("Fingerprint verification failed. Use your PIN to sign in.");
+                    }
+                });
+        } catch (Exception error) {
+            biometricAuthenticated = false;
+            call.reject("Android could not start fingerprint unlock (" + error.getClass().getSimpleName() + ").");
+        }
+    }
 
     private SecretKey getOrCreateDemoKey() throws Exception {
         KeyStore keyStore = KeyStore.getInstance(ANDROID_KEYSTORE);
@@ -52,6 +140,10 @@ public final class SecureCredentialsPlugin extends Plugin {
     public void getDemoWriteToken(PluginCall call) {
         try {
             android.content.SharedPreferences prefs = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            if (prefs.getBoolean(BIOMETRIC_ENABLED, false) && !biometricAuthenticated) {
+                call.reject("Fingerprint verification is required before reading the saved TradeSight session.");
+                return;
+            }
             String ciphertext = prefs.getString(DEMO_CIPHERTEXT, null);
             String encodedIv = prefs.getString(DEMO_IV, null);
             String token = "";
@@ -117,6 +209,7 @@ public final class SecureCredentialsPlugin extends Plugin {
             boolean cleared = getContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .edit().remove(DEMO_CIPHERTEXT).remove(DEMO_IV).commit();
             if (!cleared) throw new IllegalStateException("Encrypted credential preferences could not be cleared.");
+            biometricAuthenticated = false;
             KeyStore keyStore = KeyStore.getInstance(ANDROID_KEYSTORE);
             keyStore.load(null);
             if (keyStore.containsAlias(DEMO_KEY_ALIAS)) keyStore.deleteEntry(DEMO_KEY_ALIAS);

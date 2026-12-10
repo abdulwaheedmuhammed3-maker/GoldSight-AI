@@ -105,6 +105,16 @@ v31.mkdir(parents=True, exist_ok=True)
 
 manifest = ANDROID / "app" / "src" / "main" / "AndroidManifest.xml"
 manifest_text = manifest.read_text(encoding="utf-8")
+# Android's native system biometric prompt requires these permissions.
+for permission in ("android.permission.USE_BIOMETRIC",):
+    marker = f'<uses-permission android:name="{permission}" />'
+    if marker not in manifest_text:
+        application_index = manifest_text.find("<application")
+        if application_index < 0:
+            raise SystemExit("AndroidManifest.xml has no application element.")
+        manifest_text = manifest_text[:application_index] + "    " + marker + "\n    " + manifest_text[application_index:]
+# Remove the retired legacy permission; modern Android uses USE_BIOMETRIC.
+manifest_text = re.sub(r'\s*<uses-permission android:name="android.permission.USE_FINGERPRINT"\s*/>', '', manifest_text)
 manifest_text = re.sub(r'android:icon="[^"]+"', 'android:icon="@mipmap/ic_launcher"', manifest_text)
 # Route background Firebase notification payloads to the same high-importance
 # channel created by the Capacitor app at startup. Keep this id in sync with App.tsx.

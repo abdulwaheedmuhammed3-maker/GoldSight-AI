@@ -2,10 +2,10 @@
 from __future__ import annotations
 import json
 import logging
+from contextvars import ContextVar, Token
+from contextlib import contextmanager
 import math
 import os
-import re
-import uuid
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -15,7 +15,6 @@ from psycopg.rows import dict_row
 from app.setup_history import database_configured, _database_url, same_provider_source
 
 STARTING_BALANCE = 300_000.0
-LEGACY_DEVICE_ID = "__legacy__"
 V1_CLEAN_HISTORY_MIGRATION_ID = "tradesight-v1-separated-ledgers-clean-start-2026-12-10"
 RISK_FRACTION = 0.01
 DEFAULT_RISK_PCT = RISK_FRACTION * 100
@@ -46,54 +45,70 @@ DEMO_VOLUME_STEP = 0.01
 
 logger = logging.getLogger(__name__)
 
-_DEVICE_ID_PATTERN = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+# Every demo database connection is scoped to one authenticated workspace.
+# "legacy" is retained for the first account on upgraded installs.
+_CURRENT_WORKSPACE_ID: ContextVar[str] = ContextVar("tradesight_demo_workspace", default="legacy")
 
 
-def normalize_demo_device_id(value: Any) -> str:
-    """Accept only canonical UUID device identifiers supplied by the V1 client."""
-    if not isinstance(value, str) or not _DEVICE_ID_PATTERN.fullmatch(value.lower()):
-        raise ValueError("A valid TradeSight device identifier is required.")
-    return str(uuid.UUID(value))
+@contextmanager
+def demo_workspace_scope(workspace_id: str):
+    value = str(workspace_id or "").strip()
+    if not value or len(value) > 80 or not (value == "legacy" or all(ch.isalnum() or ch in "-_" for ch in value)):
+        raise ValueError("Invalid demo workspace.")
+    token: Token = _CURRENT_WORKSPACE_ID.set(value)
+    try:
+        yield
+    finally:
+        _CURRENT_WORKSPACE_ID.reset(token)
 
 
-def _set_device_scope(conn, device_id: str) -> None:
-    """Set the transaction-local tenant used by PostgreSQL row-level security."""
-    conn.execute("SELECT set_config('tradesight.device_id', %s, true)", (device_id,))
+def _connect(*, row_factory=None):
+    kwargs = {"connect_timeout": 8}
+    if row_factory is not None:
+        kwargs["row_factory"] = row_factory
+    conn = psycopg.connect(_database_url(), **kwargs)
+    try:
+        conn.execute(
+            "SELECT set_config('tradesight.workspace_id', %s, false)",
+            (_CURRENT_WORKSPACE_ID.get(),),
+        )
+    except Exception:
+        conn.close()
+        raise
+    return conn
 
 
-def _register_demo_device(conn, device_id: str) -> None:
-    conn.execute(
-        """INSERT INTO goldsight_demo_devices (device_id, created_at, last_seen_at)
-           VALUES (%s, NOW(), NOW())
-           ON CONFLICT (device_id) DO UPDATE SET last_seen_at=EXCLUDED.last_seen_at""",
-        (device_id,),
-    )
+def create_demo_account(starting_balance: Any) -> dict[str, Any]:
+    """Create a fresh workspace demo account without overwriting an existing one."""
+    try:
+        balance = float(starting_balance)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("Enter a valid starting balance in NGN.")
+    if not math.isfinite(balance) or balance <= 0 or balance > 1_000_000_000_000:
+        raise ValueError("Starting balance must be greater than ₦0 and no more than ₦1 trillion.")
+    if not database_configured():
+        raise RuntimeError("Demo trading requires DATABASE_URL.")
+    initialize_demo_store()
+    now = datetime.now(timezone.utc)
+    with _connect(row_factory=dict_row) as conn:
+        conn.execute(
+            """INSERT INTO goldsight_demo_account
+               (id,balance,starting_balance,auto_trade,risk_per_trade_pct,max_open_trades,created_at,updated_at)
+               VALUES (1,%s,%s,FALSE,1.0,3,%s,%s)
+               ON CONFLICT (workspace_id,id) DO NOTHING""",
+            (balance, balance, now, now),
+        )
+        conn.commit()
+    return get_demo_account()
 
 
-def _claim_legacy_demo_account(conn, device_id: str) -> bool:
-    """Move the former singleton V1 ledger to the first upgraded installation only."""
-    device_id = normalize_demo_device_id(device_id)
-    _set_device_scope(conn, LEGACY_DEVICE_ID)
-    legacy = conn.execute(
-        "SELECT 1 FROM goldsight_demo_account WHERE id=1 AND device_id=%s FOR UPDATE",
-        (LEGACY_DEVICE_ID,),
-    ).fetchone()
-    if not legacy:
-        _set_device_scope(conn, device_id)
+def demo_account_exists() -> bool:
+    if not database_configured():
         return False
-    conn.execute("SELECT set_config('tradesight.claim_target', %s, true)", (device_id,))
-    for table in (
-        "goldsight_demo_trades",
-        "goldsight_demo_pending_orders",
-        "goldsight_demo_trade_events",
-        "goldsight_demo_account",
-    ):
-        conn.execute(f"UPDATE {table} SET device_id=%s WHERE device_id=%s", (device_id, LEGACY_DEVICE_ID))
-    conn.execute("UPDATE goldsight_demo_devices SET device_id=%s WHERE device_id=%s", (device_id, LEGACY_DEVICE_ID))
-    _register_demo_device(conn, device_id)
-    conn.execute("SELECT set_config('tradesight.claim_target', '', true)")
-    _set_device_scope(conn, device_id)
-    return True
+    initialize_demo_store()
+    with _connect(row_factory=dict_row) as conn:
+        row = conn.execute("SELECT 1 FROM goldsight_demo_account WHERE id=1").fetchone()
+    return bool(row)
 
 
 def _has_margin_capacity(balance: float, used_margin: float, new_margin: float) -> bool:
@@ -684,15 +699,7 @@ def demo_sizing_preview(
 def initialize_demo_store() -> None:
     if not database_configured():
         return
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        _set_device_scope(conn, LEGACY_DEVICE_ID)
-        conn.execute("""
-          CREATE TABLE IF NOT EXISTS goldsight_demo_devices (
-            device_id TEXT PRIMARY KEY,
-            created_at TIMESTAMPTZ NOT NULL,
-            last_seen_at TIMESTAMPTZ NOT NULL
-          )
-        """)
+    with _connect() as conn:
         conn.execute("""
           CREATE TABLE IF NOT EXISTS goldsight_demo_account (
             id INTEGER PRIMARY KEY CHECK (id=1),
@@ -762,6 +769,18 @@ def initialize_demo_store() -> None:
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_trade_events_time_idx ON goldsight_demo_trade_events(occurred_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_trade_events_trade_idx ON goldsight_demo_trade_events(trade_id, occurred_at)")
+        # Relax the old device tenant before any data backfill DML below. With
+        # FORCE RLS enabled, a workspace-scoped connection cannot see rows under
+        # the previous device policy unless this transaction-local migration
+        # policy is installed first.
+        for table in (
+            "goldsight_demo_account", "goldsight_demo_trades",
+            "goldsight_demo_trade_events",
+        ):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS device_id TEXT")
+            conn.execute(f"DROP POLICY IF EXISTS {table}_device_isolation ON {table}")
+            conn.execute(f"DROP POLICY IF EXISTS tradesight_schema_migration_access ON {table}")
+            conn.execute(f"CREATE POLICY tradesight_schema_migration_access ON {table} USING (true) WITH CHECK (true)")
         # Overall result reflects total net realised P/L, not just the mechanical
         # stop trigger. A breakeven stop after profitable scale-outs is PROFIT.
         # Keep the original stop trigger in the separate trade-event ledger.
@@ -783,70 +802,114 @@ def initialize_demo_store() -> None:
             )
         """)
         conn.execute("""CREATE TABLE IF NOT EXISTS goldsight_demo_pending_orders (id BIGSERIAL PRIMARY KEY, signal_key TEXT NOT NULL UNIQUE, setup_id BIGINT NOT NULL, symbol TEXT NOT NULL, timeframe TEXT NOT NULL, side TEXT NOT NULL, order_type TEXT NOT NULL, entry DOUBLE PRECISION NOT NULL, created_at TIMESTAMPTZ NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING', triggered_at TIMESTAMPTZ, reason TEXT)""")
+        # Retire the previous per-installation tenant guard after the workspace key has
+        # been added. Existing device_id values remain as inert audit metadata; new
+        # workspace-owned rows no longer require a client-controlled device header.
         for table in (
             "goldsight_demo_account", "goldsight_demo_trades",
-            "goldsight_demo_pending_orders", "goldsight_demo_trade_events",
+            "goldsight_demo_trade_events", "goldsight_demo_pending_orders",
         ):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS device_id TEXT")
-        conn.execute("UPDATE goldsight_demo_account SET device_id=%s WHERE device_id IS NULL", (LEGACY_DEVICE_ID,))
-        conn.execute("UPDATE goldsight_demo_trades SET device_id=%s WHERE device_id IS NULL", (LEGACY_DEVICE_ID,))
-        conn.execute("UPDATE goldsight_demo_pending_orders SET device_id=%s WHERE device_id IS NULL", (LEGACY_DEVICE_ID,))
-        conn.execute("""UPDATE goldsight_demo_trade_events e SET device_id=d.device_id
-                        FROM goldsight_demo_trades d WHERE e.trade_id=d.id AND e.device_id IS NULL""")
-        conn.execute("UPDATE goldsight_demo_trade_events SET device_id=%s WHERE device_id IS NULL", (LEGACY_DEVICE_ID,))
-        conn.execute("""
-          DO $
-          DECLARE pk_name TEXT;
-          DECLARE pk_cols TEXT[];
-          BEGIN
-            SELECT c.conname, array_agg(a.attname::text ORDER BY k.ordinality)
-              INTO pk_name, pk_cols
-            FROM pg_constraint c
-            JOIN unnest(c.conkey) WITH ORDINALITY AS k(attnum, ordinality) ON TRUE
-            JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=k.attnum
-            WHERE c.conrelid='goldsight_demo_account'::regclass AND c.contype='p'
-            GROUP BY c.conname;
-            IF pk_cols IS DISTINCT FROM ARRAY['device_id','id'] THEN
-              IF pk_name IS NOT NULL THEN
-                EXECUTE format('ALTER TABLE goldsight_demo_account DROP CONSTRAINT %I', pk_name);
-              END IF;
-              ALTER TABLE goldsight_demo_account ADD CONSTRAINT goldsight_demo_account_pkey PRIMARY KEY (device_id,id);
-            END IF;
-          END $;
-        """)
-        conn.execute("ALTER TABLE goldsight_demo_trades DROP CONSTRAINT IF EXISTS goldsight_demo_trades_signal_key_key")
-        conn.execute("""DO $ BEGIN
-          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='goldsight_demo_trades'::regclass AND conname='goldsight_demo_trades_device_signal_key') THEN
-            ALTER TABLE goldsight_demo_trades ADD CONSTRAINT goldsight_demo_trades_device_signal_key UNIQUE (device_id,signal_key);
-          END IF;
-        END $;""")
-        conn.execute("ALTER TABLE goldsight_demo_pending_orders DROP CONSTRAINT IF EXISTS goldsight_demo_pending_orders_signal_key_key")
-        conn.execute("""DO $ BEGIN
-          IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid='goldsight_demo_pending_orders'::regclass AND conname='goldsight_demo_pending_device_signal_key') THEN
-            ALTER TABLE goldsight_demo_pending_orders ADD CONSTRAINT goldsight_demo_pending_device_signal_key UNIQUE (device_id,signal_key);
-          END IF;
-        END $;""")
-        for table in (
-            "goldsight_demo_account", "goldsight_demo_trades",
-            "goldsight_demo_pending_orders", "goldsight_demo_trade_events",
-        ):
-            conn.execute(f"ALTER TABLE {table} ALTER COLUMN device_id SET DEFAULT current_setting('tradesight.device_id', true)")
-            conn.execute(f"ALTER TABLE {table} ALTER COLUMN device_id SET NOT NULL")
-            conn.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
-            conn.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
-            policy = f"{table}_device_isolation"
-            conn.execute(f"DROP POLICY IF EXISTS {policy} ON {table}")
-            conn.execute(f"""CREATE POLICY {policy} ON {table}
-              USING (device_id=current_setting('tradesight.device_id', true))
-              WITH CHECK (device_id=current_setting('tradesight.device_id', true)
-                OR device_id=current_setting('tradesight.claim_target', true))""")
-        if conn.execute("SELECT 1 FROM goldsight_demo_account WHERE id=1 AND device_id=%s", (LEGACY_DEVICE_ID,)).fetchone():
-            _register_demo_device(conn, LEGACY_DEVICE_ID)
+            conn.execute(f"DROP POLICY IF EXISTS {table}_device_isolation ON {table}")
+            # A short-lived migration policy permits the one-time transformation
+            # of all old installation rows while FORCE RLS remains enabled.
+            conn.execute(f"DROP POLICY IF EXISTS tradesight_schema_migration_access ON {table}")
+            conn.execute(f"CREATE POLICY tradesight_schema_migration_access ON {table} USING (true) WITH CHECK (true)")
+            # Remove the installation default now; NOT NULL is dropped only after
+            # the account's old (device_id,id) primary key has been rebuilt below.
+            conn.execute(f"ALTER TABLE {table} ALTER COLUMN device_id DROP DEFAULT")
 
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_pending_status_idx ON goldsight_demo_pending_orders (status,symbol,timeframe)")
+
+        # Tenant keys plus PostgreSQL row-level security isolate the ledgers.
+        # Existing rows receive workspace_id='legacy' and stay with the first
+        # registered owner; new writes inherit the authenticated workspace GUC.
+        for table in (
+            "goldsight_demo_account", "goldsight_demo_trades",
+            "goldsight_demo_trade_events", "goldsight_demo_pending_orders",
+        ):
+            conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS workspace_id TEXT NOT NULL DEFAULT 'legacy'"
+            )
+            conn.execute(
+                f"ALTER TABLE {table} ALTER COLUMN workspace_id SET DEFAULT NULLIF(current_setting('tradesight.workspace_id', true), '')"
+            )
+
+        # Preserve every account created by the former device-scoped release.
+        # The first registered owner will receive one workspace per imported device
+        # ledger; the reserved legacy account remains the primary Personal Trading workspace.
+        for table in (
+            "goldsight_demo_account", "goldsight_demo_trades",
+            "goldsight_demo_pending_orders",
+        ):
+            conn.execute(
+                f"""UPDATE {table}
+                    SET workspace_id='legacy-device-' || device_id
+                    WHERE device_id IS NOT NULL AND device_id <> '__legacy__'
+                      AND workspace_id='legacy'"""
+            )
+        conn.execute("""
+            UPDATE goldsight_demo_trade_events e
+            SET workspace_id=d.workspace_id
+            FROM goldsight_demo_trades d
+            WHERE e.trade_id=d.id AND e.workspace_id='legacy'
+              AND d.workspace_id <> 'legacy'
+        """)
+        conn.execute("ALTER TABLE goldsight_demo_account DROP CONSTRAINT IF EXISTS goldsight_demo_account_pkey")
+        conn.execute(
+            "ALTER TABLE goldsight_demo_account ADD CONSTRAINT goldsight_demo_account_pkey PRIMARY KEY (workspace_id,id)"
+        )
+        for table in (
+            "goldsight_demo_account", "goldsight_demo_trades",
+            "goldsight_demo_trade_events", "goldsight_demo_pending_orders",
+        ):
+            conn.execute(f"ALTER TABLE {table} ALTER COLUMN device_id DROP NOT NULL")
+        conn.execute("ALTER TABLE goldsight_demo_trades DROP CONSTRAINT IF EXISTS goldsight_demo_trades_signal_key_key")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS goldsight_demo_trades_workspace_signal_uq ON goldsight_demo_trades(workspace_id,signal_key)"
+        )
+        conn.execute("ALTER TABLE goldsight_demo_pending_orders DROP CONSTRAINT IF EXISTS goldsight_demo_pending_orders_signal_key_key")
+        conn.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS goldsight_demo_pending_workspace_signal_uq ON goldsight_demo_pending_orders(workspace_id,signal_key)"
+        )
+        for table in (
+            "goldsight_demo_account", "goldsight_demo_trades",
+            "goldsight_demo_trade_events", "goldsight_demo_pending_orders",
+        ):
+            conn.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
+            conn.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+            conn.execute(f"DROP POLICY IF EXISTS tradesight_schema_migration_access ON {table}")
+            conn.execute(f"DROP POLICY IF EXISTS tradesight_workspace_isolation ON {table}")
+            conn.execute(
+                f"""CREATE POLICY tradesight_workspace_isolation ON {table}
+                    USING (workspace_id = COALESCE(NULLIF(current_setting('tradesight.workspace_id', true), ''), 'legacy'))
+                    WITH CHECK (workspace_id = COALESCE(NULLIF(current_setting('tradesight.workspace_id', true), ''), 'legacy'))"""
+            )
+
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS tradesight_workspace_setup_execution (
+                workspace_id TEXT NOT NULL,
+                setup_id BIGINT NOT NULL,
+                signal_key TEXT NOT NULL,
+                demo_execution_status TEXT NOT NULL DEFAULT 'NOT_EVALUATED',
+                demo_execution_reason TEXT,
+                demo_execution_updated_at TIMESTAMPTZ NOT NULL,
+                PRIMARY KEY (workspace_id, setup_id)
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS tradesight_workspace_setup_execution_signal_idx ON tradesight_workspace_setup_execution(workspace_id, signal_key)")
+        conn.execute("ALTER TABLE tradesight_workspace_setup_execution ENABLE ROW LEVEL SECURITY")
+        conn.execute("ALTER TABLE tradesight_workspace_setup_execution FORCE ROW LEVEL SECURITY")
+        conn.execute("DROP POLICY IF EXISTS tradesight_workspace_setup_execution_isolation ON tradesight_workspace_setup_execution")
+        conn.execute("""CREATE POLICY tradesight_workspace_setup_execution_isolation
+            ON tradesight_workspace_setup_execution
+            USING (workspace_id = COALESCE(NULLIF(current_setting('tradesight.workspace_id', true), ''), 'legacy'))
+            WITH CHECK (workspace_id = COALESCE(NULLIF(current_setting('tradesight.workspace_id', true), ''), 'legacy'))""")
+
+        # Do not seed an anonymous legacy account here. The first registered
+        # owner creates a fresh account with their chosen starting balance.
+        # Any pre-existing legacy account row is retained and migrated above.
         now = datetime.now(timezone.utc)
-        # Do not seed new installations with a fixed amount. Existing singleton records
-        # remain under the reserved legacy tenant for one-time claiming.
         # Upgrade a legacy ₦100,000 account when it has no active or
         # settled trades. RESET rows are retained as audit history and must
         # not prevent the one-time starting-balance migration.
@@ -860,37 +923,71 @@ def initialize_demo_store() -> None:
         """, (STARTING_BALANCE, STARTING_BALANCE, now))
         conn.commit()
 
-def create_demo_account(device_id: str, starting_balance: Any) -> dict[str, Any]:
-    """Create the current device's independent NGN paper-trading account."""
-    device_id = normalize_demo_device_id(device_id)
-    if isinstance(starting_balance, bool):
-        raise ValueError("Enter a positive starting balance.")
-    try:
-        amount = float(starting_balance)
-    except (TypeError, ValueError, OverflowError) as exc:
-        raise ValueError("Enter a positive starting balance.") from exc
-    if not math.isfinite(amount) or amount <= 0:
-        raise ValueError("Enter a positive starting balance.")
-    if amount > 1_000_000_000_000_000:
-        raise ValueError("The starting balance is above the supported account limit.")
+def save_workspace_setup_execution(
+    conn, setup_id: int, signal_key: str, status: str, reason: str | None, updated_at: datetime,
+) -> None:
+    """Persist setup execution state only inside the active workspace."""
+    workspace_id = _CURRENT_WORKSPACE_ID.get()
+    if not workspace_id:
+        raise RuntimeError("A workspace is required to save setup execution state.")
+    conn.execute(
+        """INSERT INTO tradesight_workspace_setup_execution
+           (workspace_id,setup_id,signal_key,demo_execution_status,demo_execution_reason,demo_execution_updated_at)
+           VALUES (%s,%s,%s,%s,%s,%s)
+           ON CONFLICT (workspace_id,setup_id) DO UPDATE SET
+             signal_key=EXCLUDED.signal_key,
+             demo_execution_status=EXCLUDED.demo_execution_status,
+             demo_execution_reason=EXCLUDED.demo_execution_reason,
+             demo_execution_updated_at=EXCLUDED.demo_execution_updated_at""",
+        (workspace_id, int(setup_id), str(signal_key),
+         str(status or "NOT_EVALUATED")[:40], str(reason or "")[:500] or None, updated_at),
+    )
+
+
+def list_workspace_setup_execution(setup_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """Return execution-state overlays for the current workspace only."""
+    normalized = sorted({int(value) for value in setup_ids if isinstance(value, (int, float)) and int(value) > 0})
+    if not normalized or not database_configured():
+        return {}
+    with _connect(row_factory=dict_row) as conn:
+        rows = conn.execute(
+            """SELECT setup_id,demo_execution_status,demo_execution_reason,demo_execution_updated_at
+               FROM tradesight_workspace_setup_execution WHERE setup_id=ANY(%s)""",
+            (normalized,),
+        ).fetchall()
+    return {
+        int(row["setup_id"]): {
+            "demo_execution_status": row["demo_execution_status"],
+            "demo_execution_reason": row["demo_execution_reason"],
+            "demo_execution_updated_at": (
+                row["demo_execution_updated_at"].isoformat()
+                if row.get("demo_execution_updated_at") else None
+            ),
+        }
+        for row in rows
+    }
+
+
+def update_workspace_setup_execution_by_id(
+    setup_id: int, status: str, reason: str | None = None,
+) -> bool:
+    """Record a manual execution rejection or result for the active workspace."""
     if not database_configured():
-        raise RuntimeError("Demo trading requires DATABASE_URL.")
+        return False
     initialize_demo_store()
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        _set_device_scope(conn, device_id)
-        if conn.execute("SELECT 1 FROM goldsight_demo_account WHERE id=1").fetchone():
-            raise ValueError("A demo account already exists on this device.")
-        now = datetime.now(timezone.utc)
-        _register_demo_device(conn, device_id)
-        conn.execute(
-            """INSERT INTO goldsight_demo_account
-               (device_id,id,balance,starting_balance,auto_trade,risk_per_trade_pct,
-                max_open_trades,created_at,updated_at)
-               VALUES (%s,1,%s,%s,FALSE,1.0,3,%s,%s)""",
-            (device_id, amount, amount, now, now),
+    with _connect(row_factory=dict_row) as conn:
+        setup = conn.execute(
+            "SELECT signal_key FROM goldsight_setup_history WHERE id=%s",
+            (int(setup_id),),
+        ).fetchone()
+        if not setup or not setup.get("signal_key"):
+            return False
+        save_workspace_setup_execution(
+            conn, int(setup_id), str(setup["signal_key"]), status, reason,
+            datetime.now(timezone.utc),
         )
         conn.commit()
-    return get_demo_account(device_id)
+    return True
 
 
 def _account(conn, for_update: bool = False):
@@ -945,7 +1042,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
     except (TypeError, ValueError, OverflowError):
         quote_fresh = False
     trade_state_changed = False
-    connection_context = psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) if connection is None else nullcontext(connection)
+    connection_context = _connect(row_factory=dict_row) if connection is None else nullcontext(connection)
     with connection_context as conn:
         # The normal recorder path already holds the account lock in
         # process_demo_market. Keep the legacy lock only for direct entry mode.
@@ -1389,7 +1486,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                 if order_type != market_type:
                     conn.execute("""INSERT INTO goldsight_demo_pending_orders
                       (signal_key,setup_id,symbol,timeframe,side,order_type,entry,created_at,status)
-                      VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'PENDING') ON CONFLICT (device_id, signal_key) DO NOTHING""",
+                      VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'PENDING') ON CONFLICT (workspace_id,signal_key) DO NOTHING""",
                       (saved_setup['signal_key'],saved_setup['id'],symbol,timeframe,saved_setup['side'],order_type,float(saved_setup['entry']),now))
                     queued_pending = True
                     diagnostics.update(status='PENDING', reason=order_type + ' placed; waiting for live price to reach entry.', order_type=order_type, entry=float(saved_setup['entry']))
@@ -1491,7 +1588,7 @@ def _manage_demo_market(symbol: str, timeframe: str, market_data: dict[str, Any]
                         signal_candle_time = int(signal_dt.timestamp())
                         conn.execute("""INSERT INTO goldsight_demo_trades
                           (setup_id,signal_key,symbol,timeframe,side,entry,stop_loss,take_profit,risk_amount,status,opened_at,signal_candle_time,lot_size,estimated_margin,quote_to_account_rate,contract_size,target_levels,confidence,staged_management,last_mark_price,tp1_close_pct,tp2_close_pct,tp3_close_pct)
-                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (device_id, signal_key) DO NOTHING""",
+                          VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (workspace_id,signal_key) DO NOTHING""",
                           (saved_setup["id"], key, symbol, timeframe, side, float(entry), float(stop), float(targets[0]),
                            float(sizing["estimated_loss"]), now, signal_candle_time,
                            float(sizing["recommended_lot"]), float(sizing["estimated_margin"]), fx_rate, contract_size,
@@ -1677,7 +1774,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
                 estimated_margin,quote_to_account_rate,contract_size,target_levels,
                 confidence,staged_management,last_mark_price,tp1_close_pct,tp2_close_pct,tp3_close_pct)
                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'OPEN',%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
-               ON CONFLICT (device_id, signal_key) DO NOTHING
+               ON CONFLICT (workspace_id,signal_key) DO NOTHING
                RETURNING id""",
             (
                 queued["setup_id"], queued["signal_key"], symbol, timeframe, side,
@@ -1716,7 +1813,6 @@ def process_demo_market(
     allow_new_entries: bool = True,
     _connection=None,
     _queue_state: dict[str, Any] | None = None,
-    device_id: str = LEGACY_DEVICE_ID,
 ) -> None:
     """Manage existing simulated positions and queue eligible automatic entries.
 
@@ -1743,10 +1839,9 @@ def process_demo_market(
     remaining = 0
     now = datetime.now(timezone.utc)
 
-    connection_context = psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) if _connection is None else nullcontext(_connection)
+    connection_context = _connect(row_factory=dict_row) if _connection is None else nullcontext(_connection)
     with connection_context as conn:
-        _set_device_scope(conn, device_id)
-        # Hold this device's account lock across position management and queue
+        # Hold the singleton account lock across position management and queue
         # processing, then refresh its balance only when an exit changed it.
         account = _account(conn, for_update=True)
         managed_changed = False
@@ -1807,7 +1902,7 @@ def process_demo_market(
                             """INSERT INTO goldsight_demo_pending_orders
                                (signal_key,setup_id,symbol,timeframe,side,order_type,entry,created_at,status)
                                VALUES (%s,%s,%s,%s,%s,'AUTO',%s,%s,'PENDING')
-                               ON CONFLICT (device_id, signal_key) DO NOTHING
+                               ON CONFLICT (workspace_id,signal_key) DO NOTHING
                                RETURNING id""",
                             (
                                 setup["signal_key"], setup["id"], setup["symbol"],
@@ -1855,17 +1950,10 @@ def process_demo_market(
                 diagnostics.update(status=resolved[0], reason=resolved[1])
 
         if signal_key and matched_setup:
-            conn.execute(
-                """UPDATE goldsight_setup_history
-                   SET demo_execution_status=%s, demo_execution_reason=%s,
-                       demo_execution_updated_at=%s
-                   WHERE signal_key=%s
-                     AND COALESCE(demo_execution_status, '') <> 'OPENED'""",
-                (
-                    str(diagnostics.get("status") or "NOT_EVALUATED")[:40],
-                    str(diagnostics.get("reason") or "")[:500] or None,
-                    now, signal_key,
-                ),
+            save_workspace_setup_execution(
+                conn, int(setup["id"]), signal_key,
+                str(diagnostics.get("status") or "NOT_EVALUATED"),
+                str(diagnostics.get("reason") or "") or None, now,
             )
         elif side not in {"BUY", "SELL"} and diagnostics["status"] == "NOT_EVALUATED":
             diagnostics.update(status="NO_NEW_SETUP", reason="No BUY/SELL setup was supplied by this market scan.")
@@ -1880,123 +1968,192 @@ def process_demo_market(
 def process_demo_market_batch(
     items: list[tuple[str, str, dict[str, Any], bool]],
     _connection=None,
+    _workspace_dispatch: bool = True,
 ) -> dict[str, Any]:
-    """Process the market scan independently for every registered device account."""
+    """Process one recorder cycle on one PostgreSQL connection.
+
+    Items are deliberately evaluated in recorder order. Setup History remains
+    the source of truth, pending orders retain FIFO order, and the existing
+    queue enforces the single account-wide MAX_OPEN_TRADES limit.
+    """
     from time import perf_counter
 
-    started = perf_counter()
-    durations: list[float] = []
+    batch_started = perf_counter()
+    if _workspace_dispatch and _connection is None and _CURRENT_WORKSPACE_ID.get() == "legacy":
+        try:
+            from app.auth import list_workspace_ids
+            workspace_ids = list_workspace_ids()
+        except Exception:
+            logger.exception("Could not enumerate user workspaces for demo scanning.")
+            workspace_ids = []
+        if workspace_ids:
+            durations = []
+            item_durations = [0.0] * len(items)
+            for workspace_id in workspace_ids:
+                with demo_workspace_scope(workspace_id):
+                    metrics = process_demo_market_batch(
+                        items, _workspace_dispatch=False,
+                    )
+                durations.append(float(metrics.get("duration_seconds") or 0.0))
+                for index, duration in enumerate(metrics.get("item_durations_seconds") or []):
+                    if index < len(item_durations):
+                        item_durations[index] += float(duration or 0.0)
+            return {
+                "duration_seconds": round(perf_counter() - batch_started, 3),
+                "item_durations_seconds": [round(value, 3) for value in item_durations],
+                "workspaces_processed": len(workspace_ids),
+            }
+    item_durations: list[float] = []
     if not items:
         return {"duration_seconds": 0.0, "item_durations_seconds": []}
     if not database_configured():
         for _, _, market_data, _ in items:
-            market_data["demo_entry_diagnostics"] = {"status": "DISABLED", "reason": "Persistent demo database is not configured."}
-        return {"duration_seconds": 0.0, "item_durations_seconds": [0.0 for _ in items]}
+            market_data["demo_entry_diagnostics"] = {
+                "status": "DISABLED",
+                "reason": "Persistent demo database is not configured.",
+            }
+            item_durations.append(0.0)
+        return {"duration_seconds": 0.0, "item_durations_seconds": item_durations}
 
-    context = psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) if _connection is None else nullcontext(_connection)
-    with context as conn:
-        devices = conn.execute("SELECT device_id FROM goldsight_demo_devices ORDER BY created_at,device_id").fetchall()
-        for device in devices:
-            device_id = str(device["device_id"])
-            queue_state: dict[str, Any] = {"drained": False, "remaining": 0}
-            for symbol, timeframe, market_data, allow_new_entries in items:
-                item_started = perf_counter()
-                try:
-                    process_demo_market(
-                        symbol, timeframe, market_data, allow_new_entries,
-                        _connection=conn, _queue_state=queue_state, device_id=device_id,
-                    )
-                except Exception as exc:
-                    try:
-                        conn.rollback()
-                    except Exception:
-                        logger.exception("Demo batch rollback failed for %s %s.", symbol, timeframe)
-                    logger.warning("Device demo batch failed for %s %s (%s): %s", symbol, timeframe, device_id[:8], type(exc).__name__)
-                    market_data["demo_entry_diagnostics"] = {
-                        "status": "ERROR",
-                        "reason": "Demo storage or execution processing is temporarily unavailable.",
-                    }
-                durations.append(round(perf_counter() - item_started, 3))
-    return {"duration_seconds": round(perf_counter() - started, 3), "item_durations_seconds": durations}
-
-
-
-def get_demo_management_symbols(_connection=None, device_id: str | None = None) -> list[str]:
-    """Return instruments with open positions or pending entries.
-
-    With no device_id, aggregate the registered installations. A device_id
-    limits the result to one installation, which is useful for diagnostics.
-    """
-    if not database_configured():
-        return []
-    context = (
-        psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row)
+    queue_state: dict[str, Any] = {"drained": False, "remaining": 0}
+    connection_context = (
+        _connect(row_factory=dict_row)
         if _connection is None else nullcontext(_connection)
     )
-    with context as conn:
-        if device_id:
-            _set_device_scope(conn, normalize_demo_device_id(device_id))
-            rows = conn.execute(
-                """SELECT symbol FROM goldsight_demo_trades WHERE status='OPEN'
-                   UNION
-                   SELECT symbol FROM goldsight_demo_pending_orders WHERE status='PENDING'
-                   ORDER BY symbol"""
-            ).fetchall()
-            return sorted({
-                str(row.get("symbol") or "").upper()
-                for row in rows
-                if str(row.get("symbol") or "").upper() in DEMO_SUPPORTED_SYMBOLS
-            })
+    with connection_context as conn:
+        for symbol, timeframe, market_data, allow_new_entries in items:
+            item_started = perf_counter()
+            try:
+                process_demo_market(
+                    symbol, timeframe, market_data, allow_new_entries,
+                    _connection=conn, _queue_state=queue_state,
+                )
+            except Exception as exc:
+                # Roll back only this instrument's uncommitted work. Previous
+                # items have committed and remain durable; later items may proceed.
+                try:
+                    conn.rollback()
+                except Exception:
+                    logger.exception("Demo batch connection could not roll back after %s %s.", symbol, timeframe)
+                logger.warning("Demo batch item failed for %s %s: %s", symbol, timeframe, type(exc).__name__)
+                market_data["demo_entry_diagnostics"] = {
+                    "status": "ERROR",
+                    "reason": "Demo storage or execution processing is temporarily unavailable.",
+                }
+            item_durations.append(round(perf_counter() - item_started, 3))
 
-        rows_by_symbol: set[str] = set()
-        devices = conn.execute(
-            "SELECT device_id FROM goldsight_demo_devices ORDER BY created_at,device_id"
+    return {
+        "duration_seconds": round(perf_counter() - batch_started, 3),
+        "item_durations_seconds": item_durations,
+    }
+
+
+def get_demo_management_symbols(_connection=None, _workspace_dispatch: bool = True) -> list[str]:
+    """Return all instruments needing position management across user workspaces."""
+    if not database_configured():
+        return []
+    if _workspace_dispatch and _connection is None and _CURRENT_WORKSPACE_ID.get() == "legacy":
+        try:
+            from app.auth import list_workspace_ids
+            workspace_ids = list_workspace_ids()
+        except Exception:
+            logger.exception("Could not enumerate user workspaces for active demo symbols.")
+            workspace_ids = []
+        if workspace_ids:
+            symbols: set[str] = set()
+            for workspace_id in workspace_ids:
+                with demo_workspace_scope(workspace_id):
+                    symbols.update(get_demo_management_symbols(_workspace_dispatch=False))
+            return sorted(symbols)
+    connection_context = (
+        _connect(row_factory=dict_row)
+        if _connection is None else nullcontext(_connection)
+    )
+    with connection_context as conn:
+        rows = conn.execute(
+            """SELECT symbol FROM goldsight_demo_trades WHERE status='OPEN'
+               UNION
+               SELECT symbol FROM goldsight_demo_pending_orders WHERE status='PENDING'
+               ORDER BY symbol"""
         ).fetchall()
-        for device in devices:
-            _set_device_scope(conn, str(device["device_id"]))
-            rows = conn.execute(
-                """SELECT symbol FROM goldsight_demo_trades WHERE status='OPEN'
-                   UNION
-                   SELECT symbol FROM goldsight_demo_pending_orders WHERE status='PENDING'
-                   ORDER BY symbol"""
-            ).fetchall()
-            rows_by_symbol.update(
-                str(row.get("symbol") or "").upper()
-                for row in rows
-                if str(row.get("symbol") or "").upper() in DEMO_SUPPORTED_SYMBOLS
-            )
-        return sorted(rows_by_symbol)
+    return sorted({
+        str(row.get("symbol") or "").upper()
+        for row in rows
+        if str(row.get("symbol") or "").upper() in DEMO_SUPPORTED_SYMBOLS
+    })
 
 
-def process_demo_quote_management_batch() -> dict[str, Any]:
-    """Manage every device's open simulated positions from fresh tracked quotes."""
+def process_demo_quote_management_batch(_workspace_dispatch: bool = True) -> dict[str, Any]:
+    """Manage open demo positions and queued entries from fresh tracked quotes."""
     from time import perf_counter
 
-    started = perf_counter()
+    batch_started = perf_counter()
+    if _workspace_dispatch and _CURRENT_WORKSPACE_ID.get() == "legacy":
+        try:
+            from app.auth import list_workspace_ids
+            workspace_ids = list_workspace_ids()
+        except Exception:
+            logger.exception("Could not enumerate user workspaces for quote management.")
+            workspace_ids = []
+        if workspace_ids:
+            results = []
+            for workspace_id in workspace_ids:
+                with demo_workspace_scope(workspace_id):
+                    results.append(process_demo_quote_management_batch(_workspace_dispatch=False))
+            active_symbols = sorted({symbol for result in results for symbol in result.get("symbols", [])})
+            return {
+                "duration_seconds": round(perf_counter() - batch_started, 3),
+                "item_durations_seconds": [
+                    float(value) for result in results for value in result.get("item_durations_seconds", [])
+                ],
+                "symbols": active_symbols,
+                "status": "MANAGED" if active_symbols else "IDLE",
+                "workspaces_processed": len(workspace_ids),
+            }
     if not database_configured():
-        return {"duration_seconds": 0.0, "item_durations_seconds": [], "symbols": [], "status": "DISABLED"}
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        ordered = get_demo_management_symbols(_connection=conn)
-        if not ordered:
-            return {"duration_seconds": round(perf_counter() - started, 3), "item_durations_seconds": [], "symbols": [], "status": "IDLE"}
+        return {
+            "duration_seconds": 0.0,
+            "item_durations_seconds": [],
+            "symbols": [],
+            "status": "DISABLED",
+        }
+
+    with _connect(row_factory=dict_row) as conn:
+        symbols = get_demo_management_symbols(_connection=conn)
+        if not symbols:
+            return {
+                "duration_seconds": round(perf_counter() - batch_started, 3),
+                "item_durations_seconds": [],
+                "symbols": [],
+                "status": "IDLE",
+            }
+
         items = [
-            (symbol, "5m", {"symbol": symbol, "timeframe": "5m", "status": "OFFLINE", "candles": [], "signal": {"status": "NO SETUP"}}, False)
-            for symbol in ordered
+            (
+                symbol,
+                "5m",
+                {
+                    "symbol": symbol,
+                    "timeframe": "5m",
+                    "status": "OFFLINE",
+                    "candles": [],
+                    "signal": {"status": "NO SETUP"},
+                },
+                False,
+            )
+            for symbol in symbols
         ]
         metrics = process_demo_market_batch(items, _connection=conn)
-        return {**metrics, "symbols": ordered, "status": "MANAGED"}
+        return {**metrics, "symbols": symbols, "status": "MANAGED"}
 
 
-
-def take_demo_setup(setup_id: int, device_id: str) -> dict[str, Any]:
+def take_demo_setup(setup_id: int) -> dict[str, Any]:
     """Open one persisted setup after live-entry, account-risk and margin validation."""
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
     now = datetime.now(timezone.utc)
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        _set_device_scope(conn, normalize_demo_device_id(device_id))
-        _register_demo_device(conn, device_id)
+    with _connect(row_factory=dict_row) as conn:
         account = _account(conn, for_update=True)
         setup = conn.execute(
             "SELECT * FROM goldsight_setup_history WHERE id=%s FOR SHARE", (setup_id,)
@@ -2107,27 +2264,22 @@ def take_demo_setup(setup_id: int, device_id: str) -> dict[str, Any]:
                 float(setup.get("confidence") or 0), True, execution_entry, 0.0, 0.0, 50.0,
             ),
         )
-        conn.execute(
-            """UPDATE goldsight_setup_history
-               SET demo_execution_status='OPENED',
-                   demo_execution_reason='Demo trade opened manually after live quote, risk and margin validation.',
-                   demo_execution_updated_at=%s WHERE id=%s""",
-            (now, setup["id"]),
+        save_workspace_setup_execution(
+            conn, int(setup["id"]), key, "OPENED",
+            "Demo trade opened manually after live quote, risk and margin validation.", now,
         )
         conn.commit()
-    return get_demo_account(device_id)
+    return get_demo_account()
 
 
 
-def close_demo_trade(trade_id: int, device_id: str) -> dict[str, Any]:
+def close_demo_trade(trade_id: int) -> dict[str, Any]:
     """Manually close an open paper position at the latest available demo mark."""
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
     now = datetime.now(timezone.utc)
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        _set_device_scope(conn, normalize_demo_device_id(device_id))
-        _register_demo_device(conn, device_id)
+    with _connect(row_factory=dict_row) as conn:
         account = _account(conn, for_update=True)
         trade = conn.execute("SELECT * FROM goldsight_demo_trades WHERE id=%s FOR UPDATE", (trade_id,)).fetchone()
         if not trade or trade.get("status") != "OPEN":
@@ -2180,55 +2332,49 @@ def close_demo_trade(trade_id: int, device_id: str) -> dict[str, Any]:
             (trade_id, exit_price, remaining_lot, remaining_pnl, now),
         )
         conn.commit()
-    return get_demo_account(device_id)
+    return get_demo_account()
 
 
-def set_demo_risk(risk_pct: Any, device_id: str) -> dict[str, Any]:
+def set_demo_risk(risk_pct: Any) -> dict[str, Any]:
     """Persist the account-wide demo risk setting used by every automatic/manual entry."""
     validated = validate_demo_risk_pct(risk_pct)
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
     now = datetime.now(timezone.utc)
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        _set_device_scope(conn, normalize_demo_device_id(device_id))
-        _register_demo_device(conn, device_id)
+    with _connect(row_factory=dict_row) as conn:
         _account(conn, for_update=True)
         conn.execute(
             "UPDATE goldsight_demo_account SET risk_per_trade_pct=%s, updated_at=%s WHERE id=1",
             (validated, now),
         )
         conn.commit()
-    return get_demo_account(device_id)
+    return get_demo_account()
 
 
-def set_demo_max_open_trades(max_open_trades: Any, device_id: str) -> dict[str, Any]:
+def set_demo_max_open_trades(max_open_trades: Any) -> dict[str, Any]:
     """Persist the account-wide concurrent demo position limit (1-3)."""
     validated = validate_demo_max_open_trades(max_open_trades)
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
     now = datetime.now(timezone.utc)
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        _set_device_scope(conn, normalize_demo_device_id(device_id))
-        _register_demo_device(conn, device_id)
+    with _connect(row_factory=dict_row) as conn:
         _account(conn, for_update=True)
         conn.execute(
             "UPDATE goldsight_demo_account SET max_open_trades=%s, updated_at=%s WHERE id=1",
             (validated, now),
         )
         conn.commit()
-    return get_demo_account(device_id)
+    return get_demo_account()
 
 
-def set_demo_automation(enabled: bool, device_id: str) -> dict[str, Any]:
+def set_demo_automation(enabled: bool) -> dict[str, Any]:
     """Persist the user automatic demo execution preference."""
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        _set_device_scope(conn, normalize_demo_device_id(device_id))
-        _register_demo_device(conn, device_id)
+    with _connect() as conn:
         updated = conn.execute(
             "UPDATE goldsight_demo_account SET auto_trade=%s, updated_at=%s WHERE id=1",
             (bool(enabled), datetime.now(timezone.utc)),
@@ -2236,7 +2382,7 @@ def set_demo_automation(enabled: bool, device_id: str) -> dict[str, Any]:
         if not updated:
             raise RuntimeError("Demo account is not initialized.")
         conn.commit()
-    return get_demo_account(device_id)
+    return get_demo_account()
 
 def _recover_legacy_break_even_demo_trades(conn) -> int:
     """Reconcile legacy break-even exits against the exact linked setup history.
@@ -2433,19 +2579,11 @@ def _recover_legacy_break_even_demo_trades(conn) -> int:
 
 
 
-def get_demo_account(device_id: str) -> dict[str, Any]:
+def get_demo_account() -> dict[str, Any]:
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
-    device_id = normalize_demo_device_id(device_id)
     initialize_demo_store()
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        _claim_legacy_demo_account(conn, device_id)
-        _set_device_scope(conn, device_id)
-        account = conn.execute("SELECT * FROM goldsight_demo_account WHERE id=1").fetchone()
-        if not account:
-            return {"status": "not_created", "currency": "NGN", "trades": [], "pending_orders": [], "open_count": 0,
-                    "message": "Create a demo account by choosing a starting balance in NGN."}
-        _register_demo_device(conn, device_id)
+    with _connect(row_factory=dict_row) as conn:
         # One-time recovery for positions affected by the retired break-even
         # rule. Restore only OPEN trades from their exact saved setup; never
         # rewrite completed trade history or infer an outcome from current price.
@@ -2531,7 +2669,7 @@ def get_demo_account(device_id: str) -> dict[str, Any]:
           "max_margin_utilization_pct":MAX_MARGIN_UTILIZATION*100,
           "auto_trade":bool(account.get("auto_trade", False)),
           "management":"New demo trades require four validated targets and scale out 0% at TP1, 0% at TP2, 50% at TP3 and the final 50% at TP4. Each trade stores its own scale-out percentages, so existing positions keep the plan they were opened with. The original stop-loss remains unchanged after TP1 and TP2; there is no break-even stage. SL closes remaining volume. When a completed candle touches both SL and a target, SL is prioritized because candle data cannot prove intrabar order.",
-          "sizing_note":f"Demo account started with the user's selected NGN balance of ₦{float(account['starting_balance']):,.2f}. When Auto Trade is ON, eligible persisted BUY/SELL setups may open automatically subject to this device's position cap. When OFF, new setups require explicit manual approval. Simulated P/L is not a broker statement. Live completed candles manage TP/SL outcomes.",
+          "sizing_note":"This workspace uses its own starting balance and isolated demo ledger. When Auto Trade is ON, eligible persisted BUY/SELL setups may open automatically subject to the workspace position cap. When OFF, new setups require explicit manual approval. Simulated P/L is not a broker statement.",
           "risk_engine":"SIGNAL_DRIVEN_PAPER_EXECUTION",
           "fx_rate_configured":_quote_to_ngn_demo_rate("XAUUSD")[0] is not None,
           "fx_rate_source":_quote_to_ngn_demo_rate("XAUUSD")[1],
@@ -2543,13 +2681,12 @@ def get_demo_account(device_id: str) -> dict[str, Any]:
 
 
 
-def list_demo_trade_history(limit: int = 200, offset: int = 0, device_id: str = LEGACY_DEVICE_ID) -> dict[str, Any]:
+def list_demo_trade_history(limit: int = 200, offset: int = 0) -> dict[str, Any]:
     """Return the complete executed-demo ledger in stable, paginated order."""
     if not database_configured():
         raise RuntimeError("Demo trade history requires DATABASE_URL.")
     initialize_demo_store()
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        _set_device_scope(conn, device_id)
+    with _connect(row_factory=dict_row) as conn:
         total = int(conn.execute(
             "SELECT COUNT(*) AS total FROM goldsight_demo_trades"
         ).fetchone()["total"] or 0)
@@ -2593,128 +2730,78 @@ def list_demo_trade_history(limit: int = 200, offset: int = 0, device_id: str = 
         return {"status": "ok", "count": total, "items": items, "limit": limit, "offset": offset}
 
 
-def initialize_clean_v1_demo_history() -> dict[str, Any]:
-    """Archive prior V1 trading records, then start with empty setup/trade ledgers.
 
-    Market configuration and credentials remain intact. Risk preferences are
-    preserved, while Auto Trade is disabled until the clean release is verified.
-    """
+def reset_demo_workspace_account() -> dict[str, Any]:
+    """Reset only the current workspace's paper ledger to its own starting balance."""
     if not database_configured():
-        raise RuntimeError("V1 clean-history initialization requires DATABASE_URL.")
-
+        raise RuntimeError("Demo trading requires DATABASE_URL.")
     initialize_demo_store()
-    from app.setup_history import initialize_history_store
-    initialize_history_store()
-
     now = datetime.now(timezone.utc)
-    initialized = False
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        _set_device_scope(conn, LEGACY_DEVICE_ID)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS goldsight_app_migrations (
-                migration_id TEXT PRIMARY KEY,
-                applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
-        # Multiple API workers may start together. The advisory transaction
-        # lock guarantees that this release migration can apply only once.
-        conn.execute("SELECT pg_advisory_xact_lock(20261210, 1)")
-        applied = conn.execute(
-            "SELECT migration_id FROM goldsight_app_migrations WHERE migration_id=%s",
-            (V1_CLEAN_HISTORY_MIGRATION_ID,),
-        ).fetchone()
+    with _connect(row_factory=dict_row) as conn:
+        account = _account(conn, for_update=True)
+        starting_balance = float(account["starting_balance"])
+        conn.execute("DELETE FROM tradesight_workspace_setup_execution")
+        conn.execute("DELETE FROM goldsight_demo_trade_events")
+        conn.execute("DELETE FROM goldsight_demo_pending_orders")
+        conn.execute("DELETE FROM goldsight_demo_trades")
+        conn.execute(
+            """UPDATE goldsight_demo_account
+               SET balance=starting_balance, auto_trade=FALSE, updated_at=%s
+               WHERE id=1""",
+            (now,),
+        )
+        conn.commit()
+    return get_demo_account()
 
-        if not applied:
-            # Match the normal demo-processing lock order to avoid deadlocks.
-            conn.execute("SELECT id FROM goldsight_demo_account WHERE id=1 FOR UPDATE")
-            conn.execute("LOCK TABLE goldsight_setup_history IN ACCESS EXCLUSIVE MODE")
 
-            # Preserve an immutable snapshot before the new V1 ledger starts.
-            # Archive tables are not read by the live app and remain available
-            # for root-cause comparison after the clean start.
-            archive_sources = (
-                ("tradesight_v1_archive_20261210_setup_history", "goldsight_setup_history"),
-                ("tradesight_v1_archive_20261210_demo_trades", "goldsight_demo_trades"),
-                ("tradesight_v1_archive_20261210_demo_trade_events", "goldsight_demo_trade_events"),
-                ("tradesight_v1_archive_20261210_pending_orders", "goldsight_demo_pending_orders"),
-                ("tradesight_v1_archive_20261210_trading_notifications", "goldsight_notifications"),
-            )
-            for archive_table, source_table in archive_sources:
-                conn.execute(
-                    f"CREATE TABLE IF NOT EXISTS {archive_table} AS SELECT * FROM {source_table} WHERE FALSE"
-                )
-                if source_table == "goldsight_notifications":
-                    conn.execute(
-                        f"""INSERT INTO {archive_table}
-                            SELECT * FROM {source_table}
-                            WHERE payload ? 'order_type'
-                               OR COALESCE(payload->>'type', '') = 'TRADE_OUTCOME'"""
-                    )
-                else:
-                    conn.execute(f"INSERT INTO {archive_table} SELECT * FROM {source_table}")
-
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS tradesight_v1_archive_20261210_demo_account
-                AS SELECT * FROM goldsight_demo_account WHERE FALSE
-            """)
-            conn.execute(
-                """INSERT INTO tradesight_v1_archive_20261210_demo_account
-                   SELECT * FROM goldsight_demo_account"""
-            )
-
-            # Clear only setup and demo records. Keep market data configuration,
-            # provider credentials, push subscriptions and non-trading alerts.
-            conn.execute("""
-                DELETE FROM goldsight_notifications
-                WHERE payload ? 'order_type'
-                   OR COALESCE(payload->>'type', '') = 'TRADE_OUTCOME'
-            """)
+def delete_demo_workspace_data(workspace_id: str) -> None:
+    """Permanently remove one workspace's private demo ledger before membership deletion."""
+    with demo_workspace_scope(workspace_id):
+        initialize_demo_store()
+        with _connect(row_factory=dict_row) as conn:
+            conn.execute("DELETE FROM tradesight_workspace_setup_execution")
+            conn.execute("DELETE FROM goldsight_demo_trade_events")
             conn.execute("DELETE FROM goldsight_demo_pending_orders")
             conn.execute("DELETE FROM goldsight_demo_trades")
-            conn.execute("DELETE FROM goldsight_setup_history")
+            conn.execute("DELETE FROM goldsight_demo_account")
+            conn.commit()
 
-            # Start with Auto Trade OFF so no positions open before the fresh
-            # release has been checked. Keep risk and max-position preferences.
-            conn.execute(
-                """UPDATE goldsight_demo_account
-                   SET balance=%s, starting_balance=%s, auto_trade=FALSE, updated_at=%s
-                   WHERE id=1""",
-                (STARTING_BALANCE, STARTING_BALANCE, now),
-            )
-            conn.execute(
-                "INSERT INTO goldsight_app_migrations (migration_id, applied_at) VALUES (%s, %s)",
-                (V1_CLEAN_HISTORY_MIGRATION_ID, now),
-            )
-            initialized = True
 
-        conn.commit()
+def initialize_clean_v1_demo_history() -> dict[str, Any]:
+    """Deprecated compatibility shim: preserve all existing V1 trading records.
 
+    Older deployments called this during startup to archive and clear trading
+    history. That behavior is intentionally retired; authentication/workspace
+    rollout must never reset a user's balance, positions or history.
+    """
+    if not database_configured():
+        raise RuntimeError("V1 demo persistence requires DATABASE_URL.")
+    initialize_demo_store()
     return {
         "status": "ok",
         "migration_id": V1_CLEAN_HISTORY_MIGRATION_ID,
-        "initialized": initialized,
-        "starting_balance": STARTING_BALANCE,
-        "archived": True,
+        "initialized": False,
+        "archived": False,
+        "preserved": True,
     }
 
 
-def reset_demo_account(device_id: str) -> dict[str, Any]:
-    """Reset only the requesting device's simulated account and trade ledger."""
+def reset_demo_account() -> dict[str, Any]:
     if not database_configured():
         raise RuntimeError("Demo trading requires DATABASE_URL.")
-    device_id = normalize_demo_device_id(device_id)
     initialize_demo_store()
-    now = datetime.now(timezone.utc)
-    with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        _set_device_scope(conn, device_id)
-        account = _account(conn, for_update=True)
-        starting_balance = float(account["starting_balance"])
+    from app.setup_history import initialize_history_store
+    initialize_history_store()
+    now=datetime.now(timezone.utc)
+    with psycopg.connect(_database_url(),connect_timeout=8) as conn:
+        # Acquire the account lock first, matching process_demo_market lock order.
+        # Clear paper trades and signal history in one transaction; do not retain
+        # RESET audit rows because reset is an explicit global history wipe.
+        conn.execute("SELECT id FROM goldsight_demo_account WHERE id=1 FOR UPDATE")
+        conn.execute("LOCK TABLE goldsight_setup_history IN ACCESS EXCLUSIVE MODE")
         conn.execute("DELETE FROM goldsight_demo_pending_orders")
-        conn.execute("DELETE FROM goldsight_demo_trade_events")
         conn.execute("DELETE FROM goldsight_demo_trades")
-        conn.execute(
-            """UPDATE goldsight_demo_account SET balance=%s, auto_trade=FALSE, updated_at=%s WHERE id=1""",
-            (starting_balance, now),
-        )
+        conn.execute("DELETE FROM goldsight_setup_history")
+        conn.execute("UPDATE goldsight_demo_account SET balance=%s,starting_balance=%s,auto_trade=FALSE,updated_at=%s WHERE id=1",(STARTING_BALANCE,STARTING_BALANCE,now))
         conn.commit()
-    return get_demo_account(device_id)
+    return get_demo_account()

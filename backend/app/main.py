@@ -46,6 +46,10 @@ from app.stock_intelligence import get_stock_intelligence, get_stock_fundamental
 from app.stock_portfolio import initialize_portfolio_store, get_portfolio, deposit as stock_wallet_deposit, trade as stock_portfolio_trade
 from app.siftingio_proxy import router as siftingio_direct_feed_router
 from app.binance_proxy import router as binance_direct_feed_router, stop_binance_relay
+from app.auth import (
+    initialize_auth_store, register_user, login_user, authenticate_session,
+    logout_session, list_workspaces, get_workspace, create_workspace, update_workspace, delete_workspace,
+)
 
 
 import logging
@@ -68,27 +72,68 @@ def _log_closed_market_history_failure(symbol: str, timeframe: str, detail: str)
     )
 
 
-LIVE_QUOTE_MAX_AGE_SECONDS = 60
+class AuthRequest(BaseModel):
+    name: str = Field(..., min_length=3, max_length=40)
+    pin: str = Field(..., pattern=r"^\d{4}$")
 
+
+class AuthRegisterRequest(AuthRequest):
+    starting_balance: float = Field(default=300000, gt=0, le=1_000_000_000_000)
+
+
+class WorkspaceCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=48)
+    starting_balance: float = Field(default=300000, gt=0, le=1_000_000_000_000)
+
+
+class WorkspaceUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=48)
+    broker: str | None = None
+    accountType: str | None = None
+    symbols: list[str] | None = None
+
+
+class DemoAccountCreateRequest(BaseModel):
+    starting_balance: float = Field(..., gt=0, le=1_000_000_000_000)
+
+
+LIVE_QUOTE_MAX_AGE_SECONDS = 60
 DEMO_WRITE_TOKEN_MIN_LENGTH = 24
 
 
-def _require_demo_write_token(supplied_token: str | None) -> None:
-    """Protect shared demo-account state and private setup history.
+def _require_workspace_demo_scope(session_token: str | None, workspace_id: str | None):
+    """Authenticate a real user and prove ownership of the requested workspace."""
+    if not session_token:
+        raise HTTPException(status_code=401, detail="Sign in with your TradeSight name and PIN.")
+    try:
+        user = authenticate_session(session_token)
+    except (PermissionError, RuntimeError) as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    if not workspace_id:
+        raise HTTPException(status_code=400, detail="Select a workspace before opening its trading account.")
+    workspace = get_workspace(user["id"], workspace_id)
+    if not workspace:
+        raise HTTPException(status_code=403, detail="You do not own this workspace.")
+    from app.demo_trading import demo_workspace_scope
+    return user, workspace, demo_workspace_scope(workspace_id)
 
-    DEMO_WRITE_TOKEN is the dedicated key for shared demo reads and writes.
-    DEMO_RESET_TOKEN remains a separate key for destructive account resets.
-    DEMO_API_TOKEN is intentionally not accepted as a fallback.
-    """
-    # The write key must never grant permission to reset the account.
+
+def _read_authenticated_user(session_token: str | None):
+    try:
+        return authenticate_session(session_token)
+    except (PermissionError, RuntimeError) as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+def _require_demo_write_token(supplied_token: str | None) -> dict | None:
+    """Accept a valid user session; retain the old server key for admin/legacy tooling."""
+    try:
+        return authenticate_session(supplied_token)
+    except (PermissionError, RuntimeError):
+        pass
     configured_token = os.getenv("DEMO_WRITE_TOKEN", "").strip()
-    if len(configured_token) < DEMO_WRITE_TOKEN_MIN_LENGTH:
-        raise HTTPException(
-            status_code=503,
-            detail="Shared demo access is locked. Configure DEMO_WRITE_TOKEN in the backend environment.",
-        )
-    if not supplied_token or not hmac.compare_digest(supplied_token, configured_token):
-        raise HTTPException(status_code=403, detail="Demo write authorization failed.")
+    if len(configured_token) >= DEMO_WRITE_TOKEN_MIN_LENGTH and supplied_token and hmac.compare_digest(supplied_token, configured_token):
+        return None
+    raise HTTPException(status_code=401, detail="Sign in with your TradeSight name and PIN.")
 
 
 def _require_demo_device_id(supplied_device_id: str | None) -> str:
@@ -1189,11 +1234,12 @@ async def start_setup_history_recorder():
             return False
 
     logger.info("STARTUP_BEGIN service=GoldSight AI API")
-    def initialize_v1_clean_demo_history():
-        from app.demo_trading import initialize_clean_v1_demo_history
-        return initialize_clean_v1_demo_history()
+    def initialize_v1_workspace_demo_store():
+        from app.demo_trading import initialize_demo_store
+        return initialize_demo_store()
 
-    await run_stage("v1_clean_demo_history", initialize_v1_clean_demo_history, threaded=True)
+    await run_stage("workspace_demo_store", initialize_v1_workspace_demo_store, threaded=True)
+    await run_stage("auth_store", initialize_auth_store, threaded=True)
     await run_stage("stock_portfolio_store", initialize_portfolio_store, threaded=True)
     await run_stage("xau_candle_store", initialize_xau_candle_store, threaded=True)
     await run_stage("xau_candle_restore", _restore_xau_stream_candles_if_selected, threaded=True)
@@ -1399,15 +1445,18 @@ def push_public_key():
 def push_subscribe(
     subscription: dict,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token)
+    _user, workspace, _scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.push_notifications import save_subscription
     try:
-        save_subscription(subscription)
+        save_subscription(subscription, workspace_id=workspace["id"])
         from app.push_notifications import retry_pending_setup_notifications
         retried = retry_pending_setup_notifications()
         return {"status": "subscribed", "pending_setup_notifications_retried": retried}
-    except (ValueError, RuntimeError) as exc:
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
@@ -1415,12 +1464,13 @@ def push_subscribe(
 def push_test(
     subscription: dict,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    """Send a test notification only to this already-subscribed device."""
-    _require_demo_write_token(x_demo_write_token)
+    """Send a test notification only to this device in the active workspace."""
+    _user, workspace, _scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.push_notifications import send_test_notification
     try:
-        send_test_notification(subscription)
+        send_test_notification(subscription, workspace_id=workspace["id"])
         return {"status": "sent", "message": "Test push accepted by the push provider for this device."}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1434,13 +1484,14 @@ def push_test(
 def push_unsubscribe(
     payload: dict,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token)
+    _user, workspace, _scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.push_notifications import remove_subscription
     endpoint = payload.get("endpoint")
     if not isinstance(endpoint, str):
         raise HTTPException(status_code=400, detail="Subscription endpoint is required.")
-    remove_subscription(endpoint)
+    remove_subscription(endpoint, workspace_id=workspace["id"])
     return {"status": "unsubscribed"}
 
 
@@ -1448,11 +1499,12 @@ def push_unsubscribe(
 def push_fcm_register(
     payload: dict,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token)
+    _user, workspace, _scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.fcm_notifications import register_device
     try:
-        register_device(payload)
+        register_device(payload, workspace_id=workspace["id"])
         return {"status": "registered", "message": "Android device token registered."}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1464,11 +1516,12 @@ def push_fcm_register(
 def push_fcm_test(
     payload: dict,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token)
+    _user, workspace, _scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.fcm_notifications import send_test
     try:
-        send_test(payload.get("token"))
+        send_test(payload.get("token"), workspace_id=workspace["id"])
         return {"status": "sent", "message": "Firebase accepted the test notification."}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1478,17 +1531,141 @@ def push_fcm_test(
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
+@app.post("/api/v1/auth/register")
+def auth_register(payload: AuthRegisterRequest):
+    try:
+        initialize_auth_store()
+        from app.demo_trading import initialize_demo_store
+        initialize_demo_store()
+        result = register_user(payload.name, payload.pin)
+        from app.demo_trading import demo_workspace_scope, demo_account_exists, create_demo_account, get_demo_account
+        with demo_workspace_scope(result["active_workspace_id"]):
+            if not demo_account_exists():
+                create_demo_account(payload.starting_balance)
+            result["account"] = get_demo_account()
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("TradeSight registration failed.")
+        raise HTTPException(status_code=503, detail="Could not create your TradeSight account. Please try again.") from exc
+
+
+@app.post("/api/v1/auth/login")
+def auth_login(payload: AuthRequest):
+    try:
+        initialize_auth_store()
+        result = login_user(payload.name, payload.pin)
+        workspaces = result.get("workspaces") or []
+        if not workspaces:
+            raise HTTPException(status_code=403, detail="This account has no active workspace.")
+        result["active_workspace_id"] = workspaces[0]["id"]
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("TradeSight sign-in failed.")
+        raise HTTPException(status_code=503, detail="Could not sign in right now. Please try again.") from exc
+
+
+@app.get("/api/v1/auth/me")
+def auth_me(x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token")):
+    user = _read_authenticated_user(x_demo_write_token)
+    workspaces = list_workspaces(user["id"])
+    return {"user": user, "workspaces": workspaces}
+
+
+@app.post("/api/v1/auth/logout")
+def auth_logout(x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token")):
+    logout_session(x_demo_write_token)
+    return {"status": "ok"}
+
+
+@app.get("/api/v1/auth/workspaces")
+def auth_list_workspaces(x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token")):
+    user = _read_authenticated_user(x_demo_write_token)
+    return {"items": list_workspaces(user["id"])}
+
+
+@app.post("/api/v1/auth/workspaces")
+def auth_create_workspace(
+    payload: WorkspaceCreateRequest,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    user = _read_authenticated_user(x_demo_write_token)
+    try:
+        item = create_workspace(user["id"], payload.name)
+        from app.demo_trading import demo_workspace_scope, create_demo_account
+        with demo_workspace_scope(item["id"]):
+            item["account"] = create_demo_account(payload.starting_balance)
+        return item
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Could not create workspace.")
+        raise HTTPException(status_code=503, detail="Could not create the workspace trading account.") from exc
+
+
+@app.patch("/api/v1/auth/workspaces/{workspace_id}")
+def auth_update_workspace(
+    workspace_id: str,
+    payload: WorkspaceUpdateRequest,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    user = _read_authenticated_user(x_demo_write_token)
+    try:
+        item = update_workspace(user["id"], workspace_id, payload.model_dump(exclude_unset=True))
+        if not item:
+            raise HTTPException(status_code=404, detail="Workspace not found.")
+        return {
+            "id": item["id"], "name": item["name"], "broker": item["broker"],
+            "accountType": item["account_type"], "symbols": item["symbols"],
+            "createdAt": item["created_at"].isoformat(),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/api/v1/auth/workspaces/{workspace_id}")
+def auth_delete_workspace(
+    workspace_id: str,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+):
+    user = _read_authenticated_user(x_demo_write_token)
+    owned = get_workspace(user["id"], workspace_id)
+    if not owned:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+    if len(list_workspaces(user["id"])) <= 1:
+        raise HTTPException(status_code=409, detail="Keep at least one workspace.")
+    try:
+        from app.demo_trading import delete_demo_workspace_data
+        delete_demo_workspace_data(workspace_id)
+        if not delete_workspace(user["id"], workspace_id):
+            raise HTTPException(status_code=404, detail="Workspace not found.")
+        return {"status": "deleted"}
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Workspace deletion failed.")
+        raise HTTPException(status_code=503, detail="Could not safely delete this workspace.") from exc
+
+
 @app.get("/api/v1/notifications")
 def notification_history(
     limit: int = Query(50, ge=1, le=100),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token)
+    _user, workspace, _scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.push_notifications import list_notifications
     if not database_configured():
         raise HTTPException(status_code=503, detail="Notification history requires DATABASE_URL.")
     try:
-        items = list_notifications(limit)
+        items = list_notifications(limit, workspace_id=workspace["id"])
         return {"status": "ok", "count": len(items), "items": items}
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Notification history is unavailable.") from exc
@@ -1503,38 +1680,33 @@ def demo_sizing_preview_endpoint(
     entry: float = Query(..., gt=0),
     stop_loss: float = Query(..., gt=0),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
-    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
-    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    """Read-only preview of this device's demo risk, NGN conversion and margin capacity."""
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    device_id = _require_demo_device_id(x_tradesight_device_id)
+    """Read-only preview of the authenticated workspace's NGN demo sizing."""
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import get_demo_account, demo_sizing_preview
     try:
-        account = get_demo_account(device_id)
-        if account.get("status") != "ok":
-            raise ValueError("Create this device's demo account before previewing trade risk.")
-        used_margin = sum(
-            float(trade.get("estimated_margin") or 0)
-            for trade in account.get("trades", [])
-            if trade.get("status") == "OPEN"
-        )
-        preview = demo_sizing_preview(
-            symbol=symbol, side=side, entry=entry, stop_loss=stop_loss,
-            balance=float(account["balance"]), used_margin=used_margin,
-            risk_pct=float(account.get("risk_per_trade_pct") or 1.0),
-        )
-        return {
-            "status": "ok",
-            "account_currency": account.get("currency", "NGN"),
-            "account_balance_ngn": account["balance"],
-            "open_positions": account["open_count"],
-            "max_open_positions": account["max_open_trades"],
-            "risk_per_trade_pct": account["risk_per_trade_pct"],
-            "max_margin_utilization_pct": account["max_margin_utilization_pct"],
-            "preview": preview,
-            "note": "Read-only estimate; no demo position is opened. Market spread, commission, swap and slippage are not modeled.",
-        }
+        with scope:
+            account = get_demo_account()
+            used_margin = sum(
+                float(trade.get("estimated_margin") or 0)
+                for trade in account.get("trades", [])
+                if trade.get("status") == "OPEN"
+            )
+            preview = demo_sizing_preview(
+                symbol=symbol, side=side, entry=entry, stop_loss=stop_loss,
+                balance=float(account["balance"]), used_margin=used_margin,
+                risk_pct=float(account.get("risk_per_trade_pct") or 1.0),
+            )
+            return {
+                "status": "ok", "account_currency": account.get("currency", "NGN"),
+                "account_balance_ngn": account["balance"], "open_positions": account["open_count"],
+                "max_open_positions": account["max_open_trades"],
+                "risk_per_trade_pct": account["risk_per_trade_pct"],
+                "max_margin_utilization_pct": account["max_margin_utilization_pct"],
+                "preview": preview,
+                "note": "Read-only estimate; no demo position is opened. Market spread, commission, swap and slippage are not modeled.",
+            }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -1544,34 +1716,36 @@ def demo_sizing_preview_endpoint(
 @app.get("/api/v1/demo/account")
 def demo_account(
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
-    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
-    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    device_id = _require_demo_device_id(x_tradesight_device_id)
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import get_demo_account
     try:
-        return get_demo_account(device_id)
+        with scope:
+            return get_demo_account()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Demo account unavailable: {exc}") from exc
+        raise HTTPException(status_code=503, detail="Demo account unavailable.") from exc
 
 
 @app.post("/api/v1/demo/account")
-def create_demo_account_route(
-    starting_balance: float = Query(..., gt=0, le=1_000_000_000_000_000),
+def create_demo_account_endpoint(
+    payload: DemoAccountCreateRequest,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
-    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
-    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    device_id = _require_demo_device_id(x_tradesight_device_id)
-    from app.demo_trading import create_demo_account as create_device_demo_account
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
+    from app.demo_trading import demo_account_exists, create_demo_account
     try:
-        return create_device_demo_account(device_id, starting_balance)
+        with scope:
+            if demo_account_exists():
+                raise HTTPException(status_code=409, detail="This workspace already has a trading account.")
+            return create_demo_account(payload.starting_balance)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail="Could not create the device demo account.") from exc
+        raise HTTPException(status_code=503, detail="Could not create the workspace trading account.") from exc
 
 
 @app.get("/api/v1/demo/trades/history")
@@ -1579,14 +1753,13 @@ def demo_trade_history(
     limit: int = Query(200, ge=1, le=200),
     offset: int = Query(0, ge=0),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
-    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
-    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    device_id = _require_demo_device_id(x_tradesight_device_id)
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import list_demo_trade_history
     try:
-        return list_demo_trade_history(limit=limit, offset=offset, device_id=device_id)
+        with scope:
+            return list_demo_trade_history(limit=limit, offset=offset)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Demo trade history is unavailable.") from exc
 
@@ -1595,20 +1768,20 @@ def demo_trade_history(
 def take_demo_trade(
     setup_id: int,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
-    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
-    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    device_id = _require_demo_device_id(x_tradesight_device_id)
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import take_demo_setup
     try:
-        return take_demo_setup(setup_id, device_id)
+        with scope:
+            return take_demo_setup(setup_id)
     except ValueError as exc:
         try:
-            from app.setup_history import update_setup_demo_execution_by_id
+            from app.demo_trading import update_workspace_setup_execution_by_id, demo_workspace_scope
             reason = str(exc)
             state = "ALREADY_EXECUTED" if "already been taken" in reason.lower() else "REJECTED"
-            update_setup_demo_execution_by_id(setup_id, state, reason)
+            with demo_workspace_scope(_workspace["id"]):
+                update_workspace_setup_execution_by_id(setup_id, state, reason)
         except Exception:
             logger.exception("Could not persist manual demo rejection for setup %s.", setup_id)
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -1620,14 +1793,13 @@ def take_demo_trade(
 def exit_demo_trade(
     trade_id: int,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
-    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
-    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    device_id = _require_demo_device_id(x_tradesight_device_id)
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import close_demo_trade
     try:
-        return close_demo_trade(trade_id, device_id)
+        with scope:
+            return close_demo_trade(trade_id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
@@ -1638,70 +1810,85 @@ def exit_demo_trade(
 def demo_risk(
     risk_pct: float = Query(..., ge=0.25, le=5.0),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
-    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
-    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    device_id = _require_demo_device_id(x_tradesight_device_id)
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import set_demo_risk
     try:
-        return set_demo_risk(risk_pct, device_id)
+        with scope:
+            return set_demo_risk(risk_pct)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Could not update demo risk: {exc}") from exc
+        raise HTTPException(status_code=503, detail="Could not update demo risk.") from exc
 
 
 @app.post("/api/v1/demo/max-open-trades")
 def demo_max_open_trades(
     max_open_trades: int = Query(..., ge=1, le=3),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
-    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
-    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    device_id = _require_demo_device_id(x_tradesight_device_id)
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import set_demo_max_open_trades
     try:
-        return set_demo_max_open_trades(max_open_trades, device_id)
+        with scope:
+            return set_demo_max_open_trades(max_open_trades)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Could not update demo open-trade limit: {exc}") from exc
+        raise HTTPException(status_code=503, detail="Could not update the maximum open trades.") from exc
 
 
 @app.post("/api/v1/demo/automation")
 def demo_automation(
     enabled: bool = Query(...),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
-    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
-    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    device_id = _require_demo_device_id(x_tradesight_device_id)
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import set_demo_automation
     try:
-        return set_demo_automation(enabled, device_id)
+        with scope:
+            return set_demo_automation(enabled)
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Could not update demo automation: {exc}") from exc
+        raise HTTPException(status_code=503, detail="Could not update demo Auto Trade.") from exc
+
+
+@app.post("/api/v1/demo/account/reset")
+def reset_workspace_demo_account(
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
+):
+    """Reset the authenticated user's current demo workspace only."""
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
+    from app.demo_trading import reset_demo_workspace_account
+    try:
+        with scope:
+            return reset_demo_workspace_account()
+    except Exception as exc:
+        logger.exception("Workspace demo reset failed.")
+        raise HTTPException(status_code=503, detail="Could not reset this workspace's demo account.") from exc
 
 
 @app.post("/api/v1/demo/reset")
 def demo_reset(
     x_demo_reset_token: str | None = Header(default=None, alias="X-Demo-Reset-Token"),
-    x_tradesight_device_id: str | None = Header(default=None, alias="X-TradeSight-Device-ID"),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     configured_token = os.getenv("DEMO_RESET_TOKEN", "")
     if len(configured_token) < 24:
         raise HTTPException(status_code=503, detail="Demo reset is locked. Configure a strong DEMO_RESET_TOKEN in the backend environment.")
     if not x_demo_reset_token or not hmac.compare_digest(x_demo_reset_token, configured_token):
         raise HTTPException(status_code=403, detail="Demo reset authorization failed.")
-    device_id = _require_demo_device_id(x_tradesight_device_id)
-    from app.demo_trading import reset_demo_account
+    from app.demo_trading import reset_demo_workspace_account
     try:
-        return reset_demo_account(device_id)
+        with scope:
+            return reset_demo_workspace_account()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Demo account reset failed: {exc}") from exc
+        raise HTTPException(status_code=503, detail="Workspace demo account reset failed.") from exc
 
 
 @app.get("/api/v1/risk/profile")
@@ -1796,13 +1983,31 @@ def setup_recorder_status():
 def setup_history(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     if not database_configured():
         raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
     try:
-        items = list_setups(limit, offset)
+        with scope:
+            items = list_setups(limit, offset)
+            from app.demo_trading import list_workspace_setup_execution
+            states = list_workspace_setup_execution([
+                int(item["id"]) for item in items if item.get("id") is not None
+            ])
+            for item in items:
+                # Signal/outcome fields are global market facts. Execution state is
+                # private to this workspace and must never leak from another account.
+                item["demo_execution_status"] = states.get(int(item["id"]), {}).get(
+                    "demo_execution_status", "NOT_EVALUATED"
+                ) if item.get("id") is not None else "NOT_EVALUATED"
+                item["demo_execution_reason"] = states.get(int(item["id"]), {}).get(
+                    "demo_execution_reason"
+                ) if item.get("id") is not None else None
+                item["demo_execution_updated_at"] = states.get(int(item["id"]), {}).get(
+                    "demo_execution_updated_at"
+                ) if item.get("id") is not None else None
         return {"status": "ok", "count": len(items), "items": items, "limit": limit, "offset": offset}
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Setup history database is unavailable.") from exc
@@ -1819,7 +2024,7 @@ def import_local_setup_history(
     if not x_audit_token or not hmac.compare_digest(x_audit_token, configured_token):
         raise HTTPException(status_code=403, detail="History backup authorization failed.")
     if not database_configured():
-        raise HTTPException(status_code=503, detail="Persistent setup history is not configured.")
+        raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
     items = payload.get("items") if isinstance(payload, dict) else None
     if not isinstance(items, list) or len(items) > 2000:
         raise HTTPException(status_code=422, detail="Provide an items array containing no more than 2,000 local setup records.")
@@ -1860,19 +2065,21 @@ def export_exness_setup_audit_candles(
 @app.get("/api/v1/setups/performance")
 def setup_performance(
     limit: int = Query(200, ge=1, le=200),
-    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    """Summarize tracked TP/SL outcomes among the most recent saved setups."""
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    """Summarize shared market outcomes for the authenticated workspace."""
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     if not database_configured():
         raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
     try:
-        items = list_setups(limit)
+        with scope:
+            items = list_setups(limit)
         summary = summarize_setup_performance(items)
         return {
             "status": "ok",
             "records_scanned": len(items),
-            "scope": "Most recent saved setup records; bounded by limit.",
+            "scope": "Most recent saved market setups; outcome records are shared market facts, bounded by limit.",
             **summary,
         }
     except Exception as exc:
