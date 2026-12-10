@@ -1640,13 +1640,14 @@ def auth_delete_workspace(
 def notification_history(
     limit: int = Query(50, ge=1, le=100),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token)
+    _user, workspace, _scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.push_notifications import list_notifications
     if not database_configured():
         raise HTTPException(status_code=503, detail="Notification history requires DATABASE_URL.")
     try:
-        items = list_notifications(limit)
+        items = list_notifications(limit, workspace_id=workspace["id"])
         return {"status": "ok", "count": len(items), "items": items}
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Notification history is unavailable.") from exc
