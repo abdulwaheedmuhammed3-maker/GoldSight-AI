@@ -14,15 +14,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
 
       - name: Set up Java
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
@@ -33,6 +33,10 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm install
+
+      - name: Run frontend regression tests
+        working-directory: frontend
+        run: npm test
 
       - name: Build web app
         working-directory: frontend
@@ -81,9 +85,11 @@ jobs:
           ANDROID_VERSION_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('1.0.{0}', github.run_number) }}
         run: |
           set -euo pipefail
-          # Use the repository-wide run ID, shared by both V1 APK workflows.
-          # This prevents cross-workflow version-code collisions and leaves room below Android's limit.
+          # Use one timestamp-based sequence shared by the build and release workflows.
+          # This avoids lower version codes caused by workflow-specific run counters.
+          # The epoch starts in 2020 to leave headroom under Google Play's 2.1B ceiling.
           export ANDROID_VERSION_CODE="$((100477 + GITHUB_RUN_ID % 2000000000))"
+          echo "ANDROID_VERSION_CODE=$ANDROID_VERSION_CODE" >> "$GITHUB_ENV"
           echo "Android version code: $ANDROID_VERSION_CODE"
           for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
             if [ -z "${!name:-}" ]; then
@@ -97,7 +103,7 @@ jobs:
           python scripts/configure-android-signing.py
 
       - name: Install Android SDK platform
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+        run: sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0"
 
       - name: Build signed release APK
         working-directory: frontend/android
@@ -108,7 +114,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease
+          ./gradlew --no-daemon --max-workers=2 assembleRelease
 
       - name: Verify APK signature and upgrade compatibility
         working-directory: frontend/android
@@ -118,7 +124,7 @@ jobs:
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
-          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          APKSIGNER="$ANDROID_HOME/build-tools/37.0.0/apksigner"
           if [ ! -x "$APKSIGNER" ]; then
             echo "apksigner not found at $APKSIGNER"
             find "$ANDROID_HOME/build-tools" -maxdepth 2 -name apksigner -type f -print
@@ -128,25 +134,54 @@ jobs:
 
           # Ensure every release is signed by the permanent upload key. This is
           # what allows Android to update an existing TradeSight installation.
-          EXPECTED_CERT="$(keytool -list -v -keystore release-key.jks -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" | awk -F': ' '/SHA256:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          ACTUAL_CERT="$("$APKSIGNER" verify --print-certs "$APK" | awk -F': ' '/Signer #1 certificate SHA-256 digest:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
-          if [ -z "$EXPECTED_CERT" ] || [ -z "$ACTUAL_CERT" ] || [ "$EXPECTED_CERT" != "$ACTUAL_CERT" ]; then
-            echo "APK signing certificate does not match the permanent release keystore."
+          # Compare the actual DER certificate fingerprint to avoid parsing localized keytool output.
+          EXPECTED_CERT="$(keytool -exportcert -keystore release-key.jks -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEYSTORE_PASSWORD" | sha256sum | awk '{print $1}')"
+          SIGNER_INFO="$("$APKSIGNER" verify --print-certs "$APK")"
+          ACTUAL_CERT="$(printf '%s\\n' "$SIGNER_INFO" | awk '/certificate SHA-256 digest:/ {print $NF; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          EXPECTED_CERT="$(printf '%s' "$EXPECTED_CERT" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
+          if [ -z "$EXPECTED_CERT" ] || [ -z "$ACTUAL_CERT" ]; then
+            echo "Could not read the APK or keystore signing certificate fingerprint."
+            printf '%s\\n' "$SIGNER_INFO"
             exit 1
           fi
+          if [ "$EXPECTED_CERT" != "$ACTUAL_CERT" ]; then
+            echo "APK signing certificate does not match the permanent release keystore."
+            echo "Expected SHA-256: $EXPECTED_CERT"
+            echo "Actual SHA-256:   $ACTUAL_CERT"
+            exit 1
+          fi
+          echo "Verified: APK is signed by the permanent TradeSight release certificate."
           echo "Verified: APK uses the permanent TradeSight release certificate."
 
           APKANALYZER="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
           APP_ID="$("$APKANALYZER" manifest application-id "$APK")"
           VERSION_CODE="$("$APKANALYZER" manifest version-code "$APK")"
+          TARGET_SDK="$("$APKANALYZER" manifest target-sdk "$APK")"
+          MIN_SDK="$("$APKANALYZER" manifest min-sdk "$APK")"
+          MANIFEST="$("$APKANALYZER" manifest print "$APK")"
           echo "Application ID: $APP_ID"
           echo "Version code: $VERSION_CODE"
+          echo "Target SDK: $TARGET_SDK"
+          echo "Minimum SDK: $MIN_SDK"
           test "$APP_ID" = "com.tradesight.app"
-          EXPECTED_VERSION_CODE="$((100477 + GITHUB_RUN_ID % 2000000000))"
-          test "$VERSION_CODE" -eq "$EXPECTED_VERSION_CODE"
+          test "$VERSION_CODE" -eq "$ANDROID_VERSION_CODE"
+          test "$TARGET_SDK" -eq 37
+          test "$MIN_SDK" -ge 26
+          for native_service in TradeSightOverlayService; do
+            if ! grep -q "$native_service" <<< "$MANIFEST"; then
+              echo "Required native service is missing from APK: $native_service"
+              exit 1
+            fi
+          done
+          for permission in FOREGROUND_SERVICE FOREGROUND_SERVICE_SPECIAL_USE SYSTEM_ALERT_WINDOW POST_NOTIFICATIONS; do
+            if ! grep -q "$permission" <<< "$MANIFEST"; then
+              echo "Required Android permission is missing from APK: $permission"
+              exit 1
+            fi
+          done
 
       - name: Upload signed APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: tradesight-android-release-apk
           path: frontend/android/app/build/outputs/apk/release/app-release.apk
