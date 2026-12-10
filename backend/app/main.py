@@ -35,6 +35,7 @@ from app.database_diagnostics import run_database_diagnostics
 from app.setup_performance import summarize_setup_performance
 from app.setup_recorder import recorder_status, start_recorder, stop_recorder
 from app.fundamentals import get_fundamental_news, get_fundamental_news_fast, classify_trade_context
+from app.signal_rules import MIN_ACTIONABLE_SIGNAL_SCORE
 
 from app.news_translation import translate_news
 from app.opportunity_news import get_opportunity_news, start_news_monitor, stop_news_monitor
@@ -592,14 +593,14 @@ def _apply_v1_trade_quality_gates(
     results: dict[str, dict],
     context_diagnostics: dict[str, dict],
     *,
-    minimum_confidence: int = 65,
+    minimum_confidence: float = MIN_ACTIONABLE_SIGNAL_SCORE,
 ) -> dict[str, dict]:
-    """Apply V1 structure, liquidity and confidence gates without a timeframe-count veto.
+    """Apply V1 structure, liquidity and score gates without a timeframe-count veto.
 
     The 1W, 4H, 1H, 15M and 5M readings remain visible as directional context.
     No fixed number of timeframes is required to agree. A confirmed setup still
-    needs a directionally matching liquidity sweep, BOS/CHoCH and minimum
-    rule-alignment score. The score is not a win-probability estimate.
+    needs a directionally matching liquidity sweep, BOS/CHoCH and a rule-alignment
+    score strictly above 80. The score is not a win-probability estimate.
     """
     required_timeframes = ("1w", "4h", "1h", "15m", "5m")
     readings: dict[str, dict[str, str]] = {}
@@ -667,7 +668,7 @@ def _apply_v1_trade_quality_gates(
         }
         signal["timeframe_confluence"] = confluence
 
-        score_passed = math.isfinite(score) and score >= minimum_confidence
+        score_passed = math.isfinite(score) and score > minimum_confidence
         blockers: list[str] = []
         if not has_liquidity_sweep:
             blockers.append("A directionally matching liquidity sweep is required before a V1 entry.")
@@ -675,7 +676,7 @@ def _apply_v1_trade_quality_gates(
             blockers.append("A directionally matching BOS or CHoCH is required before a V1 entry.")
         if not score_passed:
             blockers.append(
-                f"Signal alignment score is below the minimum required score of {minimum_confidence}."
+                f"Signal alignment score must be above {minimum_confidence:g} before a V1 entry."
             )
 
         # Keep the exact reason each setup passed or failed, including the
@@ -714,6 +715,7 @@ def _apply_v1_trade_quality_gates(
                     "passed": score_passed,
                     "score": round(score, 2) if math.isfinite(score) else None,
                     "minimum_required": minimum_confidence,
+                    "comparison_operator": ">",
                 },
             },
             "blockers": list(blockers),
