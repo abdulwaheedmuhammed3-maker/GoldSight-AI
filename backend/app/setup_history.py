@@ -23,7 +23,7 @@ SUPPORTED_SETUP_TIMEFRAMES = frozenset({
     "1m", "5m", "15m", "30m", "45m", "1h", "2h", "4h", "1d", "1w", "1M",
 })
 
-MAX_ACTIVE_SETUPS_PER_SYMBOL = 2
+MAX_ACTIVE_SETUPS_PER_SYMBOL = 3
 ACTIVE_SETUP_STATUSES = ("DETECTED", "ACTIVE", "TP1_HIT", "TP2_HIT")
 
 
