@@ -92,6 +92,19 @@ def service_status() -> dict[str, Any]:
     }
 
 
+def _ensure_workspace_push_subscriptions(conn) -> None:
+    """Create/upgrade the push-subscription table without losing existing devices."""
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS goldsight_push_subscriptions (
+            endpoint TEXT PRIMARY KEY,
+            subscription JSONB NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL,
+            last_seen_at TIMESTAMPTZ NOT NULL
+        )
+    """)
+    conn.execute("ALTER TABLE goldsight_push_subscriptions ADD COLUMN IF NOT EXISTS workspace_id TEXT")
+
+
 def save_subscription(subscription: dict[str, Any], workspace_id: str | None = None) -> None:
     if not database_configured():
         raise RuntimeError("Push subscriptions require DATABASE_URL.")
@@ -105,7 +118,7 @@ def save_subscription(subscription: dict[str, Any], workspace_id: str | None = N
         raise ValueError("An authenticated workspace is required to register push notifications.")
     now = datetime.now(timezone.utc)
     with psycopg.connect(_database_url()) as conn:
-        conn.execute("ALTER TABLE goldsight_push_subscriptions ADD COLUMN IF NOT EXISTS workspace_id TEXT")
+        _ensure_workspace_push_subscriptions(conn)
         conn.execute("""
             INSERT INTO goldsight_push_subscriptions
                 (endpoint, subscription, workspace_id, created_at, last_seen_at)
@@ -556,7 +569,7 @@ def _send_trade_outcome_notification_once(event: dict[str, Any]) -> int:
             return 0
         subscriptions = []
         if workspace_ids:
-            conn.execute("ALTER TABLE goldsight_push_subscriptions ADD COLUMN IF NOT EXISTS workspace_id TEXT")
+            _ensure_workspace_push_subscriptions(conn)
             subscriptions = conn.execute(
                 """SELECT endpoint, subscription, workspace_id
                    FROM goldsight_push_subscriptions WHERE workspace_id = ANY(%s)""",
@@ -795,7 +808,7 @@ def send_test_notification(subscription: dict[str, Any], workspace_id: str | Non
     with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
         if not workspace_id:
             raise ValueError("An authenticated workspace is required to test push notifications.")
-        conn.execute("ALTER TABLE goldsight_push_subscriptions ADD COLUMN IF NOT EXISTS workspace_id TEXT")
+        _ensure_workspace_push_subscriptions(conn)
         row = conn.execute(
             """SELECT endpoint, subscription FROM goldsight_push_subscriptions
                WHERE endpoint = %s AND workspace_id = %s""",
