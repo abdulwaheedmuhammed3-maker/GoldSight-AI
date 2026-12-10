@@ -118,6 +118,33 @@ def test_higher_timeframe_disagreement_is_context_not_zone_signal_veto(monkeypat
     assert result["entry"] is not None
     assert any("counter to the local" in item.lower() or "higher-timeframe trend is bearish" in item.lower() for item in result["reasons"])
     assert result.get("pending_conditions", []) == []
+    assert result["confidence_breakdown"]["local_trend_adjustment"] == 0
+    assert result["confidence_breakdown"]["higher_timeframe_conflict_adjustment"] == -6
+    assert result["confidence_breakdown"]["score"] == result["confidence"]
+
+
+def test_local_ema_conflict_is_a_penalty_not_an_automatic_confidence_failure(monkeypatch):
+    context = {
+        "side": "DEMAND", "status": "NEAR_ZONE",
+        "nearest_zone": {"lower": 110.0, "upper": 111.0, "strength_score": 60},
+        "distance_atr": 0.5,
+    }
+    _patch_signal_candidate(monkeypatch, context)
+    local_bearish = _candles_with_trend(60, 1_800_000_000, 900, rising=False)
+    higher_bullish = _candles_with_trend(60, 1_800_000_000, 3600, rising=True)
+    local_bearish[-1].update({"open": 110.1, "high": 111.0, "low": 110.0, "close": 110.9})
+    result = analyze(
+        local_bearish, "XAUUSD", "15m", 0.1, higher_bullish,
+        include_last_completed=True,
+    )
+
+    assert result["status"] == "BUY"
+    assert result["trend"] == "BEARISH"
+    assert result["higher_timeframe_trend"] == "BULLISH"
+    assert result["confidence"] >= 65
+    assert result["confidence_breakdown"]["local_trend_adjustment"] == -8
+    assert result["confidence_breakdown"]["higher_timeframe_conflict_adjustment"] == 0
+    assert result["confidence_breakdown"]["score"] == result["confidence"]
 
 
 def test_four_hour_analysis_does_not_require_unavailable_higher_timeframe():
@@ -1338,6 +1365,25 @@ def test_rule_alignment_score_rewards_sweep_and_aligned_higher_timeframe():
     assert stronger > base
     assert stronger <= 85
 
+
+
+def test_rule_alignment_score_does_not_zero_a_countertrend_zone_candidate():
+    from app.market import _rule_alignment_components
+
+    structure = {"bullish_bos": True, "bearish_bos": False,
+                 "bullish_choch": False, "bearish_choch": False}
+    components = _rule_alignment_components(
+        "BUY", "15m", "BEARISH", "BULLISH", structure,
+        {"bullish": False, "bearish": False},
+        {"open": 100.0, "high": 102.0, "low": 99.0, "close": 101.8},
+        {"nearest_zone": {"strength_score": 60}, "distance_atr": 0.5},
+        2.0, 0.1,
+    )
+
+    assert components["base"] == 35
+    assert components["higher_timeframe"] == 15
+    assert components["structure"] == 15
+    assert components["score"] > 0
 
 
 def test_rule_alignment_score_exposes_weighted_component_breakdown():
