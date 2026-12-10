@@ -1434,15 +1434,18 @@ def push_public_key():
 def push_subscribe(
     subscription: dict,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token)
+    _user, workspace, _scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.push_notifications import save_subscription
     try:
-        save_subscription(subscription)
+        save_subscription(subscription, workspace_id=workspace["id"])
         from app.push_notifications import retry_pending_setup_notifications
         retried = retry_pending_setup_notifications()
         return {"status": "subscribed", "pending_setup_notifications_retried": retried}
-    except (ValueError, RuntimeError) as exc:
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
@@ -1450,12 +1453,13 @@ def push_subscribe(
 def push_test(
     subscription: dict,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    """Send a test notification only to this already-subscribed device."""
-    _require_demo_write_token(x_demo_write_token)
+    """Send a test notification only to this device in the active workspace."""
+    _user, workspace, _scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.push_notifications import send_test_notification
     try:
-        send_test_notification(subscription)
+        send_test_notification(subscription, workspace_id=workspace["id"])
         return {"status": "sent", "message": "Test push accepted by the push provider for this device."}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1469,13 +1473,14 @@ def push_test(
 def push_unsubscribe(
     payload: dict,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token)
+    _user, workspace, _scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.push_notifications import remove_subscription
     endpoint = payload.get("endpoint")
     if not isinstance(endpoint, str):
         raise HTTPException(status_code=400, detail="Subscription endpoint is required.")
-    remove_subscription(endpoint)
+    remove_subscription(endpoint, workspace_id=workspace["id"])
     return {"status": "unsubscribed"}
 
 
@@ -1483,11 +1488,12 @@ def push_unsubscribe(
 def push_fcm_register(
     payload: dict,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token)
+    _user, workspace, _scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.fcm_notifications import register_device
     try:
-        register_device(payload)
+        register_device(payload, workspace_id=workspace["id"])
         return {"status": "registered", "message": "Android device token registered."}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1499,11 +1505,12 @@ def push_fcm_register(
 def push_fcm_test(
     payload: dict,
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token)
+    _user, workspace, _scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.fcm_notifications import send_test
     try:
-        send_test(payload.get("token"))
+        send_test(payload.get("token"), workspace_id=workspace["id"])
         return {"status": "sent", "message": "Firebase accepted the test notification."}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
