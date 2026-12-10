@@ -799,6 +799,10 @@ def initialize_demo_store() -> None:
         ):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS device_id TEXT")
             conn.execute(f"DROP POLICY IF EXISTS {table}_device_isolation ON {table}")
+            # A short-lived migration policy permits the one-time transformation
+            # of all old installation rows while FORCE RLS remains enabled.
+            conn.execute(f"DROP POLICY IF EXISTS tradesight_schema_migration_access ON {table}")
+            conn.execute(f"CREATE POLICY tradesight_schema_migration_access ON {table} USING (true) WITH CHECK (true)")
             conn.execute(f"ALTER TABLE {table} ALTER COLUMN device_id DROP NOT NULL")
             conn.execute(f"ALTER TABLE {table} ALTER COLUMN device_id DROP DEFAULT")
 
@@ -856,6 +860,7 @@ def initialize_demo_store() -> None:
         ):
             conn.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
             conn.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
+            conn.execute(f"DROP POLICY IF EXISTS tradesight_schema_migration_access ON {table}")
             conn.execute(f"DROP POLICY IF EXISTS tradesight_workspace_isolation ON {table}")
             conn.execute(
                 f"""CREATE POLICY tradesight_workspace_isolation ON {table}
