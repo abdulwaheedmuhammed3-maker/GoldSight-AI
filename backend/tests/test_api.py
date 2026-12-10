@@ -853,6 +853,47 @@ def test_shared_demo_route_accepts_configured_write_key(monkeypatch) -> None:
 
 
 
+def test_demo_account_creation_uses_the_custom_device_starting_balance(monkeypatch) -> None:
+    from app import demo_trading
+
+    write_token = "test-demo-write-token-with-more-than-24-chars"
+    device_id = "2af81a9e-4b1d-4f63-8a12-57cde3958d21"
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
+    calls = []
+
+    def fake_create(account_device_id, starting_balance):
+        calls.append((account_device_id, starting_balance))
+        return {
+            "status": "ok", "currency": "NGN",
+            "balance": starting_balance, "starting_balance": starting_balance,
+            "trades": [], "open_count": 0,
+        }
+
+    monkeypatch.setattr(demo_trading, "create_demo_account", fake_create)
+    response = client.post(
+        "/api/v1/demo/account?starting_balance=175000.50",
+        headers={
+            "X-Demo-Write-Token": write_token,
+            "X-TradeSight-Device-ID": device_id,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["balance"] == 175000.50
+    assert response.json()["starting_balance"] == 175000.50
+    assert calls == [(device_id, 175000.50)]
+
+
+def test_demo_account_route_requires_an_installation_identity(monkeypatch) -> None:
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", "test-demo-write-token-with-more-than-24-chars")
+    response = client.get(
+        "/api/v1/demo/account",
+        headers={"X-Demo-Write-Token": "test-demo-write-token-with-more-than-24-chars"},
+    )
+    assert response.status_code == 400
+    assert "device identifier" in response.json()["detail"].lower()
+
+
 def test_demo_trade_history_route_returns_paginated_rows(monkeypatch) -> None:
     from app import demo_trading
 
