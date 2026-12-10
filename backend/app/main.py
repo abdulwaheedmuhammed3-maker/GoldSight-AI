@@ -2024,7 +2024,7 @@ def import_local_setup_history(
     if not x_audit_token or not hmac.compare_digest(x_audit_token, configured_token):
         raise HTTPException(status_code=403, detail="History backup authorization failed.")
     if not database_configured():
-        raise HTTPException(status_code=503, detail="Persistent setup history is not configured.")
+        raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
     items = payload.get("items") if isinstance(payload, dict) else None
     if not isinstance(items, list) or len(items) > 2000:
         raise HTTPException(status_code=422, detail="Provide an items array containing no more than 2,000 local setup records.")
@@ -2071,7 +2071,7 @@ def setup_performance(
     """Summarize shared market outcomes for the authenticated workspace."""
     _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     if not database_configured():
-        raise HTTPException(status_code=503, detail="Persistent setup history is not configured.")
+        raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
     try:
         with scope:
             items = list_setups(limit)
