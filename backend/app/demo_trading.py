@@ -769,6 +769,18 @@ def initialize_demo_store() -> None:
         """)
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_trade_events_time_idx ON goldsight_demo_trade_events(occurred_at DESC)")
         conn.execute("CREATE INDEX IF NOT EXISTS goldsight_demo_trade_events_trade_idx ON goldsight_demo_trade_events(trade_id, occurred_at)")
+        # Relax the old device tenant before any data backfill DML below. With
+        # FORCE RLS enabled, a workspace-scoped connection cannot see rows under
+        # the previous device policy unless this transaction-local migration
+        # policy is installed first.
+        for table in (
+            "goldsight_demo_account", "goldsight_demo_trades",
+            "goldsight_demo_trade_events",
+        ):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS device_id TEXT")
+            conn.execute(f"DROP POLICY IF EXISTS {table}_device_isolation ON {table}")
+            conn.execute(f"DROP POLICY IF EXISTS tradesight_schema_migration_access ON {table}")
+            conn.execute(f"CREATE POLICY tradesight_schema_migration_access ON {table} USING (true) WITH CHECK (true)")
         # Overall result reflects total net realised P/L, not just the mechanical
         # stop trigger. A breakeven stop after profitable scale-outs is PROFIT.
         # Keep the original stop trigger in the separate trade-event ledger.
