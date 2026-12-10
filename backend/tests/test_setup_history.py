@@ -79,10 +79,14 @@ def test_fourth_setup_is_preserved_as_capacity_blocked_without_using_active_slot
             if "SELECT 1 FROM goldsight_setup_history WHERE signal_key" in sql:
                 return FakeResult((1,) if params[0] in saved_keys else None)
             if "SELECT COUNT(*) FROM goldsight_setup_history" in sql:
-                return FakeResult((sum(symbol == params[0] for symbol in saved_symbols),))
+                active_statuses = {"DETECTED", "ACTIVE", "TP1_HIT", "TP2_HIT"}
+                return FakeResult((sum(
+                    saved_symbol == params[0] and status in active_statuses
+                    for saved_symbol, status in saved_symbols
+                ),))
             if "INSERT INTO goldsight_setup_history" in sql:
                 saved_keys.add(params[0])
-                saved_symbols.append(params[1])
+                saved_symbols.append((params[1], params[-1]))
                 return FakeResult(next(inserted_ids))
             return FakeResult(None)
 
