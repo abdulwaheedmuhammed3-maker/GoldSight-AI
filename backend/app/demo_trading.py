@@ -1705,7 +1705,9 @@ def process_demo_market(
             conn.execute(
                 """UPDATE goldsight_setup_history
                    SET demo_execution_status=%s, demo_execution_reason=%s,
-                       demo_execution_updated_at=%s WHERE signal_key=%s""",
+                       demo_execution_updated_at=%s
+                   WHERE signal_key=%s
+                     AND COALESCE(demo_execution_status, '') <> 'OPENED'""",
                 (
                     str(diagnostics.get("status") or "NOT_EVALUATED")[:40],
                     str(diagnostics.get("reason") or "")[:500] or None,
