@@ -24,6 +24,32 @@ export function initializeV1CleanHistoryClientCaches(): void {
 
 const SESSION_TOKEN_KEY = 'tradesight-demo-write-token-session-v1'
 const LEGACY_TOKEN_KEY = 'tradesight-demo-write-token-v1'
+const DEVICE_ID_KEY = 'tradesight-demo-device-id-v1'
+
+/** Stable installation identity; shared by V1 account reads and writes only. */
+function getTradeSightDeviceId(): string {
+  try {
+    const saved = window.localStorage.getItem(DEVICE_ID_KEY)
+    if (saved && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(saved)) {
+      return saved.toLowerCase()
+    }
+    let id: string
+    if (typeof window.crypto?.randomUUID === 'function') {
+      id = window.crypto.randomUUID()
+    } else {
+      const bytes = new Uint8Array(16)
+      window.crypto.getRandomValues(bytes)
+      bytes[6] = (bytes[6] & 0x0f) | 0x40
+      bytes[8] = (bytes[8] & 0x3f) | 0x80
+      const hex = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')
+      id = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+    }
+    window.localStorage.setItem(DEVICE_ID_KEY, id)
+    return id
+  } catch {
+    throw new Error('TradeSight could not create a persistent device identity. Enable app storage and reopen V1.')
+  }
+}
 
 let memoryToken: string | null = null
 let tokenRequestInFlight: Promise<string> | null = null
@@ -143,6 +169,7 @@ export async function demoApiFetch(input: RequestInfo | URL, init: RequestInit =
   const token = await getDemoWriteToken()
   const headers = new Headers(init.headers)
   headers.set('X-Demo-Write-Token', token)
+  headers.set('X-TradeSight-Device-ID', getTradeSightDeviceId())
   const response = await fetch(input, { ...init, headers })
   if (response.status === 403) {
     await clearStoredToken()
