@@ -2832,7 +2832,7 @@ export default function App() {
             }
             return
           }
-          const response = await fetch(`${API}/api/v1/push/subscribe`, {
+          const response = await demoApiFetch(`${API}/api/v1/push/subscribe`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ ...subscription.toJSON(), preferences: pushPreferences })
           })
@@ -2857,7 +2857,7 @@ export default function App() {
     const saveNativeToken = async (token: Token) => {
       fcmTokenRef.current = token.value
       try {
-        const response = await fetch(`${API}/api/v1/push/fcm/register`, {
+        const response = await demoApiFetch(`${API}/api/v1/push/fcm/register`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: token.value, preferences: pushPreferences })
         })
@@ -3084,7 +3084,7 @@ export default function App() {
       window.localStorage.setItem('tradesight-push-preferences', JSON.stringify(next))
       if (Capacitor.isNativePlatform()) {
         if (!fcmTokenRef.current) return
-        const response = await fetch(`${API}/api/v1/push/fcm/register`, {
+        const response = await demoApiFetch(`${API}/api/v1/push/fcm/register`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: fcmTokenRef.current, preferences: next })
         })
@@ -3097,7 +3097,7 @@ export default function App() {
       const registration = await navigator.serviceWorker.register('/sw.js')
       const subscription = await registration.pushManager.getSubscription()
       if (!subscription) return
-      const response = await fetch(`${API}/api/v1/push/subscribe`, {
+      const response = await demoApiFetch(`${API}/api/v1/push/subscribe`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...subscription.toJSON(), preferences: next })
@@ -3151,7 +3151,7 @@ export default function App() {
       const subscription = existingSubscription || await registration.pushManager.subscribe({
         userVisibleOnly: true, applicationServerKey: decodeKey(keyJson.public_key)
       })
-      const saveResponse = await fetch(`${API}/api/v1/push/subscribe`, {
+      const saveResponse = await demoApiFetch(`${API}/api/v1/push/subscribe`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...subscription.toJSON(), preferences: pushPreferences })
       })
@@ -3186,7 +3186,7 @@ export default function App() {
         const registration = await navigator.serviceWorker.register('/sw.js')
         const subscription = await registration.pushManager.getSubscription()
         if (!subscription) throw new Error('No device subscription found. Enable browser notifications again.')
-        const response = await fetch(`${API}/api/v1/push/test`, {
+        const response = await demoApiFetch(`${API}/api/v1/push/test`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(subscription)
         })
