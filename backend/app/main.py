@@ -1517,6 +1517,8 @@ def push_fcm_test(
 def auth_register(payload: AuthRegisterRequest):
     try:
         initialize_auth_store()
+        from app.demo_trading import initialize_demo_store
+        initialize_demo_store()
         result = register_user(payload.name, payload.pin)
         from app.demo_trading import demo_workspace_scope, demo_account_exists, create_demo_account, get_demo_account
         with demo_workspace_scope(result["active_workspace_id"]):
