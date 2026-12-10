@@ -1985,3 +1985,10 @@ def test_biquote_market_returns_real_history_when_live_quote_is_unavailable(monk
     assert len(result["candles"]) == 45
     assert result["provider"] == "BiQuote REST OHLC · historical candles"
 
+
+
+def test_v1_market_provider_and_batch_concurrency_are_bounded():
+    from app import main, market
+
+    assert 1 <= main.MARKET_BATCH_FETCH_CONCURRENCY <= 3
+    assert 1 <= market.MARKET_FETCH_MAX_CONCURRENCY <= 4
