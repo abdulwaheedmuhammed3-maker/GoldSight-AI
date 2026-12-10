@@ -170,6 +170,7 @@ export async function demoApiFetch(input: RequestInfo | URL, init: RequestInit =
   const token = await getDemoWriteToken()
   const headers = new Headers(init.headers)
   headers.set('X-Demo-Write-Token', token)
+  headers.set('X-TradeSight-Device-ID', getDemoDeviceId())
   const response = await fetch(input, { ...init, headers })
   if (response.status === 403) {
     await clearStoredToken()
