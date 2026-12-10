@@ -544,7 +544,7 @@ def test_demo_setup_queue_opens_only_after_fixed_lot_risk_and_margin_pass() -> N
     queue = code[code.index("def _drain_demo_setup_queue("):code.index("\ndef process_demo_market(")]
     assert 'float(queued["entry"])' in queue
     assert "estimated_margin" in queue
-    assert "ON CONFLICT (signal_key) DO NOTHING" in queue
+    assert "ON CONFLICT (workspace_id,signal_key) DO NOTHING" in queue
     assert "demo_sizing_preview(" in queue
     assert 'if sizing.get("status") != "PASS"' in queue
     assert "risk_amount = float(sizing[\"estimated_loss_ngn\"])" in queue
@@ -629,7 +629,9 @@ def test_demo_batch_reuses_one_database_connection_in_recorder_order(monkeypatch
         ("EURUSD", "5m", {}, True),
     ]
 
-    metrics = process_demo_market_batch(items)
+    metrics = process_demo_market_batch(
+        items, _connection=connection, _workspace_dispatch=False,
+    )
 
     assert [symbol for symbol, _ in calls] == ["XAUUSD", "BTCUSD", "EURUSD"]
     assert all(shared is connection for _, shared in calls)
@@ -1369,6 +1371,8 @@ def test_demo_quote_management_batch_only_processes_open_or_pending_symbols(monk
             return False
 
         def execute(self, query, params=None):
+            if "set_config('tradesight.workspace_id'" in query:
+                return FakeResult()
             assert "status='OPEN'" in query
             assert "status='PENDING'" in query
             return FakeResult()
@@ -1385,7 +1389,7 @@ def test_demo_quote_management_batch_only_processes_open_or_pending_symbols(monk
         market_data["demo_entry_diagnostics"] = {"status": "WAITING_FOR_SOURCE_MATCH"}
 
     monkeypatch.setattr("app.demo_trading.process_demo_market", fake_process)
-    metrics = process_demo_quote_management_batch()
+    metrics = process_demo_quote_management_batch(_workspace_dispatch=False)
 
     assert [item[:4] for item in processed] == [
         ("BTCUSD", "5m", "OFFLINE", False),
@@ -1416,7 +1420,7 @@ def test_demo_quote_management_batch_is_idle_without_open_or_pending_symbols(mon
     monkeypatch.setattr("app.demo_trading.database_configured", lambda: True)
     monkeypatch.setenv("DATABASE_URL", "postgresql://test:test@localhost/test")
     monkeypatch.setattr("app.demo_trading.psycopg.connect", lambda *args, **kwargs: FakeConnection())
-    metrics = process_demo_quote_management_batch()
+    metrics = process_demo_quote_management_batch(_workspace_dispatch=False)
 
     assert metrics["symbols"] == []
     assert metrics["status"] == "IDLE"
