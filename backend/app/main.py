@@ -1612,12 +1612,24 @@ def auth_delete_workspace(
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
 ):
     user = _read_authenticated_user(x_demo_write_token)
+    owned = get_workspace(user["id"], workspace_id)
+    if not owned:
+        raise HTTPException(status_code=404, detail="Workspace not found.")
+    if len(list_workspaces(user["id"])) <= 1:
+        raise HTTPException(status_code=409, detail="Keep at least one workspace.")
     try:
+        from app.demo_trading import delete_demo_workspace_data
+        delete_demo_workspace_data(workspace_id)
         if not delete_workspace(user["id"], workspace_id):
             raise HTTPException(status_code=404, detail="Workspace not found.")
         return {"status": "deleted"}
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.exception("Workspace deletion failed.")
+        raise HTTPException(status_code=503, detail="Could not safely delete this workspace.") from exc
 
 
 @app.get("/api/v1/notifications")
@@ -1817,6 +1829,22 @@ def demo_automation(
             return set_demo_automation(enabled)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not update demo Auto Trade.") from exc
+
+
+@app.post("/api/v1/demo/account/reset")
+def reset_workspace_demo_account(
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
+):
+    """Reset the authenticated user's current demo workspace only."""
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
+    from app.demo_trading import reset_demo_workspace_account
+    try:
+        with scope:
+            return reset_demo_workspace_account()
+    except Exception as exc:
+        logger.exception("Workspace demo reset failed.")
+        raise HTTPException(status_code=503, detail="Could not reset this workspace's demo account.") from exc
 
 
 @app.post("/api/v1/demo/reset")
