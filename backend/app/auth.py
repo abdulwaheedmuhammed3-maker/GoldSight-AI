@@ -160,19 +160,25 @@ def register_user(name: str, pin: str) -> dict[str, Any]:
         # Keep old V1 installation-specific accounts accessible after the
         # migration to authenticated workspaces. Device IDs are converted by
         # initialize_demo_store() to stable legacy-device-* workspace IDs.
-        has_legacy_accounts = conn.execute(
-            "SELECT to_regclass('public.goldsight_demo_account') AS table_name"
+        has_device_registry = conn.execute(
+            "SELECT to_regclass('public.goldsight_demo_devices') AS table_name"
         ).fetchone()["table_name"]
-        if has_legacy_accounts:
-            legacy_accounts = conn.execute(
-                """SELECT DISTINCT workspace_id
-                   FROM goldsight_demo_account
-                   WHERE workspace_id LIKE 'legacy-device-%'
-                   ORDER BY workspace_id"""
+        if has_device_registry:
+            devices = conn.execute(
+                "SELECT device_id FROM goldsight_demo_devices ORDER BY created_at,device_id"
             ).fetchall()
-            for row in legacy_accounts:
-                imported_id = str(row["workspace_id"])
-                suffix = imported_id[-6:]
+            for device in devices:
+                imported_id = "legacy-device-" + str(device["device_id"])
+                conn.execute(
+                    "SELECT set_config('tradesight.workspace_id', %s, true)",
+                    (imported_id,),
+                )
+                has_account = conn.execute(
+                    "SELECT 1 FROM goldsight_demo_account WHERE id=1"
+                ).fetchone()
+                if not has_account:
+                    continue
+                suffix = str(device["device_id"])[-6:]
                 conn.execute(
                     """INSERT INTO tradesight_workspaces
                        (id,user_id,name,broker,account_type,symbols,created_at)
@@ -180,6 +186,9 @@ def register_user(name: str, pin: str) -> dict[str, Any]:
                        ON CONFLICT (id) DO NOTHING""",
                     (imported_id, user_id, f"Imported device {suffix}", now),
                 )
+            conn.execute(
+                "SELECT set_config('tradesight.workspace_id', 'legacy', true)"
+            )
         token = _issue_session(conn, user_id)
         conn.commit()
     return {"token": token, "user": {"id": str(user_id), "name": display_name},
