@@ -41,14 +41,16 @@ def test_v1_background_monitor_uses_workmanager_not_a_long_running_data_sync_ser
     assert "startForeground(" not in worker
 
 
-def test_v1_android_demo_access_key_uses_keystore_backed_encryption() -> None:
+def test_v1_android_session_uses_keystore_backed_encryption_and_pin_fallback() -> None:
     plugin = (
         REPOSITORY_ROOT / "frontend/android-native/SecureCredentialsPlugin.java"
     ).read_text(encoding="utf-8")
     helper = (
         REPOSITORY_ROOT / "frontend/src/market-data/secure-credentials.ts"
     ).read_text(encoding="utf-8")
+    auth_client = (REPOSITORY_ROOT / "frontend/src/authClient.ts").read_text(encoding="utf-8")
     demo_api = (REPOSITORY_ROOT / "frontend/src/demoApi.ts").read_text(encoding="utf-8")
+    auth_gate = (REPOSITORY_ROOT / "frontend/src/AuthGate.tsx").read_text(encoding="utf-8")
 
     assert "KeyGenParameterSpec" in plugin
     assert "AES/GCM/NoPadding" in plugin
@@ -58,9 +60,12 @@ def test_v1_android_demo_access_key_uses_keystore_backed_encryption() -> None:
     assert "clearDemoWriteToken" in plugin
     assert "readDemoWriteToken" in helper
     assert "saveDemoWriteToken" in helper
-    assert "readStoredToken" in demo_api
-    assert "window.sessionStorage.setItem(SESSION_TOKEN_KEY, token)" in demo_api
+    assert "readSessionToken" in auth_client
+    assert "window.sessionStorage.setItem(SESSION_KEY, token)" in auth_client
+    assert "authenticatedFetch" in demo_api
     assert "window.localStorage.setItem(LEGACY_TOKEN_KEY" not in demo_api
+    assert "PIN" in auth_gate
+    assert "authenticateBiometricUnlock" in auth_gate
 
 
 def test_v1_private_push_routes_require_the_shared_demo_access_key() -> None:
@@ -78,7 +83,7 @@ def test_v1_private_push_routes_require_the_shared_demo_access_key() -> None:
         route_start = source.index(decorator)
         route_end = source.find("\n\n@app.", route_start + len(decorator))
         route_block = source[route_start:route_end if route_end >= 0 else len(source)]
-        assert "_require_demo_write_token(x_demo_write_token)" in route_block
+        assert "_require_workspace_demo_scope(" in route_block
 
     for path in (
         "/api/v1/push/subscribe",
@@ -124,6 +129,9 @@ def test_v1_private_push_requests_use_the_authenticated_api_helper() -> None:
     ):
         assert f"demoApiFetch(`\u0024{{API}}{route}`" in app
 
-    assert "X-Demo-Write-Token" in helper
-    assert "saveDemoWriteToken(token)" in helper
-    assert "window.localStorage.setItem(PERSISTENT_TOKEN_KEY, token)" not in helper
+    auth_client = (REPOSITORY_ROOT / "frontend/src/authClient.ts").read_text(encoding="utf-8")
+    assert "authenticatedFetch" in helper
+    assert "X-Demo-Write-Token" in auth_client
+    assert "X-TradeSight-Workspace" in auth_client
+    assert "saveDemoWriteToken(token)" in auth_client
+    assert "window.localStorage.setItem(SESSION_KEY" not in auth_client
