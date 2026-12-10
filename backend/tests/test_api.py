@@ -841,16 +841,57 @@ def test_shared_demo_route_accepts_configured_write_key(monkeypatch) -> None:
     from app import demo_trading
 
     monkeypatch.setenv("DEMO_WRITE_TOKEN", "test-demo-write-token-with-more-than-24-chars")
-    monkeypatch.setattr(demo_trading, "get_demo_account", lambda: {"status": "ok"})
+    monkeypatch.setattr(demo_trading, "get_demo_account", lambda device_id: {"status": "ok"})
 
     response = client.get(
         "/api/v1/demo/account",
-        headers={"X-Demo-Write-Token": "test-demo-write-token-with-more-than-24-chars"},
+        headers={"X-Demo-Write-Token": "test-demo-write-token-with-more-than-24-chars", "X-TradeSight-Device-ID": "2af81a9e-4b1d-4f63-8a12-57cde3958d21"},
     )
 
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
+
+
+def test_demo_account_creation_uses_the_custom_device_starting_balance(monkeypatch) -> None:
+    from app import demo_trading
+
+    write_token = "test-demo-write-token-with-more-than-24-chars"
+    device_id = "2af81a9e-4b1d-4f63-8a12-57cde3958d21"
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
+    calls = []
+
+    def fake_create(account_device_id, starting_balance):
+        calls.append((account_device_id, starting_balance))
+        return {
+            "status": "ok", "currency": "NGN",
+            "balance": starting_balance, "starting_balance": starting_balance,
+            "trades": [], "open_count": 0,
+        }
+
+    monkeypatch.setattr(demo_trading, "create_demo_account", fake_create)
+    response = client.post(
+        "/api/v1/demo/account?starting_balance=175000.50",
+        headers={
+            "X-Demo-Write-Token": write_token,
+            "X-TradeSight-Device-ID": device_id,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["balance"] == 175000.50
+    assert response.json()["starting_balance"] == 175000.50
+    assert calls == [(device_id, 175000.50)]
+
+
+def test_demo_account_route_requires_an_installation_identity(monkeypatch) -> None:
+    monkeypatch.setenv("DEMO_WRITE_TOKEN", "test-demo-write-token-with-more-than-24-chars")
+    response = client.get(
+        "/api/v1/demo/account",
+        headers={"X-Demo-Write-Token": "test-demo-write-token-with-more-than-24-chars"},
+    )
+    assert response.status_code == 400
+    assert "device identifier" in response.json()["detail"].lower()
 
 
 def test_demo_trade_history_route_returns_paginated_rows(monkeypatch) -> None:
@@ -865,11 +906,11 @@ def test_demo_trade_history_route_returns_paginated_rows(monkeypatch) -> None:
     }
     monkeypatch.setattr(
         demo_trading, "list_demo_trade_history",
-        lambda limit, offset: {**expected, "limit": limit, "offset": offset},
+        lambda limit, offset, device_id: {**expected, "limit": limit, "offset": offset},
     )
     response = client.get(
         "/api/v1/demo/trades/history?limit=2&offset=2",
-        headers={"X-Demo-Write-Token": write_token},
+        headers={"X-Demo-Write-Token": write_token, "X-TradeSight-Device-ID": "2af81a9e-4b1d-4f63-8a12-57cde3958d21"},
     )
     assert response.status_code == 200
     assert response.json() == expected
@@ -880,7 +921,8 @@ def test_demo_sizing_preview_accepts_configured_write_key(monkeypatch) -> None:
 
     write_token = "test-demo-write-token-with-more-than-24-chars"
     monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
-    monkeypatch.setattr(demo_trading, "get_demo_account", lambda: {
+    monkeypatch.setattr(demo_trading, "get_demo_account", lambda device_id: {
+        "status": "ok",
         "currency": "NGN",
         "balance": 300000.0,
         "open_count": 1,
@@ -897,7 +939,7 @@ def test_demo_sizing_preview_accepts_configured_write_key(monkeypatch) -> None:
 
     response = client.get(
         "/api/v1/demo/sizing-preview?symbol=XAUUSD&side=BUY&entry=4200&stop_loss=4190",
-        headers={"X-Demo-Write-Token": write_token},
+        headers={"X-Demo-Write-Token": write_token, "X-TradeSight-Device-ID": "2af81a9e-4b1d-4f63-8a12-57cde3958d21"},
     )
 
     assert response.status_code == 200
@@ -911,11 +953,11 @@ def test_legacy_demo_api_header_remains_compatible_with_write_token(monkeypatch)
     from app import demo_trading
 
     monkeypatch.setenv("DEMO_WRITE_TOKEN", "test-demo-write-token-with-more-than-24-chars")
-    monkeypatch.setattr(demo_trading, "get_demo_account", lambda: {"status": "ok"})
+    monkeypatch.setattr(demo_trading, "get_demo_account", lambda device_id: {"status": "ok"})
 
     response = client.get(
         "/api/v1/demo/account",
-        headers={"X-Demo-API-Token": "test-demo-write-token-with-more-than-24-chars"},
+        headers={"X-Demo-API-Token": "test-demo-write-token-with-more-than-24-chars", "X-TradeSight-Device-ID": "2af81a9e-4b1d-4f63-8a12-57cde3958d21"},
     )
 
     assert response.status_code == 200

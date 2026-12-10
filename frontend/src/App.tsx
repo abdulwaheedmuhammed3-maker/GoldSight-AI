@@ -1223,7 +1223,9 @@ export default function App() {
   })
   const [, setNgxStatus] = useState(() => ngxData ? 'Showing saved market data while fresh data loads…' : 'Loading NGX market data…')
   const [, setUpdatedAt] = useState<string | null>(null)
-  const [demoAccount, setDemoAccount] = useState<any>(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null))
+  // V1 demo snapshots are installation-scoped and are reloaded from the server.
+  const [demoAccount, setDemoAccount] = useState<any>(null)
+  const [demoStartingBalance, setDemoStartingBalance] = useState('300000')
   const demoTradeSnapshotInitializedRef = useRef(Array.isArray(demoAccount?.trades))
   const seenDemoTradeIdsRef = useRef<Set<string>>(new Set(
     (Array.isArray(demoAccount?.trades) ? demoAccount.trades : [])
@@ -1248,7 +1250,7 @@ export default function App() {
     setDemoAccount(account);
     writeAppCache('goldsight-demo-account-snapshot-v1', account);
   };
-  const [, setDemoStatus] = useState(() => readAppCache<any>('goldsight-demo-account-snapshot-v1', null) ? 'Showing saved trading account while the server refreshes…' : 'Loading trading account…')
+  const [demoStatus, setDemoStatus] = useState('Loading this device\'s trading account…')
   const [demoAutoTradeMessage, setDemoAutoTradeMessage] = useState('')
   const [demoRecorderStatus, setDemoRecorderStatus] = useState<any>(null)
   const [demoBusy, setDemoBusy] = useState(false)
@@ -2390,7 +2392,7 @@ export default function App() {
             recordDemoTradeSnapshot(json)
             setDemoAccount(json)
             writeAppCache('goldsight-demo-account-snapshot-v1', json)
-            setDemoStatus('Trading account · server-side position management')
+            setDemoStatus(json.status === 'not_created' ? 'Choose a starting amount to create this device\'s demo account.' : 'Trading account · device-specific server-side position management')
           }
           if (recorderResponse?.ok) {
             const recorder = await recorderResponse.json()
@@ -2425,6 +2427,7 @@ export default function App() {
   }, [overlayEnabled])
 
   const saveDemoRisk = async (riskPct: number): Promise<number> => {
+    if (demoAccount?.status !== 'ok') throw new Error('Create this device’s demo account before changing risk settings.')
     const response = await demoApiFetch(API + '/api/v1/demo/risk?risk_pct=' + encodeURIComponent(riskPct), { method: 'POST' })
     const json = await response.json()
     if (!response.ok) throw new Error(json.detail || 'Could not update demo risk setting.')
@@ -2438,6 +2441,7 @@ export default function App() {
   }
 
   const saveDemoMaxOpenTrades = async (maxOpenTrades: number): Promise<number> => {
+    if (demoAccount?.status !== 'ok') throw new Error('Create this device’s demo account before changing trade limits.')
     const response = await demoApiFetch(API + '/api/v1/demo/max-open-trades?max_open_trades=' + encodeURIComponent(maxOpenTrades), { method: 'POST' })
     const json = await response.json()
     if (!response.ok) throw new Error(json.detail || 'Could not update maximum open demo trades.')
@@ -2451,7 +2455,7 @@ export default function App() {
   }
 
   const toggleDemoAutoTrade = async () => {
-    if (!demoAccount || demoBusy) return
+    if (demoAccount?.status !== 'ok' || demoBusy) return
     const enabled = !Boolean(demoAccount.auto_trade)
     setDemoBusy(true)
     setDemoAutoTradeMessage('')
@@ -2471,29 +2475,53 @@ export default function App() {
     }
   }
 
+  const createDemoAccount = async () => {
+    const amount = Number(demoStartingBalance)
+    if (!Number.isFinite(amount) || amount <= 0 || demoBusy) {
+      setDemoStatus('Enter a valid positive starting balance in NGN.')
+      return
+    }
+    setDemoBusy(true)
+    setDemoStatus('Creating this device\'s demo account…')
+    try {
+      const response = await demoApiFetch(
+        `${API}/api/v1/demo/account?starting_balance=${encodeURIComponent(String(amount))}`,
+        { method: 'POST' },
+      )
+      const json = await response.json()
+      if (!response.ok) throw new Error(json.detail || 'Could not create the demo account.')
+      if (json.status !== 'ok' || !Number.isFinite(Number(json.balance))) {
+        throw new Error('The server did not confirm the new demo account.')
+      }
+      acceptDemoAccountSnapshot(json)
+      setDemoStatus('Demo account created with ' + new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 2 }).format(amount) + '.')
+    } catch (error) {
+      setDemoStatus(error instanceof Error ? error.message : 'Could not create the demo account.')
+    } finally {
+      setDemoBusy(false)
+    }
+  }
+
   const resetDemo = async () => {
-    if (!window.confirm('Reset the trading account to ₦300,000? This permanently deletes its simulated positions and history.')) return
+    if (!window.confirm('Reset this device\'s demo account to its chosen starting balance? This permanently deletes its simulated trades and trade history.')) return
     const resetToken = window.prompt('Enter the account reset token configured by the administrator:')
     if (!resetToken) return
     setDemoBusy(true)
     try {
-      const response = await fetch(`${API}/api/v1/demo/reset`, {
+      const response = await demoApiFetch(`${API}/api/v1/demo/reset`, {
         method: 'POST',
         headers: { 'X-Demo-Reset-Token': resetToken },
       })
       const json = await response.json()
       if (!response.ok) throw new Error(json.detail || 'Could not reset trading account.')
       acceptDemoAccountSnapshot(json)
-      setHistory([])
       setTradeHistory([])
       setTradeHistoryStatus('No executed demo trades yet.')
-      setHistoryStatus('Server history is empty.')
-      try { window.localStorage.setItem('goldsight-setup-history-cache', '[]') } catch {}
-      setDemoStatus('Trading history cleared. Balance restored to ₦300,000.')
+      setDemoStatus('This device\'s demo account was reset to its chosen starting balance.')
     } catch (error) {
       setDemoStatus(error instanceof Error ? error.message : 'Account reset failed.')
     } finally { setDemoBusy(false) }
-  }
+  };
 
   const takeDemoSetup = async (setupId: number) => {
     if (!Number.isInteger(setupId) || demoBusy) return;
@@ -2641,8 +2669,8 @@ export default function App() {
     demoOpenTrades.map((trade: any, index: number) => [String(trade.id), demoMarks[index]]),
   )
   const demoPnlSummary = summarizeDemoPnl(
-    Number(demoAccount?.balance ?? 300000),
-    Number(demoAccount?.starting_balance ?? 300000),
+    Number(demoAccount?.balance ?? 0),
+    Number(demoAccount?.starting_balance ?? 0),
     demoMarks,
     demoOpenTrades.length,
   )
@@ -2669,7 +2697,7 @@ export default function App() {
     ? demoAccount.equity
     : demoPnlSummary.equity
   const demoEquityText = demoPnlText(demoEquityValue)
-  const overlayBalanceText = `₦${fmt(Number(demoAccount?.balance ?? 300000), 2)}`
+  const overlayBalanceText = demoAccount?.balance == null ? '—' : `₦${fmt(Number(demoAccount.balance), 2)}`
   const overlayEquityText = demoEquityValue == null ? '—' : demoEquityText
   const overlayActivePnlText = demoPnlText(demoPnlSummary.floatingPnl)
   const overlayOpenTrades = demoOpenTrades.slice(0, 3).map((trade: any) => {
@@ -3829,7 +3857,40 @@ export default function App() {
     ><section className="panel demo-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
       <div className="panel-head"><div><p className="eyebrow">ACCOUNT ACTIVITY</p><h2>Trading account</h2></div></div>
       
-      <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 300000, 2)}</strong><small>Active P/L: <b className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</b></small></div>
+      {!demoAccount ? (
+        <div className="demo-account-create">
+          <p className="eyebrow">DEVICE DEMO ACCOUNT</p>
+          <h3>Loading your trading account…</h3>
+          <p className="muted">TradeSight is checking this device's saved demo account.</p>
+        </div>
+      ) : demoAccount.status === 'not_created' ? (
+        <div className="demo-account-create">
+          <p className="eyebrow">PAPER TRADING · NO BROKER ORDERS</p>
+          <h3>Create your demo account</h3>
+          <p className="muted">Choose the starting balance for this device. Your simulated balance, trades and results are kept separate from other installations.</p>
+          <label htmlFor="v1-demo-starting-balance">Starting balance (NGN)</label>
+          <input
+            id="v1-demo-starting-balance"
+            className="demo-starting-balance-input"
+            type="number"
+            min="0.01"
+            step="any"
+            inputMode="decimal"
+            value={demoStartingBalance}
+            onChange={(event) => setDemoStartingBalance(event.target.value)}
+            placeholder="Enter starting balance"
+          />
+          <button
+            type="button"
+            className="refresh demo-create-account-button"
+            disabled={demoBusy || !Number.isFinite(Number(demoStartingBalance)) || Number(demoStartingBalance) <= 0}
+            onClick={() => void createDemoAccount()}
+          >{demoBusy ? 'Creating account…' : 'Create demo account'}</button>
+          <p className="muted" role="status">{demoStatus}</p>
+        </div>
+      ) : (
+        <>
+      <div className="demo-balance"><span>AVAILABLE BALANCE</span><strong>₦{fmt(demoAccount?.balance ?? 0, 2)}</strong><small>Active P/L: <b className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</b></small></div>
       <div className="metrics demo-metrics">
         <article className="metric"><span>FLOATING P/L</span><strong className={demoPnlTone(demoPnlSummary.floatingPnl)}>{demoPnlText(demoPnlSummary.floatingPnl)}</strong><small>{demoPnlCoverage}</small></article>
         <article className="metric"><span>ACCOUNT EQUITY</span><strong className={demoPnlTone(demoPnlSummary.totalPnl)}>{demoPnlText(demoPnlSummary.equity)}</strong><small>{demoLastMarkCount > 0 ? 'Includes last-known P/L · not live' : demoPnlSummary.partial ? 'Partial estimate · unpriced positions excluded' : demoPnlMarkNote}</small></article>
@@ -3942,6 +4003,8 @@ export default function App() {
         </article>
       })}</div> : <div className="history-empty">No open positions. Your active demo trades will appear here.</div>}
       <p className="chart-foot">Showing open simulated positions only. Past setups and their outcomes are kept in Setup History.</p>
+        </>
+      )}
     </section></CollapsibleSection>
 
 
@@ -4003,11 +4066,13 @@ export default function App() {
                 highestTarget ? 'profit' : status === 'VOID' || status === 'CAPACITY_BLOCKED' ? 'neutral' : 'open';
               const demoTone = ['OPENED','ALREADY_EXECUTED','TRIGGERED'].includes(demoStatus) ? 'taken' :
                 ['REJECTED','EXPIRED','ERROR','SETUP_NOT_PERSISTED'].includes(demoStatus) ? 'stop-loss' : 'open';
-              const canTakeTrade = !demoAccount?.auto_trade &&
+              const alreadyTakenOnThisDevice = Array.isArray(demoAccount?.trades) &&
+                demoAccount.trades.some((trade: any) => Number(trade.setup_id) === Number(item.id));
+              const canTakeTrade = demoAccount?.status === 'ok' && !demoAccount?.auto_trade &&
+                !alreadyTakenOnThisDevice &&
                 (item.side === 'BUY' || item.side === 'SELL') &&
                 Number.isInteger(item.id) &&
-                ['DETECTED','ACTIVE'].includes(status) &&
-                !['OPENED','ALREADY_EXECUTED'].includes(demoStatus);
+                ['DETECTED','ACTIVE'].includes(status);
               return <article className="history-row demo-trade-card history-trade-card" key={item.key}>
                 <div className="demo-trade-card-header">
                   <div className="demo-trade-card-identity">
@@ -4143,7 +4208,7 @@ export default function App() {
 
       <div className="profile-settings-divider"></div>
       <div className="profile-account-subsection"><p className="eyebrow">WORKSPACE</p></div>
-            <WorkspaceManager demoRiskPct={Number(demoAccount?.risk_per_trade_pct ?? 1)} maxOpenTrades={Number(demoAccount?.max_open_trades ?? 3)} demoAutoTradeEnabled={Boolean(demoAccount?.auto_trade)} demoAutoTradeBusy={demoBusy} demoAutoTradeCanToggle={Boolean(demoAccount)} demoAutoTradeMessage={demoAutoTradeMessage} onToggleDemoAutoTrade={toggleDemoAutoTrade} onSaveDemoRisk={saveDemoRisk} onSaveMaxOpenTrades={saveDemoMaxOpenTrades} />
+            <WorkspaceManager demoRiskPct={Number(demoAccount?.risk_per_trade_pct ?? 1)} maxOpenTrades={Number(demoAccount?.max_open_trades ?? 3)} demoAutoTradeEnabled={Boolean(demoAccount?.auto_trade)} demoAutoTradeBusy={demoBusy} demoAutoTradeCanToggle={demoAccount?.status === 'ok'} demoAutoTradeMessage={demoAutoTradeMessage} onToggleDemoAutoTrade={toggleDemoAutoTrade} onSaveDemoRisk={saveDemoRisk} onSaveMaxOpenTrades={saveDemoMaxOpenTrades} />
       <div className="settings-group"><span>Appearance</span><div className="settings-actions"><button type="button" className={themePreference === 'system' ? 'selected' : ''} aria-pressed={themePreference === 'system'} onClick={() => setThemePreference('system')}>🖥️ System</button><button type="button" className={themePreference === 'light' ? 'selected' : ''} aria-pressed={themePreference === 'light'} onClick={() => setThemePreference('light')}>☀️ Light mode</button><button type="button" className={themePreference === 'dark' ? 'selected' : ''} aria-pressed={themePreference === 'dark'} onClick={() => setThemePreference('dark')}>🌙 Dark mode</button></div><p className="muted">{themePreference === 'system' ? 'Follows your phone’s system appearance and updates automatically.' : 'Your theme choice is saved on this device and applied across every tab.'}</p></div>
       <div className="settings-group"><span>Default market</span><div className="settings-actions"><button className={symbol === 'XAUUSD' ? 'selected' : ''} onClick={() => switchMarket('XAUUSD')}>Gold · XAUUSD</button><button className={symbol === 'BTCUSD' ? 'selected' : ''} onClick={() => switchMarket('BTCUSD')}>Bitcoin · BTCUSD</button><button className={symbol === 'EURUSD' ? 'selected' : ''} onClick={() => switchMarket('EURUSD')}>EUR/USD</button><button className={symbol === 'GBPUSD' ? 'selected' : ''} onClick={() => switchMarket('GBPUSD')}>GBP/USD</button><button className={symbol === 'EURGBP' ? 'selected' : ''} onClick={() => switchMarket('EURGBP')}>EUR/GBP</button><button className={symbol === 'USDNGN' ? 'selected' : ''} onClick={() => switchMarket('USDNGN')}>USD/NGN</button></div></div>
       <div className="settings-group"><span>Analysis timeframe</span><div className="settings-actions">{(['5m','15m','1h','4h'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{formatTimeframeLabel(tf)}</button>)}</div></div>
