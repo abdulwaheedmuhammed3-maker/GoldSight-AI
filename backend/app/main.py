@@ -3045,7 +3045,7 @@ def market_batch(symbol: str, scanner_mode: bool = False):
     active_count = active_setup_count(symbol)
     capacity_blocked = active_count >= MAX_ACTIVE_SETUPS_PER_SYMBOL
     if capacity_blocked:
-        # Once two setups for this symbol are unresolved, suppress every fresh
+        # Once three setups for this symbol are unresolved, suppress every fresh
         # directional trigger until one reaches SL or TP3. Other instruments
         # continue scanning independently.
         for frame_data in results.values():
