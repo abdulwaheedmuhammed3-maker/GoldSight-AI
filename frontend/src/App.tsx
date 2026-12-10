@@ -3921,7 +3921,7 @@ export default function App() {
     </section></CollapsibleSection>
 
 
-    <CollapsibleSection title="Setup history" visible={activeTab === 'trade'}>
+    <CollapsibleSection title="Trade history" visible={activeTab === 'trade'}>
       <section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
         <div className="panel-head">
           <div><p className="eyebrow">EVERY GENERATED V1 SIGNAL</p><h2>Setup History</h2></div>
@@ -4028,15 +4028,12 @@ export default function App() {
         </button>}
         <p className="chart-foot">{historyStatus}</p>
       </section>
-    </CollapsibleSection>
-
-    <CollapsibleSection title="Trade history" visible={activeTab === 'trade'}>
       <section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
         <div className="panel-head">
-          <div><p className="eyebrow">POSITIONS ACTUALLY OPENED BY THE DEMO</p><h2>Trade History</h2></div>
+          <div><h2>Trade History</h2></div>
           <span className="history-count">{tradeHistory.length} trades</span>
         </div>
-        <p className="muted">Only executed demo positions appear here. Rejected, skipped and unfilled setups remain exclusively in Setup History.</p>
+        <p className="muted">Only positions that were actually opened appear here.</p>
         {tradeHistory.length ? <div className="history-groups">
           {[...tradeHistory].map((trade: any) => {
             const reached = new Set<number>([
@@ -4087,7 +4084,7 @@ export default function App() {
               </div>
             </article>;
           })}
-        </div> : <div className="history-empty">No demo trades have been executed yet. Generated and rejected setups do not appear here. {tradeHistoryStatus}</div>}
+        </div> : <div className="history-empty">No trades have been executed yet. {tradeHistoryStatus}</div>}
       </section>
     </CollapsibleSection>
 
