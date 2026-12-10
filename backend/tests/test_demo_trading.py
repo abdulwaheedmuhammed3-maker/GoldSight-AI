@@ -1425,3 +1425,22 @@ def test_demo_quote_management_batch_is_idle_without_open_or_pending_symbols(mon
     assert metrics["symbols"] == []
     assert metrics["status"] == "IDLE"
     assert metrics["duration_seconds"] >= 0
+
+
+def test_demo_schema_initialization_runs_once_per_process(monkeypatch):
+    import app.demo_trading as demo_trading
+
+    calls = []
+    monkeypatch.setattr(demo_trading, "database_configured", lambda: True)
+    monkeypatch.setattr(
+        demo_trading,
+        "_initialize_demo_store_schema",
+        lambda: calls.append("initialized"),
+    )
+    monkeypatch.setattr(demo_trading, "_DEMO_STORE_INITIALIZED", False)
+
+    demo_trading.initialize_demo_store()
+    demo_trading.initialize_demo_store()
+    demo_trading.initialize_demo_store()
+
+    assert calls == ["initialized"]
