@@ -77,38 +77,38 @@ def initialize_auth_store() -> None:
         if _AUTH_READY:
             return
         with _connect() as conn:
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS tradesight_users (
-                id UUID PRIMARY KEY,
-                display_name TEXT NOT NULL,
-                normalized_name TEXT NOT NULL UNIQUE,
-                pin_hash TEXT NOT NULL,
-                failed_pin_attempts INTEGER NOT NULL DEFAULT 0,
-                locked_until TIMESTAMPTZ,
-                created_at TIMESTAMPTZ NOT NULL
-            )
-        """)
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS tradesight_sessions (
-                token_hash TEXT PRIMARY KEY,
-                user_id UUID NOT NULL REFERENCES tradesight_users(id) ON DELETE CASCADE,
-                created_at TIMESTAMPTZ NOT NULL,
-                expires_at TIMESTAMPTZ NOT NULL
-            )
-        """)
-        conn.execute("CREATE INDEX IF NOT EXISTS tradesight_sessions_user_idx ON tradesight_sessions(user_id)")
-        conn.execute("""
-            CREATE TABLE IF NOT EXISTS tradesight_workspaces (
-                id TEXT PRIMARY KEY,
-                user_id UUID NOT NULL REFERENCES tradesight_users(id) ON DELETE CASCADE,
-                name TEXT NOT NULL,
-                broker TEXT NOT NULL DEFAULT 'Not connected',
-                account_type TEXT NOT NULL DEFAULT 'Demo',
-                symbols JSONB NOT NULL DEFAULT '[\"XAUUSD\",\"BTCUSD\"]'::jsonb,
-                created_at TIMESTAMPTZ NOT NULL,
-                UNIQUE(user_id, name)
-            )
-        """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS tradesight_users (
+                    id UUID PRIMARY KEY,
+                    display_name TEXT NOT NULL,
+                    normalized_name TEXT NOT NULL UNIQUE,
+                    pin_hash TEXT NOT NULL,
+                    failed_pin_attempts INTEGER NOT NULL DEFAULT 0,
+                    locked_until TIMESTAMPTZ,
+                    created_at TIMESTAMPTZ NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS tradesight_sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    user_id UUID NOT NULL REFERENCES tradesight_users(id) ON DELETE CASCADE,
+                    created_at TIMESTAMPTZ NOT NULL,
+                    expires_at TIMESTAMPTZ NOT NULL
+                )
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS tradesight_sessions_user_idx ON tradesight_sessions(user_id)")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS tradesight_workspaces (
+                    id TEXT PRIMARY KEY,
+                    user_id UUID NOT NULL REFERENCES tradesight_users(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL,
+                    broker TEXT NOT NULL DEFAULT 'Not connected',
+                    account_type TEXT NOT NULL DEFAULT 'Demo',
+                    symbols JSONB NOT NULL DEFAULT '[\"XAUUSD\",\"BTCUSD\"]'::jsonb,
+                    created_at TIMESTAMPTZ NOT NULL,
+                    UNIQUE(user_id, name)
+                )
+            """)
             conn.execute("CREATE INDEX IF NOT EXISTS tradesight_workspaces_user_idx ON tradesight_workspaces(user_id, created_at)")
             conn.commit()
         _AUTH_READY = True
