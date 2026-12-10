@@ -2015,7 +2015,7 @@ export default function App() {
       stop()
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [])
+  }, [activeWorkspaceId])
 
 
   useEffect(() => {
@@ -2501,26 +2501,27 @@ export default function App() {
   }
 
   const resetDemo = async () => {
-    if (!window.confirm('Reset the trading account to ₦300,000? This permanently deletes its simulated positions and history.')) return
+    if (!window.confirm('Reset this workspace’s demo account to its own chosen starting balance? Only this workspace’s simulated trades and trade history will be cleared. Shared market setup history will remain.')) return
     const resetToken = window.prompt('Enter the account reset token configured by the administrator:')
     if (!resetToken) return
     setDemoBusy(true)
     try {
-      const response = await fetch(`${API}/api/v1/demo/reset`, {
+      const response = await demoApiFetch(`${API}/api/v1/demo/reset`, {
         method: 'POST',
         headers: { 'X-Demo-Reset-Token': resetToken },
       })
       const json = await response.json()
-      if (!response.ok) throw new Error(json.detail || 'Could not reset trading account.')
+      if (!response.ok) throw new Error(json.detail || 'Could not reset this workspace trading account.')
       acceptDemoAccountSnapshot(json)
-      setHistory([])
       setTradeHistory([])
       setTradeHistoryStatus('No executed demo trades yet.')
-      setHistoryStatus('Server history is empty.')
-      try { window.localStorage.setItem('goldsight-setup-history-cache', '[]') } catch {}
-      setDemoStatus('Trading history cleared. Balance restored to ₦300,000.')
+      const startingBalance = Number(json.starting_balance)
+      const formattedBalance = Number.isFinite(startingBalance)
+        ? new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 2 }).format(startingBalance)
+        : 'its saved starting balance'
+      setDemoStatus('This workspace was reset to ' + formattedBalance + '. Other workspaces and shared setup history were left unchanged.')
     } catch (error) {
-      setDemoStatus(error instanceof Error ? error.message : 'Account reset failed.')
+      setDemoStatus(error instanceof Error ? error.message : 'Workspace account reset failed.')
     } finally { setDemoBusy(false) }
   }
 
