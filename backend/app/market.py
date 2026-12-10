@@ -1824,10 +1824,20 @@ def _fallback_provider(symbol: str) -> str:
     if symbol == "XAUUSD":
         return ""
     configured = os.getenv(f"MARKET_DATA_FALLBACK_PROVIDER_{symbol}", os.getenv("MARKET_DATA_FALLBACK_PROVIDER", "oanda")).strip().lower()
-    if symbol == "USDNGN" and configured in {"oanda", "biquote"}:
-        # BiQuote is the configured primary for USDNGN. Use Twelve Data only
-        # when explicitly selected and its credential is present.
-        return "twelvedata" if os.getenv("MARKET_DATA_FALLBACK_PROVIDER_USDNGN", "").strip().lower() == "twelvedata" and os.getenv("TWELVE_DATA_API_KEY", "").strip() else ""
+    if symbol == "USDNGN":
+        if configured == "twelvedata":
+            return "twelvedata" if os.getenv("TWELVE_DATA_API_KEY", "").strip() else ""
+        if configured in {"oanda", "biquote"}:
+            # BiQuote is the configured primary for USDNGN. Use Twelve Data only
+            # when explicitly selected and its credential is present.
+            explicit_fallback = (
+                os.getenv("MARKET_DATA_FALLBACK_PROVIDER_USDNGN", "").strip().lower()
+            )
+            return (
+                "twelvedata"
+                if explicit_fallback == "twelvedata" and os.getenv("TWELVE_DATA_API_KEY", "").strip()
+                else ""
+            )
     if symbol == "BTCUSD" and configured == "oanda":
         return "binance"
     # SiftingIO is retired as a V1 market-data provider.
