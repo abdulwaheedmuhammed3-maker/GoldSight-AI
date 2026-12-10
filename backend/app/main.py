@@ -521,15 +521,14 @@ def _apply_v1_trade_quality_gates(
     results: dict[str, dict],
     context_diagnostics: dict[str, dict],
     *,
-    minimum_aligned: int = 3,
     minimum_confidence: int = 65,
 ) -> dict[str, dict]:
-    """Fail closed unless a V1 setup has multi-timeframe, structure and liquidity confirmation.
+    """Apply V1 structure, liquidity and confidence gates without a timeframe-count veto.
 
-    The five alignment frames are 1W, 4H, 1H, 15M and 5M. Only fresh
-    completed-candle readings count. A confirmed direction also needs a
-    matching liquidity sweep, BOS/CHoCH and a minimum rule-alignment score.
-    The score is a filter, not a win-probability estimate.
+    The 1W, 4H, 1H, 15M and 5M readings remain visible as directional context.
+    No fixed number of timeframes is required to agree. A confirmed setup still
+    needs a directionally matching liquidity sweep, BOS/CHoCH and minimum
+    rule-alignment score. The score is not a win-probability estimate.
     """
     required_timeframes = ("1w", "4h", "1h", "15m", "5m")
     readings: dict[str, dict[str, str]] = {}
@@ -574,29 +573,31 @@ def _apply_v1_trade_quality_gates(
         except (TypeError, ValueError, OverflowError):
             score = float("nan")
 
+        higher_context_aligned = all(
+            readings[frame]["status"] == "LIVE"
+            and readings[frame]["trend"] == expected
+            for frame in ("1w", "4h")
+        )
         confluence = {
             "direction": side,
             "aligned_count": len(aligned),
-            "minimum_required": minimum_aligned,
+            "minimum_required": 0,
             "aligned_timeframes": aligned,
-            "required_timeframes": list(required_timeframes),
+            "required_timeframes": [],
+            "observed_timeframes": list(required_timeframes),
+            "required": False,
             "weekly_required": False,
             "weekly_status": readings["1w"]["status"],
             "weekly_trend": readings["1w"]["trend"],
             "four_hour_status": readings["4h"]["status"],
             "four_hour_trend": readings["4h"]["trend"],
-            "passed": len(aligned) >= minimum_aligned,
-            "role": "ENTRY_GATE",
+            "passed": higher_context_aligned,
+            "role": "CONTEXT_ONLY",
         }
         signal["timeframe_confluence"] = confluence
 
         score_passed = math.isfinite(score) and score >= minimum_confidence
-        alignment_passed = len(aligned) >= minimum_aligned
         blockers: list[str] = []
-        if not alignment_passed:
-            blockers.append(
-                f"Only {len(aligned)}/5 required timeframes align; at least {minimum_aligned} fresh aligned readings from 1W, 4H, 1H, 15M and 5M are required."
-            )
         if not has_liquidity_sweep:
             blockers.append("A directionally matching liquidity sweep is required before a V1 entry.")
         if not has_structure_shift:
@@ -620,11 +621,13 @@ def _apply_v1_trade_quality_gates(
             },
             "checks": {
                 "timeframe_alignment": {
-                    "passed": alignment_passed,
+                    "required": False,
+                    "passed": higher_context_aligned,
+                    "role": "CONTEXT_ONLY",
                     "aligned_count": len(aligned),
-                    "minimum_required": minimum_aligned,
+                    "minimum_required": 0,
                     "aligned_timeframes": aligned,
-                    "required_timeframes": list(required_timeframes),
+                    "observed_timeframes": list(required_timeframes),
                 },
                 "liquidity_sweep": {
                     "passed": has_liquidity_sweep,
