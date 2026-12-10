@@ -5,6 +5,28 @@ export const API_BASE_URL = 'https://goldsight-ai-api.onrender.com'
 const SESSION_KEY = 'tradesight-user-session-v1'
 const ACTIVE_WORKSPACE_PREFIX = 'tradesight-active-workspace-user-v1:'
 const WORKSPACE_EVENT = 'tradesight-workspace-changed'
+const KNOWN_USER_KEY = 'tradesight-known-user-v1'
+
+// Read once at module load: this distinguishes a returning install from the
+// first-ever registration. It contains no account ID, PIN, token, or PII.
+let returningUserAtLaunch = (() => {
+  try { return typeof window !== 'undefined' && window.localStorage.getItem(KNOWN_USER_KEY) === '1' }
+  catch { return false }
+})()
+
+export function isReturningUserLaunch(): boolean {
+  return returningUserAtLaunch
+}
+
+export function markReturningUserLaunch(): void {
+  returningUserAtLaunch = true
+  try { window.localStorage.setItem(KNOWN_USER_KEY, '1') } catch {}
+}
+
+export function hasKnownTradeSightUser(): boolean {
+  try { return typeof window !== 'undefined' && window.localStorage.getItem(KNOWN_USER_KEY) === '1' }
+  catch { return false }
+}
 
 export type TradeSightUser = { id: string; name: string }
 export type TradeSightWorkspace = {
@@ -69,6 +91,7 @@ export async function saveAuthSession(response: AuthResponse, preferredWorkspace
   memoryToken = token
   activeUser = user
   activeWorkspaceId = selected
+  try { window.localStorage.setItem(KNOWN_USER_KEY, '1') } catch {}
   try { window.localStorage.setItem(ACTIVE_WORKSPACE_PREFIX + user.id, selected) } catch {}
   window.dispatchEvent(new Event(WORKSPACE_EVENT))
 }
@@ -175,6 +198,9 @@ export async function restoreAuthSession(): Promise<{ user: TradeSightUser; work
   }
   activeUser = user
   activeWorkspaceId = selected
+  // Successful token validation also migrates users upgrading from APKs
+  // that predate the local known-user marker.
+  markReturningUserLaunch()
   return { user, workspaces }
 }
 
