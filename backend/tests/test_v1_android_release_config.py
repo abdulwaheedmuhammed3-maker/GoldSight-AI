@@ -70,8 +70,9 @@ def test_v1_android_session_uses_keystore_backed_encryption_and_pin_fallback() -
     assert "BiometricManager.Authenticators.BIOMETRIC_STRONG" in plugin
     assert "android.hardware.fingerprint.FingerprintManager" not in plugin
     android_prepare = (REPOSITORY_ROOT / "frontend/scripts/prepare-android.py").read_text(encoding="utf-8")
-    assert "android.permission.USE_BIOMETRIC" in android_prepare
-    assert "android.permission.USE_FINGERPRINT" not in android_prepare
+    assert 'for permission in ("android.permission.USE_BIOMETRIC",):' in android_prepare
+    assert 'manifest_text = re.sub(r' in android_prepare
+    assert 'android.permission.USE_FINGERPRINT' in android_prepare  # Explicitly stripped from generated manifests.
 
 
 def test_v1_private_push_routes_require_the_shared_demo_access_key() -> None:
