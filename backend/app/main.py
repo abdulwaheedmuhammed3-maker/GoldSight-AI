@@ -1532,6 +1532,21 @@ def demo_account(x_demo_write_token: str | None = Header(default=None, alias="X-
         raise HTTPException(status_code=503, detail=f"Demo account unavailable: {exc}") from exc
 
 
+@app.get("/api/v1/demo/trades/history")
+def demo_trade_history(
+    limit: int = Query(200, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+):
+    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    from app.demo_trading import list_demo_trade_history
+    try:
+        return list_demo_trade_history(limit=limit, offset=offset)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Demo trade history is unavailable.") from exc
+
+
 @app.post("/api/v1/demo/trades/{setup_id}/take")
 def take_demo_trade(setup_id: int, x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
     _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
