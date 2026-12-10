@@ -80,12 +80,12 @@ Backend: `cd backend; pytest`. Frontend: `cd frontend; npm run build`.
 
 ## Signal logic and limitations
 
-- Confirmed execution signals use 5m, 15m, 1h and 4h. The completed 1W candle is a required directional context filter, not a separate weekly entry signal.
+- Confirmed execution signals use 5m, 15m, 1h and 4h. The completed 1W candle is optional higher-timeframe context; it is not a mandatory directional filter or a separate weekly entry signal.
 - Uses completed candles only for EMA trend, recent structure break (BOS), sweep checks and candle confirmation; the live broker quote and spread are checked independently.
-- A setup requires at least **three of five** live timeframe directions (1W, 4H, 1H, 15M and 5M) to agree. 1W remains a mandatory directional filter; it is context, not a weekly entry trigger.
-- Trade naming follows the **highest aligned execution timeframe** (4H, 1H, 15M, 5M), not necessarily the candle that supplied the entry trigger. The confirmed trigger timeframe is retained separately for audit. For example, 1W/4H/15M selects a 4H trade when 15M supplies the confirmed trigger; 1H/15M/5M selects a 1H trade when 5M supplies the confirmed trigger.
-- Missing, stale or opposing readings do not count toward the three-frame minimum. Actionable levels are suppressed while a candidate remains visible as developing.
-- Higher-timeframe candle freshness is checked separately from quote freshness. Weekly context requires at least 40 completed weekly candles and a completed weekly bar no older than the configured 10-day context window.
+- V1 does **not** require a fixed number of timeframes to agree. 1W, 4H, 1H, 15M and 5M directions remain visible as context and diagnostics; missing, stale or opposing readings do not veto an otherwise valid setup.
+- Trade naming follows the **highest live execution timeframe aligned with the setup direction** (4H, 1H, 15M, 5M), when one is available. This is a naming/context convention, not an entry requirement. The confirmed trigger timeframe is retained separately for audit.
+- Actionable levels still require fresh tradable market data, directionally matching liquidity-sweep evidence, BOS/CHoCH and a rule-alignment score of at least 65. Candidates failing those independent requirements remain developing with no entry levels.
+- Higher-timeframe candle freshness is reported separately from quote freshness. Weekly context is used when at least 40 completed weekly candles are available and the latest completed weekly bar is within the configured 10-day context window; unavailable weekly context does not veto an otherwise valid V1 setup.
 - SL uses recent structure plus an average-range buffer; TP1/TP2/TP3 target 1R/2R/3R.
 - Setup outcome policy: once a TP level has been reached, a later SL does not overwrite that achieved TP result. When a completed candle touches both a TP and SL, the TP milestones are recorded and the SL event is retained independently; the final history status follows the highest TP reached. OHLC candles do not prove the intrabar order, so this convention is explicit rather than inferred from tick sequencing.
 - Signals are deterministic technical rules, not a trained AI model. Confidence is an uncalibrated alignment score. No backtest, win-rate or profitability claim is made.
