@@ -7,6 +7,7 @@ import {
 } from './market-data/secure-credentials'
 import {
   authJson, restoreAuthSession, saveAuthSession, logoutTradeSight,
+  hasKnownTradeSightUser,
   type TradeSightUser, type TradeSightWorkspace,
 } from './authClient'
 
@@ -122,6 +123,9 @@ export default function AuthGate({ children }: Props) {
   }
 
   if (!ready) {
+    // Returning installs restore their secure session silently. Do not replay
+    // either the text loader or the branded launch screen on every app open.
+    if (hasKnownTradeSightUser()) return null
     return <main style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: '#07111d', color: '#cbd5e1' }}>Loading TradeSight…</main>
   }
 
