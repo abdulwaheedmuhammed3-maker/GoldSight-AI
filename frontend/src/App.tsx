@@ -1166,7 +1166,7 @@ export default function App() {
   }, [setupHistoryCacheKey])
   const [, setServerHistoryCount] = useState<number | null>(null)
   const [tradeHistory, setTradeHistory] = useState<any[]>([])
-  const [tradeHistoryStatus, setTradeHistoryStatus] = useState('Loading executed demo trades…')
+  const [tradeHistoryStatus, setTradeHistoryStatus] = useState('Open Trade to load executed demo trades.')
   const [selectedSetup, setSelectedSetup] = useState<any>(null)
   const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
   const [showAllHistory, setShowAllHistory] = useState(false)
@@ -2035,6 +2035,9 @@ export default function App() {
 
 
   useEffect(() => {
+    // Trade history is not needed on Home. Fetch it only when the user opens
+    // Trade, keeping the first dashboard paint focused on account + markets.
+    if (activeTab !== 'trade' || !activeWorkspaceId) return
     setTradeHistory([])
     setTradeHistoryStatus('Loading this workspace trade history…')
     let cancelled = false
@@ -2074,7 +2077,7 @@ export default function App() {
       stop()
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [activeWorkspaceId])
+  }, [activeWorkspaceId, activeTab])
 
   useEffect(() => {
     // News is event-driven: backend scans publisher feeds and emits SSE updates.
@@ -2277,6 +2280,9 @@ export default function App() {
   }, [newsRefreshKey, showAllNews])
 
   useEffect(() => {
+    // Stock intelligence is a secondary Market-tab panel; don't request its
+    // provider data while the user is still on the Home dashboard.
+    if (activeTab !== 'market') return
     let cancelled = false
     let refreshInFlight = false
     const loadNgx = async () => {
@@ -2413,7 +2419,7 @@ export default function App() {
     startPolling()
     document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => { cancelled = true; stopPolling(); document.removeEventListener('visibilitychange', handleVisibilityChange) }
-  }, [stockCountry])
+  }, [stockCountry, activeTab])
 
   useEffect(() => {
     // Switch the visible account snapshot immediately with the workspace.
@@ -4204,7 +4210,7 @@ export default function App() {
 
       <div className="profile-settings-divider"></div>
       <div className="profile-account-subsection"><p className="eyebrow">WORKSPACE</p></div>
-            <WorkspaceManager demoRiskPct={Number(demoAccount?.risk_per_trade_pct ?? 1)} maxOpenTrades={Number(demoAccount?.max_open_trades ?? 3)} demoAutoTradeEnabled={Boolean(demoAccount?.auto_trade)} demoAutoTradeBusy={demoBusy} demoAutoTradeCanToggle={Boolean(demoAccount)} demoAutoTradeMessage={demoAutoTradeMessage} onToggleDemoAutoTrade={toggleDemoAutoTrade} onSaveDemoRisk={saveDemoRisk} onSaveMaxOpenTrades={saveDemoMaxOpenTrades} />
+            <WorkspaceManager visible={activeTab === 'settings'} demoRiskPct={Number(demoAccount?.risk_per_trade_pct ?? 1)} maxOpenTrades={Number(demoAccount?.max_open_trades ?? 3)} demoAutoTradeEnabled={Boolean(demoAccount?.auto_trade)} demoAutoTradeBusy={demoBusy} demoAutoTradeCanToggle={Boolean(demoAccount)} demoAutoTradeMessage={demoAutoTradeMessage} onToggleDemoAutoTrade={toggleDemoAutoTrade} onSaveDemoRisk={saveDemoRisk} onSaveMaxOpenTrades={saveMaxOpenTrades} />
       <BiometricUnlockControl />
       <div className="settings-group"><span>Account access</span><p className="muted">Your workspaces and demo-trading histories are tied to your signed-in name.</p><SignOutButton /></div>
       <div className="settings-group"><span>Appearance</span><div className="settings-actions"><button type="button" className={themePreference === 'system' ? 'selected' : ''} aria-pressed={themePreference === 'system'} onClick={() => setThemePreference('system')}>🖥️ System</button><button type="button" className={themePreference === 'light' ? 'selected' : ''} aria-pressed={themePreference === 'light'} onClick={() => setThemePreference('light')}>☀️ Light mode</button><button type="button" className={themePreference === 'dark' ? 'selected' : ''} aria-pressed={themePreference === 'dark'} onClick={() => setThemePreference('dark')}>🌙 Dark mode</button></div><p className="muted">{themePreference === 'system' ? 'Follows your phone’s system appearance and updates automatically.' : 'Your theme choice is saved on this device and applied across every tab.'}</p></div>
