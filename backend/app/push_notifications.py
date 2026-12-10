@@ -92,7 +92,7 @@ def service_status() -> dict[str, Any]:
     }
 
 
-def save_subscription(subscription: dict[str, Any]) -> None:
+def save_subscription(subscription: dict[str, Any], workspace_id: str | None = None) -> None:
     if not database_configured():
         raise RuntimeError("Push subscriptions require DATABASE_URL.")
     endpoint = subscription.get("endpoint")
@@ -101,14 +101,20 @@ def save_subscription(subscription: dict[str, Any]) -> None:
         raise ValueError("A valid HTTPS push endpoint is required.")
     if not isinstance(keys.get("p256dh"), str) or not isinstance(keys.get("auth"), str):
         raise ValueError("Push subscription keys are missing.")
+    if not workspace_id:
+        raise ValueError("An authenticated workspace is required to register push notifications.")
+    now = datetime.now(timezone.utc)
     with psycopg.connect(_database_url()) as conn:
+        conn.execute("ALTER TABLE goldsight_push_subscriptions ADD COLUMN IF NOT EXISTS workspace_id TEXT")
         conn.execute("""
-            INSERT INTO goldsight_push_subscriptions (endpoint, subscription, created_at, last_seen_at)
-            VALUES (%s, %s::jsonb, %s, %s)
+            INSERT INTO goldsight_push_subscriptions
+                (endpoint, subscription, workspace_id, created_at, last_seen_at)
+            VALUES (%s, %s::jsonb, %s, %s, %s)
             ON CONFLICT (endpoint) DO UPDATE SET
               subscription = EXCLUDED.subscription,
+              workspace_id = EXCLUDED.workspace_id,
               last_seen_at = EXCLUDED.last_seen_at
-        """, (endpoint, json.dumps(subscription), datetime.now(timezone.utc), datetime.now(timezone.utc)))
+        """, (endpoint, json.dumps(subscription), str(workspace_id), now, now))
         conn.commit()
 
 
@@ -118,11 +124,17 @@ def _preference_enabled(subscription: dict[str, Any], category: str) -> bool:
     return isinstance(preferences, dict) and preferences.get(category) is True
 
 
-def remove_subscription(endpoint: str) -> None:
+def remove_subscription(endpoint: str, workspace_id: str | None = None) -> None:
     if not database_configured():
         return
     with psycopg.connect(_database_url()) as conn:
-        conn.execute("DELETE FROM goldsight_push_subscriptions WHERE endpoint = %s", (endpoint,))
+        if workspace_id:
+            conn.execute(
+                "DELETE FROM goldsight_push_subscriptions WHERE endpoint = %s AND workspace_id = %s",
+                (endpoint, str(workspace_id)),
+            )
+        else:
+            conn.execute("DELETE FROM goldsight_push_subscriptions WHERE endpoint = %s", (endpoint,))
         conn.commit()
 
 
@@ -480,8 +492,42 @@ def queue_trade_outcome_notification(conn, event: dict[str, Any]) -> None:
     )
 
 
+def _workspaces_with_demo_setup(setup_id: Any, signal_key: str) -> list[str]:
+    """Find only workspaces that actually hold or queued this setup."""
+    try:
+        from app.auth import list_workspace_ids
+        from app.demo_trading import demo_workspace_scope, _connect
+        workspace_ids = list_workspace_ids()
+    except Exception:
+        return []
+    matched: list[str] = []
+    try:
+        normalized_id = int(setup_id) if setup_id is not None else None
+    except (TypeError, ValueError, OverflowError):
+        normalized_id = None
+    for workspace_id in workspace_ids:
+        try:
+            with demo_workspace_scope(workspace_id):
+                with _connect(row_factory=dict_row) as conn:
+                    row = conn.execute(
+                        """SELECT 1 WHERE
+                           EXISTS (SELECT 1 FROM goldsight_demo_trades
+                                   WHERE (%s IS NOT NULL AND setup_id=%s) OR signal_key=%s)
+                           OR EXISTS (SELECT 1 FROM goldsight_demo_pending_orders
+                                      WHERE (%s IS NOT NULL AND setup_id=%s) OR signal_key=%s)
+                           LIMIT 1""",
+                        (normalized_id, normalized_id, signal_key,
+                         normalized_id, normalized_id, signal_key),
+                    ).fetchone()
+            if row:
+                matched.append(str(workspace_id))
+        except Exception:
+            continue
+    return matched
+
+
 def _send_trade_outcome_notification_once(event: dict[str, Any]) -> int:
-    """Persist and deliver one TP/SL outcome without the fresh-setup cooldown."""
+    """Deliver TP/SL alerts only to workspaces that hold or queued the setup."""
     if not database_configured():
         return 0
     try:
@@ -494,6 +540,7 @@ def _send_trade_outcome_notification_once(event: dict[str, Any]) -> int:
     event_type = str(event.get("event_type") or "").upper()
     setup_id = event.get("setup_id")
     signal_key = str(event.get("signal_key") or "")
+    workspace_ids = _workspaces_with_demo_setup(setup_id, signal_key)
     with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
         conn.execute(
             """INSERT INTO goldsight_notifications (event_key, title, body, payload, created_at)
@@ -508,24 +555,30 @@ def _send_trade_outcome_notification_once(event: dict[str, Any]) -> int:
         if not row or row["push_sent_at"] is not None:
             conn.commit()
             return 0
-        subscriptions = conn.execute(
-            "SELECT endpoint, subscription FROM goldsight_push_subscriptions"
-        ).fetchall()
+        subscriptions = []
+        if workspace_ids:
+            conn.execute("ALTER TABLE goldsight_push_subscriptions ADD COLUMN IF NOT EXISTS workspace_id TEXT")
+            subscriptions = conn.execute(
+                """SELECT endpoint, subscription, workspace_id
+                   FROM goldsight_push_subscriptions WHERE workspace_id = ANY(%s)""",
+                (workspace_ids,),
+            ).fetchall()
         conn.commit()
 
     url = f"/?setup={setup_id}" if setup_id is not None else "/"
     fcm_sent = 0
     try:
         from app.fcm_notifications import send_to_devices
-        fcm_sent = send_to_devices(
-            title, body,
-            {
-                "type": "TRADE_OUTCOME", "event_type": event_type, "url": url,
-                "symbol": symbol, "timeframe": timeframe, "side": side,
-                "setup_id": setup_id, "signal_key": signal_key,
-            },
-            preference="setups",
-        )
+        for workspace_id in workspace_ids:
+            fcm_sent += send_to_devices(
+                title, body,
+                {
+                    "type": "TRADE_OUTCOME", "event_type": event_type, "url": url,
+                    "symbol": symbol, "timeframe": timeframe, "side": side,
+                    "setup_id": setup_id, "signal_key": signal_key,
+                },
+                preference="setups", workspace_id=workspace_id,
+            )
     except Exception:
         import logging
         logging.getLogger(__name__).exception("FCM trade-outcome notification delivery failed.")
@@ -561,7 +614,7 @@ def _send_trade_outcome_notification_once(event: dict[str, Any]) -> int:
                 except Exception as exc:
                     status = getattr(getattr(exc, "response", None), "status_code", None)
                     if status in (404, 410):
-                        remove_subscription(subscription["endpoint"])
+                        remove_subscription(subscription["endpoint"], subscription.get("workspace_id"))
                     else:
                         import logging
                         logging.getLogger(__name__).exception("Web Push trade-outcome delivery failed.")
@@ -574,7 +627,6 @@ def _send_trade_outcome_notification_once(event: dict[str, Any]) -> int:
             )
             conn.commit()
     return fcm_sent + web_sent
-
 
 def send_trade_outcome_notification(event: dict[str, Any]) -> int:
     """Serialize each outcome event independently so retries cannot double-send."""
@@ -734,17 +786,21 @@ def send_news_notification(item: dict[str, Any]) -> int:
     return sent + fcm_sent
 
 
-def send_test_notification(subscription: dict[str, Any]) -> None:
-    """Send a test push only to the exact already-registered requesting device."""
+def send_test_notification(subscription: dict[str, Any], workspace_id: str | None = None) -> None:
+    """Send a test push only to the exact device and authenticated workspace."""
     if not database_configured():
         raise RuntimeError("Push testing requires DATABASE_URL.")
     endpoint = subscription.get("endpoint")
     if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
         raise ValueError("A valid HTTPS device subscription is required.")
     with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
+        if not workspace_id:
+            raise ValueError("An authenticated workspace is required to test push notifications.")
+        conn.execute("ALTER TABLE goldsight_push_subscriptions ADD COLUMN IF NOT EXISTS workspace_id TEXT")
         row = conn.execute(
-            "SELECT endpoint, subscription FROM goldsight_push_subscriptions WHERE endpoint = %s",
-            (endpoint,),
+            """SELECT endpoint, subscription FROM goldsight_push_subscriptions
+               WHERE endpoint = %s AND workspace_id = %s""",
+            (endpoint, str(workspace_id)),
         ).fetchone()
     if not row:
         raise LookupError("This device is not registered. Enable push notifications again and retry.")
@@ -779,7 +835,7 @@ def send_test_notification(subscription: dict[str, Any]) -> None:
             type(exc).__name__, status, str(response_text)[:1000],
         )
         if status in (404, 410):
-            remove_subscription(endpoint)
+            remove_subscription(endpoint, workspace_id)
             raise LookupError("The device subscription has expired. Enable push notifications again.") from exc
         if status == 401 or status == 403:
             raise RuntimeError("The push provider rejected VAPID authentication. Check that the public/private VAPID keys belong together and that VAPID_CLAIMS_EMAIL is valid.") from exc
