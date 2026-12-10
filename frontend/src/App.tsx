@@ -2416,6 +2416,21 @@ export default function App() {
   }, [stockCountry])
 
   useEffect(() => {
+    // Switch the visible account snapshot immediately with the workspace.
+    // Reset notification baselines so old trades in the new workspace are not
+    // misclassified as newly opened trades.
+    const cached = activeWorkspaceId ? readAppCache<any>(demoAccountCacheKey, null) : null
+    setDemoAccount(cached)
+    demoTradeSnapshotInitializedRef.current = Array.isArray(cached?.trades)
+    seenDemoTradeIdsRef.current = new Set(
+      (Array.isArray(cached?.trades) ? cached.trades : [])
+        .map((trade: any) => String(trade?.id ?? ''))
+        .filter((id: string) => id.length > 0),
+    )
+    setDemoStatus('Loading the selected workspace trading account…')
+  }, [activeWorkspaceId, demoAccountCacheKey])
+
+  useEffect(() => {
     let cancelled = false
     let requestInFlight = false
     let interval: number | undefined
