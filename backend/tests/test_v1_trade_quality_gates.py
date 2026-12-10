@@ -78,8 +78,9 @@ def test_v1_gate_suppresses_setup_when_only_two_timeframes_align():
     assert signal["candidate_side"] == "BUY"
     assert signal["entry"] is None
     assert signal["timeframe_confluence"]["aligned_count"] == 2
-    assert signal["quality_gate_diagnostics"]["readings"]["1w"]["counted_as_aligned"] is False
-    assert signal["quality_gate_diagnostics"]["readings"]["1w"]["status"] == "STALE"
+    assert signal["quality_gate_diagnostics"]["readings"]["1w"]["counted_as_aligned"] is True
+    assert signal["quality_gate_diagnostics"]["readings"]["1w"]["status"] == "LIVE"
+    assert signal["quality_gate_diagnostics"]["readings"]["1h"]["counted_as_aligned"] is False
     assert signal["timeframe_confluence"]["passed"] is False
     assert any("at least 3" in item for item in signal["pending_conditions"])
     diagnostics = signal["quality_gate_diagnostics"]
@@ -129,3 +130,5 @@ def test_v1_gate_does_not_count_stale_or_offline_timeframes():
     signal = results["15m"]["signal"]
     assert signal["status"] == "NO SETUP"
     assert signal["timeframe_confluence"]["aligned_count"] == 2
+    assert signal["quality_gate_diagnostics"]["readings"]["1w"]["counted_as_aligned"] is False
+    assert signal["quality_gate_diagnostics"]["readings"]["1w"]["status"] == "STALE"
