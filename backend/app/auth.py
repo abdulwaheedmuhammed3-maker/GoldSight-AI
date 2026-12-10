@@ -157,6 +157,29 @@ def register_user(name: str, pin: str) -> dict[str, Any]:
                        '[\"XAUUSD\",\"BTCUSD\"]'::jsonb,%s)""",
             (workspace_id, user_id, now),
         )
+        # Keep old V1 installation-specific accounts accessible after the
+        # migration to authenticated workspaces. Device IDs are converted by
+        # initialize_demo_store() to stable legacy-device-* workspace IDs.
+        has_legacy_accounts = conn.execute(
+            "SELECT to_regclass('public.goldsight_demo_account') AS table_name"
+        ).fetchone()["table_name"]
+        if has_legacy_accounts:
+            legacy_accounts = conn.execute(
+                """SELECT DISTINCT workspace_id
+                   FROM goldsight_demo_account
+                   WHERE workspace_id LIKE 'legacy-device-%'
+                   ORDER BY workspace_id"""
+            ).fetchall()
+            for row in legacy_accounts:
+                imported_id = str(row["workspace_id"])
+                suffix = imported_id[-6:]
+                conn.execute(
+                    """INSERT INTO tradesight_workspaces
+                       (id,user_id,name,broker,account_type,symbols,created_at)
+                       VALUES (%s,%s,%s,'Not connected','Demo','["XAUUSD","BTCUSD"]'::jsonb,%s)
+                       ON CONFLICT (id) DO NOTHING""",
+                    (imported_id, user_id, f"Imported device {suffix}", now),
+                )
         token = _issue_session(conn, user_id)
         conn.commit()
     return {"token": token, "user": {"id": str(user_id), "name": display_name},
