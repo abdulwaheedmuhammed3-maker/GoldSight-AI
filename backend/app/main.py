@@ -97,6 +97,10 @@ class DemoAccountCreateRequest(BaseModel):
     starting_balance: float = Field(..., gt=0, le=1_000_000_000_000)
 
 
+LIVE_QUOTE_MAX_AGE_SECONDS = 60
+DEMO_WRITE_TOKEN_MIN_LENGTH = 24
+
+
 def _require_workspace_demo_scope(session_token: str | None, workspace_id: str | None):
     """Authenticate a real user and prove ownership of the requested workspace."""
     try:
