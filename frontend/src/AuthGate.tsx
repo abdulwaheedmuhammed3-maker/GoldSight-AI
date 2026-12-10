@@ -176,3 +176,45 @@ export default function AuthGate({ children }: Props) {
 export function SignOutButton() {
   return <button type="button" className="refresh" onClick={() => window.dispatchEvent(new Event('tradesight-sign-out'))}>Sign out</button>
 }
+
+export function BiometricUnlockControl() {
+  const [status, setStatus] = useState({ enabled: false, available: false })
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return
+    void biometricUnlockStatus().then(setStatus).catch(() => setMessage('Fingerprint status is unavailable.'))
+  }, [])
+
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return null
+
+  const toggle = async () => {
+    setBusy(true); setMessage('')
+    try {
+      if (status.enabled) {
+        await disableBiometricUnlock()
+        setStatus(current => ({ ...current, enabled: false }))
+        setMessage('Fingerprint unlock disabled. Name and PIN sign-in remain active.')
+      } else {
+        await enableBiometricUnlock()
+        setStatus(current => ({ ...current, enabled: true }))
+        setMessage('Fingerprint unlock enabled on this device.')
+      }
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not update fingerprint unlock.')
+    } finally { setBusy(false) }
+  }
+
+  return <div className="settings-group">
+    <span>Fingerprint unlock</span>
+    <p className="muted">{status.available
+      ? status.enabled ? 'Enabled. This Android device can unlock your saved session with its enrolled fingerprint.' : 'Use the enrolled fingerprint to unlock TradeSight on this Android device.'
+      : 'No supported, enrolled fingerprint was detected on this device.'}</p>
+    <button type="button" className="refresh" disabled={!status.available || busy} onClick={() => void toggle()}>
+      {busy ? 'Verifying…' : status.enabled ? 'Disable fingerprint unlock' : 'Enable fingerprint unlock'}
+    </button>
+    {message ? <p className="muted" role="status">{message}</p> : null}
+  </div>
+}
+
