@@ -4064,11 +4064,13 @@ export default function App() {
                 highestTarget ? 'profit' : status === 'VOID' || status === 'CAPACITY_BLOCKED' ? 'neutral' : 'open';
               const demoTone = ['OPENED','ALREADY_EXECUTED','TRIGGERED'].includes(demoStatus) ? 'taken' :
                 ['REJECTED','EXPIRED','ERROR','SETUP_NOT_PERSISTED'].includes(demoStatus) ? 'stop-loss' : 'open';
+              const alreadyTakenOnThisDevice = Array.isArray(demoAccount?.trades) &&
+                demoAccount.trades.some((trade: any) => Number(trade.setup_id) === Number(item.id));
               const canTakeTrade = demoAccount?.status === 'ok' && !demoAccount?.auto_trade &&
+                !alreadyTakenOnThisDevice &&
                 (item.side === 'BUY' || item.side === 'SELL') &&
                 Number.isInteger(item.id) &&
-                ['DETECTED','ACTIVE'].includes(status) &&
-                !['OPENED','ALREADY_EXECUTED'].includes(demoStatus);
+                ['DETECTED','ACTIVE'].includes(status);
               return <article className="history-row demo-trade-card history-trade-card" key={item.key}>
                 <div className="demo-trade-card-header">
                   <div className="demo-trade-card-identity">
