@@ -1,4 +1,9 @@
-import { useEffect, useState, type ReactNode, type FormEvent } from 'react'
+import { useEffect, useState, type ReactNode, type FormEvent, type CSSProperties } from 'react'
+import { Capacitor } from '@capacitor/core'
+import {
+  biometricUnlockStatus, authenticateBiometricUnlock,
+  enableBiometricUnlock, disableBiometricUnlock,
+} from './market-data/secure-credentials'
 import {
   authJson, restoreAuthSession, saveAuthSession, logoutTradeSight,
   type TradeSightUser, type TradeSightWorkspace,
@@ -6,12 +11,12 @@ import {
 
 type Props = { children: ReactNode }
 
-const inputStyle: React.CSSProperties = {
+const inputStyle: CSSProperties = {
   width: '100%', minHeight: 48, borderRadius: 12, border: '1px solid #334155',
   background: '#0b1420', color: '#f8fafc', padding: '0 14px', fontSize: 16,
   boxSizing: 'border-box',
 }
-const buttonStyle: React.CSSProperties = {
+const buttonStyle: CSSProperties = {
   width: '100%', minHeight: 48, border: 0, borderRadius: 12,
   background: '#20b486', color: '#04130e', fontWeight: 800, fontSize: 15,
 }
@@ -27,21 +32,37 @@ export default function AuthGate({ children }: Props) {
   const [message, setMessage] = useState('')
   const [user, setUser] = useState<TradeSightUser | null>(null)
   const [workspaces, setWorkspaces] = useState<TradeSightWorkspace[]>([])
+  const [biometricLocked, setBiometricLocked] = useState(false)
 
   useEffect(() => {
     let mounted = true
-    void restoreAuthSession().then(session => {
-      if (!mounted) return
-      if (session) {
-        setUser(session.user)
-        setWorkspaces(session.workspaces)
-        setSignedIn(true)
+    void (async () => {
+      try {
+        const biometric = await biometricUnlockStatus()
+        if (biometric.enabled) {
+          try {
+            await authenticateBiometricUnlock()
+          } catch {
+            if (mounted) {
+              setBiometricLocked(true)
+              setReady(true)
+            }
+            return
+          }
+        }
+        const session = await restoreAuthSession()
+        if (!mounted) return
+        if (session) {
+          setUser(session.user)
+          setWorkspaces(session.workspaces)
+          setSignedIn(true)
+        }
+      } catch {
+        if (mounted) setMessage('Could not restore your session. Sign in again.')
+      } finally {
+        if (mounted) setReady(true)
       }
-    }).catch(() => {
-      if (mounted) setMessage('Could not restore your session. Sign in again.')
-    }).finally(() => {
-      if (mounted) setReady(true)
-    })
+    })()
     const handleSignOut = () => {
       void logoutTradeSight().finally(() => {
         setUser(null); setWorkspaces([]); setSignedIn(false); setMessage('You have signed out.')
@@ -73,7 +94,7 @@ export default function AuthGate({ children }: Props) {
         setSignedIn(true)
       } else {
         const result = await authJson('/api/v1/auth/login', { name: name.trim(), pin })
-        await saveAuthSession(result, result.active_workspace_id)
+        await saveAuthSession(result)
         setUser(result.user)
         setWorkspaces(result.workspaces || [])
         setSignedIn(true)
@@ -87,6 +108,29 @@ export default function AuthGate({ children }: Props) {
 
   if (!ready) {
     return <main style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: '#07111d', color: '#cbd5e1' }}>Loading TradeSight…</main>
+  }
+
+  if (biometricLocked) {
+    return <main style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', padding: 20, background: '#07111d', color: '#e2e8f0', fontFamily: 'Inter,system-ui,sans-serif' }}>
+      <section style={{ width: '100%', maxWidth: 380, padding: 24, borderRadius: 22, border: '1px solid #24384b', background: '#0b1724', textAlign: 'center' }}>
+        <div style={{ fontSize: 42, marginBottom: 12 }}>◉</div>
+        <h1 style={{ fontSize: 23 }}>Unlock TradeSight</h1>
+        <p style={{ color: '#9aacc0', lineHeight: 1.5 }}>Use your enrolled fingerprint to restore this device’s secure session.</p>
+        <button type="button" style={buttonStyle} onClick={async () => {
+          setBusy(true); setMessage('')
+          try {
+            await authenticateBiometricUnlock()
+            const session = await restoreAuthSession()
+            if (session) { setUser(session.user); setWorkspaces(session.workspaces); setSignedIn(true) }
+            else setBiometricLocked(false)
+          } catch (error) {
+            setMessage(error instanceof Error ? error.message : 'Fingerprint unlock failed.')
+          } finally { setBusy(false) }
+        }}>{busy ? 'Verifying…' : 'Unlock with fingerprint'}</button>
+        <button type="button" onClick={() => { setBiometricLocked(false); setMessage('Sign in with your name and PIN.') }} style={{ marginTop: 12, width: '100%', minHeight: 44, border: '1px solid #334155', borderRadius: 12, background: 'transparent', color: '#cbd5e1', fontWeight: 700 }}>Use PIN instead</button>
+        {message ? <p role="status" style={{ color: '#fbbf24', fontSize: 13 }}>{message}</p> : null}
+      </section>
+    </main>
   }
 
   if (signedIn) {
