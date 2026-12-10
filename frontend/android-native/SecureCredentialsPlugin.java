@@ -4,7 +4,7 @@ import android.content.Context;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.hardware.biometrics.BiometricPrompt;
-import android.hardware.fingerprint.FingerprintManager;
+import android.hardware.biometrics.BiometricManager;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -35,10 +35,17 @@ public final class SecureCredentialsPlugin extends Plugin {
     private static final String BIOMETRIC_ENABLED = "tradesight_biometric_unlock_enabled_v1";
     private volatile boolean biometricAuthenticated = false;
 
-    private boolean hasEnrolledFingerprint() {
-        if (Build.VERSION.SDK_INT < 23) return false;
-        FingerprintManager manager = getContext().getSystemService(FingerprintManager.class);
-        return manager != null && manager.isHardwareDetected() && manager.hasEnrolledFingerprints();
+    private boolean hasAvailableBiometricAuthenticator() {
+        // FingerprintManager was removed from current Android SDK surfaces.
+        // BiometricManager is the platform-supported availability API from Android 10.
+        if (Build.VERSION.SDK_INT < 29) return false;
+        BiometricManager manager = getContext().getSystemService(BiometricManager.class);
+        if (manager == null) return false;
+        if (Build.VERSION.SDK_INT >= 30) {
+            return manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                == BiometricManager.BIOMETRIC_SUCCESS;
+        }
+        return manager.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS;
     }
 
     @PluginMethod
@@ -47,14 +54,14 @@ public final class SecureCredentialsPlugin extends Plugin {
             .getBoolean(BIOMETRIC_ENABLED, false);
         JSObject result = new JSObject();
         result.put("enabled", enabled);
-        result.put("available", Build.VERSION.SDK_INT >= 28 && hasEnrolledFingerprint());
+        result.put("available", Build.VERSION.SDK_INT >= 29 && hasAvailableBiometricAuthenticator());
         call.resolve(result);
     }
 
     @PluginMethod
     public void setBiometricUnlockEnabled(PluginCall call) {
         boolean enabled = call.getBoolean("enabled", false);
-        if (enabled && (Build.VERSION.SDK_INT < 28 || !hasEnrolledFingerprint())) {
+        if (enabled && (Build.VERSION.SDK_INT < 29 || !hasAvailableBiometricAuthenticator())) {
             call.reject("This device does not have an enrolled fingerprint supported by TradeSight.");
             return;
         }
@@ -72,7 +79,7 @@ public final class SecureCredentialsPlugin extends Plugin {
 
     @PluginMethod
     public void authenticateBiometric(PluginCall call) {
-        if (Build.VERSION.SDK_INT < 28 || !hasEnrolledFingerprint()) {
+        if (Build.VERSION.SDK_INT < 29 || !hasAvailableBiometricAuthenticator()) {
             call.reject("No enrolled fingerprint is available on this Android device.");
             return;
         }
