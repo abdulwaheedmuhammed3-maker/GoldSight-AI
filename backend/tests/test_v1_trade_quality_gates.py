@@ -58,6 +58,12 @@ def test_v1_gate_requires_three_of_five_fresh_timeframes_and_structure_liquidity
     assert signal["timeframe_confluence"]["minimum_required"] == 3
     assert signal["timeframe_confluence"]["aligned_timeframes"] == ["1w", "1h", "15m"]
     assert signal["timeframe_confluence"]["passed"] is True
+    diagnostics = signal["quality_gate_diagnostics"]
+    assert diagnostics["passed"] is True
+    assert diagnostics["checks"]["timeframe_alignment"]["passed"] is True
+    assert diagnostics["checks"]["liquidity_sweep"]["passed"] is True
+    assert diagnostics["checks"]["structure_shift"]["passed"] is True
+    assert diagnostics["checks"]["minimum_confidence"]["score"] == 72
 
 
 def test_v1_gate_suppresses_setup_when_only_two_timeframes_align():
@@ -72,8 +78,15 @@ def test_v1_gate_suppresses_setup_when_only_two_timeframes_align():
     assert signal["candidate_side"] == "BUY"
     assert signal["entry"] is None
     assert signal["timeframe_confluence"]["aligned_count"] == 2
+    assert signal["quality_gate_diagnostics"]["readings"]["1w"]["counted_as_aligned"] is False
+    assert signal["quality_gate_diagnostics"]["readings"]["1w"]["status"] == "STALE"
     assert signal["timeframe_confluence"]["passed"] is False
     assert any("at least 3" in item for item in signal["pending_conditions"])
+    diagnostics = signal["quality_gate_diagnostics"]
+    assert diagnostics["passed"] is False
+    assert diagnostics["checks"]["timeframe_alignment"]["passed"] is False
+    assert diagnostics["checks"]["timeframe_alignment"]["aligned_count"] == 2
+    assert diagnostics["checks"]["liquidity_sweep"]["passed"] is True
 
 
 def test_v1_gate_requires_directional_liquidity_sweep_and_bos_or_choch():
@@ -86,6 +99,13 @@ def test_v1_gate_requires_directional_liquidity_sweep_and_bos_or_choch():
         signal = results["15m"]["signal"]
         assert signal["status"] == "NO SETUP"
         assert any(expected_text in item for item in signal["pending_conditions"])
+        diagnostics = signal["quality_gate_diagnostics"]
+        if expected_text == "BOS or CHoCH":
+            assert diagnostics["checks"]["structure_shift"]["passed"] is False
+            assert diagnostics["checks"]["liquidity_sweep"]["passed"] is True
+        else:
+            assert diagnostics["checks"]["structure_shift"]["passed"] is True
+            assert diagnostics["checks"]["liquidity_sweep"]["passed"] is False
 
 
 def test_v1_gate_rejects_rule_alignment_score_below_minimum():
@@ -94,6 +114,9 @@ def test_v1_gate_rejects_rule_alignment_score_below_minimum():
     signal = results["15m"]["signal"]
     assert signal["status"] == "NO SETUP"
     assert any("minimum required score of 65" in item for item in signal["pending_conditions"])
+    diagnostics = signal["quality_gate_diagnostics"]
+    assert diagnostics["checks"]["minimum_confidence"]["passed"] is False
+    assert diagnostics["checks"]["minimum_confidence"]["score"] == 64
 
 
 def test_v1_gate_does_not_count_stale_or_offline_timeframes():
