@@ -510,14 +510,13 @@ def _workspaces_with_demo_setup(setup_id: Any, signal_key: str) -> list[str]:
             with demo_workspace_scope(workspace_id):
                 with _connect(row_factory=dict_row) as conn:
                     row = conn.execute(
-                        """SELECT 1 WHERE
-                           EXISTS (SELECT 1 FROM goldsight_demo_trades
-                                   WHERE (%s IS NOT NULL AND setup_id=%s) OR signal_key=%s)
-                           OR EXISTS (SELECT 1 FROM goldsight_demo_pending_orders
-                                      WHERE (%s IS NOT NULL AND setup_id=%s) OR signal_key=%s)
-                           LIMIT 1""",
-                        (normalized_id, normalized_id, signal_key,
-                         normalized_id, normalized_id, signal_key),
+                        """SELECT 1 FROM goldsight_demo_trades
+                       WHERE setup_id=%s OR signal_key=%s
+                       UNION ALL
+                       SELECT 1 FROM goldsight_demo_pending_orders
+                       WHERE setup_id=%s OR signal_key=%s
+                       LIMIT 1""",
+                    (normalized_id, signal_key, normalized_id, signal_key),
                     ).fetchone()
             if row:
                 matched.append(str(workspace_id))
