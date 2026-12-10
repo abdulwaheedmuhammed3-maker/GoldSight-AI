@@ -278,6 +278,55 @@ def create_workspace(user_id: str | uuid.UUID, name: str) -> dict[str, Any]:
             "accountType": "Demo", "symbols": ["XAUUSD"], "createdAt": now.isoformat()}
 
 
+
+def update_workspace(user_id: str | uuid.UUID, workspace_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
+    initialize_auth_store()
+    allowed = {}
+    if "name" in patch and patch["name"] is not None:
+        clean = " ".join(str(patch["name"]).strip().split())
+        if not 2 <= len(clean) <= 48:
+            raise ValueError("Workspace name must contain 2–48 characters.")
+        allowed["name"] = clean
+    if "broker" in patch and patch["broker"] is not None:
+        broker = str(patch["broker"]).strip()
+        if broker not in {"Not connected", "Exness", "Headway", "Other"}:
+            raise ValueError("Choose a supported broker option.")
+        allowed["broker"] = broker
+    if "accountType" in patch and patch["accountType"] is not None:
+        account_type = str(patch["accountType"])
+        if account_type not in {"Demo", "Live"}:
+            raise ValueError("Choose a supported account type.")
+        allowed["account_type"] = account_type
+    if "symbols" in patch and patch["symbols"] is not None:
+        supported = {"XAUUSD","BTCUSD","EURUSD","GBPUSD","USDJPY","AUDUSD","USDCAD","USDCHF","NZDUSD","USDNGN","EURGBP"}
+        symbols = patch["symbols"]
+        if not isinstance(symbols, list) or not symbols or any(item not in supported for item in symbols):
+            raise ValueError("Choose at least one supported market.")
+        allowed["symbols"] = symbols
+    if not allowed:
+        current = get_workspace(user_id, workspace_id)
+        if not current:
+            return None
+        allowed = {}
+    with _connect() as conn:
+        if allowed:
+            assignments = []
+            values = []
+            for key, value in allowed.items():
+                assignments.append(f"{key}=%s")
+                values.append(psycopg.types.json.Jsonb(value) if key == "symbols" else value)
+            values.extend([user_id, workspace_id])
+            try:
+                conn.execute(
+                    f"UPDATE tradesight_workspaces SET {', '.join(assignments)} WHERE user_id=%s AND id=%s",
+                    values,
+                )
+            except psycopg.errors.UniqueViolation as exc:
+                raise ValueError("A workspace with that name already exists.") from exc
+            conn.commit()
+    return get_workspace(user_id, workspace_id)
+
+
 def delete_workspace(user_id: str | uuid.UUID, workspace_id: str) -> bool:
     initialize_auth_store()
     with _connect() as conn:
