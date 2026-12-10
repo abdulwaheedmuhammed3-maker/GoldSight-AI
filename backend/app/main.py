@@ -590,8 +590,10 @@ def _apply_v1_trade_quality_gates(
         }
         signal["timeframe_confluence"] = confluence
 
+        score_passed = math.isfinite(score) and score >= minimum_confidence
+        alignment_passed = len(aligned) >= minimum_aligned
         blockers: list[str] = []
-        if len(aligned) < minimum_aligned:
+        if not alignment_passed:
             blockers.append(
                 f"Only {len(aligned)}/5 required timeframes align; at least {minimum_aligned} fresh aligned readings from 1W, 4H, 1H, 15M and 5M are required."
             )
@@ -599,10 +601,49 @@ def _apply_v1_trade_quality_gates(
             blockers.append("A directionally matching liquidity sweep is required before a V1 entry.")
         if not has_structure_shift:
             blockers.append("A directionally matching BOS or CHoCH is required before a V1 entry.")
-        if not math.isfinite(score) or score < minimum_confidence:
+        if not score_passed:
             blockers.append(
                 f"Signal alignment score is below the minimum required score of {minimum_confidence}."
             )
+
+        # Keep the exact reason each setup passed or failed, including the
+        # freshness/trend reading used for every one of the five alignment frames.
+        signal["quality_gate_diagnostics"] = {
+            "passed": not blockers,
+            "readings": {
+                frame: {
+                    "status": readings[frame]["status"],
+                    "trend": readings[frame]["trend"],
+                    "counted_as_aligned": frame in aligned,
+                }
+                for frame in required_timeframes
+            },
+            "checks": {
+                "timeframe_alignment": {
+                    "passed": alignment_passed,
+                    "aligned_count": len(aligned),
+                    "minimum_required": minimum_aligned,
+                    "aligned_timeframes": aligned,
+                    "required_timeframes": list(required_timeframes),
+                },
+                "liquidity_sweep": {
+                    "passed": has_liquidity_sweep,
+                    "required_direction": side,
+                    "evidence": sweep,
+                },
+                "structure_shift": {
+                    "passed": has_structure_shift,
+                    "required": "directionally matching BOS or CHoCH",
+                    "evidence": structure,
+                },
+                "minimum_confidence": {
+                    "passed": score_passed,
+                    "score": round(score, 2) if math.isfinite(score) else None,
+                    "minimum_required": minimum_confidence,
+                },
+            },
+            "blockers": list(blockers),
+        }
 
         if blockers:
             signal.update({
