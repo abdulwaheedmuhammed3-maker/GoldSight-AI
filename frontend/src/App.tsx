@@ -1147,7 +1147,23 @@ export default function App() {
   const marketMemoryRef = useRef<Record<string, Partial<Record<TF, Market>>>>({})
   const [, setLoading] = useState(true)
   const [, setLastError] = useState('')
-  const [history, setHistory] = useState<SetupHistoryEntry[]>(() => { try { const cached = JSON.parse(window.localStorage.getItem('goldsight-setup-history-cache') || '[]'); return Array.isArray(cached) ? cached.map(mapSetupHistoryItem) : [] } catch { return [] } })
+  const setupHistoryCacheKey = activeWorkspaceId
+    ? 'goldsight-setup-history-cache:' + activeWorkspaceId
+    : 'goldsight-setup-history-cache:unselected'
+  const [history, setHistory] = useState<SetupHistoryEntry[]>(() => {
+    try {
+      const cached = JSON.parse(window.localStorage.getItem(setupHistoryCacheKey) || '[]')
+      return Array.isArray(cached) ? cached.map(mapSetupHistoryItem) : []
+    } catch { return [] }
+  })
+  useEffect(() => {
+    // Setup outcomes are shared market facts, but demo execution dispositions
+    // are workspace-owned. Never reuse another workspace's offline overlay.
+    try {
+      const cached = JSON.parse(window.localStorage.getItem(setupHistoryCacheKey) || '[]')
+      setHistory(Array.isArray(cached) ? cached.map(mapSetupHistoryItem) : [])
+    } catch { setHistory([]) }
+  }, [setupHistoryCacheKey])
   const [, setServerHistoryCount] = useState<number | null>(null)
   const [tradeHistory, setTradeHistory] = useState<any[]>([])
   const [tradeHistoryStatus, setTradeHistoryStatus] = useState('Loading executed demo trades…')
@@ -1978,7 +1994,7 @@ export default function App() {
           setServerHistoryCount(serverHistory.length)
           setHistory(previous => {
             const combined = mergeSetupHistory(serverHistory, previous)
-            try { window.localStorage.setItem('goldsight-setup-history-cache', JSON.stringify(combined)) } catch {}
+            try { window.localStorage.setItem(setupHistoryCacheKey, JSON.stringify(combined)) } catch {}
             return combined
           })
           setHistoryStatus(serverHistory.length
@@ -2540,7 +2556,7 @@ export default function App() {
         const refreshedHistory = await fetchCompleteServerHistory();
         setHistory(previous => {
           const merged = mergeSetupHistory(refreshedHistory, previous);
-          try { window.localStorage.setItem('goldsight-setup-history-cache', JSON.stringify(merged)); } catch {}
+          try { window.localStorage.setItem(setupHistoryCacheKey, JSON.stringify(merged)); } catch {}
           return merged;
         });
       } catch {}
