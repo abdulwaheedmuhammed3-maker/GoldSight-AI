@@ -1646,3 +1646,6 @@ html[data-theme="light"] .market-session-banner>span:not(.market-session-banner-
   color: #061b13;
   font-weight: 800;
 }
+
+.bottom-grid.signal-only-grid{grid-template-columns:1fr}
+.v1-score-summary{display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid #315242;border-radius:9px;padding:11px 13px;margin:12px 0;color:#a9b8c7;font-size:10px}.v1-score-summary span{letter-spacing:1px;font-weight:750}.v1-score-summary b{font-size:16px;color:#43dca9}.v1-score-summary small{color:#7f8c9e}
