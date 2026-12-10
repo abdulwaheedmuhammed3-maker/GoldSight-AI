@@ -54,18 +54,41 @@ def service_status() -> dict[str, Any]:
         dependency_ready = True
     except ImportError:
         dependency_ready = False
-    ready = bool(key and private_key and email.startswith("mailto:") and database_configured() and dependency_ready)
+    claims_address = email.removeprefix("mailto:").strip()
+    claims_email_valid = bool(
+        email.startswith("mailto:")
+        and "@" in claims_address
+        and "." in claims_address.rsplit("@", 1)[-1]
+        and not any(character.isspace() for character in claims_address)
+    )
+    # Validate the actual EC key pair without exposing either secret. A mere
+    # presence check misses a public/private mismatch that can cause
+    # push-service BadJwtToken rejections.
+    private_public_key_match = False
+    if key and private_key and dependency_ready:
+        try:
+            _load_vapid_key()
+            private_public_key_match = True
+        except Exception:
+            private_public_key_match = False
+
+    ready = bool(
+        key and private_key and claims_email_valid
+        and database_configured() and dependency_ready
+        and private_public_key_match
+    )
     return {
         "enabled": ready,
         "public_key": key,
         "checks": {
             "public_key": bool(key),
             "private_key": bool(private_key),
-            "claims_email": email.startswith("mailto:"),
+            "private_public_key_match": private_public_key_match,
+            "claims_email": claims_email_valid,
             "database_configured": database_configured(),
             "delivery_library": dependency_ready,
         },
-        "note": "Configuration-ready does not confirm that a subscribed device can receive a push. Delivery must be tested separately.",
+        "note": "Configuration-ready and a matching key pair do not guarantee remote delivery. Send a test notification to confirm provider acceptance.",
     }
 
 
