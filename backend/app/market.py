@@ -1657,6 +1657,130 @@ def _quote_from_provider(symbol: str, provider: str) -> dict[str, Any]:
     raise MarketUnavailable(f"Provider '{provider}' does not support {symbol} quotes.")
 
 
+
+def twelvedata_usdngn_market(timeframe: str, limit: int = 240) -> dict[str, Any]:
+    """Fetch USD/NGN reference OHLC history from Twelve Data.
+
+    This adapter is history-only: it deliberately returns no bid, ask or spread.
+    It can restore chart candles when the primary BiQuote history is stale, but
+    the V1 live-spread gate must continue to block new setups until a broker
+    quote is available.
+    """
+    if timeframe not in {"5m", "15m", "30m", "1h", "2h", "4h", "1d", "1w"}:
+        raise MarketUnavailable(f"Twelve Data does not support USDNGN {timeframe} reference candles.")
+    api_key = os.getenv("TWELVE_DATA_API_KEY", "").strip()
+    if not api_key:
+        raise MarketUnavailable("Twelve Data USDNGN fallback is not configured.")
+    intervals = {
+        "5m": "5min", "15m": "15min", "30m": "30min",
+        "1h": "1h", "2h": "2h", "4h": "4h",
+        "1d": "1day", "1w": "1week",
+    }
+    params = urllib.parse.urlencode({
+        "symbol": "USD/NGN",
+        "interval": intervals[timeframe],
+        "outputsize": str(max(45, min(int(limit), 5000))),
+        "timezone": "UTC",
+        "order": "DESC",
+        "apikey": api_key,
+    })
+    try:
+        payload = _http_json(f"https://api.twelvedata.com/time_series?{params}")
+    except MarketUnavailable as exc:
+        # Never propagate a request URL because it contains the API credential.
+        raise MarketUnavailable(
+            f"Twelve Data USDNGN reference history request failed ({type(exc).__name__})."
+        ) from exc
+
+    if not isinstance(payload, dict):
+        raise MarketUnavailable("Twelve Data returned an invalid USDNGN history response.")
+    values = payload.get("values")
+    if not isinstance(values, list):
+        # Twelve Data reports provider-side failures as a JSON error object.
+        code = payload.get("code")
+        message = str(payload.get("message") or "No candle values returned.")[:180]
+        raise MarketUnavailable(
+            f"Twelve Data USDNGN history unavailable"
+            f"{f' (code {code})' if code is not None else ''}: {message}"
+        )
+
+    seconds = TIMEFRAME_SECONDS[timeframe]
+    now = datetime.now(timezone.utc).timestamp()
+    candles: list[dict[str, Any]] = []
+    for row in values:
+        if not isinstance(row, dict):
+            continue
+        try:
+            raw_time = datetime.fromisoformat(
+                str(row.get("datetime") or "").replace("Z", "+00:00")
+            )
+            if raw_time.tzinfo is None or raw_time.utcoffset() is None:
+                raw_time = raw_time.replace(tzinfo=timezone.utc)
+            stamp = int(raw_time.astimezone(timezone.utc).timestamp())
+            # Ignore a still-forming bar. Signal inputs must be fully closed.
+            if stamp + seconds > now:
+                continue
+            raw_prices = (row["open"], row["high"], row["low"], row["close"])
+            if any(isinstance(value, bool) for value in raw_prices):
+                continue
+            opening, high, low, close = (float(value) for value in raw_prices)
+            if (
+                not all(math.isfinite(value) and value > 0 for value in (opening, high, low, close))
+                or high < max(opening, close, low)
+                or low > min(opening, close, high)
+            ):
+                continue
+            candles.append({
+                "time": stamp,
+                "open": opening,
+                "high": high,
+                "low": low,
+                "close": close,
+                "volume": 0,
+                "closed": True,
+            })
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+
+    candles = normalize_candles(candles)
+    minimum = 2 if timeframe == "1w" else 40
+    if len(candles) < minimum:
+        raise MarketUnavailable(
+            f"Twelve Data returned only {len(candles)} completed USDNGN {timeframe} candles; "
+            f"at least {minimum} are required."
+        )
+    candles = candles[-max(1, min(int(limit), 1000)):]
+    newest_close = int(candles[-1]["time"]) + seconds
+    newest_age = now - newest_close
+    maximum_age = seconds * 2 + 120
+    if newest_age < -30 or newest_age > maximum_age:
+        raise MarketUnavailable(
+            f"Twelve Data USDNGN {timeframe} completed candle is stale "
+            f"({int(max(0, newest_age))}s old)."
+        )
+
+    latest = candles[-1]
+    return {
+        "symbol": "USDNGN",
+        "provider_symbol": "USD/NGN",
+        "provider": "Twelve Data REST · USDNGN reference candles",
+        "provider_role": "MARKET_DATA",
+        "status": "HISTORY_ONLY",
+        "quote_status": "OFFLINE",
+        "quote_type": "fx_reference",
+        "history_only": True,
+        "price": float(latest["close"]),
+        "bid": None,
+        "ask": None,
+        "spread": None,
+        "digits": 4,
+        "updated_at": _utc_iso(int(latest["time"])),
+        "quote_error": "Twelve Data supplies reference candles only; no broker bid/ask spread is available.",
+        "candles": candles,
+        "timeframe": timeframe,
+    }
+
+
 def _market_from_provider(symbol: str, timeframe: str, limit: int, provider: str) -> dict[str, Any]:
     """Fetch one symbol/timeframe from a named provider."""
     if timeframe == "45m":
@@ -1686,6 +1810,8 @@ def _market_from_provider(symbol: str, timeframe: str, limit: int, provider: str
         return _oanda_market(symbol, timeframe, limit=limit)
     if provider == "biquote" and symbol in {"XAUUSD", "USDNGN"}:
         return biquote_market(symbol, timeframe, limit=limit)
+    if provider == "twelvedata" and symbol == "USDNGN":
+        return twelvedata_usdngn_market(timeframe, limit=limit)
     raise MarketUnavailable(f"Provider '{provider}' does not support {symbol} {timeframe} candles.")
 
 
@@ -1694,8 +1820,10 @@ def _fallback_provider(symbol: str) -> str:
     if symbol == "XAUUSD":
         return ""
     configured = os.getenv(f"MARKET_DATA_FALLBACK_PROVIDER_{symbol}", os.getenv("MARKET_DATA_FALLBACK_PROVIDER", "oanda")).strip().lower()
-    if symbol == "USDNGN" and configured == "oanda":
-        return "biquote"
+    if symbol == "USDNGN" and configured in {"oanda", "biquote"}:
+        # BiQuote is the configured primary for USDNGN. Use Twelve Data only
+        # when explicitly selected and its credential is present.
+        return "twelvedata" if os.getenv("MARKET_DATA_FALLBACK_PROVIDER_USDNGN", "").strip().lower() == "twelvedata" and os.getenv("TWELVE_DATA_API_KEY", "").strip() else ""
     if symbol == "BTCUSD" and configured == "oanda":
         return "binance"
     # SiftingIO is retired as a V1 market-data provider.
@@ -1737,7 +1865,9 @@ def _primary_provider(symbol: str) -> str:
 
 
 def _fallback_quote_provider(symbol: str) -> str:
-    """Return only an explicitly configured fallback; gold has no indicative fallback."""
+    """Return a broker quote fallback; reference-only Twelve Data has no executable spread."""
+    if symbol == "USDNGN":
+        return ""
     return _fallback_provider(symbol)
 
 
