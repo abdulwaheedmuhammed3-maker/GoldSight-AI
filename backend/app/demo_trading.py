@@ -831,12 +831,10 @@ def initialize_demo_store() -> None:
                     WITH CHECK (workspace_id = COALESCE(NULLIF(current_setting('tradesight.workspace_id', true), ''), 'legacy'))"""
             )
 
+        # Do not seed an anonymous legacy account here. The first registered
+        # owner creates a fresh account with their chosen starting balance.
+        # Any pre-existing legacy account row is retained and migrated above.
         now = datetime.now(timezone.utc)
-        if _CURRENT_WORKSPACE_ID.get() == "legacy":
-            conn.execute("""INSERT INTO goldsight_demo_account
-              (id,balance,starting_balance,auto_trade,created_at,updated_at)
-              VALUES (1,%s,%s,FALSE,%s,%s) ON CONFLICT (workspace_id,id) DO NOTHING
-            """, (STARTING_BALANCE, STARTING_BALANCE, now, now))
         # Upgrade a legacy ₦100,000 account when it has no active or
         # settled trades. RESET rows are retained as audit history and must
         # not prevent the one-time starting-balance migration.
