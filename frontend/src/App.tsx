@@ -8,7 +8,7 @@ import { createChart, CandlestickSeries, type IChartApi, type CandlestickData, t
 import CurrencyConverter from './CurrencyConverter'
 import WorkspaceManager from './WorkspaceManager'
 import { SignOutButton, BiometricUnlockControl } from './AuthGate'
-import { getActiveWorkspaceId, workspaceChangedEventName } from './authClient'
+import { getActiveWorkspaceId, isReturningUserLaunch, workspaceChangedEventName } from './authClient'
 import { demoApiFetch } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
 import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
@@ -901,11 +901,14 @@ export default function App() {
   }, [])
   const greetingHour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Lagos', hour: '2-digit', hourCycle: 'h23' }).format(greetingNow))
   const dashboardGreeting = greetingHour < 12 ? 'Good morning,' : greetingHour < 17 ? 'Good afternoon,' : 'Good evening,'
-  const [showLaunchScreen, setShowLaunchScreen] = useState(true)
+  // The branded launch is a first-use welcome only. Returning installs
+  // restore the saved session and go straight to the dashboard.
+  const [showLaunchScreen, setShowLaunchScreen] = useState(() => !isReturningUserLaunch())
   useEffect(() => {
+    if (!showLaunchScreen) return
     const timer = window.setTimeout(() => setShowLaunchScreen(false), 650)
     return () => window.clearTimeout(timer)
-  }, [])
+  }, [showLaunchScreen])
   useEffect(() => {
     // Reveal the React eagle splash only after it has mounted over Android's
     // transparent system launch transition.
