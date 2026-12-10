@@ -1121,8 +1121,7 @@ export default function App() {
   const [, setLoading] = useState(true)
   const [, setLastError] = useState('')
   const [history, setHistory] = useState<SetupHistoryEntry[]>(() => { try { const cached = JSON.parse(window.localStorage.getItem('goldsight-setup-history-cache') || '[]'); return Array.isArray(cached) ? cached.map(mapSetupHistoryItem) : [] } catch { return [] } })
-  const [serverHistoryCount, setServerHistoryCount] = useState<number | null>(null)
-  const [historySyncBusy, setHistorySyncBusy] = useState(false)
+  const [, setServerHistoryCount] = useState<number | null>(null)
   const [selectedSetup, setSelectedSetup] = useState<any>(null)
   const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
   const [showAllHistory, setShowAllHistory] = useState(false)
@@ -3974,11 +3973,6 @@ export default function App() {
         <p className="muted">Only executed demo positions appear here. Rejected, skipped and unfilled setups remain exclusively in Setup History.</p>
         {(demoAccount?.trades || []).length ? <div className="history-groups">
           {[...(demoAccount?.trades || [])].sort((a: any,b: any) => Date.parse(b.opened_at || '') - Date.parse(a.opened_at || '')).map((trade: any) => {
-            let targets: number[] = [];
-            try {
-              const raw = Array.isArray(trade.target_levels) ? trade.target_levels : JSON.parse(trade.target_levels || '[]');
-              targets = Array.isArray(raw) ? raw.map(Number).filter(Number.isFinite) : [];
-            } catch {}
             const reached = new Set<number>([
               ...(trade.tp1_done ? [1] : []), ...(trade.tp2_done ? [2] : []), ...(trade.tp3_done ? [3] : []),
               ...(trade.tp_events || []).flatMap((event: any) => {
