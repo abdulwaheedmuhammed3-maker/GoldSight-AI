@@ -243,9 +243,15 @@ type TimeframeCandidate = {
   higher_timeframe_trend?: string;
   is_confirmed?: boolean;
   quality_score?: number;
+  tradeable?: boolean;
+  eligibility_reason?: string;
+  entry?: number | null;
+  stop_loss?: number | null;
+  take_profits?: number[];
+  rr?: number[];
 }
 type SetupCapacity = { maximum_per_instrument?: number; active_count?: number; available_slots?: number; blocked?: boolean; scope?: string }
-type Signal = { status: string; side: string; timeframe?: TF; trigger_timeframe?: TF; trade_timeframe?: TF; setup_state?: 'FORMING' | 'DEVELOPING' | 'WATCHING' | 'INVALIDATED' | 'CONFIRMED'; candidate_currently_valid?: boolean; candidate_side?: 'BUY' | 'SELL' | null; pending_conditions?: string[]; signal_fresh?: boolean; signal_age_seconds?: number | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; confidence_label?: string; reasons: string[]; invalidation: string; signal_time: string | null; trend: string; trade_type?: string; entry_style?: string; supply_demand_context?: ZoneMarketContext | null; support_resistance_context?: ZoneMarketContext | null; zone_reaction_evidence?: TimeframeCandidate['zone_reaction_evidence']; news_context?: {title?: string; url?: string; source?: string; published_at?: string; impact?: string; minutes_before_signal?: number; causality_confirmed?: boolean} | null; news_context_status?: string; news_context_note?: string }
+type Signal = { status: string; side: string; timeframe?: TF; trigger_timeframe?: TF; trade_timeframe?: TF; setup_state?: 'FORMING' | 'DEVELOPING' | 'WATCHING' | 'INVALIDATED' | 'CONFIRMED' | 'QUALIFIED_EARLY_ENTRY'; candidate_currently_valid?: boolean; candidate_side?: 'BUY' | 'SELL' | null; pending_conditions?: string[]; signal_fresh?: boolean; signal_age_seconds?: number | null; entry: number | null; stop_loss: number | null; take_profits: number[]; rr: number[] | null; confidence: number | null; confidence_label?: string; quality_score?: number | null; tradeable?: boolean; eligibility_reason?: string; reasons: string[]; invalidation: string; signal_time: string | null; trend: string; trade_type?: string; entry_style?: string; supply_demand_context?: ZoneMarketContext | null; support_resistance_context?: ZoneMarketContext | null; zone_reaction_evidence?: TimeframeCandidate['zone_reaction_evidence']; news_context?: {title?: string; url?: string; source?: string; published_at?: string; impact?: string; minutes_before_signal?: number; causality_confirmed?: boolean} | null; news_context_status?: string; news_context_note?: string }
 type MarketIntelligence = { state: string; headline: string; message: string; action: string; technical_reason?: string | null };
 type LiquidityPool = { side: string; lower: number; upper: number; level: number; pivot_count: number; pool_type: string; distance: number }
 type LiquidityDeliveryResearch = {
@@ -548,10 +554,11 @@ function SignalCard({
       {signal.take_profits.map((tp, i) => <div key={i}><span>TP{i + 1} · 1:{signal.rr?.[i] ?? i + 1}</span><b className="green">{fmt(tp, priceDigits)}</b></div>)}
     </div> : <div className="no-setup"><b>NO CONFIRMED SETUP</b></div>}
     {isTrade && signal.supply_demand_context?.nearest_zone && <div className="v1-zone-summary">
-      <span>{zoneLabel(signal.supply_demand_context)} · CONFIRMED LOCATION</span>
+      <span>{zoneLabel(signal.supply_demand_context)} · TRADE LOCATION</span>
       <b>{zoneRange(signal.supply_demand_context)}</b>
       <small>Strength {signal.supply_demand_context.nearest_zone.strength_score}/100 · {signal.supply_demand_context.distance_atr ?? '—'} ATR away</small>
     </div>}
+    {isTrade && signal.quality_score != null && <div className="v1-score-summary"><span>ZONE QUALITY SCORE</span><b>{signal.quality_score}/100</b><small>Eligibility threshold: above 80 · Not a win-probability estimate</small></div>}
     {!isTrade && developing.length > 0 && <div className="v1-zone-candidates">
       <div className="v1-zone-candidates-heading"><b>DEVELOPING ZONE OPPORTUNITIES</b><span>{developing.length}/3 strongest zones</span></div>
       {developing.map(item => {
@@ -560,11 +567,12 @@ function SignalCard({
         return <div className={'v1-zone-candidate ' + side.toLowerCase()} key={item.timeframe}>
           <div className="v1-zone-candidate-head">
             <b>{formatTimeframeLabel(item.timeframe)} · {side}</b>
-            <span>{(item.setup_state || 'WATCHING').replace(/_/g, ' ')}</span>
+            <span>{item.quality_score != null ? 'SCORE ' + item.quality_score + '/100' : (item.setup_state || 'WATCHING').replace(/_/g, ' ')}</span>
           </div>
           <strong>{zoneLabel(context)} · {zoneRange(context)}</strong>
           {context?.nearest_zone && <small>Strength {context.nearest_zone.strength_score}/100 · {context.distance_atr ?? '—'} ATR away</small>}
-          {(item.pending_conditions || []).slice(0, 2).map((pending, index) =>
+          {item.eligibility_reason && <p>{item.eligibility_reason}</p>}
+          {(item.pending_conditions || []).slice(0, 1).map((pending, index) =>
             <p key={index}>{pending}</p>
           )}
         </div>
@@ -579,8 +587,9 @@ function SignalCard({
           return <div key={item.timeframe} className="v1-timeframe-scan-item">
             <div><b>{formatTimeframeLabel(item.timeframe)}</b><span className={side === 'BUY' ? 'bullish' : side === 'SELL' ? 'bearish' : 'neutral'}>{side ? side + ' · ' + (item.setup_state || (item.is_confirmed ? 'CONFIRMED' : 'WATCHING')) : 'NO ZONE CANDIDATE'}</span></div>
             {context?.nearest_zone
-              ? <small>{zoneLabel(context)} · {zoneRange(context)} · {context.nearest_zone.strength_score}/100</small>
+              ? <small>{zoneLabel(context)} · {zoneRange(context)} · {context.nearest_zone.strength_score}/100{item.quality_score != null ? ' · Score ' + item.quality_score + '/100' : ''}</small>
               : <small>{(item.pending_conditions || item.reasons || ['Waiting for an active zone.'])[0]}</small>}
+            {item.eligibility_reason && <small>{item.eligibility_reason}</small>}
           </div>
         })}
         {timeframeCandidates.length === 0 && <p>Waiting for all timeframe zone scans.</p>}
@@ -588,7 +597,7 @@ function SignalCard({
     </details>
     <div className="signal-meta">{isTrade
       ? <span>Trend: <b className={trendToneClass(signal.trend)}>{trendDirectionLabel(signal.trend)}</b></span>
-      : <span>Scan scope: <b>all 11 chart and setup timeframes · zone-first</b></span>}
+      : <span>Scan scope: <b>independent timeframe scans · zone-first</b></span>}
       {setupCapacity && <span>Active setups: <b>{setupCapacity.active_count ?? 0}/{setupCapacity.maximum_per_instrument ?? 2} for {symbol}</b></span>}
     </div>
   </section>
@@ -2914,7 +2923,6 @@ export default function App() {
     : (currentLiquidityDelivery?.timeframe_alignment
       ? currentLiquidityDelivery
       : displayedLiquidityDelivery || currentLiquidityDelivery || localLiquidityDiagnostics)
-  const displayedLiquidityContext = displayedLiquidityResearch
   const liquidityDeliveryIsRetained = !liveLiquidityDelivery && Boolean(cachedLiquidityDelivery?.data)
   // All client sites read the same provider timestamp from the shared backend snapshot.
   // Device-local localStorage/IndexedDB timestamps are deliberately excluded.
@@ -2927,16 +2935,10 @@ export default function App() {
   ).filter((item: any) => ['BUY', 'SELL'].includes(String(item.signal_status || '').toUpperCase())).slice(-6).reverse()
   const displayedSpread = sharedProviderQuote?.spread ?? null
   const digits = priceDigitsFor(symbol)
-  const trendRows = useMemo(() => (['1M', '1w', '1d', '4h'] as TF[]).map(tf => {
-    const market = allTf[tf]?.symbol === symbol ? allTf[tf] : null;
-    // Use the same authoritative timeframe trend in every dashboard location.
-    return { tf, trend: marketTrendLabel(market) };
-  }), [allTf, symbol])
-  const selectedContextTrend = trendRows.find(row => row.tf === timeframe)
   const selectedTrendMarket = allTf[timeframe]?.symbol === symbol
     ? allTf[timeframe]
     : current?.symbol === symbol && current?.timeframe === timeframe ? current : null
-  const selectedChartTrend = selectedContextTrend?.trend ?? marketTrendLabel(selectedTrendMarket)
+  const selectedChartTrend = marketTrendLabel(selectedTrendMarket)
 
 
   const latestSetupForUi = useMemo<{ signal: Signal; timeframe: TF | null }>(() => {
@@ -3587,13 +3589,7 @@ export default function App() {
       {isLive && <p className="chart-foot">{`Last update: ${dateFmt(lastProviderUpdateAt)} · Source: ${displayedQuote?.provider || current?.provider}`}</p>}
     </section>
     
-    <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} signalTimeframe={signalForUiTimeframe} timeframeCandidates={current?.timeframe_candidates} developingZoneOpportunities={current?.developing_zone_opportunities} setupCapacity={current?.setup_capacity} />
-      <section className="panel insight"><p className="eyebrow">MULTI-TIMEFRAME CONTEXT</p><h2>Trend alignment</h2>
-        {trendRows.map(row => <div className="context-row" key={row.tf}><span>{formatTimeframeLabel(row.tf)}</span><b className={row.trend === 'RANGE' ? 'neutral' : row.trend.toLowerCase()}>{row.trend}</b></div>)}
-        
-        <div className="context-row"><span>Active signal method</span><b>Rule-based SMC baseline</b></div><div className="context-row"><span>Parallel research</span><b>Liquidity Delivery · non-executing</b></div><div className="context-row"><span>Order execution</span><b>Disabled</b></div>
-        <details><summary>Analysis details</summary><p>Rule-based signal alignment is a scoring method, not a calibrated probability of profit.</p></details>
-      </section>
+    <section className="bottom-grid signal-only-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} signalTimeframe={signalForUiTimeframe} timeframeCandidates={current?.timeframe_candidates} developingZoneOpportunities={current?.developing_zone_opportunities} setupCapacity={current?.setup_capacity} />
     </section>
     <section className="instrument-cycle-host" style={{display: activeTab === 'forecast' ? 'block' : 'none'}}>
       {activeTab === 'forecast' && <Suspense fallback={<section className="panel history-panel"><p className="muted">Loading cycle analysis…</p></section>}>
@@ -3624,13 +3620,6 @@ export default function App() {
             : displayedLiquidityReference?.price_basis === 'LAST_SAVED_COMPLETED_CANDLE'
               ? `Last saved completed ${formatTimeframeLabel(displayedLiquidityReference.reference_timeframe || 'market')} close · research only`
               : displayedLiquidityReference ? 'Retained reference · not a current quote' : 'Waiting for a valid completed candle or live quote'}</span>
-      </div>
-      <div className="liquidity-delivery-alignment">
-        {(['1M','1w','1d','4h'] as const).map(tf => {
-          const item = displayedLiquidityContext?.timeframe_alignment?.[tf]
-          const trend = item?.trend && item.trend !== 'UNKNOWN' ? item.trend : '—'
-          return <div className="liquidity-delivery-frame" key={tf}><small>{formatTimeframeLabel(tf)}</small><b className={trend === 'BULLISH' ? 'bullish' : trend === 'BEARISH' ? 'bearish' : 'neutral'}>{trend}</b><span style={{display:'block',fontSize:8,opacity:0.7,marginTop:3}}>{item?.status || 'NO DATA'}{typeof item?.candles === 'number' ? ` · ${item.candles}/${item.required_candles || 40}` : ''}</span></div>
-        })}
       </div>
       <div className="liquidity-delivery-objectives">
         {[{title:'PRIMARY DOL',pool:displayedLiquidityResearch?.primary_dol},{title:'SECONDARY DOL',pool:displayedLiquidityResearch?.secondary_dol}].map(item => <div className="liquidity-delivery-objective" key={item.title}>
