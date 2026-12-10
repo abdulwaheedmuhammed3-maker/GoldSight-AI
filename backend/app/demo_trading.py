@@ -843,6 +843,26 @@ def initialize_demo_store() -> None:
                     WITH CHECK (workspace_id = COALESCE(NULLIF(current_setting('tradesight.workspace_id', true), ''), 'legacy'))"""
             )
 
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS tradesight_workspace_setup_execution (
+                workspace_id TEXT NOT NULL,
+                setup_id BIGINT NOT NULL,
+                signal_key TEXT NOT NULL,
+                demo_execution_status TEXT NOT NULL DEFAULT 'NOT_EVALUATED',
+                demo_execution_reason TEXT,
+                demo_execution_updated_at TIMESTAMPTZ NOT NULL,
+                PRIMARY KEY (workspace_id, setup_id)
+            )
+        """)
+        conn.execute("CREATE INDEX IF NOT EXISTS tradesight_workspace_setup_execution_signal_idx ON tradesight_workspace_setup_execution(workspace_id, signal_key)")
+        conn.execute("ALTER TABLE tradesight_workspace_setup_execution ENABLE ROW LEVEL SECURITY")
+        conn.execute("ALTER TABLE tradesight_workspace_setup_execution FORCE ROW LEVEL SECURITY")
+        conn.execute("DROP POLICY IF EXISTS tradesight_workspace_setup_execution_isolation ON tradesight_workspace_setup_execution")
+        conn.execute("""CREATE POLICY tradesight_workspace_setup_execution_isolation
+            ON tradesight_workspace_setup_execution
+            USING (workspace_id = COALESCE(NULLIF(current_setting('tradesight.workspace_id', true), ''), 'legacy'))
+            WITH CHECK (workspace_id = COALESCE(NULLIF(current_setting('tradesight.workspace_id', true), ''), 'legacy'))""")
+
         # Do not seed an anonymous legacy account here. The first registered
         # owner creates a fresh account with their chosen starting balance.
         # Any pre-existing legacy account row is retained and migrated above.
@@ -859,6 +879,73 @@ def initialize_demo_store() -> None:
             )
         """, (STARTING_BALANCE, STARTING_BALANCE, now))
         conn.commit()
+
+def save_workspace_setup_execution(
+    conn, setup_id: int, signal_key: str, status: str, reason: str | None, updated_at: datetime,
+) -> None:
+    """Persist setup execution state only inside the active workspace."""
+    workspace_id = _CURRENT_WORKSPACE_ID.get()
+    if not workspace_id:
+        raise RuntimeError("A workspace is required to save setup execution state.")
+    conn.execute(
+        """INSERT INTO tradesight_workspace_setup_execution
+           (workspace_id,setup_id,signal_key,demo_execution_status,demo_execution_reason,demo_execution_updated_at)
+           VALUES (%s,%s,%s,%s,%s,%s)
+           ON CONFLICT (workspace_id,setup_id) DO UPDATE SET
+             signal_key=EXCLUDED.signal_key,
+             demo_execution_status=EXCLUDED.demo_execution_status,
+             demo_execution_reason=EXCLUDED.demo_execution_reason,
+             demo_execution_updated_at=EXCLUDED.demo_execution_updated_at""",
+        (workspace_id, int(setup_id), str(signal_key),
+         str(status or "NOT_EVALUATED")[:40], str(reason or "")[:500] or None, updated_at),
+    )
+
+
+def list_workspace_setup_execution(setup_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """Return execution-state overlays for the current workspace only."""
+    normalized = sorted({int(value) for value in setup_ids if isinstance(value, (int, float)) and int(value) > 0})
+    if not normalized or not database_configured():
+        return {}
+    with _connect(row_factory=dict_row) as conn:
+        rows = conn.execute(
+            """SELECT setup_id,demo_execution_status,demo_execution_reason,demo_execution_updated_at
+               FROM tradesight_workspace_setup_execution WHERE setup_id=ANY(%s)""",
+            (normalized,),
+        ).fetchall()
+    return {
+        int(row["setup_id"]): {
+            "demo_execution_status": row["demo_execution_status"],
+            "demo_execution_reason": row["demo_execution_reason"],
+            "demo_execution_updated_at": (
+                row["demo_execution_updated_at"].isoformat()
+                if row.get("demo_execution_updated_at") else None
+            ),
+        }
+        for row in rows
+    }
+
+
+def update_workspace_setup_execution_by_id(
+    setup_id: int, status: str, reason: str | None = None,
+) -> bool:
+    """Record a manual execution rejection or result for the active workspace."""
+    if not database_configured():
+        return False
+    initialize_demo_store()
+    with _connect(row_factory=dict_row) as conn:
+        setup = conn.execute(
+            "SELECT signal_key FROM goldsight_setup_history WHERE id=%s",
+            (int(setup_id),),
+        ).fetchone()
+        if not setup or not setup.get("signal_key"):
+            return False
+        save_workspace_setup_execution(
+            conn, int(setup_id), str(setup["signal_key"]), status, reason,
+            datetime.now(timezone.utc),
+        )
+        conn.commit()
+    return True
+
 
 def _account(conn, for_update: bool = False):
     # Lock the singleton account row for the full market-processing transaction.
@@ -1820,17 +1907,10 @@ def process_demo_market(
                 diagnostics.update(status=resolved[0], reason=resolved[1])
 
         if signal_key and matched_setup:
-            conn.execute(
-                """UPDATE goldsight_setup_history
-                   SET demo_execution_status=%s, demo_execution_reason=%s,
-                       demo_execution_updated_at=%s
-                   WHERE signal_key=%s
-                     AND COALESCE(demo_execution_status, '') <> 'OPENED'""",
-                (
-                    str(diagnostics.get("status") or "NOT_EVALUATED")[:40],
-                    str(diagnostics.get("reason") or "")[:500] or None,
-                    now, signal_key,
-                ),
+            save_workspace_setup_execution(
+                conn, int(setup["id"]), signal_key,
+                str(diagnostics.get("status") or "NOT_EVALUATED"),
+                str(diagnostics.get("reason") or "") or None, now,
             )
         elif side not in {"BUY", "SELL"} and diagnostics["status"] == "NOT_EVALUATED":
             diagnostics.update(status="NO_NEW_SETUP", reason="No BUY/SELL setup was supplied by this market scan.")
@@ -2141,12 +2221,9 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
                 float(setup.get("confidence") or 0), True, execution_entry, 0.0, 0.0, 50.0,
             ),
         )
-        conn.execute(
-            """UPDATE goldsight_setup_history
-               SET demo_execution_status='OPENED',
-                   demo_execution_reason='Demo trade opened manually after live quote, risk and margin validation.',
-                   demo_execution_updated_at=%s WHERE id=%s""",
-            (now, setup["id"]),
+        save_workspace_setup_execution(
+            conn, int(setup["id"]), key, "OPENED",
+            "Demo trade opened manually after live quote, risk and margin validation.", now,
         )
         conn.commit()
     return get_demo_account()
@@ -2620,6 +2697,7 @@ def reset_demo_workspace_account() -> dict[str, Any]:
     with _connect(row_factory=dict_row) as conn:
         account = _account(conn, for_update=True)
         starting_balance = float(account["starting_balance"])
+        conn.execute("DELETE FROM tradesight_workspace_setup_execution")
         conn.execute("DELETE FROM goldsight_demo_trade_events")
         conn.execute("DELETE FROM goldsight_demo_pending_orders")
         conn.execute("DELETE FROM goldsight_demo_trades")
@@ -2638,6 +2716,7 @@ def delete_demo_workspace_data(workspace_id: str) -> None:
     with demo_workspace_scope(workspace_id):
         initialize_demo_store()
         with _connect(row_factory=dict_row) as conn:
+            conn.execute("DELETE FROM tradesight_workspace_setup_execution")
             conn.execute("DELETE FROM goldsight_demo_trade_events")
             conn.execute("DELETE FROM goldsight_demo_pending_orders")
             conn.execute("DELETE FROM goldsight_demo_trades")
