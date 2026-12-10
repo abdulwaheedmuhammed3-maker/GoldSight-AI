@@ -3460,11 +3460,6 @@ def market_batch(symbol: str, scanner_mode: bool = False):
         "blocked": capacity_blocked,
         "scope": "PER_INSTRUMENT",
     }
-    selected_trade_timeframe = _select_highest_correlated_trade_timeframe(results)
-    if scanner_mode and selected_trade_timeframe is not None:
-        _enrich_confirmed_scanner_news_context(
-            symbol, results, selected_trade_timeframe,
-        )
     timeframe_candidates = []
     for candidate_timeframe in EXECUTION_TIMEFRAMES:
         candidate_market = results.get(candidate_timeframe) or {}
@@ -3508,6 +3503,11 @@ def market_batch(symbol: str, scanner_mode: bool = False):
         if isinstance(candidate_market, dict):
             candidate_market["timeframe_candidates"] = timeframe_candidates
             candidate_market["market_intelligence"] = _market_intelligence(candidate_market, candidate_timeframe)
+    selected_trade_timeframe = _select_highest_correlated_trade_timeframe(results)
+    if scanner_mode and selected_trade_timeframe is not None:
+        _enrich_confirmed_scanner_news_context(
+            symbol, results, selected_trade_timeframe,
+        )
     candle_states = [results[tf].get("candle_status", "OFFLINE") for tf in timeframes]
     candle_status = _batch_candle_feed_status(candle_states, session_closed=session_closed)
 
