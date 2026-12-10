@@ -1915,10 +1915,23 @@ def process_demo_market_batch(
     }
 
 
-def get_demo_management_symbols(_connection=None) -> list[str]:
-    """Return only instruments with open positions or queued auto entries."""
+def get_demo_management_symbols(_connection=None, _workspace_dispatch: bool = True) -> list[str]:
+    """Return all instruments needing position management across user workspaces."""
     if not database_configured():
         return []
+    if _workspace_dispatch and _connection is None and _CURRENT_WORKSPACE_ID.get() == "legacy":
+        try:
+            from app.auth import list_workspace_ids
+            workspace_ids = list_workspace_ids()
+        except Exception:
+            logger.exception("Could not enumerate user workspaces for active demo symbols.")
+            workspace_ids = []
+        if workspace_ids:
+            symbols: set[str] = set()
+            for workspace_id in workspace_ids:
+                with demo_workspace_scope(workspace_id):
+                    symbols.update(get_demo_management_symbols(_workspace_dispatch=False))
+            return sorted(symbols)
     connection_context = (
         _connect(row_factory=dict_row)
         if _connection is None else nullcontext(_connection)
