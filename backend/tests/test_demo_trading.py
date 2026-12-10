@@ -134,7 +134,7 @@ def test_global_demo_reset_deletes_trades_and_signal_history_before_balance_rese
 
 
 
-def test_v1_clean_history_migration_is_one_time_and_preserves_preferences() -> None:
+def test_v1_clean_history_migration_archives_then_resets_ledgers() -> None:
     from pathlib import Path
 
     root = Path(__file__).parents[1]
@@ -145,7 +145,7 @@ def test_v1_clean_history_migration_is_one_time_and_preserves_preferences() -> N
     ]
 
     assert 'CREATE TABLE IF NOT EXISTS goldsight_app_migrations' in migration
-    assert 'pg_advisory_xact_lock(20261206, 1)' in migration
+    assert 'pg_advisory_xact_lock(20261210, 1)' in migration
     assert 'WHERE migration_id=%s' in migration
     assert 'if not applied:' in migration
     assert 'DELETE FROM goldsight_demo_pending_orders' in migration
@@ -159,7 +159,7 @@ def test_v1_clean_history_migration_is_one_time_and_preserves_preferences() -> N
     assert "payload ? 'order_type'" in migration
     assert "TRADE_OUTCOME" in migration
     assert 'ON DELETE CASCADE' in source
-    assert 'SET balance=%s, starting_balance=%s, updated_at=%s WHERE id=1' in migration
+    assert 'SET balance=%s, starting_balance=%s, auto_trade=FALSE, updated_at=%s' in migration
     assert 'auto_trade=FALSE' in migration
     assert 'risk_per_trade_pct=' not in migration
     assert 'SET balance=%s, starting_balance=%s, auto_trade=FALSE, updated_at=%s' in migration
