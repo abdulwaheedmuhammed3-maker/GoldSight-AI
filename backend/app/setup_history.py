@@ -145,6 +145,10 @@ def initialize_history_store() -> None:
         conn.execute("ALTER TABLE goldsight_setup_history ADD COLUMN IF NOT EXISTS entered_at TIMESTAMPTZ")
         conn.execute("ALTER TABLE goldsight_setup_history ADD COLUMN IF NOT EXISTS reached_target INTEGER")
         conn.execute("ALTER TABLE goldsight_setup_history ADD COLUMN IF NOT EXISTS targets_hit JSONB NOT NULL DEFAULT '[]'::jsonb")
+        conn.execute("ALTER TABLE goldsight_setup_history ADD COLUMN IF NOT EXISTS demo_execution_status TEXT NOT NULL DEFAULT 'NOT_EVALUATED'")
+        conn.execute("ALTER TABLE goldsight_setup_history ADD COLUMN IF NOT EXISTS demo_execution_reason TEXT")
+        conn.execute("ALTER TABLE goldsight_setup_history ADD COLUMN IF NOT EXISTS demo_execution_updated_at TIMESTAMPTZ")
+
         # Older candle-based monitoring could activate and stop/target a setup
         # inside the same OHLC candle. OHLC cannot prove whether that extreme
         # happened before or after entry, so reopen those ambiguous outcomes;
@@ -296,14 +300,15 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
             (symbol, list(ACTIVE_SETUP_STATUSES)),
         ).fetchone()
         active_count = int(active_row[0] if active_row else 0)
-        if active_count >= MAX_ACTIVE_SETUPS_PER_SYMBOL:
+        capacity_blocked = active_count >= MAX_ACTIVE_SETUPS_PER_SYMBOL
+        if capacity_blocked:
+            # Preserve every valid scanner signal for diagnostics, but do not
+            # count a capacity-blocked observation as an active setup.
             import logging
             logging.getLogger(__name__).info(
-                "Setup admission blocked: symbol=%s active=%s limit=%s",
+                "Setup archived as capacity-blocked: symbol=%s active=%s limit=%s",
                 symbol, active_count, MAX_ACTIVE_SETUPS_PER_SYMBOL,
             )
-            conn.commit()
-            return False
 
         detected_at = datetime.now(timezone.utc)
         # signal_key uniquely identifies symbol + timeframe + side + completed
@@ -312,10 +317,10 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
             INSERT INTO goldsight_setup_history (
                 signal_key, symbol, timeframe, side, signal_time, detected_at,
                 entry, stop_loss, take_profits, rr, confidence, trend, reasons,
-                invalidation, provider, trade_type, news_context, entry_style
+                invalidation, provider, trade_type, news_context, entry_style, status
             ) VALUES (
                 %s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s,
-                %s::jsonb, %s, %s, %s, %s::jsonb, %s
+                %s::jsonb, %s, %s, %s, %s::jsonb, %s, %s
             )
             ON CONFLICT (signal_key) DO NOTHING
             RETURNING id
@@ -329,10 +334,11 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
             signal.get("trade_type", "TECHNICAL TRADE"),
             json.dumps(signal.get("news_context")) if signal.get("news_context") is not None else None,
             signal.get("entry_style", "STANDARD"),
+            "CAPACITY_BLOCKED" if capacity_blocked else "DETECTED",
         ))
         inserted_row = result.fetchone()
         inserted = inserted_row is not None
-        if inserted:
+        if inserted and not capacity_blocked:
             setup_id = (
                 inserted_row.get("id")
                 if isinstance(inserted_row, dict)
@@ -371,6 +377,32 @@ def _record_setup_persisted(symbol: str, timeframe: str, market_data: dict[str, 
     return inserted
 
 
+
+
+def update_setup_demo_execution_by_id(setup_id: int, status: str, reason: str | None = None) -> bool:
+    """Persist demo execution disposition against the original generated setup."""
+    allowed = {
+        "NOT_EVALUATED", "MANUAL_APPROVAL_REQUIRED", "QUEUED", "OPENED",
+        "ALREADY_EXECUTED", "REJECTED", "EXPIRED", "WAITING_FOR_CAPACITY",
+        "WAITING_FOR_SYMBOL", "TRIGGERED", "ALREADY_QUEUED", "SETUP_NOT_PERSISTED", "ERROR",
+        "DISABLED", "SKIPPED",
+    }
+    normalized = str(status or "ERROR").strip().upper()[:40]
+    if normalized not in allowed or not database_configured():
+        return False
+    with _get_pool().connection() as conn:
+        result = conn.execute(
+            """UPDATE goldsight_setup_history
+               SET demo_execution_status=%s, demo_execution_reason=%s,
+                   demo_execution_updated_at=%s
+               WHERE id=%s
+                 AND COALESCE(demo_execution_status, '') NOT IN ('OPENED', 'ALREADY_EXECUTED')
+               RETURNING id""",
+            (normalized, str(reason or "")[:500] or None, datetime.now(timezone.utc), int(setup_id)),
+        )
+        updated = result.fetchone() is not None
+        conn.commit()
+    return updated
 
 
 def record_setup(symbol: str, timeframe: str, market_data: dict[str, Any]) -> bool:
@@ -976,7 +1008,8 @@ def list_setups(limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
             cursor.execute("""
                 SELECT id, symbol, timeframe, side, signal_time, detected_at, entry,
                        stop_loss, take_profits, rr, confidence, trend, reasons,
-                       invalidation, provider, status, trade_type, entry_style, news_context, outcome_at, outcome_price, entered_at, reached_target, targets_hit
+                       invalidation, provider, status, trade_type, entry_style, news_context, outcome_at, outcome_price, entered_at, reached_target, targets_hit,
+                       demo_execution_status, demo_execution_reason, demo_execution_updated_at
                 FROM goldsight_setup_history
                 ORDER BY detected_at DESC
                 LIMIT %s OFFSET %s
@@ -985,7 +1018,7 @@ def list_setups(limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
     for row in rows:
         row["signal_time"] = row["signal_time"].isoformat()
         row["detected_at"] = row["detected_at"].isoformat()
-        for field in ("outcome_at", "entered_at"):
+        for field in ("outcome_at", "entered_at", "demo_execution_updated_at"):
             if row.get(field):
                 row[field] = row[field].isoformat()
     return rows

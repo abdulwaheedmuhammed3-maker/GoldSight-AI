@@ -1539,6 +1539,15 @@ def take_demo_trade(setup_id: int, x_demo_write_token: str | None = Header(defau
     try:
         return take_demo_setup(setup_id)
     except ValueError as exc:
+        # Manual rejection stays attached to the generated signal; it never
+        # becomes a row in Trade History because no demo position was opened.
+        try:
+            from app.setup_history import update_setup_demo_execution_by_id
+            reason = str(exc)
+            state = "ALREADY_EXECUTED" if "already been taken" in reason.lower() else "REJECTED"
+            update_setup_demo_execution_by_id(setup_id, state, reason)
+        except Exception:
+            logger.exception("Could not persist manual demo rejection for setup %s.", setup_id)
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Could not open the selected demo trade.") from exc

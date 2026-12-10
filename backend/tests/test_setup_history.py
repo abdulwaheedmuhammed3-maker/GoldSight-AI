@@ -49,12 +49,12 @@ def test_offline_market_is_not_recorded(monkeypatch):
     assert record_setup("XAUUSD", "15m", market) is False
 
 
-def test_three_active_setups_allowed_per_symbol_but_a_fourth_is_blocked(monkeypatch):
+def test_fourth_setup_is_preserved_as_capacity_blocked_without_using_active_slot(monkeypatch):
     import app.setup_history as history
 
     monkeypatch.setenv("DATABASE_URL", "postgresql://test")
     statements = []
-    inserted_ids = iter([(101,), (102,), (103,), (104,)])
+    inserted_ids = iter([(101,), (102,), (103,), (104,), (105,)])
     saved_symbols = []
     saved_keys = set()
 
@@ -79,10 +79,14 @@ def test_three_active_setups_allowed_per_symbol_but_a_fourth_is_blocked(monkeypa
             if "SELECT 1 FROM goldsight_setup_history WHERE signal_key" in sql:
                 return FakeResult((1,) if params[0] in saved_keys else None)
             if "SELECT COUNT(*) FROM goldsight_setup_history" in sql:
-                return FakeResult((sum(symbol == params[0] for symbol in saved_symbols),))
+                active_statuses = {"DETECTED", "ACTIVE", "TP1_HIT", "TP2_HIT"}
+                return FakeResult((sum(
+                    saved_symbol == params[0] and status in active_statuses
+                    for saved_symbol, status in saved_symbols
+                ),))
             if "INSERT INTO goldsight_setup_history" in sql:
                 saved_keys.add(params[0])
-                saved_symbols.append(params[1])
+                saved_symbols.append((params[1], params[-1]))
                 return FakeResult(next(inserted_ids))
             return FakeResult(None)
 
@@ -117,19 +121,19 @@ def test_three_active_setups_allowed_per_symbol_but_a_fourth_is_blocked(monkeypa
     ).isoformat()
     assert record_setup("XAUUSD", "1h", third_gold) is True
 
-    # The fourth unresolved setup is blocked; capacity remains per instrument.
+    # The fourth generated signal is retained for audit but capacity-blocked.
     fourth_gold = _valid_market()
     fourth_gold["signal"]["signal_time"] = (
         datetime.fromisoformat(five_minute["signal"]["signal_time"]) + timedelta(minutes=10)
     ).isoformat()
-    assert record_setup("XAUUSD", "4h", fourth_gold) is False
+    assert record_setup("XAUUSD", "4h", fourth_gold) is True
 
     # Another symbol can still use its own three slots independently.
     first_eurusd = _valid_market()
     assert record_setup("EURUSD", "5m", first_eurusd) is True
 
     inserts = [item for item in statements if "INSERT INTO goldsight_setup_history" in item[0]]
-    assert len(inserts) == 4
+    assert len(inserts) == 5
     assert all("ON CONFLICT (signal_key) DO NOTHING" in sql for sql, _ in inserts)
     signal_keys = [params[0] for _, params in inserts]
     assert signal_keys[0] != signal_keys[1]
@@ -138,21 +142,27 @@ def test_three_active_setups_allowed_per_symbol_but_a_fourth_is_blocked(monkeypa
 
     # Saving a validated setup emits one SETUP_SENT alert. Entry-trigger
     # alerts remain a separate event emitted only when live price reaches entry.
+    # Capacity-blocked signals remain searchable but do not emit a setup alert.
+    assert inserts[3][1][-1] == "CAPACITY_BLOCKED"
     outbox_inserts = [item for item in statements if "INSERT INTO goldsight_notifications" in item[0]]
     assert len(outbox_inserts) == 4
     assert [params[0] for _, params in outbox_inserts] == [
         "trade-outcome:101:SETUP_SENT",
         "trade-outcome:102:SETUP_SENT",
         "trade-outcome:103:SETUP_SENT",
-        "trade-outcome:104:SETUP_SENT",
+        "trade-outcome:105:SETUP_SENT",
     ]
     assert [event["event_type"] for event in sent_events] == ["SETUP_SENT"] * 4
-    assert [event["setup_id"] for event in sent_events] == [101, 102, 103, 104]
+    assert [event["setup_id"] for event in sent_events] == [101, 102, 103, 105]
+    notified_insert_indexes = [
+        index for index, statement in enumerate(statements)
+        if "INSERT INTO goldsight_setup_history" in statement[0]
+        and statement[1][-1] != "CAPACITY_BLOCKED"
+    ]
     assert all(
         "INSERT INTO goldsight_notifications" in statements[index + 1][0]
         and statements[index + 2][0] == "COMMIT"
-        for index, statement in enumerate(statements)
-        if "INSERT INTO goldsight_setup_history" in statement[0]
+        for index in notified_insert_indexes
     )
 
 

@@ -134,7 +134,7 @@ def test_global_demo_reset_deletes_trades_and_signal_history_before_balance_rese
 
 
 
-def test_v1_clean_history_migration_is_one_time_and_preserves_preferences() -> None:
+def test_v1_clean_history_migration_archives_then_resets_ledgers() -> None:
     from pathlib import Path
 
     root = Path(__file__).parents[1]
@@ -145,19 +145,24 @@ def test_v1_clean_history_migration_is_one_time_and_preserves_preferences() -> N
     ]
 
     assert 'CREATE TABLE IF NOT EXISTS goldsight_app_migrations' in migration
-    assert 'pg_advisory_xact_lock(20261206, 1)' in migration
+    assert 'pg_advisory_xact_lock(20261210, 1)' in migration
     assert 'WHERE migration_id=%s' in migration
     assert 'if not applied:' in migration
     assert 'DELETE FROM goldsight_demo_pending_orders' in migration
     assert 'DELETE FROM goldsight_demo_trades' in migration
     assert 'DELETE FROM goldsight_setup_history' in migration
+    assert "tradesight_v1_archive_20261210_setup_history" in migration
+    assert "tradesight_v1_archive_20261210_demo_trades" in migration
+    assert "tradesight_v1_archive_20261210_demo_trade_events" in migration
+    assert "tradesight_v1_archive_20261210_demo_account" in migration
     assert "DELETE FROM goldsight_notifications" in migration
     assert "payload ? 'order_type'" in migration
     assert "TRADE_OUTCOME" in migration
     assert 'ON DELETE CASCADE' in source
-    assert 'SET balance=%s, starting_balance=%s, updated_at=%s WHERE id=1' in migration
-    assert 'auto_trade=' not in migration
+    assert 'SET balance=%s, starting_balance=%s, auto_trade=FALSE, updated_at=%s' in migration
+    assert 'auto_trade=FALSE' in migration
     assert 'risk_per_trade_pct=' not in migration
+    assert 'SET balance=%s, starting_balance=%s, auto_trade=FALSE, updated_at=%s' in migration
 
     startup = (root / "app" / "main.py").read_text(encoding="utf-8")
     assert 'run_stage("v1_clean_demo_history", initialize_v1_clean_demo_history, threaded=True)' in startup
@@ -172,7 +177,7 @@ def test_v1_client_clean_start_removes_only_history_and_demo_snapshot_caches() -
 
     assert "goldsight-setup-history-cache" in helper
     assert "goldsight-demo-account-snapshot-v1" in helper
-    assert "tradesight-v1-clean-demo-history-2026-12-06" in helper
+    assert "tradesight-v1-separated-ledgers-clean-start-2026-12-10" in helper
     assert "localStorage.clear(" not in helper
     assert "deleteDatabase(" not in helper
     assert "initializeV1CleanHistoryClientCaches()" in entrypoint
@@ -326,6 +331,12 @@ def test_demo_entry_uses_persisted_setup_levels_and_signal_identity() -> None:
     assert 'setup["entry"]' in process
     assert "INSERT INTO goldsight_demo_pending_orders" in process
     assert "ON CONFLICT (signal_key) DO NOTHING" in process
+    # Auto Trade OFF and automatic rejection decisions are written against the
+    # original setup; they never create a demo trade row.
+    assert "MANUAL_APPROVAL_REQUIRED" in process
+    assert "demo_execution_status" in process
+    assert "demo_execution_reason" in process
+    assert "UPDATE goldsight_setup_history" in process
 
 
 def test_demo_entry_queue_enforces_expiry_risk_margin_and_position_limits() -> None:
@@ -532,11 +543,13 @@ def test_demo_auto_execution_obeys_settings_toggle() -> None:
     source = Path(__file__).parents[1] / "app" / "demo_trading.py"
     code = source.read_text(encoding="utf-8")
     process = code[code.index("def process_demo_market("):code.index("\ndef process_demo_market_batch(")]
-    assert 'if side in {"BUY", "SELL"} and not account.get("auto_trade")' in process
-    assert 'elif account.get("auto_trade") and side in {"BUY", "SELL"}' in process
+    assert "Every generated signal is looked up in Setup History" in process
+    assert 'elif not account.get("auto_trade")' in process
     assert 'if should_drain_queue and account.get("auto_trade")' in process
     assert "MANUAL_APPROVAL_REQUIRED" in process
     assert "SETUP_NOT_PERSISTED" in process
+    assert "UPDATE goldsight_setup_history" in process
+    assert "demo_execution_status" in process
     assert "Auto Trade is OFF" in process
     assert 'account["auto_trade"]' not in process
     assert "get_tracked_quote" not in process
