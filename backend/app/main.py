@@ -1618,34 +1618,33 @@ def demo_sizing_preview_endpoint(
     entry: float = Query(..., gt=0),
     stop_loss: float = Query(..., gt=0),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
-    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    """Read-only preview of fixed demo lot risk, NGN conversion and margin capacity."""
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    """Read-only preview of the authenticated workspace's NGN demo sizing."""
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import get_demo_account, demo_sizing_preview
     try:
-        account = get_demo_account()
-        used_margin = sum(
-            float(trade.get("estimated_margin") or 0)
-            for trade in account.get("trades", [])
-            if trade.get("status") == "OPEN"
-        )
-        preview = demo_sizing_preview(
-            symbol=symbol, side=side, entry=entry, stop_loss=stop_loss,
-            balance=float(account["balance"]), used_margin=used_margin,
-            risk_pct=float(account.get("risk_per_trade_pct") or 1.0),
-        )
-        return {
-            "status": "ok",
-            "account_currency": account.get("currency", "NGN"),
-            "account_balance_ngn": account["balance"],
-            "open_positions": account["open_count"],
-            "max_open_positions": account["max_open_trades"],
-            "risk_per_trade_pct": account["risk_per_trade_pct"],
-            "max_margin_utilization_pct": account["max_margin_utilization_pct"],
-            "preview": preview,
-            "note": "Read-only estimate; no demo position is opened. Market spread, commission, swap and slippage are not modeled.",
-        }
+        with scope:
+            account = get_demo_account()
+            used_margin = sum(
+                float(trade.get("estimated_margin") or 0)
+                for trade in account.get("trades", [])
+                if trade.get("status") == "OPEN"
+            )
+            preview = demo_sizing_preview(
+                symbol=symbol, side=side, entry=entry, stop_loss=stop_loss,
+                balance=float(account["balance"]), used_margin=used_margin,
+                risk_pct=float(account.get("risk_per_trade_pct") or 1.0),
+            )
+            return {
+                "status": "ok", "account_currency": account.get("currency", "NGN"),
+                "account_balance_ngn": account["balance"], "open_positions": account["open_count"],
+                "max_open_positions": account["max_open_trades"],
+                "risk_per_trade_pct": account["risk_per_trade_pct"],
+                "max_margin_utilization_pct": account["max_margin_utilization_pct"],
+                "preview": preview,
+                "note": "Read-only estimate; no demo position is opened. Market spread, commission, swap and slippage are not modeled.",
+            }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except RuntimeError as exc:
@@ -1653,13 +1652,38 @@ def demo_sizing_preview_endpoint(
 
 
 @app.get("/api/v1/demo/account")
-def demo_account(x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+def demo_account(
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
+):
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import get_demo_account
     try:
-        return get_demo_account()
+        with scope:
+            return get_demo_account()
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Demo account unavailable: {exc}") from exc
+        raise HTTPException(status_code=503, detail="Demo account unavailable.") from exc
+
+
+@app.post("/api/v1/demo/account")
+def create_demo_account_endpoint(
+    payload: DemoAccountCreateRequest,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
+):
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
+    from app.demo_trading import demo_account_exists, create_demo_account
+    try:
+        with scope:
+            if demo_account_exists():
+                raise HTTPException(status_code=409, detail="This workspace already has a trading account.")
+            return create_demo_account(payload.starting_balance)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not create the workspace trading account.") from exc
 
 
 @app.get("/api/v1/demo/trades/history")
@@ -1667,25 +1691,29 @@ def demo_trade_history(
     limit: int = Query(200, ge=1, le=200),
     offset: int = Query(0, ge=0),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
-    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import list_demo_trade_history
     try:
-        return list_demo_trade_history(limit=limit, offset=offset)
+        with scope:
+            return list_demo_trade_history(limit=limit, offset=offset)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Demo trade history is unavailable.") from exc
 
 
 @app.post("/api/v1/demo/trades/{setup_id}/take")
-def take_demo_trade(setup_id: int, x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+def take_demo_trade(
+    setup_id: int,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
+):
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import take_demo_setup
     try:
-        return take_demo_setup(setup_id)
+        with scope:
+            return take_demo_setup(setup_id)
     except ValueError as exc:
-        # Manual rejection stays attached to the generated signal; it never
-        # becomes a row in Trade History because no demo position was opened.
         try:
             from app.setup_history import update_setup_demo_execution_by_id
             reason = str(exc)
@@ -1699,11 +1727,16 @@ def take_demo_trade(setup_id: int, x_demo_write_token: str | None = Header(defau
 
 
 @app.post("/api/v1/demo/trades/{trade_id}/exit")
-def exit_demo_trade(trade_id: int, x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
+def exit_demo_trade(
+    trade_id: int,
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
+):
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import close_demo_trade
     try:
-        return close_demo_trade(trade_id)
+        with scope:
+            return close_demo_trade(trade_id)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
@@ -1711,44 +1744,52 @@ def exit_demo_trade(trade_id: int, x_demo_write_token: str | None = Header(defau
 
 
 @app.post("/api/v1/demo/risk")
-def demo_risk(risk_pct: float = Query(..., ge=0.25, le=5.0), x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    """Update the account-wide demo risk cap; this never sends broker orders."""
+def demo_risk(
+    risk_pct: float = Query(..., ge=0.25, le=5.0),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
+):
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import set_demo_risk
     try:
-        return set_demo_risk(risk_pct)
+        with scope:
+            return set_demo_risk(risk_pct)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Could not update demo risk: {exc}") from exc
+        raise HTTPException(status_code=503, detail="Could not update demo risk.") from exc
 
 
 @app.post("/api/v1/demo/max-open-trades")
 def demo_max_open_trades(
     max_open_trades: int = Query(..., ge=1, le=3),
     x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
-    x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
 ):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    """Update the account-wide demo concurrent position cap; no broker orders are sent."""
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import set_demo_max_open_trades
     try:
-        return set_demo_max_open_trades(max_open_trades)
+        with scope:
+            return set_demo_max_open_trades(max_open_trades)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Could not update demo open-trade limit: {exc}") from exc
+        raise HTTPException(status_code=503, detail="Could not update the maximum open trades.") from exc
 
 
 @app.post("/api/v1/demo/automation")
-def demo_automation(enabled: bool = Query(...), x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"), x_legacy_demo_api_token: str | None = Header(default=None, alias="X-Demo-API-Token")):
-    _require_demo_write_token(x_demo_write_token or x_legacy_demo_api_token)
-    """Turn demo auto-execution on or off; this never sends broker orders."""
+def demo_automation(
+    enabled: bool = Query(...),
+    x_demo_write_token: str | None = Header(default=None, alias="X-Demo-Write-Token"),
+    x_tradesight_workspace: str | None = Header(default=None, alias="X-TradeSight-Workspace"),
+):
+    _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     from app.demo_trading import set_demo_automation
     try:
-        return set_demo_automation(enabled)
+        with scope:
+            return set_demo_automation(enabled)
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Could not update demo automation: {exc}") from exc
+        raise HTTPException(status_code=503, detail="Could not update demo Auto Trade.") from exc
 
 
 @app.post("/api/v1/demo/reset")
