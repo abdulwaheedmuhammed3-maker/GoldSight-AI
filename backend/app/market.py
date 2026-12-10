@@ -2465,6 +2465,80 @@ def _validate_spread_risk(risk: float, spread: float | None) -> bool:
     return spread == 0 or risk >= spread * 2
 
 
+def build_quality_zone_trade_plan(
+    candles: list[dict[str, Any]],
+    timeframe: str,
+    side: str,
+    zone_context: dict[str, Any] | None,
+    spread: float | None,
+) -> dict[str, Any]:
+    """Build a conservative four-target plan for a high-quality active zone.
+
+    The entry is the completed close while price is inside the zone, or the
+    zone midpoint when price is approaching from the correct side. It never
+    chases price after it has moved through the zone.
+    """
+    side = str(side or "").upper()
+    if side not in {"BUY", "SELL"}:
+        return {"status": "REJECTED", "reason": "A BUY or SELL zone direction is required."}
+    try:
+        bars = completed_candles(normalize_candles(candles), timeframe)
+    except (MarketUnavailable, TypeError, ValueError, OverflowError):
+        bars = []
+    if len(bars) < 40:
+        return {"status": "REJECTED", "reason": "At least 40 completed candles are required to build a zone trade plan."}
+    context = zone_context if isinstance(zone_context, dict) else {}
+    zone = context.get("nearest_zone")
+    if not isinstance(zone, dict):
+        return {"status": "REJECTED", "reason": "The active zone boundaries are unavailable."}
+    try:
+        lower = float(zone.get("lower"))
+        upper = float(zone.get("upper"))
+        midpoint = float(zone.get("midpoint", (lower + upper) / 2))
+        entry_reference = float(bars[-1]["close"])
+        atr = float(_average_true_range(bars, 14))
+        last_low = float(bars[-1]["low"])
+        last_high = float(bars[-1]["high"])
+        spread_value = float(spread) if spread is not None else None
+    except (TypeError, ValueError, KeyError, OverflowError):
+        return {"status": "REJECTED", "reason": "Zone, candle or spread values are invalid."}
+    if not all(math.isfinite(value) for value in (lower, upper, midpoint, entry_reference, atr, last_low, last_high)):
+        return {"status": "REJECTED", "reason": "Zone or candle values are not finite."}
+    if lower <= 0 or upper <= lower or midpoint < lower or midpoint > upper or atr <= 0:
+        return {"status": "REJECTED", "reason": "The active zone or ATR failed validation."}
+    inside_zone = lower <= entry_reference <= upper
+    if side == "BUY":
+        if entry_reference < lower:
+            return {"status": "REJECTED", "reason": "Price has moved below the demand zone; wait for a fresh zone reaction."}
+        entry = entry_reference if inside_zone else midpoint
+        stop_loss = min(last_low, lower) - 0.15 * atr
+        risk = entry - stop_loss
+        targets = [entry + risk * multiple for multiple in (1, 2, 3, 4)]
+    else:
+        if entry_reference > upper:
+            return {"status": "REJECTED", "reason": "Price has moved above the supply zone; wait for a fresh zone reaction."}
+        entry = entry_reference if inside_zone else midpoint
+        stop_loss = max(last_high, upper) + 0.15 * atr
+        risk = stop_loss - entry
+        targets = [entry - risk * multiple for multiple in (1, 2, 3, 4)]
+    if not _validate_risk_levels(side, entry, stop_loss, risk, targets):
+        return {"status": "REJECTED", "reason": "The proposed entry, stop-loss or four targets failed risk validation."}
+    if spread_value is None or not math.isfinite(spread_value) or spread_value < 0:
+        return {"status": "REJECTED", "reason": "A valid live spread is required before a zone setup can become tradeable."}
+    if not _validate_spread_risk(risk, spread_value):
+        return {"status": "REJECTED", "reason": "The stop distance is too small relative to the live spread."}
+    return {
+        "status": "READY",
+        "entry": entry,
+        "stop_loss": stop_loss,
+        "take_profits": targets,
+        "rr": [1.0, 2.0, 3.0, 4.0],
+        "risk_distance": risk,
+        "atr": atr,
+        "entry_style": "ZONE_TOUCH" if inside_zone else "ZONE_MIDPOINT_LIMIT",
+        "entry_reference_price": entry_reference,
+    }
+
 
 def _rule_alignment_components(
     side: str, timeframe: str, trend: str, higher_trend: str,
@@ -2625,33 +2699,20 @@ def analyze(
             reaction=reaction,
         )
 
-    higher_trend = "NOT_REQUIRED"
-    higher_bars: list[dict[str, float]] = []
-    if timeframe != "4h":
-        if not higher_timeframe_candles:
-            return waiting_result(
-                "Zone reaction is developing; higher-timeframe candles are not available for context.",
-                state="DEVELOPING",
-                pending=["Wait for fresh higher-timeframe candles. Their direction is contextual, not a hard veto."],
-                reaction=reaction,
-                higher_trend="UNKNOWN",
-            )
+    # V1 evaluates each execution timeframe independently. The optional
+    # higher_timeframe_candles argument is retained for compatibility with
+    # research/tests, but the production V1 path does not pass it.
+    higher_trend = "NOT_USED"
+    if higher_timeframe_candles and timeframe != "4h":
         higher_bars = (
             normalize_candles(higher_timeframe_candles)
             if include_last_completed else normalize_candles(higher_timeframe_candles)[:-1]
         )
-        if len(higher_bars) < 40:
-            return waiting_result(
-                "Zone reaction is developing; higher-timeframe history is insufficient.",
-                state="DEVELOPING",
-                pending=["Wait for at least 40 completed higher-timeframe candles."],
-                reaction=reaction,
-                higher_trend="UNKNOWN",
-            )
-        higher_closes = [bar["close"] for bar in higher_bars]
-        higher_fast = ema(higher_closes[-120:], 9)
-        higher_slow = ema(higher_closes[-120:], 21)
-        higher_trend = "BULLISH" if higher_fast > higher_slow else "BEARISH" if higher_fast < higher_slow else "RANGE"
+        if len(higher_bars) >= 40:
+            higher_closes = [bar["close"] for bar in higher_bars]
+            higher_fast = ema(higher_closes[-120:], 9)
+            higher_slow = ema(higher_closes[-120:], 21)
+            higher_trend = "BULLISH" if higher_fast > higher_slow else "BEARISH" if higher_fast < higher_slow else "RANGE"
 
     structure = _confirmed_swing_structure(bars)
     recent_high = structure["swing_high"]
@@ -2701,11 +2762,11 @@ def analyze(
         risk = sl - price
         tp1, tp2, tp3, tp4 = price - risk, price - 2 * risk, price - 3 * risk, price - 4 * risk
 
-    reasons.append("EMA trend and higher-timeframe direction are confluence context; neither overrides the zone reaction.")
+    reasons.append("V1 evaluates this timeframe independently; higher-timeframe alignment is not used for setup eligibility.")
     if trend != ("BULLISH" if side == "BUY" else "BEARISH"):
-        reasons.append("Zone reaction is counter to the local EMA trend; it remains valid only because the completed zone rejection is confirmed.")
-    if higher_trend not in {"NOT_REQUIRED", "BULLISH" if side == "BUY" else "BEARISH"}:
-        reasons.append("Higher-timeframe trend is " + higher_trend + "; context conflict reduces confidence but does not suppress the zone setup.")
+        reasons.append("The zone reaction is counter to the local EMA trend; local EMA direction is informational, not a cross-timeframe veto.")
+    if higher_trend not in {"NOT_REQUIRED", "NOT_USED", "BULLISH" if side == "BUY" else "BEARISH"}:
+        reasons.append("Optional research context reports " + higher_trend + "; it does not control V1 eligibility.")
 
     if not _validate_risk_levels(side, price, sl, risk, [tp1, tp2, tp3, tp4]):
         return waiting_result(
@@ -2732,7 +2793,7 @@ def analyze(
     expected_trend = "BULLISH" if side == "BUY" else "BEARISH"
     local_trend_adjustment = 0 if trend == expected_trend else -8
     higher_timeframe_adjustment = (
-        0 if higher_trend in {"NOT_REQUIRED", expected_trend} else -6
+        0 if higher_trend in {"NOT_REQUIRED", "NOT_USED", expected_trend} else -6
     )
     confidence_before_adjustments = confidence_components["score"]
     confidence = max(
@@ -2753,7 +2814,7 @@ def analyze(
     sniper_bos = bullish_bos if side == "BUY" else bearish_bos
     sniper = bool(
         sniper_sweep and sniper_bos and candle_body_ratio >= 0.65
-        and higher_trend == trend and spread is not None and spread > 0
+        and spread is not None and spread > 0
         and risk >= spread * 4
     )
     if sniper:
