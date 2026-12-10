@@ -15,31 +15,36 @@ def _ensure_table(conn) -> None:
     conn.execute("""
         CREATE TABLE IF NOT EXISTS tradesight_fcm_devices (
             token TEXT PRIMARY KEY,
+            workspace_id TEXT,
             preferences JSONB NOT NULL DEFAULT '{}'::jsonb,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
     """)
+    conn.execute("ALTER TABLE tradesight_fcm_devices ADD COLUMN IF NOT EXISTS workspace_id TEXT")
 
 
-def register_device(payload: dict[str, Any]) -> None:
+def register_device(payload: dict[str, Any], workspace_id: str | None = None) -> None:
     token = payload.get("token")
     preferences = payload.get("preferences") or {}
     if not isinstance(token, str) or len(token) < 20 or len(token) > 4096:
         raise ValueError("A valid Firebase device token is required.")
     if not isinstance(preferences, dict):
         raise ValueError("Notification preferences must be an object.")
+    if not isinstance(workspace_id, str) or not workspace_id.strip():
+        raise ValueError("An authenticated workspace is required to register this device.")
     if not database_configured():
         raise RuntimeError("Device registration requires DATABASE_URL.")
     now = datetime.now(timezone.utc)
     with psycopg.connect(_database_url()) as conn:
         _ensure_table(conn)
         conn.execute("""
-            INSERT INTO tradesight_fcm_devices (token, preferences, created_at, last_seen_at)
-            VALUES (%s, %s::jsonb, %s, %s)
+            INSERT INTO tradesight_fcm_devices (token, workspace_id, preferences, created_at, last_seen_at)
+            VALUES (%s, %s, %s::jsonb, %s, %s)
             ON CONFLICT (token) DO UPDATE SET
+              workspace_id = EXCLUDED.workspace_id,
               preferences = EXCLUDED.preferences, last_seen_at = EXCLUDED.last_seen_at
-        """, (token, json.dumps(preferences), now, now))
+        """, (token, workspace_id, json.dumps(preferences), now, now))
         conn.commit()
 
 
@@ -59,12 +64,26 @@ def _firebase_app():
         return firebase_admin.initialize_app(credentials.Certificate(credentials_info))
 
 
-def send_to_devices(title: str, body: str, data: dict[str, Any] | None = None, preference: str | None = None) -> int:
+def send_to_devices(
+    title: str,
+    body: str,
+    data: dict[str, Any] | None = None,
+    preference: str | None = None,
+    workspace_id: str | None = None,
+) -> int:
     if not database_configured():
         return 0
     with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
         _ensure_table(conn)
-        rows = conn.execute("SELECT token, preferences FROM tradesight_fcm_devices").fetchall()
+        if workspace_id:
+            rows = conn.execute(
+                "SELECT token, preferences FROM tradesight_fcm_devices WHERE workspace_id=%s",
+                (workspace_id,),
+            ).fetchall()
+        else:
+            # Broad delivery is reserved for shared market/news alerts. Private
+            # trade outcomes must always pass an explicit workspace id.
+            rows = conn.execute("SELECT token, preferences FROM tradesight_fcm_devices").fetchall()
         conn.commit()
     if preference:
         rows = [r for r in rows if (r.get("preferences") or {}).get(preference) is True]
@@ -101,14 +120,19 @@ def send_to_devices(title: str, body: str, data: dict[str, Any] | None = None, p
     return sent
 
 
-def send_test(token: str) -> None:
+def send_test(token: str, workspace_id: str | None = None) -> None:
     if not isinstance(token, str) or not token:
         raise ValueError("Firebase device token is required.")
+    if not isinstance(workspace_id, str) or not workspace_id.strip():
+        raise ValueError("An authenticated workspace is required to test this device.")
     if not database_configured():
         raise RuntimeError("Push testing requires DATABASE_URL.")
     with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
         _ensure_table(conn)
-        row = conn.execute("SELECT token FROM tradesight_fcm_devices WHERE token = %s", (token,)).fetchone()
+        row = conn.execute(
+            "SELECT token FROM tradesight_fcm_devices WHERE token = %s AND workspace_id = %s",
+            (token, workspace_id),
+        ).fetchone()
         conn.commit()
     if not row:
         raise LookupError("This device is not registered. Connect notifications again and retry.")
