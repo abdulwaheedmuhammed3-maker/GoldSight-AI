@@ -3,6 +3,7 @@ import { authenticatedFetch, API_BASE_URL, setActiveWorkspaceId, getActiveWorksp
 
 type Workspace = TradeSightWorkspace
 type WorkspaceManagerProps = {
+  visible: boolean
   demoRiskPct: number
   maxOpenTrades: number
   demoAutoTradeEnabled: boolean
@@ -26,7 +27,7 @@ async function requestJson(path: string, init?: RequestInit): Promise<any> {
 }
 
 export default function WorkspaceManager({
-  demoRiskPct, maxOpenTrades, demoAutoTradeEnabled, demoAutoTradeBusy,
+  visible, demoRiskPct, maxOpenTrades, demoAutoTradeEnabled, demoAutoTradeBusy,
   demoAutoTradeCanToggle, demoAutoTradeMessage, onToggleDemoAutoTrade,
   onSaveDemoRisk, onSaveMaxOpenTrades,
 }: WorkspaceManagerProps) {
@@ -34,7 +35,7 @@ export default function WorkspaceManager({
   const [activeId, setActiveId] = useState<string>(() => getActiveWorkspaceId() || '')
   const [newName, setNewName] = useState('')
   const [newStartingBalance, setNewStartingBalance] = useState('300000')
-  const [notice, setNotice] = useState('Loading your cloud workspaces…')
+  const [notice, setNotice] = useState('Open Profile to load your cloud workspaces.')
   const [busy, setBusy] = useState(false)
   const [riskDraft, setRiskDraft] = useState(demoRiskPct)
   const [riskDirty, setRiskDirty] = useState(false)
@@ -58,7 +59,11 @@ export default function WorkspaceManager({
   }
 
   useEffect(() => {
+    // The Profile panel stays mounted while hidden. Avoid its network request
+    // until the user actually opens Profile.
+    if (!visible) return
     let activeEffect = true
+    setNotice('Loading your cloud workspaces…')
     void requestJson('/api/v1/auth/workspaces').then(result => {
       if (!activeEffect) return
       const items = Array.isArray(result.items) ? result.items as Workspace[] : []
@@ -72,7 +77,7 @@ export default function WorkspaceManager({
       if (activeEffect) setNotice(error instanceof Error ? error.message : 'Could not load workspaces.')
     })
     return () => { activeEffect = false }
-  }, [])
+  }, [visible])
 
   useEffect(() => { if (!riskDirty) setRiskDraft(demoRiskPct) }, [demoRiskPct, riskDirty])
   useEffect(() => { if (!maxOpenDirty) setMaxOpenDraft(maxOpenTrades) }, [maxOpenTrades, maxOpenDirty])
