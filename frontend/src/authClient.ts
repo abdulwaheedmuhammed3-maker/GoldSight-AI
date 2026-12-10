@@ -9,13 +9,18 @@ const KNOWN_USER_KEY = 'tradesight-known-user-v1'
 
 // Read once at module load: this distinguishes a returning install from the
 // first-ever registration. It contains no account ID, PIN, token, or PII.
-const returningUserAtLaunch = (() => {
+let returningUserAtLaunch = (() => {
   try { return typeof window !== 'undefined' && window.localStorage.getItem(KNOWN_USER_KEY) === '1' }
   catch { return false }
 })()
 
 export function isReturningUserLaunch(): boolean {
   return returningUserAtLaunch
+}
+
+export function markReturningUserLaunch(): void {
+  returningUserAtLaunch = true
+  try { window.localStorage.setItem(KNOWN_USER_KEY, '1') } catch {}
 }
 
 export function hasKnownTradeSightUser(): boolean {
@@ -193,6 +198,9 @@ export async function restoreAuthSession(): Promise<{ user: TradeSightUser; work
   }
   activeUser = user
   activeWorkspaceId = selected
+  // Successful token validation also migrates users upgrading from APKs
+  // that predate the local known-user marker.
+  markReturningUserLaunch()
   return { user, workspaces }
 }
 
