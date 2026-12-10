@@ -87,3 +87,43 @@ def test_v1_private_push_routes_require_the_shared_demo_access_key() -> None:
         "/api/v1/push/fcm/test",
     ):
         assert f"demoApiFetch(`\u0024{{API}}{path}`" in frontend
+
+
+def test_v1_android17_targets_capacitor9_and_validates_the_real_worker_architecture() -> None:
+    import json
+
+    package = json.loads(
+        (REPOSITORY_ROOT / "frontend/package.json").read_text(encoding="utf-8")
+    )
+    assert package["engines"]["node"] == ">=24.0.0"
+    assert package["dependencies"]["@capacitor/android"] == "9.1.1"
+    assert package["devDependencies"]["@capacitor/cli"] == "9.1.1"
+
+    workflows = (
+        REPOSITORY_ROOT / ".github/workflows/android-build.yml",
+        REPOSITORY_ROOT / ".github/workflows/android-release.yml",
+        REPOSITORY_ROOT / ".github/workflows/android17-validation.yml",
+    )
+    for workflow in workflows:
+        content = workflow.read_text(encoding="utf-8")
+        assert "test \"$TARGET_SDK\" -eq 37" in content
+        assert "certificate SHA-256 digest:/" in content
+        assert "TradeSightBackgroundMonitorService TradeSightOverlayService" not in content
+        assert "TradeSightOverlayService" in content
+
+
+def test_v1_private_push_requests_use_the_authenticated_api_helper() -> None:
+    app = (REPOSITORY_ROOT / "frontend/src/App.tsx").read_text(encoding="utf-8")
+    helper = (REPOSITORY_ROOT / "frontend/src/demoApi.ts").read_text(encoding="utf-8")
+
+    for route in (
+        "/api/v1/push/subscribe",
+        "/api/v1/push/test",
+        "/api/v1/push/fcm/register",
+        "/api/v1/push/fcm/test",
+    ):
+        assert f"demoApiFetch(`\u0024{{API}}{route}`" in app
+
+    assert "X-Demo-Write-Token" in helper
+    assert "saveDemoWriteToken(token)" in helper
+    assert "window.localStorage.setItem(PERSISTENT_TOKEN_KEY, token)" not in helper
