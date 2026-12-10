@@ -5,6 +5,23 @@ export const API_BASE_URL = 'https://goldsight-ai-api.onrender.com'
 const SESSION_KEY = 'tradesight-user-session-v1'
 const ACTIVE_WORKSPACE_PREFIX = 'tradesight-active-workspace-user-v1:'
 const WORKSPACE_EVENT = 'tradesight-workspace-changed'
+const KNOWN_USER_KEY = 'tradesight-known-user-v1'
+
+// Read once at module load: this distinguishes a returning install from the
+// first-ever registration. It contains no account ID, PIN, token, or PII.
+const returningUserAtLaunch = (() => {
+  try { return typeof window !== 'undefined' && window.localStorage.getItem(KNOWN_USER_KEY) === '1' }
+  catch { return false }
+})()
+
+export function isReturningUserLaunch(): boolean {
+  return returningUserAtLaunch
+}
+
+export function hasKnownTradeSightUser(): boolean {
+  try { return typeof window !== 'undefined' && window.localStorage.getItem(KNOWN_USER_KEY) === '1' }
+  catch { return false }
+}
 
 export type TradeSightUser = { id: string; name: string }
 export type TradeSightWorkspace = {
@@ -69,6 +86,7 @@ export async function saveAuthSession(response: AuthResponse, preferredWorkspace
   memoryToken = token
   activeUser = user
   activeWorkspaceId = selected
+  try { window.localStorage.setItem(KNOWN_USER_KEY, '1') } catch {}
   try { window.localStorage.setItem(ACTIVE_WORKSPACE_PREFIX + user.id, selected) } catch {}
   window.dispatchEvent(new Event(WORKSPACE_EVENT))
 }
