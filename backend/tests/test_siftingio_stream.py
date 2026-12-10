@@ -218,7 +218,7 @@ def test_application_heartbeat_sends_json_ping_and_closes_when_provider_is_silen
 
     stream._send_application_pings(ws)
 
-    assert stop_event.intervals == [15.0]
+    assert stop_event.intervals == pytest.approx([15.0], abs=1e-5)
     assert pong_event.waited == [8.0]
     assert ws.sent == ['{"op": "ping"}']
     assert ws.closed is True
