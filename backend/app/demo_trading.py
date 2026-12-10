@@ -2600,6 +2600,41 @@ def list_demo_trade_history(limit: int = 200, offset: int = 0) -> dict[str, Any]
         return {"status": "ok", "count": total, "items": items, "limit": limit, "offset": offset}
 
 
+
+def reset_demo_workspace_account() -> dict[str, Any]:
+    """Reset only the current workspace's paper ledger to its own starting balance."""
+    if not database_configured():
+        raise RuntimeError("Demo trading requires DATABASE_URL.")
+    initialize_demo_store()
+    now = datetime.now(timezone.utc)
+    with _connect(row_factory=dict_row) as conn:
+        account = _account(conn, for_update=True)
+        starting_balance = float(account["starting_balance"])
+        conn.execute("DELETE FROM goldsight_demo_trade_events")
+        conn.execute("DELETE FROM goldsight_demo_pending_orders")
+        conn.execute("DELETE FROM goldsight_demo_trades")
+        conn.execute(
+            """UPDATE goldsight_demo_account
+               SET balance=starting_balance, auto_trade=FALSE, updated_at=%s
+               WHERE id=1""",
+            (now,),
+        )
+        conn.commit()
+    return get_demo_account()
+
+
+def delete_demo_workspace_data(workspace_id: str) -> None:
+    """Permanently remove one workspace's private demo ledger before membership deletion."""
+    with demo_workspace_scope(workspace_id):
+        initialize_demo_store()
+        with _connect(row_factory=dict_row) as conn:
+            conn.execute("DELETE FROM goldsight_demo_trade_events")
+            conn.execute("DELETE FROM goldsight_demo_pending_orders")
+            conn.execute("DELETE FROM goldsight_demo_trades")
+            conn.execute("DELETE FROM goldsight_demo_account")
+            conn.commit()
+
+
 def initialize_clean_v1_demo_history() -> dict[str, Any]:
     """Archive prior V1 trading records, then start with empty setup/trade ledgers.
 
