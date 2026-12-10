@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Query, Header, Body
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from app.market import MarketUnavailable, TIMEFRAME_SECONDS, analyze, fetch_market, fetch_cycle_weekly_history, no_setup, normalize_candles, completed_candles, candle_close_timestamp, calculate_trend, siftingio_history_diagnostics
+from app.market import MarketUnavailable, TIMEFRAME_SECONDS, analyze, build_quality_zone_trade_plan, fetch_market, fetch_cycle_weekly_history, no_setup, normalize_candles, completed_candles, candle_close_timestamp, calculate_trend, siftingio_history_diagnostics
 from app.gold_cycle import calculate_gold_cycle_index, validate_gold_cycle_index
 from app.multi_asset_cycle import ASSET_PROFILES as MCI_ASSET_PROFILES, calculate_multi_asset_cycle_index
 from app.liquidity_delivery import analyze_liquidity_delivery
@@ -212,9 +212,10 @@ def clear_scanner_market_batch_cache() -> None:
 # Cache those candle snapshots until shortly after their next expected close so
 # eleven instruments do not refetch the same 15m/1h/4h history on every poll.
 CONTEXT_TIMEFRAMES = ("1M", "1w", "1d", "4h")
-# The background scanner needs context plus its five setup-confirmation frames.
-# Public charts retain EXECUTION_TIMEFRAMES, including every chart-only interval.
-SCANNER_TIMEFRAMES = ("1M", "1w", "1d", "4h", "1h", "15m", "5m")
+# V1 scans each execution timeframe independently; higher-timeframe trend context
+# is not used to qualify or name a trade.
+SCANNER_TIMEFRAMES = ("4h", "1h", "15m", "5m")
+V1_ZONE_QUALITY_THRESHOLD = 80
 EXECUTION_TIMEFRAMES = ("1M", "1w", "1d", "4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m")
 TRADE_TIMEFRAMES = ("4h", "2h", "1h", "45m", "30m", "15m", "5m", "1m")
 
@@ -414,7 +415,6 @@ def _market_intelligence(data: dict, timeframe: str) -> dict:
                 "message": f"{market_name} trading is paused until the market reopens.",
                 "action": "Wait for the next market session.", "technical_reason": technical_reason}
     if candle_status != "LIVE":
-        stale = candle_status == "STALE"
         return {"state": "DATA_WAIT", "headline": "Waiting for reliable chart data",
                 "message": "The latest completed candles are not fresh enough to support a dependable analysis.",
                 "action": "GoldSight is keeping new setups on hold until fresh candles arrive.",
@@ -424,9 +424,9 @@ def _market_intelligence(data: dict, timeframe: str) -> dict:
                 "message": f"A {side.lower()} setup passed the current {timeframe} analysis checks.",
                 "action": "Review the entry, stop loss, targets and risk before taking any trade.",
                 "technical_reason": technical_reason}
-    return {"state": "NO_SETUP", "headline": "No confirmed setup yet",
-            "message": "Market data is available, but the required conditions have not aligned.",
-            "action": "Wait for confirmation. Do not force an entry.",
+    return {"state": "NO_SETUP", "headline": "No qualifying setup yet",
+            "message": "Market data is available, but no zone has passed the V1 quality and risk checks.",
+            "action": "Wait for a qualifying zone setup. Do not force an entry.",
             "technical_reason": technical_reason}
 
 
@@ -743,106 +743,64 @@ def _apply_v1_trade_quality_gates(
 
 
 def _select_highest_correlated_trade_timeframe(results: dict[str, dict]) -> str | None:
-    """Name the setup after the highest aligned execution timeframe.
+    """Select the highest independently qualified timeframe for the dashboard.
 
-    The confirmed lower-timeframe signal supplies the actual entry/SL/TP
-    levels, while the highest aligned execution timeframe determines the
-    trade timeframe/name. Keep both fields so the origin of the trigger
-    remains transparent.
+    This is a display choice only. Signals on other timeframes remain intact and
+    are independently persisted by the V1 recorder; no correlation/confluence
+    calculation is applied.
     """
-    execution_order = EXECUTION_TIMEFRAMES
-    source_timeframe: str | None = None
-    source_signal: dict | None = None
-
-    # Prefer the highest timeframe that independently produced a confirmed
-    # directional setup. If only a lower timeframe triggered, its confluence
-    # still determines the higher timeframe under which the trade is named.
-    for frame in execution_order:
-        market_data = results.get(frame) or {}
+    for timeframe in EXECUTION_TIMEFRAMES:
+        market_data = results.get(timeframe) or {}
         signal = market_data.get("signal") if isinstance(market_data.get("signal"), dict) else {}
-        status = str(signal.get("status") or signal.get("side") or "NO SETUP").upper()
-        if status in {"BUY", "SELL"}:
-            source_timeframe = frame
-            source_signal = signal
-            break
-
-    if source_timeframe is None or source_signal is None:
-        return None
-
-    source_side = str(source_signal.get("status") or source_signal.get("side")).upper()
-    confluence = source_signal.get("timeframe_confluence")
-    aligned = set(confluence.get("aligned_timeframes", [])) if isinstance(confluence, dict) else set()
-    # Keep native monthly/weekly/daily signals named after their own chart frame.
-    # Lower-timeframe triggers must not be relabelled by context-only M/W/D.
-    selected_timeframe = (
-        source_timeframe if source_timeframe in {"1M", "1w", "1d"}
-        else (next((frame for frame in TRADE_TIMEFRAMES if frame in aligned), None) or source_timeframe)
-    )
-    if selected_timeframe is None:
-        return None
-
-    selected_signal = dict(source_signal)
-    selected_signal["trigger_timeframe"] = source_timeframe
-    selected_signal["timeframe"] = selected_timeframe
-    selected_signal["trade_timeframe"] = selected_timeframe
-    selected_signal["trade_name"] = timeframe_display_label(selected_timeframe) + " " + source_side
-    selected_signal["reasons"] = list(selected_signal.get("reasons") or []) + [
-        "Trade timeframe is the highest live execution timeframe aligned with the validated setup.",
-        "Confirmed entry trigger originated on " + timeframe_display_label(source_timeframe) + ".",
-    ]
-
-    selected_market = results.get(selected_timeframe)
-    if not isinstance(selected_market, dict):
-        return None
-    selected_market["signal"] = selected_signal
-    selected_market["timeframe"] = selected_timeframe
-    selected_market["trade_timeframe"] = selected_timeframe
-
-    for frame in EXECUTION_TIMEFRAMES:
-        if frame == selected_timeframe:
+        side = str(signal.get("status") or signal.get("side") or "NO SETUP").upper()
+        if side not in {"BUY", "SELL"} or signal.get("tradeable") is False:
             continue
-        market_data = results.get(frame) or {}
-        signal = market_data.get("signal") if isinstance(market_data.get("signal"), dict) else {}
-        status = str(signal.get("status") or signal.get("side") or "NO SETUP").upper()
-        if status not in {"BUY", "SELL"}:
-            continue
-        candidate = dict(signal)
-        candidate.update({
-            "status": "NO SETUP",
-            "side": "NO SETUP",
-            "setup_state": "DEVELOPING",
-            "candidate_side": status,
-            "entry": None,
-            "stop_loss": None,
-            "take_profits": [],
-            "rr": None,
-            "confidence": None,
-            "trade_type": "NO TRADE",
-            "trade_timeframe": selected_timeframe,
-            "trade_name": selected_timeframe.upper() + " " + source_side,
-            "pending_conditions": [
-                f"This {frame.upper()} trigger is consolidated under the higher aligned {selected_timeframe.upper()} trade."
-            ],
-            "reasons": [
-                f"{frame.upper()} is consolidated under the highest aligned context timeframe {selected_timeframe.upper()}."
-            ],
-            "news_context": None,
-            "news_context_status": "NO_ACTIVE_SETUP",
-        })
-        market_data["signal"] = candidate
+        selected_signal = dict(signal)
+        selected_signal["trigger_timeframe"] = timeframe
+        selected_signal["timeframe"] = timeframe
+        selected_signal["trade_timeframe"] = timeframe
+        selected_signal["trade_name"] = timeframe_display_label(timeframe) + " " + side
+        market_data["signal"] = selected_signal
+        market_data["timeframe"] = timeframe
+        market_data["trade_timeframe"] = timeframe
+        return timeframe
+    return None
 
-    return selected_timeframe
+
+def _zone_candidate_quality_score(raw: dict) -> int | None:
+    """Score the active zone itself; this is not a probability or win-rate estimate."""
+    side = str(raw.get("candidate_side") or raw.get("status") or "").upper()
+    if side not in {"BUY", "SELL"}:
+        return None
+    context = raw.get("supply_demand_context") or raw.get("support_resistance_context") or {}
+    zone = context.get("nearest_zone") if isinstance(context, dict) else None
+    if not isinstance(zone, dict):
+        return None
+    try:
+        lower, upper = float(zone.get("lower")), float(zone.get("upper"))
+        if not (math.isfinite(lower) and math.isfinite(upper) and 0 < lower < upper):
+            return None
+        strength = max(0.0, min(100.0, float(zone.get("strength_score") or 0.0)))
+        touches = max(0.0, min(6.0, float(zone.get("touch_count") or 0.0)))
+        pivots = max(0.0, min(6.0, float(zone.get("pivot_count") or 0.0)))
+        distance = context.get("distance_atr")
+        distance = max(0.0, float(distance)) if distance is not None else 3.0
+    except (TypeError, ValueError, OverflowError):
+        return None
+    evidence = raw.get("zone_reaction_evidence") or {}
+    reaction_bonus = 8.0 if evidence.get("rejection_confirmed") or evidence.get("sweep_reclaim_confirmed") else 0.0
+    # No higher-timeframe trend bonus or penalty is used by V1.
+    return max(0, min(100, round(
+        strength * 0.75 + touches * 1.5 + pivots
+        + reaction_bonus - min(distance, 6.0) * 4.0
+    )))
 
 
 def _rank_developing_zone_opportunities(
     candidates: list[dict],
     limit: int = 3,
 ) -> list[dict]:
-    """Keep the strongest distinct supply/demand zones for one instrument.
-
-    This is a shortlist, not a probability score. All scanner timeframes remain
-    available in timeframe_candidates for diagnostics and chart inspection.
-    """
+    """Keep the strongest distinct developing zones; scores are not probabilities."""
     timeframe_priority = {frame: index for index, frame in enumerate(EXECUTION_TIMEFRAMES)}
     ranked: list[dict] = []
     for raw in candidates:
@@ -860,23 +818,11 @@ def _rank_developing_zone_opportunities(
             lower, upper = float(zone.get("lower")), float(zone.get("upper"))
             if not (math.isfinite(lower) and math.isfinite(upper) and 0 < lower < upper):
                 continue
-            strength = max(0.0, min(100.0, float(zone.get("strength_score") or 0.0)))
-            touches = max(0.0, min(6.0, float(zone.get("touch_count") or 0.0)))
-            pivots = max(0.0, min(6.0, float(zone.get("pivot_count") or 0.0)))
-            distance = context.get("distance_atr")
-            distance = max(0.0, float(distance)) if distance is not None else 3.0
         except (TypeError, ValueError, OverflowError):
             continue
-        evidence = raw.get("zone_reaction_evidence") or {}
-        reaction_bonus = 8.0 if evidence.get("rejection_confirmed") or evidence.get("sweep_reclaim_confirmed") else 0.0
-        higher_trend = str(raw.get("higher_timeframe_trend") or "").upper()
-        trend_bonus = 5.0 if (side == "BUY" and higher_trend == "BULLISH") or (side == "SELL" and higher_trend == "BEARISH") else 0.0
-        trend_penalty = 4.0 if (side == "BUY" and higher_trend == "BEARISH") or (side == "SELL" and higher_trend == "BULLISH") else 0.0
-        quality = max(0.0, min(100.0, round(
-            strength * 0.75 + touches * 1.5 + pivots
-            + reaction_bonus + trend_bonus - trend_penalty
-            - min(distance, 6.0) * 4.0
-        )))
+        quality = _zone_candidate_quality_score(raw)
+        if quality is None:
+            continue
         item = dict(raw)
         item["quality_score"] = quality
         item["zone_bounds"] = {"lower": lower, "upper": upper}
@@ -912,6 +858,141 @@ def _rank_developing_zone_opportunities(
         candidate.pop("_zone_side", None)
         candidate.pop("zone_bounds", None)
     return selected
+
+
+def _apply_v1_zone_quality_eligibility(
+    results: dict[str, dict],
+    candidates: list[dict],
+    *,
+    capacity_blocked: bool = False,
+) -> None:
+    """Promote only >80 zone-score candidates with complete, validated risk plans."""
+    for candidate in candidates:
+        timeframe = str(candidate.get("timeframe") or "")
+        market_data = results.get(timeframe)
+        if not isinstance(market_data, dict):
+            continue
+        signal = market_data.get("signal") if isinstance(market_data.get("signal"), dict) else {}
+        side = str(candidate.get("candidate_side") or candidate.get("status") or "").upper()
+        quality = _zone_candidate_quality_score(candidate)
+        candidate["quality_score"] = quality
+        candidate["tradeable"] = False
+        candidate["eligibility_reason"] = (
+            f"Zone quality must be greater than {V1_ZONE_QUALITY_THRESHOLD}."
+            if quality is None or quality <= V1_ZONE_QUALITY_THRESHOLD else
+            "Waiting for trade-plan validation."
+        )
+        if side not in {"BUY", "SELL"} or quality is None:
+            continue
+        if quality <= V1_ZONE_QUALITY_THRESHOLD:
+            if str(signal.get("status") or "").upper() in {"BUY", "SELL"}:
+                signal.update({
+                    "status": "NO SETUP", "side": "NO SETUP",
+                    "setup_state": "WATCHING", "candidate_side": side,
+                    "entry": None, "stop_loss": None, "take_profits": [],
+                    "rr": None, "trade_type": "NO TRADE",
+                    "pending_conditions": [f"Zone quality score {quality}/100 does not exceed the required threshold of {V1_ZONE_QUALITY_THRESHOLD}."],
+                    "reasons": list(signal.get("reasons") or []) + [
+                        f"Zone quality score {quality}/100 does not exceed the required threshold of {V1_ZONE_QUALITY_THRESHOLD}."
+                    ],
+                })
+                market_data["signal"] = signal
+            candidate.update({
+                "status": "NO SETUP", "setup_state": "WATCHING",
+                "candidate_side": side, "is_confirmed": False,
+                "eligibility_reason": f"Score {quality} is not above {V1_ZONE_QUALITY_THRESHOLD}.",
+            })
+            continue
+        if capacity_blocked:
+            candidate["eligibility_reason"] = "The per-instrument active-setup limit is currently full."
+            continue
+        if str(market_data.get("candle_status") or market_data.get("status") or "").upper() != "LIVE":
+            candidate["eligibility_reason"] = "Fresh completed candles are required."
+            continue
+        if signal.get("signal_fresh") is not True:
+            candidate["eligibility_reason"] = "The completed-candle signal is stale."
+            continue
+
+        if str(signal.get("status") or signal.get("side") or "").upper() in {"BUY", "SELL"}:
+            signal.update({
+                "quality_score": quality,
+                "confidence": quality,
+                "confidence_label": "Zone quality score; not win probability",
+                "tradeable": True,
+            })
+            candidate.update({
+                "status": side, "setup_state": signal.get("setup_state") or "CONFIRMED",
+                "candidate_side": side, "is_confirmed": True,
+                "tradeable": True, "eligibility_reason": "Score is above 80 and the confirmed trade plan passed validation.",
+            })
+            market_data["signal"] = signal
+            continue
+
+        plan = build_quality_zone_trade_plan(
+            market_data.get("candles") or [],
+            timeframe,
+            side,
+            candidate.get("supply_demand_context") or candidate.get("support_resistance_context"),
+            market_data.get("spread"),
+        )
+        if plan.get("status") != "READY":
+            reason = str(plan.get("reason") or "The trade plan failed validation.")
+            candidate["eligibility_reason"] = reason
+            signal["pending_conditions"] = [reason]
+            signal["reasons"] = list(signal.get("reasons") or []) + [reason]
+            market_data["signal"] = signal
+            continue
+
+        signal_time = signal.get("signal_time") or signal.get("last_completed_candle_time")
+        entry_style = str(plan.get("entry_style") or "ZONE_TOUCH")
+        plan_reason = (
+            f"V1 early-zone entry qualified with score {quality}/100 (>80). "
+            "The entry is generated from the active zone and completed-candle risk structure; "
+            "this score is not a win-probability estimate."
+        )
+        if entry_style == "ZONE_MIDPOINT_LIMIT":
+            plan_reason += " Price is approaching the zone, so the planned entry is its midpoint and waits for price to reach it."
+        else:
+            plan_reason += " Price is inside the active zone; the plan uses the latest completed close."
+        signal.update({
+            "status": side,
+            "side": side,
+            "setup_state": "QUALIFIED_EARLY_ENTRY",
+            "candidate_side": None,
+            "entry": float(plan["entry"]),
+            "stop_loss": float(plan["stop_loss"]),
+            "take_profits": [float(value) for value in plan["take_profits"]],
+            "rr": [1.0, 2.0, 3.0, 4.0],
+            "confidence": quality,
+            "quality_score": quality,
+            "confidence_label": "Zone quality score; not win probability",
+            "tradeable": True,
+            "trade_type": "QUALITY-ZONE EARLY ENTRY",
+            "entry_style": entry_style,
+            "signal_time": signal_time,
+            "pending_conditions": [],
+            "reasons": list(signal.get("reasons") or []) + [plan_reason],
+            "invalidation": (
+                f"Invalid if a completed {timeframe} candle closes beyond stop-loss "
+                f"{float(plan['stop_loss']):.5f} or invalidates the selected zone."
+            ),
+            "news_context": None,
+            "news_context_status": "NOT_CHECKED",
+        })
+        candidate.update({
+            "status": side,
+            "setup_state": "QUALIFIED_EARLY_ENTRY",
+            "candidate_side": side,
+            "is_confirmed": True,
+            "tradeable": True,
+            "eligibility_reason": "Score is above 80 and entry, stop-loss and four targets passed validation.",
+            "entry": float(plan["entry"]),
+            "stop_loss": float(plan["stop_loss"]),
+            "take_profits": [float(value) for value in plan["take_profits"]],
+            "rr": [1.0, 2.0, 3.0, 4.0],
+        })
+        market_data["signal"] = signal
+        market_data["market_intelligence"] = _market_intelligence(market_data, timeframe)
 
 
 def _live_quote_age_seconds(market_data: dict, now: datetime | None = None) -> float | None:
