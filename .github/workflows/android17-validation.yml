@@ -121,6 +121,51 @@ jobs:
           sed -i 's#^distributionUrl=.*#distributionUrl=https\\://services.gradle.org/distributions/gradle-9.8.2-bin.zip#' "$WRAPPER_PROPS"
           grep '^distributionUrl=' "$WRAPPER_PROPS"
 
+      - name: Prefer resilient Maven Central mirrors for Android dependencies
+        working-directory: frontend/android
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+
+          mirrors = '''maven {
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+                  maven {
+                      url = uri("https://maven.aliyun.com/repository/central")
+                  }
+                  mavenCentral()'''
+
+          groovy_files = list(Path(".").rglob("*.gradle"))
+          kotlin_files = list(Path(".").rglob("*.gradle.kts"))
+          replacements = 0
+
+          for path in groovy_files:
+              text = path.read_text(encoding="utf-8")
+              count = text.count("mavenCentral()")
+              if count:
+                  path.write_text(text.replace("mavenCentral()", mirrors), encoding="utf-8")
+                  replacements += count
+
+          kotlin_mirrors = '''maven {
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+                  maven {
+                      url = uri("https://maven.aliyun.com/repository/central")
+                  }
+                  mavenCentral()'''
+          for path in kotlin_files:
+              text = path.read_text(encoding="utf-8")
+              count = text.count("mavenCentral()")
+              if count:
+                  path.write_text(text.replace("mavenCentral()", kotlin_mirrors), encoding="utf-8")
+                  replacements += count
+
+          if replacements == 0:
+              raise SystemExit("No Maven Central repositories found to mirror in generated Android Gradle files.")
+          print(f"Configured Google-hosted and Aliyun Maven Central mirrors in {replacements} repository declaration(s).")
+          PY
+
       - name: Build Android 17 debug APK
         working-directory: frontend/android
         run: |
