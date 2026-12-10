@@ -3163,7 +3163,7 @@ def _closed_market_batch(symbol: str, session: dict, quote_snapshot: dict) -> di
         "candle_feed_status": "MARKET_CLOSED",
         "quote_status": quote_status,
         "live_market_watch_quote": quote_snapshot,
-        "feed_relationship": "Historical provider candles remain available for charts and higher-timeframe context while the market is closed; fresh scans and actionable setup generation remain paused.",
+        "feed_relationship": "Historical provider candles remain available for charts; V1 signal scans are evaluated independently by timeframe and remain paused while the market is closed.",
         "market_status": "MARKET_CLOSED",
         "market_phase": session.get("market_phase"),
         "next_open_at": session.get("next_open_at"),
@@ -3251,10 +3251,10 @@ def market_batch(symbol: str, scanner_mode: bool = False):
     if preflight_session["market_status"] == "MARKET_CLOSED":
         return _closed_market_batch(symbol, preflight_session, preflight_quote)
 
-    # The public path keeps every chart interval. The recorder omits chart-only
-    # 2H/45M/30M/1m fetches; its five-frame quality gate and other context remain.
+    # The public path keeps every chart interval. The recorder scans only its
+    # four independent execution timeframes and does not fetch context frames.
     timeframes = SCANNER_TIMEFRAMES if scanner_mode else EXECUTION_TIMEFRAMES
-    context_timeframes = CONTEXT_TIMEFRAMES
+    context_timeframes = () if scanner_mode else CONTEXT_TIMEFRAMES
     fetched: dict[str, dict] = {}
     errors: dict[str, str] = {}
     fetch_timings_ms: dict[str, float] = {}
@@ -3297,20 +3297,6 @@ def market_batch(symbol: str, scanner_mode: bool = False):
     }
     trends = {tf: item["trend"] for tf, item in context_diagnostics.items()}
     results: dict[str, dict] = {}
-    higher_timeframe_map = {
-        "1M": None,
-        "1w": "1M",
-        "1d": "1w",
-        "4h": "1d",
-        "2h": "4h",
-        "1h": "4h",
-        "45m": "1h",
-        "30m": "1h",
-        "15m": "1h",
-        "5m": "15m",
-        "1m": "5m",
-    }
-
     for timeframe in timeframes:
         analysis_started = perf_counter()
         market_data = fetched.get(timeframe)
@@ -3348,30 +3334,11 @@ def market_batch(symbol: str, scanner_mode: bool = False):
         data = dict(market_data)
         data["timeframe"] = timeframe
         data["candles"] = normalize_candles(data.get("candles", []))
-        higher_tf = higher_timeframe_map[timeframe]
-        higher_candles = (fetched.get(higher_tf) or {}).get("candles", []) if higher_tf else None
-        if higher_tf:
-            data["higher_timeframe"] = higher_tf
-            data["higher_timeframe_status"] = (fetched.get(higher_tf) or {}).get("status", "UNAVAILABLE")
-
         signal_candles = completed_candles(data["candles"], timeframe)
-        signal_higher_candles = (
-            completed_candles(higher_candles, higher_tf)
-            if higher_tf and higher_candles else higher_candles
-        )
         signal = analyze(
             signal_candles, symbol, timeframe, data.get("spread"),
-            signal_higher_candles, include_last_completed=True,
+            include_last_completed=True,
         )
-        if higher_tf and not higher_candles:
-            signal = no_setup(
-                f"Higher-timeframe data unavailable ({higher_tf}); waiting before evaluating an actionable trade."
-            )
-            signal["higher_timeframe_trend"] = trends.get(higher_tf, "UNKNOWN")
-            signal["setup_state"] = "WATCHING"
-            signal["pending_conditions"] = [
-                f"Waiting for live {higher_tf} candles before confirming direction."
-            ]
         signal = _require_live_spread(signal, data)
 
         if signal_candles:
@@ -3388,9 +3355,7 @@ def market_batch(symbol: str, scanner_mode: bool = False):
                 signal["last_completed_candle_time"] = datetime.fromtimestamp(candle_time, timezone.utc).isoformat()
                 signal["signal_age_seconds"] = age
                 signal["signal_fresh"] = False
-                if higher_tf:
-                    signal["higher_timeframe"] = higher_tf
-                    signal["higher_timeframe_trend"] = trends.get(higher_tf, "UNKNOWN")
+
         else:
             signal = no_setup("Not enough candles to verify signal freshness.")
             signal["signal_fresh"] = False
@@ -3403,17 +3368,12 @@ def market_batch(symbol: str, scanner_mode: bool = False):
             candle_age = datetime.now(timezone.utc).timestamp() - close_time
             candle_feed_fresh = -30 <= candle_age <= _signal_freshness_window_seconds(timeframe)
 
-        signal = _apply_batch_timeframe_context(
-            signal, timeframe, trends, context_diagnostics=context_diagnostics,
-        )
         if signal.get("status") in {"BUY", "SELL"}:
             if scanner_mode:
-                # A directional pattern is only a candidate until the symbol-wide
-                # five-timeframe, liquidity, structure and score gates have passed.
                 signal.update({
-                    "trade_type": "NO TRADE",
+                    "trade_type": "TECHNICAL TRADE",
                     "news_context": None,
-                    "news_context_status": "NOT_CHECKED_UNTIL_SETUP_CONFIRMED",
+                    "news_context_status": "NOT_CHECKED",
                 })
             else:
                 # Public chart requests retain their existing news enrichment.
@@ -3446,16 +3406,9 @@ def market_batch(symbol: str, scanner_mode: bool = False):
             data["candle_status"] = "LIVE" if candle_feed_fresh else "STALE"
             data["status"] = data["candle_status"]
         data["signal"] = signal
-        if timeframe in context_timeframes:
-            diagnostic = context_diagnostics[timeframe]
-            data["context_status"] = diagnostic["status"]
-            data["context_age_seconds"] = diagnostic["age_seconds"]
-            data["context_trend"] = diagnostic["trend"]
         data["market_intelligence"] = _market_intelligence(data, timeframe)
         results[timeframe] = data
         analysis_timings_ms[timeframe] = round((perf_counter() - analysis_started) * 1000, 1)
-
-    _apply_v1_trade_quality_gates(results, context_diagnostics)
 
     from app.setup_history import active_setup_count, MAX_ACTIVE_SETUPS_PER_SYMBOL
     active_count = active_setup_count(symbol)
@@ -3533,9 +3486,15 @@ def market_batch(symbol: str, scanner_mode: bool = False):
             "reasons": list(candidate_signal.get("reasons") or []),
             "signal_time": candidate_signal.get("signal_time"),
             "trend": candidate_signal.get("trend"),
-            "higher_timeframe_trend": candidate_signal.get("higher_timeframe_trend"),
             "is_confirmed": candidate_status in {"BUY", "SELL"},
+            "entry": candidate_signal.get("entry"),
+            "stop_loss": candidate_signal.get("stop_loss"),
+            "take_profits": list(candidate_signal.get("take_profits") or []),
+            "rr": list(candidate_signal.get("rr") or []),
         })
+    _apply_v1_zone_quality_eligibility(
+        results, timeframe_candidates, capacity_blocked=capacity_blocked,
+    )
     for candidate_market in results.values():
         if isinstance(candidate_market, dict):
             candidate_market["timeframe_candidates"] = timeframe_candidates
@@ -3585,7 +3544,7 @@ def market_batch(symbol: str, scanner_mode: bool = False):
         "candle_feed_status": candle_status,
         "quote_status": preflight_quote.get("status", "OFFLINE"),
         "live_market_watch_quote": preflight_quote,
-        "feed_relationship": "Chart and setup scans use their selected timeframe candles; Trend Alignment and Liquidity Delivery use only 1M, 1W, 1D and 4H.",
+        "feed_relationship": "V1 evaluates each setup timeframe independently. Higher-timeframe trend alignment is not used for trade eligibility; Liquidity Delivery remains separate research.",
         "market_status": session["market_status"],
         "market_phase": session["market_phase"],
         "next_open_at": session["next_open_at"],
