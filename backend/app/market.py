@@ -1694,6 +1694,10 @@ def twelvedata_usdngn_market(timeframe: str, limit: int = 240) -> dict[str, Any]
 
     if not isinstance(payload, dict):
         raise MarketUnavailable("Twelve Data returned an invalid USDNGN history response.")
+    meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+    returned_symbol = str(meta.get("symbol") or "").replace("/", "").replace("_", "").upper()
+    if returned_symbol and returned_symbol != "USDNGN":
+        raise MarketUnavailable("Twelve Data returned a mismatched USDNGN reference symbol.")
     values = payload.get("values")
     if not isinstance(values, list):
         # Twelve Data reports provider-side failures as a JSON error object.
@@ -1765,7 +1769,7 @@ def twelvedata_usdngn_market(timeframe: str, limit: int = 240) -> dict[str, Any]
         "provider_symbol": "USD/NGN",
         "provider": "Twelve Data REST · USDNGN reference candles",
         "provider_role": "MARKET_DATA",
-        "status": "HISTORY_ONLY",
+        "status": "LIVE",
         "quote_status": "OFFLINE",
         "quote_type": "fx_reference",
         "history_only": True,
