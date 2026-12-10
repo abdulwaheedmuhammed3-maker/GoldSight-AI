@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core'
 import { Dialog } from '@capacitor/dialog'
 import { readDemoWriteToken, saveDemoWriteToken, clearDemoWriteToken } from './market-data/secure-credentials'
 
-const V1_CLEAN_HISTORY_CACHE_MARKER = 'tradesight-v1-separated-ledgers-clean-start-2026-12-10';
+const V1_CLEAN_HISTORY_CACHE_MARKER = 'tradesight-v1-device-demo-accounts-2026-12-10';
 
 /**
  * Drop only V1's cached setup list and cached demo-account snapshot on the
@@ -19,6 +19,33 @@ export function initializeV1CleanHistoryClientCaches(): void {
     window.localStorage.setItem('tradesight-v1-clean-demo-history-cache-version', V1_CLEAN_HISTORY_CACHE_MARKER);
   } catch {
     // The server-side migration remains authoritative when device storage is unavailable.
+  }
+}
+
+const DEVICE_ID_KEY = 'tradesight-v1-demo-device-id'
+
+/**
+ * Stable per-installation identity. It scopes the V1 paper account on the
+ * backend; it is not a login credential and never contains personal details.
+ */
+function getDemoDeviceId(): string {
+  try {
+    const existing = window.localStorage.getItem(DEVICE_ID_KEY)
+    if (existing && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(existing)) {
+      return existing.toLowerCase()
+    }
+    const cryptoApi = window.crypto
+    if (!cryptoApi?.getRandomValues) throw new Error('Secure device ID generation is unavailable.')
+    const bytes = new Uint8Array(16)
+    cryptoApi.getRandomValues(bytes)
+    bytes[6] = (bytes[6] & 0x0f) | 0x40
+    bytes[8] = (bytes[8] & 0x3f) | 0x80
+    const hex = [...bytes].map(value => value.toString(16).padStart(2, '0')).join('')
+    const id = `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`
+    window.localStorage.setItem(DEVICE_ID_KEY, id)
+    return id
+  } catch (error) {
+    throw new Error(error instanceof Error ? error.message : 'TradeSight could not save this device identity.')
   }
 }
 
@@ -138,7 +165,7 @@ async function getDemoWriteToken(): Promise<string> {
   }
 }
 
-/** Adds the private shared-account header; Android secrets stay in Keystore-backed storage. */
+/** Adds the write key and this installation's account scope to V1 requests. */
 export async function demoApiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
   const token = await getDemoWriteToken()
   const headers = new Headers(init.headers)
