@@ -69,8 +69,8 @@ def test_v1_timeframe_alignment_is_context_only_not_an_entry_gate():
     assert diagnostics["checks"]["liquidity_sweep"]["passed"] is True
     assert diagnostics["checks"]["structure_shift"]["passed"] is True
     assert diagnostics["checks"]["minimum_confidence"]["score"] == 84
-    assert diagnostics["checks"]["minimum_confidence"]["minimum_required"] == 80
-    assert diagnostics["checks"]["minimum_confidence"]["comparison_operator"] == ">"
+    assert diagnostics["checks"]["minimum_confidence"]["minimum_required"] == 65
+    assert diagnostics["checks"]["minimum_confidence"]["comparison_operator"] == ">="
     assert list(diagnostics["readings"]) == ["1w", "4h", "1h", "15m", "5m"]
 
 
@@ -136,17 +136,31 @@ def test_v1_gate_requires_directional_liquidity_sweep_and_bos_or_choch():
             assert diagnostics["checks"]["liquidity_sweep"]["passed"] is False
 
 
-def test_v1_gate_rejects_score_of_exactly_80():
+def test_score_80_setup_is_detected_but_not_eligible_for_trading_account():
     results, context = _candidate_results(confidence=80)
     _apply_v1_trade_quality_gates(results, context)
     signal = results["15m"]["signal"]
-    assert signal["status"] == "NO SETUP"
-    assert any("must be above 80" in item for item in signal["pending_conditions"])
+    assert signal["status"] == "BUY"
+    assert signal["entry"] == 4050.0
     diagnostics = signal["quality_gate_diagnostics"]
-    assert diagnostics["checks"]["minimum_confidence"]["passed"] is False
+    assert diagnostics["passed"] is True
+    assert diagnostics["checks"]["minimum_confidence"]["passed"] is True
     assert diagnostics["checks"]["minimum_confidence"]["score"] == 80
-    assert diagnostics["checks"]["minimum_confidence"]["minimum_required"] == 80
-    assert diagnostics["checks"]["minimum_confidence"]["comparison_operator"] == ">"
+    assert diagnostics["checks"]["minimum_confidence"]["minimum_required"] == 65
+    assert diagnostics["checks"]["minimum_confidence"]["comparison_operator"] == ">="
+    assert diagnostics["checks"]["trading_account_score"]["passed"] is False
+    assert diagnostics["checks"]["trading_account_score"]["minimum_required"] == 80
+    assert diagnostics["checks"]["trading_account_score"]["comparison_operator"] == ">"
+    assert signal["trading_account_eligibility"]["passed"] is False
+
+
+def test_v1_setup_gate_rejects_score_below_original_65_floor():
+    results, context = _candidate_results(confidence=64.99)
+    _apply_v1_trade_quality_gates(results, context)
+    signal = results["15m"]["signal"]
+    assert signal["status"] == "NO SETUP"
+    assert any("at least 65" in item for item in signal["pending_conditions"])
+    assert signal["quality_gate_diagnostics"]["checks"]["minimum_confidence"]["passed"] is False
 
 
 def test_v1_gate_accepts_fractional_score_above_80():
@@ -156,6 +170,7 @@ def test_v1_gate_accepts_fractional_score_above_80():
     assert signal["status"] == "BUY"
     assert signal["quality_gate_diagnostics"]["passed"] is True
     assert signal["quality_gate_diagnostics"]["checks"]["minimum_confidence"]["passed"] is True
+    assert signal["trading_account_eligibility"]["passed"] is True
 
 
 def test_v1_gate_does_not_count_stale_or_offline_timeframes():

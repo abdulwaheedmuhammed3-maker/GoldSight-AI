@@ -35,7 +35,11 @@ from app.database_diagnostics import run_database_diagnostics
 from app.setup_performance import summarize_setup_performance
 from app.setup_recorder import recorder_status, start_recorder, stop_recorder
 from app.fundamentals import get_fundamental_news, get_fundamental_news_fast, classify_trade_context
-from app.signal_rules import MIN_ACTIONABLE_SIGNAL_SCORE
+from app.signal_rules import MIN_ACTIONABLE_SIGNAL_SCORE, is_actionable_signal_score
+
+# Confirmed setups retain V1's original detection floor. The Trading Account
+# uses a separate strict >80 entry gate in demo_trading.py.
+MIN_CONFIRMED_SETUP_SCORE = 65.0
 
 from app.news_translation import translate_news
 from app.opportunity_news import get_opportunity_news, start_news_monitor, stop_news_monitor
@@ -593,14 +597,15 @@ def _apply_v1_trade_quality_gates(
     results: dict[str, dict],
     context_diagnostics: dict[str, dict],
     *,
-    minimum_confidence: float = MIN_ACTIONABLE_SIGNAL_SCORE,
+    minimum_confidence: float = MIN_CONFIRMED_SETUP_SCORE,
 ) -> dict[str, dict]:
-    """Apply V1 structure, liquidity and score gates without a timeframe-count veto.
+    """Confirm V1 setups without applying the stricter Trading Account score floor.
 
     The 1W, 4H, 1H, 15M and 5M readings remain visible as directional context.
-    No fixed number of timeframes is required to agree. A confirmed setup still
-    needs a directionally matching liquidity sweep, BOS/CHoCH and a rule-alignment
-    score strictly above 80. The score is not a win-probability estimate.
+    No fixed number of timeframes is required to agree. A confirmed setup needs
+    a directionally matching liquidity sweep, BOS/CHoCH and the original V1
+    rule-alignment score floor (>=65). Trading Account entries separately require
+    a score strictly above 80 in demo_trading.py. Neither score is a win probability.
     """
     required_timeframes = ("1w", "4h", "1h", "15m", "5m")
     readings: dict[str, dict[str, str]] = {}
@@ -668,7 +673,8 @@ def _apply_v1_trade_quality_gates(
         }
         signal["timeframe_confluence"] = confluence
 
-        score_passed = math.isfinite(score) and score > minimum_confidence
+        score_passed = math.isfinite(score) and score >= minimum_confidence
+        trading_account_score_passed = is_actionable_signal_score(signal.get("confidence"))
         blockers: list[str] = []
         if not has_liquidity_sweep:
             blockers.append("A directionally matching liquidity sweep is required before a V1 entry.")
@@ -676,7 +682,7 @@ def _apply_v1_trade_quality_gates(
             blockers.append("A directionally matching BOS or CHoCH is required before a V1 entry.")
         if not score_passed:
             blockers.append(
-                f"Signal alignment score must be above {minimum_confidence:g} before a V1 entry."
+                f"Signal alignment score must be at least {minimum_confidence:g} to confirm a V1 setup."
             )
 
         # Keep the exact reason each setup passed or failed, including the
@@ -715,10 +721,21 @@ def _apply_v1_trade_quality_gates(
                     "passed": score_passed,
                     "score": round(score, 2) if math.isfinite(score) else None,
                     "minimum_required": minimum_confidence,
+                    "comparison_operator": ">=",
+                },
+                "trading_account_score": {
+                    "passed": trading_account_score_passed,
+                    "score": round(score, 2) if math.isfinite(score) else None,
+                    "minimum_required": MIN_ACTIONABLE_SIGNAL_SCORE,
                     "comparison_operator": ">",
                 },
             },
             "blockers": list(blockers),
+        }
+        signal["trading_account_eligibility"] = {
+            "passed": trading_account_score_passed,
+            "minimum_required": MIN_ACTIONABLE_SIGNAL_SCORE,
+            "comparison_operator": ">",
         }
 
         if blockers:
