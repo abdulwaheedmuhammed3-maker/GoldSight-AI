@@ -6,6 +6,26 @@ from app.main import app
 client = TestClient(app)
 
 
+def _enable_workspace_auth(monkeypatch, workspace_id="workspace-test"):
+    from contextlib import nullcontext
+    from app import main as main_module
+
+    def allow_workspace(session_token, requested_workspace_id):
+        assert session_token
+        assert requested_workspace_id == workspace_id
+        return (
+            {"id": "user-test", "name": "Test User"},
+            {"id": workspace_id, "name": "Test Workspace"},
+            nullcontext(),
+        )
+
+    monkeypatch.setattr(main_module, "_require_workspace_demo_scope", allow_workspace)
+    return {
+        "X-Demo-Write-Token": "test-workspace-session-token-for-tests",
+        "X-TradeSight-Workspace": workspace_id,
+    }
+
+
 def test_root_identifies_service() -> None:
     response = client.get("/")
     assert response.status_code == 200
@@ -833,36 +853,29 @@ def test_shared_demo_and_private_setup_routes_reject_missing_access_key(
     body = {} if path.startswith("/api/v1/push/") else None
     response = client.request(method, path, json=body)
 
-    assert response.status_code == 403
-    assert response.json()["detail"] == "Demo write authorization failed."
+    assert response.status_code == 401
+    assert "sign in" in response.json()["detail"].lower()
 
 
-def test_shared_demo_route_accepts_configured_write_key(monkeypatch) -> None:
-    from app import demo_trading
-
+def test_shared_demo_write_key_cannot_bypass_workspace_login(monkeypatch) -> None:
     monkeypatch.setenv("DEMO_WRITE_TOKEN", "test-demo-write-token-with-more-than-24-chars")
-    monkeypatch.setattr(demo_trading, "get_demo_account", lambda device_id: {"status": "ok"})
-
     response = client.get(
         "/api/v1/demo/account",
-        headers={"X-Demo-Write-Token": "test-demo-write-token-with-more-than-24-chars", "X-TradeSight-Device-ID": "2af81a9e-4b1d-4f63-8a12-57cde3958d21"},
+        headers={"X-Demo-Write-Token": "test-demo-write-token-with-more-than-24-chars",
+                 "X-TradeSight-Workspace": "workspace-test"},
     )
-
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.status_code == 401
 
 
 
-def test_demo_account_creation_uses_the_custom_device_starting_balance(monkeypatch) -> None:
+def test_demo_account_creation_uses_the_custom_workspace_starting_balance(monkeypatch) -> None:
     from app import demo_trading
 
-    write_token = "test-demo-write-token-with-more-than-24-chars"
-    device_id = "2af81a9e-4b1d-4f63-8a12-57cde3958d21"
-    monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
+    headers = _enable_workspace_auth(monkeypatch)
     calls = []
 
-    def fake_create(account_device_id, starting_balance):
-        calls.append((account_device_id, starting_balance))
+    def fake_create(starting_balance):
+        calls.append(starting_balance)
         return {
             "status": "ok", "currency": "NGN",
             "balance": starting_balance, "starting_balance": starting_balance,
@@ -871,34 +884,35 @@ def test_demo_account_creation_uses_the_custom_device_starting_balance(monkeypat
 
     monkeypatch.setattr(demo_trading, "create_demo_account", fake_create)
     response = client.post(
-        "/api/v1/demo/account?starting_balance=175000.50",
-        headers={
-            "X-Demo-Write-Token": write_token,
-            "X-TradeSight-Device-ID": device_id,
-        },
+        "/api/v1/demo/account",
+        headers=headers,
+        json={"starting_balance": 175000.50},
     )
 
     assert response.status_code == 200
     assert response.json()["balance"] == 175000.50
     assert response.json()["starting_balance"] == 175000.50
-    assert calls == [(device_id, 175000.50)]
+    assert calls == [175000.50]
 
 
-def test_demo_account_route_requires_an_installation_identity(monkeypatch) -> None:
-    monkeypatch.setenv("DEMO_WRITE_TOKEN", "test-demo-write-token-with-more-than-24-chars")
+def test_demo_account_route_rejects_a_workspace_not_owned_by_the_session(monkeypatch) -> None:
+    from app import main as main_module
+
+    monkeypatch.setattr(main_module, "authenticate_session", lambda token: {"id": "user-test", "name": "Test"})
+    monkeypatch.setattr(main_module, "get_workspace", lambda user_id, workspace_id: None)
     response = client.get(
         "/api/v1/demo/account",
-        headers={"X-Demo-Write-Token": "test-demo-write-token-with-more-than-24-chars"},
+        headers={"X-Demo-Write-Token": "valid-session-token-for-this-test",
+                 "X-TradeSight-Workspace": "another-users-workspace"},
     )
-    assert response.status_code == 400
-    assert "device identifier" in response.json()["detail"].lower()
+    assert response.status_code == 403
+    assert "do not own" in response.json()["detail"].lower()
 
 
-def test_demo_trade_history_route_returns_paginated_rows(monkeypatch) -> None:
+def test_demo_trade_history_route_returns_workspace_paginated_rows(monkeypatch) -> None:
     from app import demo_trading
 
-    write_token = "test-demo-write-token-with-more-than-24-chars"
-    monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
+    headers = _enable_workspace_auth(monkeypatch)
     expected = {
         "status": "ok", "count": 3,
         "items": [{"id": 3, "symbol": "XAUUSD", "status": "CLOSED"}],
@@ -906,22 +920,20 @@ def test_demo_trade_history_route_returns_paginated_rows(monkeypatch) -> None:
     }
     monkeypatch.setattr(
         demo_trading, "list_demo_trade_history",
-        lambda limit, offset, device_id: {**expected, "limit": limit, "offset": offset},
+        lambda limit, offset: {**expected, "limit": limit, "offset": offset},
     )
     response = client.get(
-        "/api/v1/demo/trades/history?limit=2&offset=2",
-        headers={"X-Demo-Write-Token": write_token, "X-TradeSight-Device-ID": "2af81a9e-4b1d-4f63-8a12-57cde3958d21"},
+        "/api/v1/demo/trades/history?limit=2&offset=2", headers=headers,
     )
     assert response.status_code == 200
     assert response.json() == expected
 
 
-def test_demo_sizing_preview_accepts_configured_write_key(monkeypatch) -> None:
+def test_demo_sizing_preview_uses_the_selected_workspace_account(monkeypatch) -> None:
     from app import demo_trading
 
-    write_token = "test-demo-write-token-with-more-than-24-chars"
-    monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
-    monkeypatch.setattr(demo_trading, "get_demo_account", lambda device_id: {
+    headers = _enable_workspace_auth(monkeypatch)
+    monkeypatch.setattr(demo_trading, "get_demo_account", lambda: {
         "status": "ok",
         "currency": "NGN",
         "balance": 300000.0,
@@ -939,7 +951,7 @@ def test_demo_sizing_preview_accepts_configured_write_key(monkeypatch) -> None:
 
     response = client.get(
         "/api/v1/demo/sizing-preview?symbol=XAUUSD&side=BUY&entry=4200&stop_loss=4190",
-        headers={"X-Demo-Write-Token": write_token, "X-TradeSight-Device-ID": "2af81a9e-4b1d-4f63-8a12-57cde3958d21"},
+        headers=headers,
     )
 
     assert response.status_code == 200
@@ -949,19 +961,14 @@ def test_demo_sizing_preview_accepts_configured_write_key(monkeypatch) -> None:
     assert payload["preview"] == {"status": "PASS", "symbol": "XAUUSD"}
 
 
-def test_legacy_demo_api_header_remains_compatible_with_write_token(monkeypatch) -> None:
-    from app import demo_trading
-
+def test_legacy_demo_api_header_cannot_authorize_a_workspace_request(monkeypatch) -> None:
     monkeypatch.setenv("DEMO_WRITE_TOKEN", "test-demo-write-token-with-more-than-24-chars")
-    monkeypatch.setattr(demo_trading, "get_demo_account", lambda device_id: {"status": "ok"})
-
     response = client.get(
         "/api/v1/demo/account",
-        headers={"X-Demo-API-Token": "test-demo-write-token-with-more-than-24-chars", "X-TradeSight-Device-ID": "2af81a9e-4b1d-4f63-8a12-57cde3958d21"},
+        headers={"X-Demo-API-Token": "test-demo-write-token-with-more-than-24-chars",
+                 "X-TradeSight-Workspace": "workspace-test"},
     )
-
-    assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    assert response.status_code == 401
 
 
 def test_internal_market_batch_cache_coalesces_concurrent_scans_and_returns_copies(monkeypatch) -> None:
@@ -1281,20 +1288,15 @@ def test_legacy_api_and_reset_tokens_cannot_authorize_shared_demo_access(monkeyp
         headers={"X-Demo-Write-Token": "separate-reset-secret-with-more-than-24-chars"},
     )
 
-    assert legacy_api_response.status_code == 503
-    assert reset_response.status_code == 503
-    assert "DEMO_WRITE_TOKEN" in legacy_api_response.json()["detail"]
+    assert legacy_api_response.status_code == 401
+    assert reset_response.status_code == 401
 
 
-def test_demo_write_token_cannot_authorize_destructive_reset(monkeypatch) -> None:
-    write_token = "test-demo-write-token-with-more-than-24-chars"
-    monkeypatch.setenv("DEMO_WRITE_TOKEN", write_token)
+def test_workspace_session_still_requires_a_separate_reset_token(monkeypatch) -> None:
+    headers = _enable_workspace_auth(monkeypatch)
     monkeypatch.delenv("DEMO_RESET_TOKEN", raising=False)
 
-    response = client.post(
-        "/api/v1/demo/reset",
-        headers={"X-Demo-Reset-Token": write_token},
-    )
+    response = client.post("/api/v1/demo/reset", headers=headers)
 
     assert response.status_code == 503
     assert "DEMO_RESET_TOKEN" in response.json()["detail"]
