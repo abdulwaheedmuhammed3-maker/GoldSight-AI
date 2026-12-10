@@ -3094,7 +3094,7 @@ export default function App() {
       active = false
       handles.forEach(handle => { void handle.remove() })
     }
-  }, [])
+  }, [activeWorkspaceId])
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || !overlayEnabled) return
