@@ -103,6 +103,8 @@ DEMO_WRITE_TOKEN_MIN_LENGTH = 24
 
 def _require_workspace_demo_scope(session_token: str | None, workspace_id: str | None):
     """Authenticate a real user and prove ownership of the requested workspace."""
+    if not session_token:
+        raise HTTPException(status_code=401, detail="Sign in with your TradeSight name and PIN.")
     try:
         user = authenticate_session(session_token)
     except (PermissionError, RuntimeError) as exc:
@@ -1986,7 +1988,7 @@ def setup_history(
 ):
     _user, _workspace, scope = _require_workspace_demo_scope(x_demo_write_token, x_tradesight_workspace)
     if not database_configured():
-        raise HTTPException(status_code=503, detail="Persistent setup history is not configured.")
+        raise HTTPException(status_code=503, detail="Persistent setup history is not configured. Set DATABASE_URL to a persistent PostgreSQL database.")
     try:
         with scope:
             items = list_setups(limit, offset)
@@ -2077,7 +2079,7 @@ def setup_performance(
         return {
             "status": "ok",
             "records_scanned": len(items),
-            "scope": "Most recent saved market setups; outcome records are shared market facts.",
+            "scope": "Most recent saved market setups; outcome records are shared market facts, bounded by limit.",
             **summary,
         }
     except Exception as exc:
