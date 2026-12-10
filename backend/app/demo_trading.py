@@ -1976,12 +1976,7 @@ def process_demo_quote_management_batch() -> dict[str, Any]:
     if not database_configured():
         return {"duration_seconds": 0.0, "item_durations_seconds": [], "symbols": [], "status": "DISABLED"}
     with psycopg.connect(_database_url(), connect_timeout=8, row_factory=dict_row) as conn:
-        devices = conn.execute("SELECT device_id FROM goldsight_demo_devices ORDER BY created_at,device_id").fetchall()
-        symbols: set[str] = set()
-        for device in devices:
-            _set_device_scope(conn, str(device["device_id"]))
-            symbols.update(get_demo_management_symbols(_connection=conn))
-        ordered = sorted(symbols)
+        ordered = get_demo_management_symbols(_connection=conn)
         if not ordered:
             return {"duration_seconds": round(perf_counter() - started, 3), "item_durations_seconds": [], "symbols": [], "status": "IDLE"}
         items = [
