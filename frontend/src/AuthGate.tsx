@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode, type FormEvent, type CSSProperties } from 'react'
 import { Capacitor } from '@capacitor/core'
+import { SplashScreen } from '@capacitor/splash-screen'
 import {
   biometricUnlockStatus, authenticateBiometricUnlock,
   enableBiometricUnlock, disableBiometricUnlock,
@@ -35,6 +36,14 @@ export default function AuthGate({ children }: Props) {
   const [biometricLocked, setBiometricLocked] = useState(false)
 
   useEffect(() => {
+    // The native launch screen is configured not to auto-hide. AuthGate now
+    // owns the first visible UI, so dismiss it here rather than waiting for
+    // App (which is intentionally not mounted until authentication succeeds).
+    if (Capacitor.isNativePlatform()) {
+      void SplashScreen.hide().catch((error) => {
+        console.warn('TradeSight native splash could not be dismissed by AuthGate:', error)
+      })
+    }
     let mounted = true
     void (async () => {
       try {
