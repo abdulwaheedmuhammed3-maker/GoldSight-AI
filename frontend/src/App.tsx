@@ -2473,7 +2473,7 @@ export default function App() {
   }
 
   const resetDemo = async () => {
-    if (!window.confirm('Reset this workspace’s local demo account to its chosen starting balance and clear its demo trades and setup history?')) return
+    if (!window.confirm('Reset this workspace’s local demo account to its chosen starting balance and clear its executed demo trades? Saved setups will remain in Setup History.')) return
     setDemoBusy(true)
     try {
       const response = await demoApiFetch(`${API}/api/v1/demo/reset`, { method: 'POST' })
@@ -2580,6 +2580,7 @@ export default function App() {
               quote.status === 'LIVE' &&
               typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0 &&
               Number.isFinite(sourceTimeMs) && ageMs >= -5_000 && ageMs <= maximumAgeMs
+            if (live) await saveLocalQuote(marketSymbol, quote)
             if (!cancelled) rememberSharedProviderQuote(marketSymbol, { ...quote, status: live ? 'LIVE' : 'OFFLINE' })
           } catch {
             if (!cancelled) rememberSharedProviderQuote(marketSymbol, {
