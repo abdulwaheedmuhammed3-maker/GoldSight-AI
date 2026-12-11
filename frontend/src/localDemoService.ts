@@ -233,7 +233,12 @@ export async function recordLocalSetup(item: Record<string, any>): Promise<Local
     stop_loss: Number(item.stop_loss ?? item.stopLoss),
     take_profits: takeProfits,
     confidence: Number(item.confidence),
-    status: existing?.status || item.setup_status || item.lifecycle_status || "DETECTED",
+    // Signal direction (BUY/SELL) is not the setup lifecycle status.
+    status: existing?.status || (
+      ["DETECTED", "ACTIVE"].includes(String(item.lifecycle_status || item.setup_status || "").toUpperCase())
+        ? String(item.lifecycle_status || item.setup_status).toUpperCase()
+        : "DETECTED"
+    ),
     targetsHit: existing?.targetsHit || [],
     demoExecutionStatus: existing?.demoExecutionStatus || "NOT_EVALUATED",
     createdAt,
@@ -266,6 +271,7 @@ async function openLocalTrade(setupId: string | number, quote: Quote, automatic:
   const status = String(setup.status || "DETECTED").toUpperCase();
   if (!["DETECTED", "ACTIVE"].includes(status)) fail("This setup has already reached TP/SL or was invalidated.");
   const symbol = String(setup.symbol).toUpperCase(), side = String(setup.side).toUpperCase();
+  if (!Number.isFinite(Number(setup.confidence)) || Number(setup.confidence) < 80) fail("This setup's signal score must be at least 80 to enter the V1 Trading Account.");
   if (quote.status !== "LIVE" || getQuoteAge(quote) > 60_000) fail("A fresh live market quote is required.");
   if (setup.provider && quote.provider && setup.provider !== quote.provider) fail("The live quote provider does not match this setup's provider.");
   const entry = Number(setup.entry), stop = Number(setup.stop_loss);
