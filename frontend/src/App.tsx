@@ -1,6 +1,5 @@
 import { Capacitor } from '@capacitor/core'
 import { SplashScreen } from '@capacitor/splash-screen'
-import { PushNotifications, type Token } from '@capacitor/push-notifications'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import { registerPlugin } from '@capacitor/core'
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
@@ -3073,7 +3072,7 @@ export default function App() {
           if (!response.ok) throw new Error('Could not sync the existing device subscription with TradeSight.')
           if (!cancelled) {
             setPushEnabled(true)
-            setPushStatus('This device is connected. Category approvals are controlled separately below.')
+            setPushStatus('Local notification permission is enabled. Category preferences are saved on this device.')
           }
         } catch (error) {
           if (!cancelled) {
@@ -3100,7 +3099,7 @@ export default function App() {
         if (active) {
           setPushEnabled(true)
           setPushConnectBusy(false)
-          setPushStatus('This Android device is connected to Firebase notifications.')
+          setPushStatus('Local Android notifications are enabled.')
         }
       } catch (error) {
         if (active) {
@@ -3249,11 +3248,11 @@ export default function App() {
         setOverlayStatus('Floating panel stopped.')
         return
       }
-      const notificationPermission = await PushNotifications.checkPermissions()
-      if (notificationPermission.receive !== 'granted') {
-        const requested = await PushNotifications.requestPermissions()
-        if (requested.receive !== 'granted') {
-          setOverlayStatus('Allow TradeSight notifications so the Trading Account spotlight can stay in your notification panel.')
+      const notificationPermission = await LocalNotifications.checkPermissions()
+      if (notificationPermission.display !== 'granted') {
+        const requested = await LocalNotifications.requestPermissions()
+        if (requested.display !== 'granted') {
+          setOverlayStatus('Allow TradeSight local notifications so the Trading Account spotlight can stay in your notification panel.')
           return
         }
       }
@@ -3279,138 +3278,71 @@ export default function App() {
   }
 
   const updatePushPreference = async (category: 'setups' | 'stocks' | 'news' | 'tech_news' | 'web_development' | 'ai_news' | 'remote_jobs', enabled: boolean, newsKey?: keyof typeof pushPreferences.news) => {
-    let next = pushPreferences
+    let next = pushPreferences;
     if (category === 'news') {
-      if (!newsKey) return
-      next = { ...pushPreferences, news: { ...pushPreferences.news, [newsKey]: enabled } }
-    } else if (category === 'setups') {
-      next = { ...pushPreferences, setups: enabled }
-    } else if (category === 'stocks') {
-      next = { ...pushPreferences, stocks: enabled }
-    } else {
-      next = { ...pushPreferences, [category]: enabled }
-    }
-    setPushPreferences(next)
+      if (!newsKey) return;
+      next = { ...pushPreferences, news: { ...pushPreferences.news, [newsKey]: enabled } };
+    } else if (category === 'setups') next = { ...pushPreferences, setups: enabled };
+    else if (category === 'stocks') next = { ...pushPreferences, stocks: enabled };
+    else next = { ...pushPreferences, [category]: enabled };
+    setPushPreferences(next);
     try {
-      window.localStorage.setItem('tradesight-push-preferences', JSON.stringify(next))
-      if (Capacitor.isNativePlatform()) {
-        if (!fcmTokenRef.current) return
-        const response = await demoApiFetch(`${API}/api/v1/push/fcm/register`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: fcmTokenRef.current, preferences: next })
-        })
-        const result = await response.json().catch(() => ({}))
-        if (!response.ok) throw new Error(result.detail || 'Could not sync notification preferences.')
-        setPushStatus('Your notification choices have been saved for this Android device.')
-        return
-      }
-      if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
-      const registration = await navigator.serviceWorker.register('/sw.js')
-      const subscription = await registration.pushManager.getSubscription()
-      if (!subscription) return
-      const response = await demoApiFetch(`${API}/api/v1/push/subscribe`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...subscription.toJSON(), preferences: next })
-      })
-      if (!response.ok) throw new Error('Could not sync notification preferences with the server.')
-      setPushStatus('Your notification choices have been saved for this device.')
-    } catch (error) {
-      setPushStatus(error instanceof Error ? error.message : 'Could not save notification preferences.')
+      window.localStorage.setItem('tradesight-push-preferences', JSON.stringify(next));
+      setPushStatus("Notification preferences saved on this device. Remote push subscriptions are disabled in local-only V1.");
+    } catch {
+      setPushStatus("This device could not save notification preferences.");
     }
-  }
+  };
 
   const enablePushNotifications = async () => {
-    if (pushConnectBusy || pushEnabled) return
-    setPushConnectBusy(true)
-    setPushStatus('Starting device notification connection…')
+    if (pushConnectBusy || pushEnabled) return;
+    setPushConnectBusy(true);
+    setPushStatus("Requesting Android local notification permission…");
     try {
-      if (Capacitor.isNativePlatform()) {
-        let permission = await PushNotifications.checkPermissions()
-        if (permission.receive !== 'granted') permission = await PushNotifications.requestPermissions()
-        let localPermission = await LocalNotifications.checkPermissions()
-        if (localPermission.display !== 'granted') localPermission = await LocalNotifications.requestPermissions()
-        if (permission.receive !== 'granted' || localPermission.display !== 'granted') {
-          setPushStatus('Android notification permission was not granted. Enable it in Android Settings to continue.')
-          setPushConnectBusy(false)
-          return
-        }
-        setPushStatus('Connecting this Android device to Firebase…')
-        await PushNotifications.register()
-        return
+      if (!Capacitor.isNativePlatform()) {
+        setPushStatus("Install the Android APK to use device-local notifications.");
+        return;
       }
-      if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-        setPushStatus('This browser does not support web push. Install/open TradeSight in Chrome on Android.')
-        return
+      let permission = await LocalNotifications.checkPermissions();
+      if (permission.display !== "granted") permission = await LocalNotifications.requestPermissions();
+      if (permission.display !== "granted") {
+        setPushEnabled(false);
+        setPushStatus("Android notification permission was not granted.");
+        return;
       }
-      const permission = await Notification.requestPermission()
-      if (permission !== 'granted') {
-        setPushStatus('Notification permission was not granted.')
-        setPushConnectBusy(false)
-        return
-      }
-      const keyResponse = await fetch(`${API}/api/v1/push/public-key`, { cache: 'no-store' })
-      const keyJson = await keyResponse.json()
-      if (!keyResponse.ok || !keyJson.enabled || !keyJson.public_key) throw new Error(keyJson.note || 'Web Push is not fully configured on the server yet.')
-      const decodeKey = (value: string) => {
-        const padding = '='.repeat((4 - value.length % 4) % 4)
-        const raw = atob((value + padding).replace(/-/g, '+').replace(/_/g, '/'))
-        return Uint8Array.from(raw, char => char.charCodeAt(0))
-      }
-      const registration = await navigator.serviceWorker.register('/sw.js')
-      const existingSubscription = await registration.pushManager.getSubscription()
-      const subscription = existingSubscription || await registration.pushManager.subscribe({
-        userVisibleOnly: true, applicationServerKey: decodeKey(keyJson.public_key)
-      })
-      const saveResponse = await demoApiFetch(`${API}/api/v1/push/subscribe`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...subscription.toJSON(), preferences: pushPreferences })
-      })
-      if (!saveResponse.ok) {
-        const error = await saveResponse.json().catch(() => ({}))
-        throw new Error(error.detail || 'Could not save this device subscription.')
-      }
-      setPushEnabled(true)
-      setPushStatus('This device is subscribed to trading setup and news alerts.')
-      setPushConnectBusy(false)
+      setPushEnabled(true);
+      setPushStatus("Android local notification permission is enabled. Notification preferences are stored on this device.");
     } catch (error) {
-      setPushStatus(error instanceof Error ? error.message : 'Could not enable push notifications.')
-      setPushConnectBusy(false)
+      setPushStatus(error instanceof Error ? error.message : "Could not enable local notifications.");
+    } finally {
+      setPushConnectBusy(false);
     }
-  }
+  };
 
   const sendPushTest = async () => {
-    setPushTestBusy(true)
-    setPushStatus('Sending a test notification to this device…')
+    setPushTestBusy(true);
+    setPushStatus("Scheduling a local test notification…");
     try {
-      if (Capacitor.isNativePlatform()) {
-        if (!fcmTokenRef.current) throw new Error('This Android device has not registered with Firebase yet. Tap Connect notifications first.')
-        const response = await demoApiFetch(`${API}/api/v1/push/fcm/test`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: fcmTokenRef.current })
-        })
-        const result = await response.json().catch(() => ({}))
-        if (!response.ok) throw new Error(result.detail || 'Firebase test notification failed.')
-        setPushStatus('Firebase accepted the test message. If TradeSight is open, it should now appear as a foreground notification; otherwise check Android notification history.')
-      } else {
-        if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('This browser does not support Web Push.')
-        const registration = await navigator.serviceWorker.register('/sw.js')
-        const subscription = await registration.pushManager.getSubscription()
-        if (!subscription) throw new Error('No device subscription found. Enable browser notifications again.')
-        const response = await demoApiFetch(`${API}/api/v1/push/test`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(subscription)
-        })
-        const result = await response.json().catch(() => ({}))
-        if (!response.ok) throw new Error(result.detail || 'The test notification could not be sent.')
-        setPushStatus('Test notification accepted by the push provider. Check your notification shade.')
-      }
+      if (!Capacitor.isNativePlatform()) throw new Error("Local test notifications are available in the Android APK only.");
+      const permission = await LocalNotifications.checkPermissions();
+      if (permission.display !== "granted") throw new Error("Enable Android local notification permission first.");
+      await LocalNotifications.schedule({
+        notifications: [{
+          id: Math.floor(Date.now() % 2147483000),
+          title: "TradeSight local notification",
+          body: "Android local notification delivery is working on this device.",
+          channelId: "tradesight-local-alerts",
+          schedule: { at: new Date(Date.now() + 1000) },
+          sound: "default",
+        }],
+      });
+      setPushStatus("Local test notification scheduled. Preferences remain on this device.");
     } catch (error) {
-      setPushStatus(error instanceof Error ? error.message : 'Could not send the test notification.')
+      setPushStatus(error instanceof Error ? error.message : "Could not schedule a local test notification.");
     } finally {
-      setPushTestBusy(false)
+      setPushTestBusy(false);
     }
-  }
+  };
 
   const todayLagosKey = lagosDayKey(new Date())
   const todaysTopSetups = useMemo(() => [...history]
@@ -4313,7 +4245,7 @@ export default function App() {
         </div>
         <p className="muted">Every option starts OFF. Africa means African countries outside Nigeria. Android/browser permission is separate from these approvals.</p>
       </div>
-      <button className="refresh" onClick={() => void enablePushNotifications()} disabled={pushEnabled || pushConnectBusy}>{pushEnabled ? 'Android push connected' : pushConnectBusy ? 'Connecting this device…' : 'Connect this device for push notifications'}</button>
+      <button className="refresh" onClick={() => void enablePushNotifications()} disabled={pushEnabled || pushConnectBusy}>{pushEnabled ? 'Android push connected' : pushConnectBusy ? 'Connecting this device…' : 'Enable local notifications'}</button>
       <button className="refresh" onClick={() => void sendPushTest()} disabled={!pushEnabled || pushTestBusy}>{pushTestBusy ? 'Sending test…' : 'Send test notification'}</button>
 
     
