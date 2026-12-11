@@ -466,10 +466,11 @@ def _apply_required_timeframe_context(
     *,
     timeframe: str,
 ) -> dict:
-    """Attach M/W/D/4H confluence without vetoing a confirmed zone reaction.
+    """Attach M/W/D/4H context without changing confirmed setup eligibility.
 
     Supply/demand and support/resistance define setup location and entry trigger.
-    The higher-timeframe trends remain context and confidence inputs only.
+    The 1W/4H readings remain visible context and never veto or reduce the setup
+    score. The immediate parent timeframe is already considered by market analysis.
     """
     result = dict(signal)
     diagnostics = {
@@ -548,13 +549,6 @@ def _apply_required_timeframe_context(
             reasons = list(result.get("reasons") or [])
             reasons.extend(note for note in context_notes if note not in reasons)
             result["reasons"] = reasons
-            try:
-                confidence = float(result.get("confidence"))
-                if math.isfinite(confidence):
-                    penalty = (8 if not weekly_aligned else 0) + (4 if not four_hour_aligned else 0)
-                    result["confidence"] = max(45, confidence - penalty)
-            except (TypeError, ValueError, OverflowError):
-                pass
     else:
         pending = list(result.get("pending_conditions") or [])
         pending.extend(note for note in context_notes if note not in pending)
@@ -603,9 +597,10 @@ def _apply_v1_trade_quality_gates(
 
     The 1W, 4H, 1H, 15M and 5M readings remain visible as directional context.
     No fixed number of timeframes is required to agree. A confirmed setup needs
-    a directionally matching liquidity sweep, BOS/CHoCH and the original V1
-    rule-alignment score floor (>=65). Trading Account entries separately require
-    a score strictly above 80 in demo_trading.py. Neither score is a win probability.
+    a completed reaction at its selected active zone and the original V1 score
+    floor (>=65). Liquidity sweeps and BOS/CHoCH strengthen the score but are not
+    separate hard gates. Trading Account entries separately require a score
+    strictly above 80 in demo_trading.py. Neither score is a win probability.
     """
     required_timeframes = ("1w", "4h", "1h", "15m", "5m")
     readings: dict[str, dict[str, str]] = {}
@@ -640,6 +635,8 @@ def _apply_v1_trade_quality_gates(
         ]
         structure = signal.get("structure_evidence") if isinstance(signal.get("structure_evidence"), dict) else {}
         sweep = signal.get("liquidity_sweep_evidence") if isinstance(signal.get("liquidity_sweep_evidence"), dict) else {}
+        zone_reaction = signal.get("zone_reaction_evidence") if isinstance(signal.get("zone_reaction_evidence"), dict) else {}
+        has_zone_reaction = zone_reaction.get("confirmed") is True
         has_structure_shift = bool(
             structure.get("bullish_bos" if side == "BUY" else "bearish_bos")
             or structure.get("bullish_choch" if side == "BUY" else "bearish_choch")
@@ -676,10 +673,8 @@ def _apply_v1_trade_quality_gates(
         score_passed = math.isfinite(score) and score >= minimum_confidence
         trading_account_score_passed = is_actionable_signal_score(signal.get("confidence"))
         blockers: list[str] = []
-        if not has_liquidity_sweep:
-            blockers.append("A directionally matching liquidity sweep is required before a V1 entry.")
-        if not has_structure_shift:
-            blockers.append("A directionally matching BOS or CHoCH is required before a V1 entry.")
+        if not has_zone_reaction:
+            blockers.append("A completed rejection or sweep-and-reclaim at the selected active zone is required.")
         if not score_passed:
             blockers.append(
                 f"Signal alignment score must be at least {minimum_confidence:g} to confirm a V1 setup."
@@ -707,14 +702,22 @@ def _apply_v1_trade_quality_gates(
                     "aligned_timeframes": aligned,
                     "observed_timeframes": list(required_timeframes),
                 },
+                "zone_reaction": {
+                    "passed": has_zone_reaction,
+                    "required": True,
+                    "evidence": zone_reaction,
+                },
                 "liquidity_sweep": {
                     "passed": has_liquidity_sweep,
+                    "required": False,
+                    "role": "SUPPORTING_EVIDENCE",
                     "required_direction": side,
                     "evidence": sweep,
                 },
                 "structure_shift": {
                     "passed": has_structure_shift,
-                    "required": "directionally matching BOS or CHoCH",
+                    "required": False,
+                    "role": "SUPPORTING_EVIDENCE",
                     "evidence": structure,
                 },
                 "minimum_confidence": {
