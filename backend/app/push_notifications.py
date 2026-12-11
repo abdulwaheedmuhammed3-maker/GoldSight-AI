@@ -497,6 +497,11 @@ def _trade_outcome_notification_content(event: dict[str, Any]) -> tuple[str, str
 def queue_trade_outcome_notification(conn, event: dict[str, Any]) -> None:
     """Write the outcome event to the notification outbox in the same DB transaction."""
     event_key, title, body, payload = _trade_outcome_notification_content(event)
+    payload = {
+        **payload,
+        "delivery_mode": "DEVICE_LOCAL_ONLY",
+        "remote_push_suppressed": True,
+    }
     conn.execute(
         """INSERT INTO goldsight_notifications (event_key, title, body, payload, created_at)
            VALUES (%s, %s, %s, %s::jsonb, %s)
