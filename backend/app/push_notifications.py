@@ -131,6 +131,25 @@ def save_subscription(subscription: dict[str, Any], workspace_id: str | None = N
         conn.commit()
 
 
+def _mark_notification_device_local_only(conn, event_key: str, payload: dict[str, Any]) -> None:
+    """Persist the audit event but prevent legacy server push retries.
+
+    V1 and V2 now create trading alerts through their own device-local
+    notification services. Backend push delivery for setup/trade events can
+    otherwise broadcast market signals or server-side trades to devices that
+    do not hold those records locally.
+    """
+    local_payload = dict(payload)
+    local_payload["delivery_mode"] = "DEVICE_LOCAL_ONLY"
+    local_payload["remote_push"] = "DISABLED"
+    conn.execute(
+        """UPDATE goldsight_notifications
+           SET payload=%s::jsonb, remote_delivery_disabled_at=%s
+           WHERE event_key=%s AND remote_delivery_disabled_at IS NULL""",
+        (json.dumps(local_payload), datetime.now(timezone.utc), event_key),
+    )
+
+
 def _preference_enabled(subscription: dict[str, Any], category: str) -> bool:
     """Category approvals are device-specific and default to denied."""
     preferences = subscription.get("preferences") or {}
@@ -308,7 +327,7 @@ def queue_setup_notification(
 
 
 def _send_setup_notification_once(symbol: str, timeframe: str, signal: dict[str, Any], order_type: str | None = None) -> int:
-    """Persist once; retry delivery until at least one subscribed device accepts the push."""
+    """Persist setup alerts for history; live delivery is handled on each device."""
     if not database_configured():
         return 0
     signal_time = signal.get("signal_time") or ""
@@ -316,103 +335,48 @@ def _send_setup_notification_once(symbol: str, timeframe: str, signal: dict[str,
     order_type = order_type or signal.get("order_type") or f"{str(side or 'UPDATE').upper()} MARKET"
     event_key = f"{symbol}:{timeframe}:{side}:{order_type}:{signal_time}"
     entry = signal.get("entry")
-    sl = signal.get("stop_loss")
-    tps = signal.get("take_profits") or []
-    upper_symbol = str(symbol or "").upper().replace("/", "").replace("_", "")
+    stop_loss = signal.get("stop_loss")
+    take_profits = signal.get("take_profits") or []
     title, body = _format_setup_notification_content(
-        symbol, order_type, timeframe, entry, sl, tps,
+        symbol, order_type, timeframe, entry, stop_loss, take_profits,
     )
     payload = {
-        "event_key": event_key, "symbol": symbol, "timeframe": timeframe, "side": side, "order_type": order_type,
-        "entry": entry, "stop_loss": sl, "take_profits": tps,
-        "confidence": signal.get("confidence"), "signal_time": signal_time,
-        "setup_id": signal.get("setup_id"), "signal_key": signal.get("signal_key"),
-        "reasons": signal.get("reasons") or [], "invalidation": signal.get("invalidation"),
+        "event_key": event_key,
+        "type": "SETUP",
+        "symbol": symbol,
+        "timeframe": timeframe,
+        "side": side,
+        "order_type": order_type,
+        "entry": entry,
+        "stop_loss": stop_loss,
+        "take_profits": take_profits,
+        "confidence": signal.get("confidence"),
+        "signal_time": signal_time,
+        "setup_id": signal.get("setup_id"),
+        "signal_key": signal.get("signal_key"),
+        "reasons": signal.get("reasons") or [],
+        "invalidation": signal.get("invalidation"),
+        "delivery_mode": "DEVICE_LOCAL_ONLY",
+        "remote_push": "DISABLED",
     }
     with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
-        conn.execute("""
-            INSERT INTO goldsight_notifications (event_key, title, body, payload, created_at)
-            VALUES (%s, %s, %s, %s::jsonb, %s)
-            ON CONFLICT (event_key) DO NOTHING
-        """, (event_key, title, body, json.dumps(payload), datetime.now(timezone.utc)))
+        conn.execute(
+            """INSERT INTO goldsight_notifications (event_key, title, body, payload, created_at)
+               VALUES (%s, %s, %s, %s::jsonb, %s)
+               ON CONFLICT (event_key) DO NOTHING""",
+            (event_key, title, body, json.dumps(payload), datetime.now(timezone.utc)),
+        )
         row = conn.execute(
-            "SELECT push_sent_at FROM goldsight_notifications WHERE event_key = %s FOR UPDATE",
+            """SELECT push_sent_at, remote_delivery_disabled_at
+               FROM goldsight_notifications WHERE event_key=%s FOR UPDATE""",
             (event_key,),
         ).fetchone()
-        if not row or row["push_sent_at"] is not None:
+        if not row or row.get("push_sent_at") is not None or row.get("remote_delivery_disabled_at") is not None:
             conn.commit()
             return 0
-
-        # Per-instrument cooldown: allow one setup push every 20 minutes
-        # for each symbol independently. Other instruments are unaffected.
-        conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"setup-push-cooldown:{upper_symbol}",))
-        latest_delivery = conn.execute(
-            """
-            SELECT MAX(push_sent_at) AS latest
-            FROM goldsight_notifications
-            WHERE push_sent_at IS NOT NULL
-              AND payload->>'symbol' = %s
-              AND event_key NOT LIKE 'news:'
-            """,
-            (symbol,),
-        ).fetchone()
-        latest_sent_at = latest_delivery.get("latest") if latest_delivery else None
-        if latest_sent_at and latest_sent_at > datetime.now(timezone.utc) - timedelta(minutes=20):
-            conn.commit()
-            return 0
-
-        subscriptions = conn.execute("SELECT endpoint, subscription FROM goldsight_push_subscriptions").fetchall()
+        _mark_notification_device_local_only(conn, event_key, payload)
         conn.commit()
-    fcm_sent = 0
-    try:
-        from app.fcm_notifications import send_to_devices
-        fcm_sent = send_to_devices(
-            title, body,
-            {"type": "SETUP", "url": f"/?setup={symbol}&tf={timeframe}", "symbol": symbol, "timeframe": timeframe, "side": str(side or ""), "order_type": order_type, "setup_id": signal.get("setup_id"), "signal_key": signal.get("signal_key")},
-            preference="setups",
-        )
-    except Exception:
-        import logging
-        logging.getLogger(__name__).exception("FCM setup alert delivery failed.")
-    if not subscriptions or not os.getenv("VAPID_PRIVATE_KEY") or not public_key():
-        if fcm_sent:
-            with psycopg.connect(_database_url()) as conn:
-                conn.execute(
-                    "UPDATE goldsight_notifications SET push_sent_at = %s WHERE event_key = %s AND push_sent_at IS NULL",
-                    (datetime.now(timezone.utc), event_key),
-                )
-                conn.commit()
-        return fcm_sent
-    try:
-        from pywebpush import webpush
-    except ImportError:
-        return 0
-    sent = 0
-    for subscription in subscriptions:
-        if not _preference_enabled(subscription["subscription"], "setups"):
-            continue
-        try:
-            encoded_signal_time = quote(signal_time, safe="")
-            webpush(
-                subscription_info=subscription["subscription"],
-                data=json.dumps({"title": title, "body": body, "url": f"/?setup={symbol}&tf={timeframe}&signal_time={encoded_signal_time}", "setup_id": signal.get("setup_id"), "signal_key": signal.get("signal_key")}),
-                vapid_private_key=_load_vapid_key(),
-                vapid_claims={"sub": os.getenv("VAPID_CLAIMS_EMAIL", "mailto:admin@goldsight.local")},
-                ttl=300,
-            )
-            sent += 1
-        except Exception as exc:
-            status = getattr(getattr(exc, "response", None), "status_code", None)
-            if status in (404, 410):
-                remove_subscription(subscription["endpoint"])
-    if sent or fcm_sent:
-        with psycopg.connect(_database_url()) as conn:
-            conn.execute(
-                "UPDATE goldsight_notifications SET push_sent_at = %s WHERE event_key = %s AND push_sent_at IS NULL",
-                (datetime.now(timezone.utc), event_key),
-            )
-            conn.commit()
-    return sent + fcm_sent
+    return 0
 
 
 def send_setup_notification(symbol: str, timeframe: str, signal: dict[str, Any], order_type: str | None = None) -> int:
@@ -565,20 +529,18 @@ def _workspaces_with_demo_setup(setup_id: Any, signal_key: str) -> list[str]:
 
 
 def _send_trade_outcome_notification_once(event: dict[str, Any]) -> int:
-    """Deliver TP/SL alerts only to workspaces that hold or queued the setup."""
+    """Persist the event; V1/V2 deliver trading alerts only on their own device."""
     if not database_configured():
         return 0
     try:
         event_key, title, body, payload = _trade_outcome_notification_content(event)
     except ValueError:
         return 0
-    symbol = str(event.get("symbol") or "").upper()
-    timeframe = str(event.get("timeframe") or "")
-    side = str(event.get("side") or "").upper()
-    event_type = str(event.get("event_type") or "").upper()
-    setup_id = event.get("setup_id")
-    signal_key = str(event.get("signal_key") or "")
-    workspace_ids = _workspaces_with_demo_setup(setup_id, signal_key)
+    payload = {
+        **payload,
+        "delivery_mode": "DEVICE_LOCAL_ONLY",
+        "remote_push": "DISABLED",
+    }
     with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
         conn.execute(
             """INSERT INTO goldsight_notifications (event_key, title, body, payload, created_at)
@@ -587,84 +549,17 @@ def _send_trade_outcome_notification_once(event: dict[str, Any]) -> int:
             (event_key, title, body, json.dumps(payload), datetime.now(timezone.utc)),
         )
         row = conn.execute(
-            "SELECT push_sent_at FROM goldsight_notifications WHERE event_key = %s FOR UPDATE",
+            """SELECT push_sent_at, remote_delivery_disabled_at
+               FROM goldsight_notifications WHERE event_key=%s FOR UPDATE""",
             (event_key,),
         ).fetchone()
-        if not row or row["push_sent_at"] is not None:
+        if not row or row.get("push_sent_at") is not None or row.get("remote_delivery_disabled_at") is not None:
             conn.commit()
             return 0
-        subscriptions = []
-        if workspace_ids:
-            _ensure_workspace_push_subscriptions(conn)
-            subscriptions = conn.execute(
-                """SELECT endpoint, subscription, workspace_id
-                   FROM goldsight_push_subscriptions WHERE workspace_id = ANY(%s)""",
-                (workspace_ids,),
-            ).fetchall()
+        _mark_notification_device_local_only(conn, event_key, payload)
         conn.commit()
+    return 0
 
-    url = f"/?setup={setup_id}" if setup_id is not None else "/"
-    fcm_sent = 0
-    try:
-        from app.fcm_notifications import send_to_devices
-        for workspace_id in workspace_ids:
-            fcm_sent += send_to_devices(
-                title, body,
-                {
-                    "type": "TRADE_OUTCOME", "event_type": event_type, "url": url,
-                    "symbol": symbol, "timeframe": timeframe, "side": side,
-                    "setup_id": setup_id, "signal_key": signal_key,
-                },
-                preference="setups", workspace_id=workspace_id,
-            )
-    except Exception:
-        import logging
-        logging.getLogger(__name__).exception("FCM trade-outcome notification delivery failed.")
-
-    web_sent = 0
-    if subscriptions and os.getenv("VAPID_PRIVATE_KEY") and public_key():
-        try:
-            from pywebpush import webpush
-            vapid_key = _load_vapid_key()
-        except ImportError:
-            vapid_key = None
-        except Exception:
-            import logging
-            logging.getLogger(__name__).exception("VAPID key unavailable for trade-outcome notification.")
-            vapid_key = None
-        if vapid_key is not None:
-            for subscription in subscriptions:
-                if not _preference_enabled(subscription["subscription"], "setups"):
-                    continue
-                try:
-                    webpush(
-                        subscription_info=subscription["subscription"],
-                        data=json.dumps({
-                            "title": title, "body": body, "url": url,
-                            "type": "TRADE_OUTCOME", "event_type": event_type,
-                            "setup_id": setup_id, "signal_key": signal_key,
-                        }),
-                        vapid_private_key=vapid_key,
-                        vapid_claims={"sub": os.getenv("VAPID_CLAIMS_EMAIL", "mailto:admin@goldsight.local")},
-                        ttl=86400,
-                    )
-                    web_sent += 1
-                except Exception as exc:
-                    status = getattr(getattr(exc, "response", None), "status_code", None)
-                    if status in (404, 410):
-                        remove_subscription(subscription["endpoint"], subscription.get("workspace_id"))
-                    else:
-                        import logging
-                        logging.getLogger(__name__).exception("Web Push trade-outcome delivery failed.")
-
-    if fcm_sent or web_sent:
-        with psycopg.connect(_database_url()) as conn:
-            conn.execute(
-                "UPDATE goldsight_notifications SET push_sent_at = %s WHERE event_key = %s AND push_sent_at IS NULL",
-                (datetime.now(timezone.utc), event_key),
-            )
-            conn.commit()
-    return fcm_sent + web_sent
 
 def send_trade_outcome_notification(event: dict[str, Any]) -> int:
     """Serialize each outcome event independently so retries cannot double-send."""
@@ -694,7 +589,9 @@ def retry_pending_trade_outcome_notifications(limit: int = 50) -> int:
             """SELECT payload FROM goldsight_notifications
                WHERE event_key LIKE 'trade-outcome:%%'
                  AND COALESCE(payload->>'event_type','') <> 'ACTIVE'
-                 AND push_sent_at IS NULL AND created_at >= %s
+                 AND push_sent_at IS NULL
+                 AND remote_delivery_disabled_at IS NULL
+                 AND created_at >= %s
                ORDER BY created_at DESC LIMIT %s""",
             (datetime.now(timezone.utc) - timedelta(days=7), max(1, min(limit, 100))),
         ).fetchall()

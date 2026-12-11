@@ -49,12 +49,34 @@ def test_notification_history_and_push_test_require_workspace_ownership():
         assert "_require_workspace_demo_scope(" in block, route
 
 
-def test_trade_outcome_pushes_are_filtered_to_workspaces_holding_the_setup():
-    push = _source("app/push_notifications.py")
+def test_setup_and_trade_outcome_alerts_are_device_local_not_server_broadcasts():
+    import_source = _source("app/push_notifications.py")
     fcm = _source("app/fcm_notifications.py")
-    assert "def _workspaces_with_demo_setup(" in push
-    assert "WHERE workspace_id = ANY(%s)" in push
-    assert "workspace_id=workspace_id" in push
+
+    setup = import_source[
+        import_source.index("def _send_setup_notification_once"):
+        import_source.index("\ndef send_setup_notification")
+    ]
+    trade = import_source[
+        import_source.index("def _send_trade_outcome_notification_once"):
+        import_source.index("\ndef send_trade_outcome_notification")
+    ]
+
+    for sender in (setup, trade):
+        assert "_mark_notification_device_local_only" in sender
+        assert "send_to_devices" not in sender
+        assert "webpush(" not in sender
+
+    assert "remote_delivery_disabled_at" in import_source
+    retry = import_source[
+        import_source.index("def retry_pending_trade_outcome_notifications"):
+        import_source.index("\ndef is_news_notification_eligible")
+    ]
+    assert "remote_delivery_disabled_at IS NULL" in retry
+
+    # Other native notification categories retain their registered-device path.
+    assert "def send_news_to_devices(" in fcm
+    assert "def send_to_devices(" in fcm
     assert "workspace_id: str | None = None" in fcm
     assert "WHERE workspace_id=%s" in fcm
     assert "workspace_id = EXCLUDED.workspace_id" in fcm
