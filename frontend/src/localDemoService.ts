@@ -247,7 +247,14 @@ export async function recordLocalSetup(item: Record<string, any>): Promise<Local
   const timeframe = String(item.timeframe || item.tf || "15m").toLowerCase();
   const side = String(item.side || item.status || "").toUpperCase();
   if (!symbol || !["BUY", "SELL"].includes(side)) return null;
-  const candleTime = String(item.signal_time || item.candleTime || item.time || new Date().toISOString());
+  const rawSignalTime = item.signal_time ?? item.candleTime ?? item.candle_time ?? item.time ?? new Date().toISOString();
+  const numericSignalTime = typeof rawSignalTime === "number" || /^\d{10,13}$/.test(String(rawSignalTime).trim())
+    ? Number(rawSignalTime)
+    : Number.NaN;
+  const signalTimeMs = Number.isFinite(numericSignalTime)
+    ? (numericSignalTime > 10_000_000_000 ? numericSignalTime : numericSignalTime * 1000)
+    : Date.parse(String(rawSignalTime));
+  const candleTime = Number.isFinite(signalTimeMs) ? new Date(signalTimeMs).toISOString() : String(rawSignalTime);
   const key = signalKey(symbol, timeframe, side, candleTime);
   const existing = (await v1DeviceData.listSetups(workspaceId)).find(setup => setup.signalKey === key);
   const takeProfits = targetsFrom(item.take_profits || item.takeProfits);
@@ -264,6 +271,7 @@ export async function recordLocalSetup(item: Record<string, any>): Promise<Local
     side,
     time: item.detected_at || candleTime,
     candleTime,
+    signal_time: candleTime,
     entry: Number(item.entry),
     stop_loss: Number(item.stop_loss ?? item.stopLoss),
     take_profits: takeProfits,
@@ -409,8 +417,20 @@ async function openLocalTrade(setupId: string | number, quote: Quote, automatic:
   const status = String(setup.status || "DETECTED").toUpperCase();
   if (!["DETECTED", "ACTIVE"].includes(status)) fail("This setup has already reached TP/SL or was invalidated.");
   const symbol = String(setup.symbol).toUpperCase(), side = String(setup.side).toUpperCase();
+  const timeframe = String(setup.timeframe || "").toLowerCase();
+  const maxSignalAgeSeconds: Record<string, number> = {
+    "5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1w": 604800,
+  };
+  const signalStamp = Date.parse(String(setup.signal_time || setup.candleTime || setup.time || ""));
+  const signalAge = (now() - signalStamp) / 1000;
+  const maxSignalAge = maxSignalAgeSeconds[timeframe];
+  if (!Number.isFinite(signalStamp) || maxSignalAge === undefined || signalAge < 0 || signalAge > maxSignalAge * 2) {
+    fail("This setup has expired. Take a current validated setup instead.");
+  }
   if (!Number.isFinite(Number(setup.confidence)) || Number(setup.confidence) < 80) fail("This setup's signal score must be at least 80 to enter the V1 Trading Account.");
   if (quote.status !== "LIVE" || getQuoteAge(quote) > 60_000) fail("A fresh live market quote is required.");
+  const quoteStamp = Date.parse(String(quote.updated_at || ""));
+  if (!Number.isFinite(quoteStamp) || quoteStamp <= signalStamp) fail("A fresh post-signal executable quote is required.");
   if (setup.provider && quote.provider && setup.provider !== quote.provider) fail("The live quote provider does not match this setup's provider.");
   const entry = Number(setup.entry), stop = Number(setup.stop_loss);
   const targets = targetsFrom(setup.take_profits);
