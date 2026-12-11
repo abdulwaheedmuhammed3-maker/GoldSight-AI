@@ -73,7 +73,7 @@ export default function AuthGate({ children }: Props) {
             return
           }
         }
-        setStartupMessage('Restoring your secure session…')
+        setStartupMessage('Restoring your local device profile…')
         const session = await restoreAuthSession()
         if (!mounted) return
         if (session) {
@@ -181,8 +181,10 @@ export default function AuthGate({ children }: Props) {
               setUser(session.user)
               setWorkspaces(session.workspaces)
               setSignedIn(true)
+            } else {
+              setMode(await hasLocalTradeSightProfile() ? "login" : "register")
+              setBiometricLocked(false)
             }
-            else setBiometricLocked(false)
           } catch (error) {
             setMessage(error instanceof Error ? error.message : 'Fingerprint unlock failed.')
           } finally { setBusy(false) }
@@ -273,7 +275,7 @@ export function BiometricUnlockControl() {
   return <div className="settings-group">
     <span>Fingerprint unlock</span>
     <p className="muted">{status.available
-      ? status.enabled ? 'Enabled. This Android device can unlock your saved session with its enrolled fingerprint.' : 'Use the enrolled fingerprint to unlock TradeSight on this Android device.'
+      ? status.enabled ? 'Enabled. This Android device can unlock the local TradeSight profile with its enrolled fingerprint.' : 'Use the enrolled fingerprint to unlock TradeSight on this Android device.'
       : 'No supported, enrolled fingerprint was detected on this device.'}</p>
     <button type="button" className="refresh" disabled={!status.available || busy} onClick={() => void toggle()}>
       {busy ? 'Verifying…' : status.enabled ? 'Disable fingerprint unlock' : 'Enable fingerprint unlock'}
