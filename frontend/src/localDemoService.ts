@@ -309,9 +309,11 @@ async function runEvaluateSetups(symbol: string, quote: Quote): Promise<void> {
       continue;
     }
 
-    const providerMatches = !setup.provider || !quote.provider ||
-      setup.provider === quote.provider ||
-      sameMarketProviderFamily(quote.provider, setup.provider);
+    const setupProvider = typeof setup.provider === "string" ? setup.provider : ""
+    const quoteProvider = typeof quote.provider === "string" ? quote.provider : ""
+    const providerMatches = !setupProvider || !quoteProvider ||
+      setupProvider === quoteProvider ||
+      sameMarketProviderFamily(quoteProvider, setupProvider)
     if (!providerMatches) {
       if (!entered) {
         await saveDemoExecutionState(
