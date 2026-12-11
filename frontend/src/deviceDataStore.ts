@@ -41,7 +41,7 @@ export class V1DeviceDataStore {
         if (!db.objectStoreNames.contains("setups")) {
           const store = db.createObjectStore("setups", { keyPath: "id" });
           store.createIndex("workspaceId", "workspaceId", { unique: false });
-          store.createIndex("signalKey", "signalKey", { unique: true });
+          store.createIndex("signalKey", "signalKey", { unique: false });
         }
         if (!db.objectStoreNames.contains("trades")) {
           const store = db.createObjectStore("trades", { keyPath: "id" });
