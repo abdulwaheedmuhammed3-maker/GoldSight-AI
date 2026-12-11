@@ -1648,9 +1648,9 @@ def _demo_pending_result(
         return "EXPIRED", reason or "The setup expired before it could be opened."
     if status == "PENDING":
         if open_count >= max_open_trades:
-            return "WAITING_FOR_CAPACITY", f"All {max_open_trades} demo trade slots are occupied."
+            return "WAITING_FOR_CAPACITY", reason or f"All {max_open_trades} demo trade slots are occupied."
         if same_symbol_open:
-            return "WAITING_FOR_SYMBOL", "A demo position for this instrument is already open."
+            return "WAITING_FOR_SYMBOL", reason or "A demo position for this instrument is already open."
         return "QUEUED", reason or "Setup is waiting for the next demo queue pass."
     if status == "TRIGGERED":
         return "TRIGGERED", reason or "The pending order was triggered."
