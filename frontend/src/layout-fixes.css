@@ -2769,6 +2769,9 @@ button.refresh,.refresh{border-color:var(--ref-line)!important}
   border-radius:17px;
   background:var(--trade-surface-raised,#10231c);
 }
+.history-row.history-trade-card .demo-trade-card-metrics {
+  grid-template-columns:repeat(2,minmax(0,1fr));
+}
 .history-row.history-trade-card > * {
   grid-column:1 / -1;
   min-width:0;
