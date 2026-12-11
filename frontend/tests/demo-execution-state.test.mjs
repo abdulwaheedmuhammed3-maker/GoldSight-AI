@@ -81,3 +81,46 @@ test("entry-triggered fresh broker quote reaches existing V1 safety gates", () =
     "AUTO_EXECUTION_READY",
   );
 });
+
+import { classifyUnenteredDemoOutcome } from "../src/demoExecutionState.js";
+
+test("a BUY quote already beyond TP1 is recorded as a missed entry gap, not pre-entry invalidation", () => {
+  const outcome = classifyUnenteredDemoOutcome({
+    entryTriggered: true,
+    stopHit: false,
+    firstTargetHit: true,
+  });
+  assert.equal(outcome.setupStatus, "VOID");
+  assert.equal(outcome.executionStatus, "MISSED_ENTRY_GAP");
+  assert.match(outcome.reason, /skipped instead of chasing/i);
+  assert.doesNotMatch(outcome.reason, /TP1 was reached before the planned entry triggered/i);
+});
+
+test("a Stop Loss touch below entry remains invalidated before entry", () => {
+  const outcome = classifyUnenteredDemoOutcome({
+    entryTriggered: false,
+    stopHit: true,
+    firstTargetHit: false,
+  });
+  assert.equal(outcome.setupStatus, "VOID");
+  assert.equal(outcome.executionStatus, "INVALIDATED_BEFORE_ENTRY");
+  assert.match(outcome.reason, /Stop Loss was reached before the planned entry triggered/i);
+});
+
+test("an entry/Stop Loss gap is skipped rather than falsely recorded as a pre-entry invalidation", () => {
+  const outcome = classifyUnenteredDemoOutcome({
+    entryTriggered: true,
+    stopHit: true,
+    firstTargetHit: false,
+  });
+  assert.equal(outcome.executionStatus, "MISSED_ENTRY_GAP");
+  assert.match(outcome.reason, /no safe executable entry could be confirmed/i);
+});
+
+test("a pending setup remains eligible when neither target nor Stop Loss has been reached", () => {
+  assert.equal(classifyUnenteredDemoOutcome({
+    entryTriggered: false,
+    stopHit: false,
+    firstTargetHit: false,
+  }), null);
+});
