@@ -20,9 +20,13 @@ export type AuthResponse = {
 };
 
 export function isReturningUserLaunch(): boolean { return returningUserAtLaunch; }
-export function markReturningUserLaunch(): void { returningUserAtLaunch = true; }
-export async function hasKnownTradeSightUser(): Promise<boolean> {
-  return Boolean(await v1DeviceData.getProfile());
+export function markReturningUserLaunch(): void {
+  returningUserAtLaunch = true;
+  try { window.localStorage.setItem("tradesight-known-user-v1", "1"); } catch {}
+}
+export function hasKnownTradeSightUser(): boolean {
+  try { return window.localStorage.getItem("tradesight-known-user-v1") === "1"; }
+  catch { return false; }
 }
 
 export async function saveAuthSession(response: AuthResponse, preferredWorkspaceId?: string): Promise<void> {
