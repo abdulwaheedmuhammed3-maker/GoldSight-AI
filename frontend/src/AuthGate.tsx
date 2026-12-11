@@ -81,9 +81,11 @@ export default function AuthGate({ children }: Props) {
           setUser(session.user)
           setWorkspaces(session.workspaces)
           setSignedIn(true)
+        } else {
+          setMode("register")
         }
       } catch {
-        if (mounted) setMessage('Could not restore your session. Sign in again.')
+        if (mounted) setMessage('Could not restore local data. Create or sign in to the account saved on this device.')
       } finally {
         if (mounted) setReady(true)
       }
@@ -95,7 +97,7 @@ export default function AuthGate({ children }: Props) {
     }
     const handleExpired = () => {
       setUser(null); setWorkspaces([]); setSignedIn(false)
-      setMessage('Your session expired. Sign in again with your name and PIN.')
+      setMessage('Your local session ended. Sign in with the name and PIN saved on this device.')
     }
     window.addEventListener('tradesight-sign-out', handleSignOut)
     window.addEventListener('tradesight-auth-expired', handleExpired)
@@ -211,7 +213,7 @@ export default function AuthGate({ children }: Props) {
       </div>
       <h1 style={{ margin: '0 0 8px', fontSize: 24 }}>{mode === 'login' ? 'Welcome back' : 'Create your account'}</h1>
       <p style={{ color: '#9aacc0', lineHeight: 1.55, margin: '0 0 20px', fontSize: 13 }}>
-        {mode === 'login' ? 'Sign in with your registered name and 4-digit PIN.' : 'Use your name and a private 4-digit PIN. No email or password required.'}
+        {mode === 'login' ? 'Sign in with the name and 4-digit PIN saved on this device.' : 'Your profile, PIN, workspaces and demo account are stored on this phone. No email or cloud account required.'}
       </p>
       <form onSubmit={submit} style={{ display: 'grid', gap: 14 }}>
         <label style={{ display: 'grid', gap: 7, fontSize: 13, color: '#cbd5e1', fontWeight: 700 }}>
@@ -225,12 +227,12 @@ export default function AuthGate({ children }: Props) {
         {mode === 'register' && <label style={{ display: 'grid', gap: 7, fontSize: 13, color: '#cbd5e1', fontWeight: 700 }}>
           Starting demo balance (NGN)
           <input style={inputStyle} type="number" inputMode="decimal" min="1" max="1000000000000" value={startingBalance} onChange={e => setStartingBalance(e.target.value)} required />
-          <small style={{ color: '#8496aa', lineHeight: 1.45, fontWeight: 400 }}>Your first workspace will start with this amount. Existing V1 account data will be preserved for the first registered owner.</small>
+          <small style={{ color: '#8496aa', lineHeight: 1.45, fontWeight: 400 }}>Your demo account will start with this amount and be stored only on this device. Android Clear storage removes it.</small>
         </label>}
         <button type="submit" disabled={busy} style={{ ...buttonStyle, opacity: busy ? .65 : 1, marginTop: 6 }}>{busy ? 'Please wait…' : mode === 'login' ? 'Sign in securely' : 'Create TradeSight account'}</button>
       </form>
       {message ? <p role="status" style={{ margin: '16px 0 0', color: '#fbbf24', fontSize: 13, lineHeight: 1.5 }}>{message}</p> : null}
-      <p style={{ color: '#73869b', fontSize: 11, lineHeight: 1.5, margin: '18px 0 0' }}>Use a PIN you do not use elsewhere. Five consecutive incorrect PIN attempts temporarily lock sign-in. Keep your PIN safe: there is no email-based recovery.</p>
+      <p style={{ color: '#73869b', fontSize: 11, lineHeight: 1.5, margin: '18px 0 0' }}>Your 4-digit PIN protects this device profile. There is no email or server-based recovery. Export a backup before clearing app storage or changing phones.</p>
     </section>
   </main>
 }
