@@ -738,7 +738,7 @@ def _apply_v1_trade_quality_gates(
         signal["trading_account_eligibility"] = {
             "passed": trading_account_score_passed,
             "minimum_required": MIN_ACTIONABLE_SIGNAL_SCORE,
-            "comparison_operator": ">",
+            "comparison_operator": ">="
         }
 
         if blockers:
