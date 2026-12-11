@@ -5,6 +5,19 @@ type Quote = { symbol?: string; status?: string; price?: number; bid?: number; a
 const now = () => Date.now();
 const accountKey = () => getActiveWorkspaceId() || "";
 
+function emitLocalAlert(title: string, body: string, type = "TRADE"): void {
+  if (typeof window === "undefined") return;
+  try {
+    const preferences = JSON.parse(window.localStorage.getItem("tradesight-push-preferences") || "{}");
+    if (preferences.setups !== true) return;
+    window.dispatchEvent(new CustomEvent("tradesight-local-alert", {
+      detail: { title, body, type },
+    }));
+  } catch {
+    // A notification preference read must never interrupt trade accounting.
+  }
+}
+
 function fail(message: string): never { throw new Error(message); }
 function round(value: number): number { return Math.round((value + Number.EPSILON) * 100) / 100; }
 function signalKey(symbol: string, timeframe: string, side: string, candleTime: string): string {
@@ -104,6 +117,7 @@ async function evaluateOpenTrades(symbol: string, quote: Quote): Promise<void> {
       pnl = partialPnl;
       closedAt = stamp;
       events.push({ event_type: "SL", price: stop, pnl: round(loss), occurred_at: stamp });
+      emitLocalAlert(symbol + " Stop Loss hit", "The local demo position was closed at its saved Stop Loss.", "TRADE");
       balanceChanged = true;
     } else {
       for (let index = 0; index < levels.length; index += 1) {
@@ -114,6 +128,7 @@ async function evaluateOpenTrades(symbol: string, quote: Quote): Promise<void> {
         if (!hit) break;
         reached.add(levelNumber);
         events.push({ event_type: "TP" + levelNumber, price: target, pnl: 0, occurred_at: stamp });
+        emitLocalAlert(symbol + " TP" + levelNumber + " hit", "The local demo position reached its saved take-profit level.", "TRADE");
         if (levelNumber === 3 || levelNumber === 4) {
           const fraction = levelNumber === 3 ? Math.min(0.5, remaining) : remaining;
           const rMultiple = levelNumber;
@@ -251,6 +266,9 @@ export async function recordLocalSetup(item: Record<string, any>): Promise<Local
     updatedAt: now(),
   };
   await v1DeviceData.saveSetup(setup);
+  if (!existing && setup.confidence >= 80) {
+    emitLocalAlert("New TradeSight setup", side + " " + symbol + " · " + timeframe, "TRADE");
+  }
   const account = await v1DeviceData.getAccount(workspaceId);
   if (account?.autoTrade) {
     const quote = await latestQuote(symbol);
