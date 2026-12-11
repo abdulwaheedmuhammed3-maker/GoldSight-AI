@@ -41,7 +41,7 @@ def test_v1_background_monitor_uses_workmanager_not_a_long_running_data_sync_ser
     assert "startForeground(" not in worker
 
 
-def test_v1_android_session_uses_keystore_backed_encryption_and_pin_fallback() -> None:
+def test_v1_android_session_uses_device_local_profile_and_biometric_gate() -> None:
     plugin = (
         REPOSITORY_ROOT / "frontend/android-native/SecureCredentialsPlugin.java"
     ).read_text(encoding="utf-8")
@@ -49,26 +49,29 @@ def test_v1_android_session_uses_keystore_backed_encryption_and_pin_fallback() -
         REPOSITORY_ROOT / "frontend/src/market-data/secure-credentials.ts"
     ).read_text(encoding="utf-8")
     auth_client = (REPOSITORY_ROOT / "frontend/src/authClient.ts").read_text(encoding="utf-8")
+    local_auth = (REPOSITORY_ROOT / "frontend/src/localAuth.ts").read_text(encoding="utf-8")
+    device_store = (REPOSITORY_ROOT / "frontend/src/deviceDataStore.ts").read_text(encoding="utf-8")
     demo_api = (REPOSITORY_ROOT / "frontend/src/demoApi.ts").read_text(encoding="utf-8")
     auth_gate = (REPOSITORY_ROOT / "frontend/src/AuthGate.tsx").read_text(encoding="utf-8")
 
-    assert "KeyGenParameterSpec" in plugin
-    assert "AES/GCM/NoPadding" in plugin
-    assert "DEMO_KEY_ALIAS" in plugin
-    assert "getDemoWriteToken" in plugin
-    assert "setDemoWriteToken" in plugin
-    assert "clearDemoWriteToken" in plugin
-    assert "readDemoWriteToken" in helper
-    assert "saveDemoWriteToken" in helper
-    assert "readSessionToken" in auth_client
-    assert "window.sessionStorage.setItem(SESSION_KEY, token)" in auth_client
-    assert "authenticatedFetch" in demo_api
-    assert "window.localStorage.setItem(LEGACY_TOKEN_KEY" not in demo_api
+    assert "PBKDF2" in local_auth
+    assert "pinVerifier" in local_auth
+    assert "pinSalt" in local_auth
+    assert "210_000" in local_auth
+    assert "tradesight-v1-device-data" in device_store
+    assert all(store in device_store for store in ('"profiles"', '"workspaces"', '"accounts"', '"setups"', '"trades"', '"settings"'))
+    assert "restoreLocalAccount" in auth_client
+    assert "createLocalAccount" in auth_client
+    assert "/api/v1/auth/me" not in auth_client
+    assert "X-Demo-Write-Token" not in auth_client
+    assert "localDemoFetch" in demo_api
+    assert "authenticatedFetch" not in demo_api
     assert "PIN" in auth_gate
     assert "authenticateBiometricUnlock" in auth_gate
     assert "android.hardware.biometrics.BiometricManager" in plugin
     assert "BiometricManager.Authenticators.BIOMETRIC_STRONG" in plugin
     assert "android.hardware.fingerprint.FingerprintManager" not in plugin
+    assert "authenticateBiometricUnlock" in helper
     android_prepare = (REPOSITORY_ROOT / "frontend/scripts/prepare-android.py").read_text(encoding="utf-8")
     assert 'for permission in ("android.permission.USE_BIOMETRIC",):' in android_prepare
     assert 'manifest_text = re.sub(r' in android_prepare
@@ -124,9 +127,10 @@ def test_v1_android17_targets_capacitor9_and_validates_the_real_worker_architect
         assert "TradeSightOverlayService" in content
 
 
-def test_v1_private_push_requests_use_the_authenticated_api_helper() -> None:
+def test_v1_private_push_registration_is_disabled_in_device_local_mode() -> None:
     app = (REPOSITORY_ROOT / "frontend/src/App.tsx").read_text(encoding="utf-8")
     helper = (REPOSITORY_ROOT / "frontend/src/demoApi.ts").read_text(encoding="utf-8")
+    local_service = (REPOSITORY_ROOT / "frontend/src/localDemoService.ts").read_text(encoding="utf-8")
 
     for route in (
         "/api/v1/push/subscribe",
@@ -137,8 +141,8 @@ def test_v1_private_push_requests_use_the_authenticated_api_helper() -> None:
         assert f"demoApiFetch(`\u0024{{API}}{route}`" in app
 
     auth_client = (REPOSITORY_ROOT / "frontend/src/authClient.ts").read_text(encoding="utf-8")
-    assert "authenticatedFetch" in helper
-    assert "X-Demo-Write-Token" in auth_client
-    assert "X-TradeSight-Workspace" in auth_client
-    assert "saveDemoWriteToken(token)" in auth_client
-    assert "window.localStorage.setItem(SESSION_KEY" not in auth_client
+    assert "localDemoFetch" in helper
+    assert "authenticatedFetch" not in helper
+    assert 'path.includes("/api/v1/push/")' in local_service
+    assert "Remote push registration is disabled in device-local mode" in local_service
+    assert "X-Demo-Write-Token" not in auth_client
