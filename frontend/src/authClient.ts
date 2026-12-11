@@ -191,13 +191,27 @@ export async function restoreAuthSession(): Promise<{ user: TradeSightUser; work
   const user = payload.user as TradeSightUser
   const workspaces = (payload.workspaces || []) as TradeSightWorkspace[]
   const saved = user?.id ? getSavedWorkspaceId(user.id) : ''
-  const selected = workspaces.some(item => item.id === saved) ? saved : workspaces[0]?.id
+  const migratedPrimary = payload.workspace_migrated === true
+    && typeof payload.active_workspace_id === 'string'
+    && workspaces.some(item => item.id === payload.active_workspace_id)
+  const selected = migratedPrimary
+    ? payload.active_workspace_id as string
+    : workspaces.some(item => item.id === saved)
+      ? saved
+      : workspaces.some(item => item.id === payload.active_workspace_id)
+        ? payload.active_workspace_id as string
+        : workspaces[0]?.id
   if (!user?.id || !selected) {
     await clearAuthSession()
     return null
   }
   activeUser = user
   activeWorkspaceId = selected
+  if (migratedPrimary) {
+    // The old saved "legacy" workspace is now an imported ledger; only switch
+    // automatically on the one-time migration. Later manual workspace choices persist.
+    try { window.localStorage.setItem(ACTIVE_WORKSPACE_PREFIX + user.id, selected) } catch {}
+  }
   // Successful token validation also migrates users upgrading from APKs
   // that predate the local known-user marker.
   markReturningUserLaunch()
