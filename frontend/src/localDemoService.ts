@@ -174,7 +174,13 @@ async function evaluateSetups(symbol: string, quote: Quote): Promise<void> {
     const stopHit = direction > 0 ? price <= stop : price >= stop;
     let nextStatus = status;
     let reason: string | null = null;
-    if (!entered && stopHit) {
+    const firstTarget = targets[0];
+    const firstTargetBeforeEntry = !entered && Number.isFinite(firstTarget) &&
+      (direction > 0 ? price >= firstTarget : price <= firstTarget);
+    if (firstTargetBeforeEntry) {
+      nextStatus = "VOID";
+      reason = "TP1 was reached before the planned entry triggered. The setup was not opened late.";
+    } else if (!entered && stopHit) {
       nextStatus = "VOID";
       reason = "Stop Loss was reached before the planned entry triggered.";
     } else if (!entered && triggered) {
