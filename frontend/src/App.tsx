@@ -2998,7 +2998,52 @@ export default function App() {
   }, [allTf, marketClosed, symbol])
   const signalForUi = latestSetupForUi.signal
   const signalForUiTimeframe = latestSetupForUi.timeframe
-  // Native Android uses Firebase Cloud Messaging; browser/PWA keeps Web Push.
+  // Local-only V1 keeps notification preferences and delivery on this device.
+  useEffect(() => {
+    let active = true;
+    let actionHandle: { remove: () => Promise<void> } | null = null;
+    const setupLocalNotifications = async () => {
+      if (!Capacitor.isNativePlatform()) {
+        setPushEnabled(false);
+        setPushStatus("Notification preferences are saved on this device. Remote push is disabled in local-only V1.");
+        return;
+      }
+      try {
+        await LocalNotifications.createChannel({
+          id: "tradesight-local-alerts",
+          name: "TradeSight local alerts",
+          description: "On-device TradeSight notifications while the app is running",
+          importance: 5,
+          visibility: 1,
+          sound: "default",
+          vibration: true,
+          lights: true,
+          lightColor: "#27d6a0",
+        });
+        const permission = await LocalNotifications.checkPermissions();
+        if (!active) return;
+        setPushEnabled(permission.display === "granted");
+        setPushStatus(permission.display === "granted"
+          ? "Android local notifications are permitted. Preferences are stored on this device."
+          : "Android local notification permission is not enabled.");
+        actionHandle = await LocalNotifications.addListener("localNotificationActionPerformed", action => {
+          const extra = action.notification.extra as Record<string, unknown> | undefined;
+          openNotificationTarget(extra?.url);
+        });
+      } catch (error) {
+        if (active) {
+          setPushEnabled(false);
+          setPushStatus(error instanceof Error ? error.message : "Local notification permission is unavailable.");
+        }
+      }
+    };
+    void setupLocalNotifications();
+    return () => {
+      active = false;
+      if (actionHandle) void actionHandle.remove();
+    };
+  }, []);
+
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) {
       let cancelled = false
