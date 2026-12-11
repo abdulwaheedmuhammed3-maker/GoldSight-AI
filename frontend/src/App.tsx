@@ -10,6 +10,7 @@ import WorkspaceManager from './WorkspaceManager'
 import { SignOutButton, BiometricUnlockControl } from './AuthGate'
 import { getActiveWorkspaceId, isReturningUserLaunch, workspaceChangedEventName } from './authClient'
 import { demoApiFetch, listLocalSetupHistory, listLocalTradeHistory, saveLocalQuote, recordLocalSetup } from './demoApi'
+import { v1DeviceData } from './deviceDataStore'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
 import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
 import { calculateDemoPositionMark, calculateDemoStoredPositionMark, summarizeDemoPnl, demoPnlTone } from './demoPnl.js'
@@ -2000,6 +2001,92 @@ export default function App() {
     const timer = window.setInterval(() => { void loadHistory(); }, 15000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [activeWorkspaceId, setupHistoryCacheKey]);
+
+  useEffect(() => {
+    if (!activeWorkspaceId) return;
+    let cancelled = false;
+    let running = false;
+    let timer: number | undefined;
+
+    const scanDeviceWorkspace = async () => {
+      if (cancelled || running || document.visibilityState !== "visible") return;
+      running = true;
+      try {
+        const workspace = await v1DeviceData.getWorkspace(activeWorkspaceId);
+        const symbols = Array.from(new Set((workspace?.symbols || []).map(item => String(item).toUpperCase()).filter(Boolean)));
+        // Keep the device scanner bounded. One delayed instrument must not block
+        // the rest of the workspace's selected markets.
+        for (let offset = 0; offset < symbols.length; offset += 3) {
+          const batch = symbols.slice(offset, offset + 3);
+          await Promise.all(batch.map(async marketSymbol => {
+            try {
+              const response = await fetch(`${API}/api/v1/market/${encodeURIComponent(marketSymbol)}/batch`, { cache: "no-store" });
+              const payload = await response.json();
+              if (!response.ok || !payload || typeof payload !== "object") return;
+              if (cancelled) return;
+
+              const quote = payload.live_market_watch_quote;
+              const quoteStamp = typeof quote?.updated_at === "string" ? Date.parse(quote.updated_at) : Number.NaN;
+              const quoteAge = Number.isFinite(quoteStamp) ? Date.now() - quoteStamp : Number.POSITIVE_INFINITY;
+              if (quote?.status === "LIVE" && Number.isFinite(quote.price) && quote.price > 0 && quoteAge >= -5000 && quoteAge <= 30000) {
+                await saveLocalQuote(marketSymbol, quote);
+              }
+
+              const frames = payload.timeframes && typeof payload.timeframes === "object" ? payload.timeframes : {};
+              for (const [timeframe, market] of Object.entries(frames) as [string, any][]) {
+                if (cancelled || market?.status !== "LIVE" || !market?.signal) continue;
+                const signal = market.signal;
+                const side = String(signal.status || signal.side || "").toUpperCase();
+                if (side !== "BUY" && side !== "SELL") continue;
+                const candleTail = Array.isArray(market.candles) && market.candles.length
+                  ? market.candles[market.candles.length - 1]?.time
+                  : null;
+                const signalTime = signal.signal_time || signal.candle_time || market.last_completed_candle_time || candleTail || market.updated_at;
+                await recordLocalSetup({
+                  ...signal,
+                  symbol: marketSymbol,
+                  timeframe,
+                  side,
+                  status: "DETECTED",
+                  signal_time: typeof signalTime === "number" ? new Date(signalTime * 1000).toISOString() : signalTime,
+                  detected_at: signal.detected_at || new Date().toISOString(),
+                  entry: signal.entry,
+                  stop_loss: signal.stop_loss ?? signal.stopLoss,
+                  take_profits: signal.take_profits ?? signal.takeProfits,
+                  provider: signal.provider || market.provider || quote?.provider,
+                  confidence: signal.confidence,
+                });
+              }
+            } catch (error) {
+              console.warn("Local setup scan skipped for " + marketSymbol + ":", error);
+            }
+          }));
+        }
+      } finally {
+        running = false;
+      }
+    };
+
+    const start = () => {
+      if (cancelled || document.visibilityState !== "visible" || timer !== undefined) return;
+      void scanDeviceWorkspace();
+      timer = window.setInterval(() => { void scanDeviceWorkspace(); }, 30000);
+    };
+    const stop = () => {
+      if (timer !== undefined) { window.clearInterval(timer); timer = undefined; }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") { void scanDeviceWorkspace(); start(); }
+      else stop();
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [activeWorkspaceId]);
 
   useEffect(() => {
     if (activeTab !== "trade" || !activeWorkspaceId) return;
