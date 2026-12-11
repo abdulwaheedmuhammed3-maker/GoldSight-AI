@@ -45,6 +45,44 @@ export function sameMarketProviderFamily(quoteProvider, candleProvider) {
 }
 
 /**
+ * Convert Lightweight Charts' supported time representations to epoch seconds.
+ * API candles normally use epoch seconds; BusinessDay values are also handled
+ * so the helper remains safe for all Lightweight Charts Time variants.
+ */
+function candleTimeSeconds(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+
+  if (typeof value === 'string') {
+    const numeric = Number(value);
+    if (Number.isFinite(numeric) && numeric > 0) return numeric;
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed / 1000 : null;
+  }
+
+  if (value && typeof value === 'object') {
+    const year = Number(value.year);
+    const month = Number(value.month);
+    const day = Number(value.day);
+    if (
+      !Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day)
+      || month < 1 || month > 12 || day < 1 || day > 31
+    ) return null;
+    const dateMs = Date.UTC(year, month - 1, day);
+    const date = new Date(dateMs);
+    if (
+      date.getUTCFullYear() !== year
+      || date.getUTCMonth() + 1 !== month
+      || date.getUTCDate() !== day
+    ) return null;
+    return dateMs / 1000;
+  }
+
+  return null;
+}
+
+/**
  * Inspect the actual newest candle timestamp, not the independent live-quote
  * timestamp. This prevents a fresh quote from making an old cached chart look
  * newly updated.
@@ -53,8 +91,8 @@ export function inspectChartCandles(candles, timeframe, nowMs = Date.now()) {
   const intervalSeconds = TIMEFRAME_SECONDS[timeframe];
   const latestTime = Array.isArray(candles)
     ? candles.reduce((latest, candle) => {
-      const value = Number(candle?.time);
-      return Number.isFinite(value) && value > latest ? value : latest;
+      const value = candleTimeSeconds(candle?.time);
+      return value !== null && value > latest ? value : latest;
     }, 0)
     : 0;
 
