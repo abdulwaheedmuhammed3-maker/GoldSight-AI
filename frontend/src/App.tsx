@@ -2483,9 +2483,14 @@ export default function App() {
   useEffect(() => {
     let cancelled = false
     let requestInFlight = false
+    let rerunRequested = false
     let interval: number | undefined
     const loadDemo = async () => {
-      if (cancelled || requestInFlight || (document.visibilityState === 'hidden' && !overlayEnabled)) return
+      if (cancelled || (document.visibilityState === 'hidden' && !overlayEnabled)) return
+      if (requestInFlight) {
+        rerunRequested = true
+        return
+      }
       requestInFlight = true
       const refreshVersionAtStart = demoAccountRefreshVersionRef.current
       try {
@@ -2505,6 +2510,10 @@ export default function App() {
         if (!cancelled) setDemoStatus(error instanceof Error ? error.message : 'Trading account unavailable.')
       } finally {
         requestInFlight = false
+        if (rerunRequested && !cancelled) {
+          rerunRequested = false
+          void loadDemo()
+        }
       }
     }
     const startPolling = () => {
