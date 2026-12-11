@@ -506,31 +506,57 @@ def queue_trade_outcome_notification(conn, event: dict[str, Any]) -> None:
 
 
 def _workspaces_with_demo_setup(setup_id: Any, signal_key: str) -> list[str]:
-    """Find only workspaces that actually hold or queued this setup."""
+    """Find only workspaces holding this exact setup identity.
+
+    Setup IDs are the primary identity whenever supplied. Do not OR a setup ID
+    with signal_key: the same market signal can exist in multiple workspaces,
+    and that fallback would leak one workspace's trade alerts into another.
+    Signal-key lookup is used only for legacy events that have no setup ID.
+    """
     try:
         from app.auth import list_workspace_ids
         from app.demo_trading import demo_workspace_scope, _connect
         workspace_ids = list_workspace_ids()
     except Exception:
         return []
-    matched: list[str] = []
+
     try:
         normalized_id = int(setup_id) if setup_id is not None else None
     except (TypeError, ValueError, OverflowError):
         normalized_id = None
+
+    use_setup_id = normalized_id is not None
+    normalized_signal_key = str(signal_key or "").strip()
+    if not use_setup_id and not normalized_signal_key:
+        return []
+
+    if use_setup_id:
+        lookup_sql = """
+            SELECT 1 FROM goldsight_demo_trades
+            WHERE setup_id=%s
+            UNION ALL
+            SELECT 1 FROM goldsight_demo_pending_orders
+            WHERE setup_id=%s
+            LIMIT 1
+        """
+        lookup_params = (normalized_id, normalized_id)
+    else:
+        lookup_sql = """
+            SELECT 1 FROM goldsight_demo_trades
+            WHERE signal_key=%s
+            UNION ALL
+            SELECT 1 FROM goldsight_demo_pending_orders
+            WHERE signal_key=%s
+            LIMIT 1
+        """
+        lookup_params = (normalized_signal_key, normalized_signal_key)
+
+    matched: list[str] = []
     for workspace_id in workspace_ids:
         try:
             with demo_workspace_scope(workspace_id):
                 with _connect(row_factory=dict_row) as conn:
-                    row = conn.execute(
-                        """SELECT 1 FROM goldsight_demo_trades
-                       WHERE setup_id=%s OR signal_key=%s
-                       UNION ALL
-                       SELECT 1 FROM goldsight_demo_pending_orders
-                       WHERE setup_id=%s OR signal_key=%s
-                       LIMIT 1""",
-                    (normalized_id, signal_key, normalized_id, signal_key),
-                    ).fetchone()
+                    row = conn.execute(lookup_sql, lookup_params).fetchone()
             if row:
                 matched.append(str(workspace_id))
         except Exception:
