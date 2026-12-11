@@ -52,14 +52,14 @@ def test_notification_history_and_push_test_require_workspace_ownership():
 def test_trade_outcome_pushes_are_device_local_not_remote():
     push = _source("app/push_notifications.py")
     sender_start = push.index("def _send_trade_outcome_notification_once")
-    sender_end = push.index("\\n\\ndef send_trade_outcome_notification", sender_start)
+    sender_end = push.index("\n\ndef send_trade_outcome_notification", sender_start)
     sender = push[sender_start:sender_end]
     assert '"delivery_mode": "DEVICE_LOCAL_ONLY"' in push
     assert '"remote_push_suppressed": True' in push
     assert "send_to_devices" not in sender
     assert "webpush(" not in sender
     retry_start = push.index("def retry_pending_trade_outcome_notifications")
-    retry_end = push.index("\\n\\ndef is_news_notification_eligible", retry_start)
+    retry_end = push.index("\n\ndef is_news_notification_eligible", retry_start)
     retry = push[retry_start:retry_end]
     assert "return 0" in retry
 
