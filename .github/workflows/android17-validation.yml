@@ -138,6 +138,12 @@ jobs:
 
           groovy_files = list(Path(".").rglob("*.gradle"))
           kotlin_files = list(Path(".").rglob("*.gradle.kts"))
+          # Capacitor's Android Gradle project is linked from node_modules; Path.rglob
+          # does not reliably traverse that symlink, so include its build scripts explicitly.
+          capacitor_android = Path("../node_modules/@capacitor/android")
+          if capacitor_android.exists():
+              groovy_files.extend(capacitor_android.rglob("*.gradle"))
+              kotlin_files.extend(capacitor_android.rglob("*.gradle.kts"))
           replacements = 0
 
           for path in groovy_files:
