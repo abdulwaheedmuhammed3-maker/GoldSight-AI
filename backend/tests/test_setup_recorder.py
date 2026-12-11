@@ -79,7 +79,7 @@ def test_latest_completed_weekly_candle_is_available_for_selected_weekly_setup()
     from app import setup_recorder
     from app.market import TIMEFRAME_SECONDS
 
-    weekly_open = 1_797_379_200  # 2026-12-07 00:00 UTC
+    weekly_open = 1_796_601_600  # 2026-12-07 00:00 UTC
     weekly_close = weekly_open + TIMEFRAME_SECONDS["1w"]
     market_data = {"candles": [{"time": weekly_open, "closed": True}]}
 
