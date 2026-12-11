@@ -11,6 +11,7 @@ const UNRESOLVED_SETUP_STATUSES = new Set([
   "TP2_HIT",
   "TP3_HIT",
 ]);
+const TERMINAL_SETUP_STATUSES = new Set(["TP4_HIT", "SL_HIT", "VOID", "EXPIRED"]);
 
 function timestampOf(value) {
   if (typeof value === "number" && Number.isFinite(value)) {
@@ -74,10 +75,21 @@ export function selectLatestSetupForUi({
         (side !== "BUY" && side !== "SELL")
       ) return;
 
+      const signalTime = timestampOf(signal.signal_time);
+      const signalTimeframe = signal.timeframe || timeframe;
+      const alreadyTerminal = history.some(item =>
+        String(item?.symbol ?? "").toUpperCase() === wantedSymbol &&
+        String(item?.side ?? "").toUpperCase() === side &&
+        String(item?.tf ?? item?.timeframe ?? "") === String(signalTimeframe) &&
+        TERMINAL_SETUP_STATUSES.has(String(item?.status ?? "").toUpperCase()) &&
+        timestampOf(item?.candleTime || item?.signal_time || item?.time) === signalTime
+      );
+      if (alreadyTerminal) return;
+
       candidates.push({
         signal,
-        timeframe: signal.timeframe || timeframe,
-        timestamp: timestampOf(signal.signal_time),
+        timeframe: signalTimeframe,
+        timestamp: signalTime,
         sourcePriority: 1,
         priority,
       });
