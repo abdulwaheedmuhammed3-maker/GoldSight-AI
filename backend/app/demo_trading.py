@@ -1700,7 +1700,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
             conn.execute(
                 "UPDATE goldsight_demo_pending_orders SET status='REJECTED', reason=%s WHERE id=%s",
                 (
-                    f"Saved setup score must be above {MIN_ACTIONABLE_SIGNAL_SCORE:g} before demo execution.",
+                    f"Saved setup score must be at least {MIN_ACTIONABLE_SIGNAL_SCORE:g} before demo execution.",
                     queued["pending_id"],
                 ),
             )
@@ -2200,7 +2200,7 @@ def take_demo_setup(setup_id: int) -> dict[str, Any]:
         timeframe = str(setup.get("timeframe") or "15m").lower()
         if not is_actionable_signal_score(setup.get("confidence")):
             raise ValueError(
-                f"This setup's signal score must be above {MIN_ACTIONABLE_SIGNAL_SCORE:g} to enter the V1 Trading Account."
+                f"This setup's signal score must be at least {MIN_ACTIONABLE_SIGNAL_SCORE:g} to enter the V1 Trading Account."
             )
         planned_entry = float(setup.get("entry") or 0)
         stop = float(setup.get("stop_loss") or 0)
