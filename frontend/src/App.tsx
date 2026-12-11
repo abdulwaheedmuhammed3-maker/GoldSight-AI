@@ -1,6 +1,5 @@
 import { Capacitor } from '@capacitor/core'
 import { SplashScreen } from '@capacitor/splash-screen'
-import { PushNotifications, type Token } from '@capacitor/push-notifications'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import { registerPlugin } from '@capacitor/core'
 import { Component, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
@@ -9,7 +8,8 @@ import CurrencyConverter from './CurrencyConverter'
 import WorkspaceManager from './WorkspaceManager'
 import { SignOutButton, BiometricUnlockControl } from './AuthGate'
 import { getActiveWorkspaceId, isReturningUserLaunch, workspaceChangedEventName } from './authClient'
-import { demoApiFetch } from './demoApi'
+import { demoApiFetch, listLocalSetupHistory, listLocalTradeHistory, saveLocalQuote, recordLocalSetup } from './demoApi'
+import { v1DeviceData } from './deviceDataStore'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
 import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
 import { calculateDemoPositionMark, calculateDemoStoredPositionMark, summarizeDemoPnl, demoPnlTone } from './demoPnl.js'
@@ -30,7 +30,7 @@ const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
 
 type AndroidMonitorStatus = {
   running: boolean
-  backendStatus: 'CHECKING' | 'RUNNING' | 'STALE' | 'STOPPED' | 'DEGRADED' | 'OFFLINE' | 'UNKNOWN'
+  backendStatus: 'CHECKING' | 'RUNNING' | 'STALE' | 'STOPPED' | 'DEGRADED' | 'OFFLINE' | 'UNKNOWN' | 'DEVICE_LOCAL'
   message: string
   lastPollAt: string
   lastCheckedAt: string
@@ -169,9 +169,9 @@ const mapSetupHistoryItem = (item: any): SetupHistoryEntry => {
     enteredAt: item.entered_at || item.enteredAt || null,
     reachedTarget: typeof item.reached_target === 'number' ? item.reached_target : (typeof item.reachedTarget === 'number' ? item.reachedTarget : null),
     targetsHit: Array.isArray(item.targets_hit) ? item.targets_hit.map(Number).filter(Number.isInteger) : (Array.isArray(item.targetsHit) ? item.targetsHit.map(Number).filter(Number.isInteger) : []),
-    demoExecutionStatus: typeof item.demo_execution_status === 'string' ? item.demo_execution_status : 'NOT_EVALUATED',
-    demoExecutionReason: typeof item.demo_execution_reason === 'string' ? item.demo_execution_reason : null,
-    demoExecutionUpdatedAt: item.demo_execution_updated_at || null,
+    demoExecutionStatus: typeof item.demo_execution_status === 'string' ? item.demo_execution_status : (typeof item.demoExecutionStatus === 'string' ? item.demoExecutionStatus : 'NOT_EVALUATED'),
+    demoExecutionReason: typeof item.demo_execution_reason === 'string' ? item.demo_execution_reason : (typeof item.demoExecutionReason === 'string' ? item.demoExecutionReason : null),
+    demoExecutionUpdatedAt: item.demo_execution_updated_at || item.demoExecutionUpdatedAt || null,
   };
 };
 
@@ -185,35 +185,11 @@ const mergeSetupHistory = (server: SetupHistoryEntry[], local: SetupHistoryEntry
 };
 
 const fetchCompleteServerHistory = async (): Promise<SetupHistoryEntry[]> => {
-  const collected: SetupHistoryEntry[] = [];
-  let offset = 0;
-  while (true) {
-    const response = await demoApiFetch(`${API}/api/v1/setups/history?limit=200&offset=${offset}`, { cache: 'no-store' });
-    const json = await response.json();
-    if (!response.ok) throw new Error(json.detail || `History API error ${response.status}`);
-    if (!Array.isArray(json.items)) throw new Error('History API returned an invalid response.');
-    const page = json.items.map(mapSetupHistoryItem);
-    collected.push(...page);
-    if (page.length < 200) return collected;
-    offset += page.length;
-    if (offset > 100000) throw new Error('History pagination safety limit reached.');
-  }
+  const records = await listLocalSetupHistory();
+  return records.map(mapSetupHistoryItem).sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
 };
 
-const fetchCompleteServerTradeHistory = async (): Promise<any[]> => {
-  const collected: any[] = [];
-  let offset = 0;
-  while (true) {
-    const response = await demoApiFetch(`${API}/api/v1/demo/trades/history?limit=200&offset=${offset}`, { cache: 'no-store' });
-    const json = await response.json();
-    if (!response.ok) throw new Error(json.detail || `Trade history API error ${response.status}`);
-    if (!Array.isArray(json.items)) throw new Error('Trade history API returned an invalid response.');
-    collected.push(...json.items);
-    if (json.items.length < 200) return collected;
-    offset += json.items.length;
-    if (offset > 100000) throw new Error('Trade history pagination safety limit reached.');
-  }
-};
+const fetchCompleteServerTradeHistory = async (): Promise<any[]> => listLocalTradeHistory();
 
 type Symbol = 'XAUUSD' | 'BTCUSD' | 'EURUSD' | 'GBPUSD' | 'USDJPY' | 'AUDUSD' | 'USDCAD' | 'USDCHF' | 'NZDUSD' | 'USDNGN' | 'EURGBP'
 type Candle = CandlestickData<Time> & { volume?: number; closed?: boolean }
@@ -1171,7 +1147,7 @@ export default function App() {
   const [tradeHistory, setTradeHistory] = useState<any[]>([])
   const [tradeHistoryStatus, setTradeHistoryStatus] = useState('Open Trade to load executed demo trades.')
   const [selectedSetup, setSelectedSetup] = useState<any>(null)
-  const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
+  const [historyStatus, setHistoryStatus] = useState('Loading device-local Setup History…')
   const [showAllHistory, setShowAllHistory] = useState(false)
   const [historyFilter, setHistoryFilter] = useState<'ALL'|'ACTIVE'|'VOID'|'SL_HIT'|'TP_HIT'>('ALL')
 
@@ -1180,12 +1156,10 @@ export default function App() {
     running: false, backendStatus: 'UNKNOWN', message: 'Android background monitoring is off.',
     lastPollAt: '', lastCheckedAt: '', stopReason: '',
   })
-  const [androidMonitorBusy, setAndroidMonitorBusy] = useState(false)
 
   const [overlayEnabled, setOverlayEnabled] = useState(() => Capacitor.isNativePlatform() && readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) === true)
   const [overlayStatus, setOverlayStatus] = useState(() => Capacitor.isNativePlatform() && readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) ? 'Floating panel is active' : 'Floating panel is off')
   const [pushEnabled, setPushEnabled] = useState(false)
-  const fcmTokenRef = useRef<string | null>(null)
   const [pushPreferences, setPushPreferences] = useState<{ news: { nigeria: boolean; africa: boolean; usa: boolean; uk: boolean; global: boolean; economic: boolean; football: boolean }; setups: boolean; stocks: boolean; tech_news: boolean; web_development: boolean; ai_news: boolean; remote_jobs: boolean }>(() => {
     const emptyNews = { nigeria: false, africa: false, usa: false, uk: false, global: false, economic: false, football: false }
     try {
@@ -1391,6 +1365,7 @@ export default function App() {
                 typeof quote.price !== 'number' || !Number.isFinite(quote.price) || quote.price <= 0 ||
                 !Number.isFinite(updatedAtMs) || sourceAgeSeconds < -5 || sourceAgeSeconds > 30) return null
             if (requestId !== marketRequestId.current) return null
+            await saveLocalQuote(symbol, quote)
 
             const incoming: CachedQuote = {
               price: quote.price,
@@ -1561,6 +1536,24 @@ export default function App() {
         writeAppCache(quoteCacheKey(symbol), { price: primaryQuote.price, bid: primaryQuote.bid ?? null, ask: primaryQuote.ask ?? null, spread: getLastValidSpread(symbol, primaryQuote.spread), digits: primaryQuote.digits, updated_at: primaryQuote.updated_at || new Date().toISOString(), provider: primaryQuote.provider || null })
       }
       marketMemoryRef.current = { ...marketMemoryRef.current, [symbol]: next }
+      for (const tf of tfs) {
+        const market = next[tf];
+        const signal = market?.signal as any;
+        const side = String(signal?.status || signal?.side || "").toUpperCase();
+        if (market?.status !== "LIVE" || !["BUY", "SELL"].includes(side)) continue;
+        try {
+          await recordLocalSetup({
+            ...signal, symbol, timeframe: tf, side,
+            signal_time: signal.signal_time || signal.candle_time || market.updated_at,
+            detected_at: signal.detected_at || new Date().toISOString(),
+            entry: signal.entry, stop_loss: signal.stop_loss ?? signal.stopLoss,
+            take_profits: signal.take_profits ?? signal.takeProfits,
+            provider: signal.provider || market.provider, confidence: signal.confidence,
+          });
+        } catch (error) {
+          console.warn("Could not save this setup to device storage:", error);
+        }
+      }
       void saveMarketSnapshots<Market>(symbol, next)
       setAllTf(next)
       const activeTimeframe = timeframeRef.current
@@ -1986,101 +1979,130 @@ export default function App() {
   }, [activeTab, symbol, rememberSharedProviderQuote])
 
   useEffect(() => {
-    let cancelled = false
-    let requestInFlight = false
+    let cancelled = false;
     const loadHistory = async () => {
-      if (cancelled || requestInFlight || document.visibilityState !== 'visible') return
-      requestInFlight = true
       try {
-        const serverHistory = await fetchCompleteServerHistory()
-        if (!cancelled) {
-          setServerHistoryCount(serverHistory.length)
-          setHistory(previous => {
-            const combined = mergeSetupHistory(serverHistory, previous)
-            try { window.localStorage.setItem(setupHistoryCacheKey, JSON.stringify(combined)) } catch {}
-            return combined
-          })
-          setHistoryStatus(serverHistory.length
-            ? `Server history checked · ${serverHistory.length} saved on server`
-            : 'Server history is empty · any local snapshot has been retained')
-        }
-      } catch (e) {
-        if (!cancelled) {
-          setHistoryStatus(e instanceof Error
-            ? `Server history unavailable · local snapshot retained: ${e.message}`
-            : 'Server history unavailable · local snapshot retained')
-        }
-      } finally {
-        requestInFlight = false
+        const localHistory = await fetchCompleteServerHistory();
+        if (cancelled) return;
+        setServerHistoryCount(localHistory.length);
+        setHistory(localHistory);
+        try { window.localStorage.setItem(setupHistoryCacheKey, JSON.stringify(localHistory)); } catch {}
+        setHistoryStatus(localHistory.length
+          ? `Device-local history · ${localHistory.length} saved setups`
+          : "No setups have been saved on this device yet.");
+      } catch (error) {
+        if (!cancelled) setHistoryStatus(error instanceof Error ? error.message : "Local setup history is unavailable.");
       }
-    }
-    let id: number | undefined
-    const start = () => {
-      if (document.visibilityState !== 'visible' || id !== undefined) return
-      void loadHistory()
-      id = window.setInterval(() => { void loadHistory() }, 60000)
-    }
-    const stop = () => {
-      if (id !== undefined) { window.clearInterval(id); id = undefined }
-    }
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') start()
-      else stop()
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    start()
-    return () => {
-      cancelled = true
-      stop()
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  }, [activeWorkspaceId])
-
+    };
+    void loadHistory();
+    const timer = window.setInterval(() => { void loadHistory(); }, 15000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [activeWorkspaceId, setupHistoryCacheKey]);
 
   useEffect(() => {
-    // Trade history is not needed on Home. Fetch it only when the user opens
-    // Trade, keeping the first dashboard paint focused on account + markets.
-    if (activeTab !== 'trade' || !activeWorkspaceId) return
-    setTradeHistory([])
-    setTradeHistoryStatus('Loading this workspace trade history…')
-    let cancelled = false
-    let inFlight = false
-    let timer: number | undefined
-    const loadTradeHistory = async () => {
-      if (cancelled || inFlight || document.visibilityState !== 'visible') return
-      inFlight = true
+    if (!activeWorkspaceId) return;
+    let cancelled = false;
+    let running = false;
+    let timer: number | undefined;
+
+    const scanDeviceWorkspace = async () => {
+      if (cancelled || running || document.visibilityState !== "visible") return;
+      running = true;
       try {
-        const items = await fetchCompleteServerTradeHistory()
+        const workspace = await v1DeviceData.getWorkspace(activeWorkspaceId);
+        const symbols = Array.from(new Set((workspace?.symbols || []).map(item => String(item).toUpperCase()).filter(Boolean)));
+        // Keep the device scanner bounded. One delayed instrument must not block
+        // the rest of the workspace's selected markets.
+        for (let offset = 0; offset < symbols.length; offset += 3) {
+          const batch = symbols.slice(offset, offset + 3);
+          await Promise.all(batch.map(async marketSymbol => {
+            try {
+              const response = await fetch(`${API}/api/v1/market/${encodeURIComponent(marketSymbol)}/batch`, { cache: "no-store" });
+              const payload = await response.json();
+              if (!response.ok || !payload || typeof payload !== "object") return;
+              if (cancelled) return;
+
+              const quote = payload.live_market_watch_quote;
+              const quoteStamp = typeof quote?.updated_at === "string" ? Date.parse(quote.updated_at) : Number.NaN;
+              const quoteAge = Number.isFinite(quoteStamp) ? Date.now() - quoteStamp : Number.POSITIVE_INFINITY;
+              if (quote?.status === "LIVE" && Number.isFinite(quote.price) && quote.price > 0 && quoteAge >= -5000 && quoteAge <= 30000) {
+                await saveLocalQuote(marketSymbol, quote);
+              }
+
+              const frames = payload.timeframes && typeof payload.timeframes === "object" ? payload.timeframes : {};
+              for (const [timeframe, market] of Object.entries(frames) as [string, any][]) {
+                if (cancelled || market?.status !== "LIVE" || !market?.signal) continue;
+                const signal = market.signal;
+                const side = String(signal.status || signal.side || "").toUpperCase();
+                if (side !== "BUY" && side !== "SELL") continue;
+                const candleTail = Array.isArray(market.candles) && market.candles.length
+                  ? market.candles[market.candles.length - 1]?.time
+                  : null;
+                const signalTime = signal.signal_time || signal.candle_time || market.last_completed_candle_time || candleTail || market.updated_at;
+                await recordLocalSetup({
+                  ...signal,
+                  symbol: marketSymbol,
+                  timeframe,
+                  side,
+                  status: "DETECTED",
+                  signal_time: typeof signalTime === "number" ? new Date(signalTime * 1000).toISOString() : signalTime,
+                  detected_at: signal.detected_at || new Date().toISOString(),
+                  entry: signal.entry,
+                  stop_loss: signal.stop_loss ?? signal.stopLoss,
+                  take_profits: signal.take_profits ?? signal.takeProfits,
+                  provider: signal.provider || market.provider || quote?.provider,
+                  confidence: signal.confidence,
+                });
+              }
+            } catch (error) {
+              console.warn("Local setup scan skipped for " + marketSymbol + ":", error);
+            }
+          }));
+        }
+      } finally {
+        running = false;
+      }
+    };
+
+    const start = () => {
+      if (cancelled || document.visibilityState !== "visible" || timer !== undefined) return;
+      void scanDeviceWorkspace();
+      timer = window.setInterval(() => { void scanDeviceWorkspace(); }, 30000);
+    };
+    const stop = () => {
+      if (timer !== undefined) { window.clearInterval(timer); timer = undefined; }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") { void scanDeviceWorkspace(); start(); }
+      else stop();
+    };
+    start();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [activeWorkspaceId]);
+
+  useEffect(() => {
+    if (activeTab !== "trade" || !activeWorkspaceId) return;
+    let cancelled = false;
+    const loadTradeHistory = async () => {
+      try {
+        const items = await fetchCompleteServerTradeHistory();
         if (!cancelled) {
-          setTradeHistory(items)
-          setTradeHistoryStatus(items.length ? `${items.length} executed demo trades loaded` : 'No executed demo trades yet.')
+          setTradeHistory(items);
+          setTradeHistoryStatus(items.length ? "Device-local trade history loaded." : "No executed trades are saved on this device.");
         }
       } catch (error) {
-        if (!cancelled) setTradeHistoryStatus(error instanceof Error ? error.message : 'Trade history unavailable.')
-      } finally {
-        inFlight = false
+        if (!cancelled) setTradeHistoryStatus(error instanceof Error ? error.message : "Local trade history is unavailable.");
       }
-    }
-    const start = () => {
-      if (document.visibilityState !== 'visible' || timer !== undefined) return
-      void loadTradeHistory()
-      timer = window.setInterval(() => { void loadTradeHistory() }, 60000)
-    }
-    const stop = () => {
-      if (timer !== undefined) { window.clearInterval(timer); timer = undefined }
-    }
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') start()
-      else stop()
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    start()
-    return () => {
-      cancelled = true
-      stop()
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  }, [activeWorkspaceId, activeTab])
+    };
+    void loadTradeHistory();
+    const timer = window.setInterval(() => { void loadTradeHistory(); }, 15000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [activeWorkspaceId, activeTab]);
 
   useEffect(() => {
     // News is event-driven: backend scans publisher feeds and emits SSE updates.
@@ -2448,10 +2470,7 @@ export default function App() {
       requestInFlight = true
       const refreshVersionAtStart = demoAccountRefreshVersionRef.current
       try {
-        const [response, recorderResponse] = await Promise.all([
-          demoApiFetch(`${API}/api/v1/demo/account`, { cache: 'no-store' }),
-          fetch(`${API}/api/v1/setups/recorder-status`, { cache: 'no-store' }).catch(() => null),
-        ])
+        const response = await demoApiFetch(`${API}/api/v1/demo/account`, { cache: 'no-store' })
         const json = await response.json()
         if (!response.ok) throw new Error(json.detail || 'Trading account unavailable.')
         if (!cancelled) {
@@ -2459,12 +2478,9 @@ export default function App() {
             recordDemoTradeSnapshot(json)
             setDemoAccount(json)
             writeAppCache(demoAccountCacheKey, json)
-            setDemoStatus('Trading account · server-side position management')
+            setDemoStatus('Trading account · device-local position management')
           }
-          if (recorderResponse?.ok) {
-            const recorder = await recorderResponse.json()
-            setDemoRecorderStatus(recorder)
-          }
+          setDemoRecorderStatus({ status: "DEVICE_LOCAL", last_error: null })
         }
       } catch (error) {
         if (!cancelled) setDemoStatus(error instanceof Error ? error.message : 'Trading account unavailable.')
@@ -2541,15 +2557,10 @@ export default function App() {
   }
 
   const resetDemo = async () => {
-    if (!window.confirm('Reset this workspace’s demo account to its own chosen starting balance? Only this workspace’s simulated trades and trade history will be cleared. Shared market setup history will remain.')) return
-    const resetToken = window.prompt('Enter the account reset token configured by the administrator:')
-    if (!resetToken) return
+    if (!window.confirm('Reset this workspace’s local demo account to its starting balance and clear its demo trades and Setup History?')) return
     setDemoBusy(true)
     try {
-      const response = await demoApiFetch(`${API}/api/v1/demo/reset`, {
-        method: 'POST',
-        headers: { 'X-Demo-Reset-Token': resetToken },
-      })
+      const response = await demoApiFetch(`${API}/api/v1/demo/reset`, { method: 'POST' })
       const json = await response.json()
       if (!response.ok) throw new Error(json.detail || 'Could not reset this workspace trading account.')
       acceptDemoAccountSnapshot(json)
@@ -2559,7 +2570,7 @@ export default function App() {
       const formattedBalance = Number.isFinite(startingBalance)
         ? new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 2 }).format(startingBalance)
         : 'its saved starting balance'
-      setDemoStatus('This workspace was reset to ' + formattedBalance + '. Other workspaces and shared setup history were left unchanged.')
+      setDemoStatus('This workspace was reset to ' + formattedBalance + '. Other device workspaces were left unchanged.')
     } catch (error) {
       setDemoStatus(error instanceof Error ? error.message : 'Workspace account reset failed.')
     } finally { setDemoBusy(false) }
@@ -2653,6 +2664,7 @@ export default function App() {
               quote.status === 'LIVE' &&
               typeof quote.price === 'number' && Number.isFinite(quote.price) && quote.price > 0 &&
               Number.isFinite(sourceTimeMs) && ageMs >= -5_000 && ageMs <= maximumAgeMs
+            if (live) await saveLocalQuote(marketSymbol, quote)
             if (!cancelled) rememberSharedProviderQuote(marketSymbol, { ...quote, status: live ? 'LIVE' : 'OFFLINE' })
           } catch {
             if (!cancelled) rememberSharedProviderQuote(marketSymbol, {
@@ -2983,158 +2995,73 @@ export default function App() {
   }, [allTf, marketClosed, symbol])
   const signalForUi = latestSetupForUi.signal
   const signalForUiTimeframe = latestSetupForUi.timeframe
-  // Native Android uses Firebase Cloud Messaging; browser/PWA keeps Web Push.
+  // Local-only V1 keeps notification preferences and delivery on this device.
   useEffect(() => {
-    if (!Capacitor.isNativePlatform()) {
-      let cancelled = false
-      const restorePushSubscription = async () => {
-        try {
-          if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return
-          if (Notification.permission !== 'granted') {
-            if (!cancelled) {
-              setPushEnabled(false)
-              setPushStatus('Notifications are not permitted by this browser.')
-            }
-            return
-          }
-          const registration = await navigator.serviceWorker.register('/sw.js')
-          const subscription = await registration.pushManager.getSubscription()
-          if (!subscription) {
-            if (!cancelled) {
-              setPushEnabled(false)
-              setPushStatus('No device subscription found. Enable browser push notifications.')
-            }
-            return
-          }
-          const response = await demoApiFetch(`${API}/api/v1/push/subscribe`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...subscription.toJSON(), preferences: pushPreferences })
-          })
-          if (!response.ok) throw new Error('Could not sync the existing device subscription with TradeSight.')
-          if (!cancelled) {
-            setPushEnabled(true)
-            setPushStatus('This device is connected. Category approvals are controlled separately below.')
-          }
-        } catch (error) {
-          if (!cancelled) {
-            setPushEnabled(false)
-            setPushStatus(error instanceof Error ? error.message : 'Could not restore push subscription.')
-          }
-        }
+    let active = true;
+    let actionHandle: { remove: () => Promise<void> } | null = null;
+    const onLocalAlert = (event: Event) => {
+      const detail = (event as CustomEvent<{ title?: string; body?: string; type?: string }>).detail || {};
+      if (!active) return;
+      markNotificationUnread(detail.type || "TRADE");
+      void LocalNotifications.checkPermissions().then(permission => {
+        if (permission.display !== "granted") return;
+        return LocalNotifications.schedule({
+          notifications: [{
+            id: Math.floor(Date.now() % 2147483000),
+            title: detail.title || "TradeSight alert",
+            body: detail.body || "A new local TradeSight update is available.",
+            channelId: "tradesight-local-alerts",
+            schedule: { at: new Date(Date.now() + 250) },
+            sound: "default",
+          }],
+        });
+      }).catch(error => {
+        if (active) setPushStatus("Local alert saved in TradeSight, but Android could not display it: " + String(error));
+      });
+    };
+    window.addEventListener("tradesight-local-alert", onLocalAlert);
+    const setupLocalNotifications = async () => {
+      if (!Capacitor.isNativePlatform()) {
+        setPushEnabled(false);
+        setPushStatus("Notification preferences are saved on this device. Remote push is disabled in local-only V1.");
+        return;
       }
-      void restorePushSubscription()
-      return () => { cancelled = true }
-    }
-
-    let active = true
-    let handles: Array<{ remove: () => Promise<void> }> = []
-    const saveNativeToken = async (token: Token) => {
-      fcmTokenRef.current = token.value
-      try {
-        const response = await demoApiFetch(`${API}/api/v1/push/fcm/register`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: token.value, preferences: pushPreferences })
-        })
-        const result = await response.json().catch(() => ({}))
-        if (!response.ok) throw new Error(result.detail || 'Could not register this Android device with TradeSight.')
-        if (active) {
-          setPushEnabled(true)
-          setPushConnectBusy(false)
-          setPushStatus('This Android device is connected to Firebase notifications.')
-        }
-      } catch (error) {
-        if (active) {
-          setPushEnabled(false)
-          setPushStatus(error instanceof Error ? error.message : 'Could not register the Firebase device token.')
-        }
-      }
-    }
-    void (async () => {
       try {
         await LocalNotifications.createChannel({
-          id: 'tradesight-alerts-v2',
-          name: 'TradeSight priority alerts',
-          description: 'High-priority trading setups, breaking market news and career updates',
+          id: "tradesight-local-alerts",
+          name: "TradeSight local alerts",
+          description: "On-device TradeSight notifications while the app is running",
           importance: 5,
           visibility: 1,
-          sound: 'default',
+          sound: "default",
           vibration: true,
           lights: true,
-          lightColor: '#27d6a0',
-        })
-      } catch (error) {
-        console.warn('Could not create TradeSight notification channel', error)
-      }
-      handles = await Promise.all([
-        PushNotifications.addListener('registration', saveNativeToken),
-        PushNotifications.addListener('registrationError', error => {
-          if (active) {
-            setPushConnectBusy(false)
-            setPushEnabled(false)
-            setPushStatus(`Firebase registration failed: ${error.error || 'Unknown error'}`)
-          }
-        }),
-        PushNotifications.addListener('pushNotificationReceived', notification => {
-          if (!active) return
-          setPushStatus(`Notification received: ${notification.title || 'TradeSight alert'}`)
-          markNotificationUnread(notification.data?.type)
-          // Android does not automatically show FCM notification payloads while the
-          // app is foregrounded. Re-present them through the native notification API.
-          void LocalNotifications.schedule({
-            notifications: [{
-              id: Math.floor(Date.now() % 2147483000),
-              title: notification.title || 'TradeSight alert',
-              body: notification.body || 'You have a new TradeSight update.',
-              // Android BigTextStyle exposes the full article preview when the
-              // user expands the notification. The compact line stays concise.
-              largeBody: [
-                notification.body || 'You have a new TradeSight update.',
-                typeof notification.data?.summary === 'string' ? notification.data.summary.trim() : '',
-              ].filter(Boolean).join('\n\n'),
-              summaryText: typeof notification.data?.source === 'string' && notification.data.source
-                ? notification.data.source
-                : 'TradeSight news preview',
-              channelId: 'tradesight-alerts-v2',
-              schedule: { at: new Date(Date.now() + 250) },
-              sound: 'default',
-              smallIcon: 'ic_stat_icon_config_sample',
-              extra: notification.data || {},
-            }]
-          }).catch(error => setPushStatus(`Notification arrived, but Android could not display it: ${String(error)}`))
-        }),
-        PushNotifications.addListener('pushNotificationActionPerformed', action => {
-          markNotificationUnread(action.notification.data?.type)
-          openNotificationTarget(action.notification.data?.url)
-        }),
-        // Foreground FCM messages are re-presented as local notifications above;
-        // their taps arrive through LocalNotifications, not the FCM action listener.
-        LocalNotifications.addListener('localNotificationActionPerformed', action => {
-          const extra = action.notification.extra as Record<string, unknown> | undefined
-          openNotificationTarget(extra?.url)        }),
-      ])
-      // Restore the native FCM registration on app launch without prompting the
-      // user again. Android returns the current token through the registration
-      // listener, which syncs the connection state and device token with API.
-      try {
-        const permission = await PushNotifications.checkPermissions()
-        if (active && permission.receive === 'granted') {
-          await PushNotifications.register()
-        } else if (active) {
-          setPushEnabled(false)
-          setPushStatus('Android notification permission is not enabled for this device.')
-        }
+          lightColor: "#27d6a0",
+        });
+        const permission = await LocalNotifications.checkPermissions();
+        if (!active) return;
+        setPushEnabled(permission.display === "granted");
+        setPushStatus(permission.display === "granted"
+          ? "Android local notifications are permitted. Preferences are stored on this device."
+          : "Android local notification permission is not enabled.");
+        actionHandle = await LocalNotifications.addListener("localNotificationActionPerformed", action => {
+          const extra = action.notification.extra as Record<string, unknown> | undefined;
+          openNotificationTarget(extra?.url);
+        });
       } catch (error) {
         if (active) {
-          setPushEnabled(false)
-          setPushStatus(error instanceof Error ? error.message : 'Could not restore Android push registration.')
+          setPushEnabled(false);
+          setPushStatus(error instanceof Error ? error.message : "Local notification permission is unavailable.");
         }
       }
-    })()
+    };
+    void setupLocalNotifications();
     return () => {
-      active = false
-      handles.forEach(handle => { void handle.remove() })
-    }
-  }, [activeWorkspaceId])
+      active = false;
+      window.removeEventListener("tradesight-local-alert", onLocalAlert);
+      if (actionHandle) void actionHandle.remove();
+    };
+  }, []);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || !overlayEnabled) return
@@ -3149,56 +3076,32 @@ export default function App() {
 
 
   useEffect(() => {
-    if (!isAndroidNative) return
-    let active = true
-    const refreshStatus = async () => {
-      if (!active || document.visibilityState !== 'visible') return
-      try {
-        const status = await TradeSightBackgroundMonitor.getStatus()
-        if (active) setAndroidMonitorStatus(status)
-      } catch (error) {
-        if (active) setAndroidMonitorStatus(previous => ({
-          ...previous,
-          message: error instanceof Error ? error.message : 'Could not read Android monitoring status.',
-        }))
-      }
-    }
-    void refreshStatus()
-    const timer = window.setInterval(() => { void refreshStatus() }, 15000)
-    const onVisibilityChange = () => { if (document.visibilityState === 'visible') void refreshStatus() }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    return () => {
-      active = false
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  }, [isAndroidNative])
+    if (!isAndroidNative) return;
+    let active = true;
+    // Remove any old server-only health monitor scheduled by an earlier V1 APK.
+    void TradeSightBackgroundMonitor.stop().catch(() => undefined).finally(() => {
+      if (active) setAndroidMonitorStatus({
+        running: false,
+        backendStatus: "DEVICE_LOCAL",
+        message: "V1 scans selected markets and manages demo positions on this phone while TradeSight is open. Server background monitoring is disabled in local-only mode.",
+        lastPollAt: "",
+        lastCheckedAt: new Date().toISOString(),
+        stopReason: "Device-local V1 mode",
+      });
+    });
+    return () => { active = false; };
+  }, [isAndroidNative]);
 
   const toggleAndroidBackgroundMonitor = async () => {
-    if (!isAndroidNative) {
-      setAndroidMonitorStatus(previous => ({
-        ...previous, message: 'V1 Android background monitoring is available in the installed Android APK only.',
-      }))
-      return
-    }
-    if (androidMonitorBusy) return
-    setAndroidMonitorBusy(true)
-    try {
-      if (androidMonitorStatus.running) {
-        await TradeSightBackgroundMonitor.stop()
-      } else {
-        await TradeSightBackgroundMonitor.start()
-      }
-      setAndroidMonitorStatus(await TradeSightBackgroundMonitor.getStatus())
-    } catch (error) {
-      setAndroidMonitorStatus(previous => ({
-        ...previous,
-        message: error instanceof Error ? error.message : 'Could not change Android background monitoring.',
-      }))
-    } finally {
-      setAndroidMonitorBusy(false)
-    }
-  }
+    setAndroidMonitorStatus({
+      running: false,
+      backendStatus: "DEVICE_LOCAL",
+      message: "Server background monitoring is disabled. Local scanning and demo position updates run while TradeSight is open.",
+      lastPollAt: "",
+      lastCheckedAt: new Date().toISOString(),
+      stopReason: "Device-local V1 mode",
+    });
+  };
 
   const toggleFloatingOverlay = async () => {
     if (!Capacitor.isNativePlatform()) {
@@ -3213,11 +3116,11 @@ export default function App() {
         setOverlayStatus('Floating panel stopped.')
         return
       }
-      const notificationPermission = await PushNotifications.checkPermissions()
-      if (notificationPermission.receive !== 'granted') {
-        const requested = await PushNotifications.requestPermissions()
-        if (requested.receive !== 'granted') {
-          setOverlayStatus('Allow TradeSight notifications so the Trading Account spotlight can stay in your notification panel.')
+      const notificationPermission = await LocalNotifications.checkPermissions()
+      if (notificationPermission.display !== 'granted') {
+        const requested = await LocalNotifications.requestPermissions()
+        if (requested.display !== 'granted') {
+          setOverlayStatus('Allow TradeSight local notifications so the Trading Account spotlight can stay in your notification panel.')
           return
         }
       }
@@ -3243,138 +3146,71 @@ export default function App() {
   }
 
   const updatePushPreference = async (category: 'setups' | 'stocks' | 'news' | 'tech_news' | 'web_development' | 'ai_news' | 'remote_jobs', enabled: boolean, newsKey?: keyof typeof pushPreferences.news) => {
-    let next = pushPreferences
+    let next = pushPreferences;
     if (category === 'news') {
-      if (!newsKey) return
-      next = { ...pushPreferences, news: { ...pushPreferences.news, [newsKey]: enabled } }
-    } else if (category === 'setups') {
-      next = { ...pushPreferences, setups: enabled }
-    } else if (category === 'stocks') {
-      next = { ...pushPreferences, stocks: enabled }
-    } else {
-      next = { ...pushPreferences, [category]: enabled }
-    }
-    setPushPreferences(next)
+      if (!newsKey) return;
+      next = { ...pushPreferences, news: { ...pushPreferences.news, [newsKey]: enabled } };
+    } else if (category === 'setups') next = { ...pushPreferences, setups: enabled };
+    else if (category === 'stocks') next = { ...pushPreferences, stocks: enabled };
+    else next = { ...pushPreferences, [category]: enabled };
+    setPushPreferences(next);
     try {
-      window.localStorage.setItem('tradesight-push-preferences', JSON.stringify(next))
-      if (Capacitor.isNativePlatform()) {
-        if (!fcmTokenRef.current) return
-        const response = await demoApiFetch(`${API}/api/v1/push/fcm/register`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: fcmTokenRef.current, preferences: next })
-        })
-        const result = await response.json().catch(() => ({}))
-        if (!response.ok) throw new Error(result.detail || 'Could not sync notification preferences.')
-        setPushStatus('Your notification choices have been saved for this Android device.')
-        return
-      }
-      if (!('serviceWorker' in navigator) || !('PushManager' in window)) return
-      const registration = await navigator.serviceWorker.register('/sw.js')
-      const subscription = await registration.pushManager.getSubscription()
-      if (!subscription) return
-      const response = await demoApiFetch(`${API}/api/v1/push/subscribe`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...subscription.toJSON(), preferences: next })
-      })
-      if (!response.ok) throw new Error('Could not sync notification preferences with the server.')
-      setPushStatus('Your notification choices have been saved for this device.')
-    } catch (error) {
-      setPushStatus(error instanceof Error ? error.message : 'Could not save notification preferences.')
+      window.localStorage.setItem('tradesight-push-preferences', JSON.stringify(next));
+      setPushStatus("Notification preferences saved on this device. Remote push subscriptions are disabled in local-only V1.");
+    } catch {
+      setPushStatus("This device could not save notification preferences.");
     }
-  }
+  };
 
   const enablePushNotifications = async () => {
-    if (pushConnectBusy || pushEnabled) return
-    setPushConnectBusy(true)
-    setPushStatus('Starting device notification connection…')
+    if (pushConnectBusy || pushEnabled) return;
+    setPushConnectBusy(true);
+    setPushStatus("Requesting Android local notification permission…");
     try {
-      if (Capacitor.isNativePlatform()) {
-        let permission = await PushNotifications.checkPermissions()
-        if (permission.receive !== 'granted') permission = await PushNotifications.requestPermissions()
-        let localPermission = await LocalNotifications.checkPermissions()
-        if (localPermission.display !== 'granted') localPermission = await LocalNotifications.requestPermissions()
-        if (permission.receive !== 'granted' || localPermission.display !== 'granted') {
-          setPushStatus('Android notification permission was not granted. Enable it in Android Settings to continue.')
-          setPushConnectBusy(false)
-          return
-        }
-        setPushStatus('Connecting this Android device to Firebase…')
-        await PushNotifications.register()
-        return
+      if (!Capacitor.isNativePlatform()) {
+        setPushStatus("Install the Android APK to use device-local notifications.");
+        return;
       }
-      if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
-        setPushStatus('This browser does not support web push. Install/open TradeSight in Chrome on Android.')
-        return
+      let permission = await LocalNotifications.checkPermissions();
+      if (permission.display !== "granted") permission = await LocalNotifications.requestPermissions();
+      if (permission.display !== "granted") {
+        setPushEnabled(false);
+        setPushStatus("Android notification permission was not granted.");
+        return;
       }
-      const permission = await Notification.requestPermission()
-      if (permission !== 'granted') {
-        setPushStatus('Notification permission was not granted.')
-        setPushConnectBusy(false)
-        return
-      }
-      const keyResponse = await fetch(`${API}/api/v1/push/public-key`, { cache: 'no-store' })
-      const keyJson = await keyResponse.json()
-      if (!keyResponse.ok || !keyJson.enabled || !keyJson.public_key) throw new Error(keyJson.note || 'Web Push is not fully configured on the server yet.')
-      const decodeKey = (value: string) => {
-        const padding = '='.repeat((4 - value.length % 4) % 4)
-        const raw = atob((value + padding).replace(/-/g, '+').replace(/_/g, '/'))
-        return Uint8Array.from(raw, char => char.charCodeAt(0))
-      }
-      const registration = await navigator.serviceWorker.register('/sw.js')
-      const existingSubscription = await registration.pushManager.getSubscription()
-      const subscription = existingSubscription || await registration.pushManager.subscribe({
-        userVisibleOnly: true, applicationServerKey: decodeKey(keyJson.public_key)
-      })
-      const saveResponse = await demoApiFetch(`${API}/api/v1/push/subscribe`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...subscription.toJSON(), preferences: pushPreferences })
-      })
-      if (!saveResponse.ok) {
-        const error = await saveResponse.json().catch(() => ({}))
-        throw new Error(error.detail || 'Could not save this device subscription.')
-      }
-      setPushEnabled(true)
-      setPushStatus('This device is subscribed to trading setup and news alerts.')
-      setPushConnectBusy(false)
+      setPushEnabled(true);
+      setPushStatus("Android local notification permission is enabled. Notification preferences are stored on this device.");
     } catch (error) {
-      setPushStatus(error instanceof Error ? error.message : 'Could not enable push notifications.')
-      setPushConnectBusy(false)
+      setPushStatus(error instanceof Error ? error.message : "Could not enable local notifications.");
+    } finally {
+      setPushConnectBusy(false);
     }
-  }
+  };
 
   const sendPushTest = async () => {
-    setPushTestBusy(true)
-    setPushStatus('Sending a test notification to this device…')
+    setPushTestBusy(true);
+    setPushStatus("Scheduling a local test notification…");
     try {
-      if (Capacitor.isNativePlatform()) {
-        if (!fcmTokenRef.current) throw new Error('This Android device has not registered with Firebase yet. Tap Connect notifications first.')
-        const response = await demoApiFetch(`${API}/api/v1/push/fcm/test`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: fcmTokenRef.current })
-        })
-        const result = await response.json().catch(() => ({}))
-        if (!response.ok) throw new Error(result.detail || 'Firebase test notification failed.')
-        setPushStatus('Firebase accepted the test message. If TradeSight is open, it should now appear as a foreground notification; otherwise check Android notification history.')
-      } else {
-        if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('This browser does not support Web Push.')
-        const registration = await navigator.serviceWorker.register('/sw.js')
-        const subscription = await registration.pushManager.getSubscription()
-        if (!subscription) throw new Error('No device subscription found. Enable browser notifications again.')
-        const response = await demoApiFetch(`${API}/api/v1/push/test`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(subscription)
-        })
-        const result = await response.json().catch(() => ({}))
-        if (!response.ok) throw new Error(result.detail || 'The test notification could not be sent.')
-        setPushStatus('Test notification accepted by the push provider. Check your notification shade.')
-      }
+      if (!Capacitor.isNativePlatform()) throw new Error("Local test notifications are available in the Android APK only.");
+      const permission = await LocalNotifications.checkPermissions();
+      if (permission.display !== "granted") throw new Error("Enable Android local notification permission first.");
+      await LocalNotifications.schedule({
+        notifications: [{
+          id: Math.floor(Date.now() % 2147483000),
+          title: "TradeSight local notification",
+          body: "Android local notification delivery is working on this device.",
+          channelId: "tradesight-local-alerts",
+          schedule: { at: new Date(Date.now() + 1000) },
+          sound: "default",
+        }],
+      });
+      setPushStatus("Local test notification scheduled. Preferences remain on this device.");
     } catch (error) {
-      setPushStatus(error instanceof Error ? error.message : 'Could not send the test notification.')
+      setPushStatus(error instanceof Error ? error.message : "Could not schedule a local test notification.");
     } finally {
-      setPushTestBusy(false)
+      setPushTestBusy(false);
     }
-  }
+  };
 
   const todayLagosKey = lagosDayKey(new Date())
   const todaysTopSetups = useMemo(() => [...history]
@@ -4216,7 +4052,7 @@ export default function App() {
       <div className="profile-account-subsection"><p className="eyebrow">WORKSPACE</p></div>
             <WorkspaceManager visible={activeTab === 'settings'} demoRiskPct={Number(demoAccount?.risk_per_trade_pct ?? 1)} maxOpenTrades={Number(demoAccount?.max_open_trades ?? 3)} demoAutoTradeEnabled={Boolean(demoAccount?.auto_trade)} demoAutoTradeBusy={demoBusy} demoAutoTradeCanToggle={Boolean(demoAccount)} demoAutoTradeMessage={demoAutoTradeMessage} onToggleDemoAutoTrade={toggleDemoAutoTrade} onSaveDemoRisk={saveDemoRisk} onSaveMaxOpenTrades={saveDemoMaxOpenTrades} />
       <BiometricUnlockControl />
-      <div className="settings-group"><span>Account access</span><p className="muted">Your workspaces and demo-trading histories are tied to your signed-in name.</p><SignOutButton /></div>
+      <div className="settings-group"><span>Account access</span><p className="muted">Your profile, workspaces, demo balance, trades and setup history are stored in this phone's private app storage. Android Clear storage deletes them.</p><SignOutButton /></div>
       <div className="settings-group"><span>Appearance</span><div className="settings-actions"><button type="button" className={themePreference === 'system' ? 'selected' : ''} aria-pressed={themePreference === 'system'} onClick={() => setThemePreference('system')}>🖥️ System</button><button type="button" className={themePreference === 'light' ? 'selected' : ''} aria-pressed={themePreference === 'light'} onClick={() => setThemePreference('light')}>☀️ Light mode</button><button type="button" className={themePreference === 'dark' ? 'selected' : ''} aria-pressed={themePreference === 'dark'} onClick={() => setThemePreference('dark')}>🌙 Dark mode</button></div><p className="muted">{themePreference === 'system' ? 'Follows your phone’s system appearance and updates automatically.' : 'Your theme choice is saved on this device and applied across every tab.'}</p></div>
       <div className="settings-group"><span>Default market</span><div className="settings-actions"><button className={symbol === 'XAUUSD' ? 'selected' : ''} onClick={() => switchMarket('XAUUSD')}>Gold · XAUUSD</button><button className={symbol === 'BTCUSD' ? 'selected' : ''} onClick={() => switchMarket('BTCUSD')}>Bitcoin · BTCUSD</button><button className={symbol === 'EURUSD' ? 'selected' : ''} onClick={() => switchMarket('EURUSD')}>EUR/USD</button><button className={symbol === 'GBPUSD' ? 'selected' : ''} onClick={() => switchMarket('GBPUSD')}>GBP/USD</button><button className={symbol === 'EURGBP' ? 'selected' : ''} onClick={() => switchMarket('EURGBP')}>EUR/GBP</button><button className={symbol === 'USDNGN' ? 'selected' : ''} onClick={() => switchMarket('USDNGN')}>USD/NGN</button></div></div>
       <div className="settings-group"><span>Analysis timeframe</span><div className="settings-actions">{(['5m','15m','1h','4h'] as TF[]).map(tf => <button key={tf} className={timeframe === tf ? 'selected' : ''} onClick={() => setTimeframe(tf)}>{formatTimeframeLabel(tf)}</button>)}</div></div>
@@ -4236,15 +4072,15 @@ export default function App() {
           <div>
             <p className="eyebrow">ANDROID BACKGROUND CHECKS</p>
             <h3>Background monitoring</h3>
-            <p className="muted">Schedule battery-aware checks of the existing TradeSight server scanner.</p>
+            <p className="muted">V1 scans selected markets and updates the local demo account while the app is open. Server background scanning is disabled in device-local mode.</p>
           </div>
-          <span className="history-count">{!isAndroidNative ? 'APK ONLY' : androidMonitorStatus.running ? androidMonitorStatus.backendStatus : 'STOPPED'}</span>
+          <span className="history-count">{!isAndroidNative ? 'APK ONLY' : 'DEVICE LOCAL'}</span>
         </div>
         <p className="muted" role="status" aria-live="polite">{androidMonitorStatus.message}</p>
-        <button className="refresh" type="button" onClick={() => void toggleAndroidBackgroundMonitor()} disabled={!isAndroidNative || androidMonitorBusy}>
-          {androidMonitorBusy ? 'Updating monitoring…' : androidMonitorStatus.running ? 'Stop background monitoring' : 'Start background monitoring'}
+        <button className="refresh" type="button" onClick={() => void toggleAndroidBackgroundMonitor()} disabled>
+          Background monitoring disabled in local-only V1
         </button>
-        <p className="muted">Android schedules an immediate check and then checks approximately every 15 minutes when network and power conditions allow. The operating system may delay checks, especially with battery saver or app force-stop. Signal scanning and demo position management remain on the backend; V1 does not start a second local scanner.</p>
+        <p className="muted">Local scanning and TP/SL updates pause when TradeSight is closed or force-stopped. Live market feeds and news still require internet access.</p>
       </section>
       <div className="profile-settings-divider"></div>
       <section className="settings-notifications settings-notifications-compact">
@@ -4277,7 +4113,7 @@ export default function App() {
         </div>
         <p className="muted">Every option starts OFF. Africa means African countries outside Nigeria. Android/browser permission is separate from these approvals.</p>
       </div>
-      <button className="refresh" onClick={() => void enablePushNotifications()} disabled={pushEnabled || pushConnectBusy}>{pushEnabled ? 'Android push connected' : pushConnectBusy ? 'Connecting this device…' : 'Connect this device for push notifications'}</button>
+      <button className="refresh" onClick={() => void enablePushNotifications()} disabled={pushEnabled || pushConnectBusy}>{pushEnabled ? 'Local notifications enabled' : pushConnectBusy ? 'Requesting permission…' : 'Enable local notifications'}</button>
       <button className="refresh" onClick={() => void sendPushTest()} disabled={!pushEnabled || pushTestBusy}>{pushTestBusy ? 'Sending test…' : 'Send test notification'}</button>
 
     
