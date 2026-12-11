@@ -11,6 +11,7 @@ import { getActiveWorkspaceId, isReturningUserLaunch, workspaceChangedEventName 
 import { demoApiFetch, listLocalSetupHistory, listLocalTradeHistory, saveLocalQuote, recordLocalSetup } from './demoApi'
 import { v1DeviceData } from './deviceDataStore'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
+import { inspectChartCandles, sameMarketProviderFamily } from './marketChartConsistency.js'
 import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
 import { calculateDemoPositionMark, calculateDemoStoredPositionMark, summarizeDemoPnl, demoPnlTone } from './demoPnl.js'
 
@@ -446,16 +447,19 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
       series.removePriceLine(livePriceLineRef.current)
       livePriceLineRef.current = null
     }
-    // Keep the chart's latest-price marker on the same provider as its candles.
-    if (livePrice == null || !Number.isFinite(livePrice) || livePrice <= 0) return
-    if (!livePriceProvider || !candleProvider || livePriceProvider !== candleProvider) return
+    // Provider display labels include product/transport suffixes. Compare the
+    // stable provider family so the same feed can share one current-price marker.
+    const canOverlayLivePrice = livePrice != null && Number.isFinite(livePrice) && livePrice > 0
+      && sameMarketProviderFamily(livePriceProvider, candleProvider)
+    series.applyOptions({ lastValueVisible: !canOverlayLivePrice, priceLineVisible: !canOverlayLivePrice })
+    if (!canOverlayLivePrice) return
     livePriceLineRef.current = series.createPriceLine({
       price: livePrice,
       color: livePriceState === 'LIVE' ? (theme === 'light' ? '#1d4ed8' : '#60a5fa') : '#a3a9bc',
-      lineWidth: 1,
+      lineWidth: 2,
       lineStyle: 2,
       axisLabelVisible: true,
-      title: livePriceState === 'LIVE' ? 'PRICE' : 'LAST PRICE',
+      title: livePriceState === 'LIVE' ? 'LIVE PRICE' : 'LAST PRICE',
     })
     return () => {
       if (livePriceLineRef.current) {
@@ -2932,6 +2936,8 @@ export default function App() {
   // Device-local localStorage/IndexedDB timestamps are deliberately excluded.
   const displayedQuote = sharedProviderQuote
   const lastProviderUpdateAt = sharedProviderQuote?.updated_at || null
+  const chartCandleInfo = inspectChartCandles(current?.candles || [], timeframe)
+  const chartQuoteMatchesCandleProvider = sameMarketProviderFamily(displayedQuote?.provider, current?.provider)
   const latestDemoChecks = (
     Array.isArray(demoRecorderStatus?.scan_diagnostics_last_poll)
       ? demoRecorderStatus.scan_diagnostics_last_poll
@@ -3420,7 +3426,7 @@ export default function App() {
       </div>
       <div className="chart-label"><span><b className="legend-dot" /> {symbol} · {formatTimeframeLabel(timeframe)}</span></div>
       {current?.candles?.length ? <PriceChart data={current.candles} digits={digits} theme={theme} livePrice={displayedQuote?.price ?? null} livePriceState={isLive ? 'LIVE' : 'STALE'} livePriceProvider={displayedQuote?.provider} candleProvider={current?.provider} /> : <div className="chart" aria-label="Chart unavailable" />}
-      {isLive && <p className="chart-foot">{`Last update: ${dateFmt(lastProviderUpdateAt)} · Source: ${displayedQuote?.provider || current?.provider}`}</p>}
+      {current?.candles?.length > 0 && <p className="chart-foot">{`${chartCandleInfo.stale ? 'CANDLE HISTORY STALE' : 'LAST COMPLETED CANDLE'} · ${chartCandleInfo.lastCandleAt ? dateFmt(chartCandleInfo.lastCandleAt) : 'TIME UNKNOWN'} · ${displayedQuote?.price != null ? `${isLive ? 'LIVE QUOTE' : 'LAST QUOTE'} ${fmt(displayedQuote.price, digits)} · ${dateFmt(lastProviderUpdateAt)} · ${displayedQuote?.provider || 'SOURCE UNKNOWN'}` : 'NO CURRENT QUOTE'} · ${chartQuoteMatchesCandleProvider ? 'LIVE PRICE LINE SHOWN' : 'QUOTE AND CANDLE FEEDS DIFFER; LIVE PRICE LINE HIDDEN'}`}</p>}
     </section>
     
     <section className="bottom-grid" style={{display: activeTab === 'forecast' ? 'grid' : 'none'}}><SignalCard signal={signalForUi} digits={digits} symbol={symbol} signalTimeframe={signalForUiTimeframe} timeframeCandidates={current?.timeframe_candidates} developingZoneOpportunities={current?.developing_zone_opportunities} setupCapacity={current?.setup_capacity} />
