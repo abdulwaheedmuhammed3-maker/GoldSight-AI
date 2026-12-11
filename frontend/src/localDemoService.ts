@@ -206,7 +206,23 @@ async function saveDemoExecutionState(
   return updated;
 }
 
+const setupEvaluationInFlight = new Map<string, Promise<void>>()
+
 async function evaluateSetups(symbol: string, quote: Quote): Promise<void> {
+  const workspaceId = accountKey()
+  if (!workspaceId) return
+  const key = workspaceId + ":" + symbol.toUpperCase()
+  if (setupEvaluationInFlight.has(key)) return
+  const pending = runEvaluateSetups(symbol, quote)
+  setupEvaluationInFlight.set(key, pending)
+  try {
+    await pending
+  } finally {
+    if (setupEvaluationInFlight.get(key) === pending) setupEvaluationInFlight.delete(key)
+  }
+}
+
+async function runEvaluateSetups(symbol: string, quote: Quote): Promise<void> {
   const workspaceId = accountKey();
   if (!workspaceId) return;
 
@@ -240,10 +256,28 @@ async function evaluateSetups(symbol: string, quote: Quote): Promise<void> {
     const matchingTrade = trades.find(trade => trade.signalKey === setup.signalKey);
     const hasExecutionRecord = Boolean(matchingTrade);
 
+    // Recover a trade that committed successfully if the companion setup
+    // update was interrupted; this prevents a duplicate auto-entry attempt.
+    const recordedEntry = Boolean(setup.enteredAt || setup.entered_at);
+    if (matchingTrade && !recordedEntry) {
+      setup = {
+        ...setup,
+        status: status === "DETECTED" ? "ACTIVE" : status,
+        enteredAt: matchingTrade.opened_at || new Date().toISOString(),
+        entered_at: matchingTrade.opened_at || new Date().toISOString(),
+        demoExecutionStatus: "OPENED",
+        demoExecutionReason: "A saved local demo position exists for this setup and is being monitored.",
+        demoExecutionUpdatedAt: matchingTrade.opened_at || new Date().toISOString(),
+        updatedAt: now(),
+      } as LocalSetupRecord;
+      status = String(setup.status || "ACTIVE").toUpperCase();
+      await v1DeviceData.saveSetup(setup);
+    }
+
     // Older V1 builds stamped enteredAt before a demo position had actually
     // opened. Recover those phantom entries instead of monitoring them as trades.
-    const recordedEntry = Boolean(setup.enteredAt || setup.entered_at);
-    if (recordedEntry && !hasExecutionRecord &&
+    const hasRecordedEntry = Boolean(setup.enteredAt || setup.entered_at);
+    if (hasRecordedEntry && !hasExecutionRecord &&
         String(setup.demoExecutionStatus || "").toUpperCase() !== "OPENED") {
       setup = {
         ...setup,
