@@ -4,6 +4,7 @@ import { SplashScreen } from '@capacitor/splash-screen'
 import {
   biometricUnlockStatus, authenticateBiometricUnlock,
   enableBiometricUnlock, disableBiometricUnlock,
+  clearDemoWriteToken, clearSiftingIoCredential,
 } from './market-data/secure-credentials'
 import {
   authJson, restoreAuthSession, saveAuthSession, logoutTradeSight,
@@ -60,7 +61,19 @@ export default function AuthGate({ children }: Props) {
     let mounted = true
     void (async () => {
       try {
-        const biometric = await biometricUnlockStatus()
+        const localProfileExists = await hasLocalTradeSightProfile()
+        if (!localProfileExists) {
+          // Android may retain Keystore aliases after app storage is cleared.
+          // Remove credentials and biometric gates that no longer belong to a profile.
+          await Promise.all([
+            disableBiometricUnlock().catch(() => undefined),
+            clearDemoWriteToken().catch(() => undefined),
+            clearSiftingIoCredential().catch(() => undefined),
+          ])
+        }
+        const biometric = localProfileExists
+          ? await biometricUnlockStatus()
+          : { enabled: false, available: false }
         if (biometric.enabled) {
           setStartupMessage('Waiting for fingerprint verification…')
           try {
