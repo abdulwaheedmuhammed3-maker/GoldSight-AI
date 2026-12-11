@@ -84,6 +84,7 @@ export class V1DeviceDataStore {
   async listWorkspaces(): Promise<LocalWorkspace[]> {
     return (await this.all<LocalWorkspace>("workspaces")).sort((a,b) => a.createdAt - b.createdAt);
   }
+  async getWorkspace(id: string): Promise<LocalWorkspace | null> { return this.get("workspaces", id); }
   async saveWorkspace(workspace: LocalWorkspace): Promise<void> { return this.put("workspaces", workspace); }
   async deleteWorkspace(id: string): Promise<void> {
     const db = await this.open(), tx = db.transaction(["workspaces","accounts","setups","trades"], "readwrite");
