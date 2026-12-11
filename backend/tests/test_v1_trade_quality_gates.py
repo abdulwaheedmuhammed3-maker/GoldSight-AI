@@ -1,4 +1,8 @@
-from app.main import _apply_v1_trade_quality_gates
+from app.main import (
+    CONTEXT_TIMEFRAMES,
+    _apply_required_timeframe_context,
+    _apply_v1_trade_quality_gates,
+)
 
 
 def _candidate_results(*, aligned_trends=None, structure=True, sweep=True, confidence=84):
@@ -23,6 +27,12 @@ def _candidate_results(*, aligned_trends=None, structure=True, sweep=True, confi
                 "stop_loss": 4040.0,
                 "take_profits": [4060.0, 4070.0, 4080.0, 4090.0],
                 "rr": [1.0, 2.0, 3.0, 4.0],
+                "zone_reaction_evidence": {
+                    "confirmed": True,
+                    "rejection_confirmed": True,
+                    "sweep_reclaim_confirmed": False,
+                    "reason": "Completed candle rejected the demand/support zone.",
+                },
                 "structure_evidence": {
                     "bullish_bos": structure,
                     "bearish_bos": False,
@@ -117,23 +127,41 @@ def test_v1_setup_is_not_suppressed_when_no_timeframes_align():
     assert signal["quality_gate_diagnostics"]["blockers"] == []
 
 
-def test_v1_gate_requires_directional_liquidity_sweep_and_bos_or_choch():
-    for structure, sweep, expected_text in (
-        (False, True, "BOS or CHoCH"),
-        (True, False, "liquidity sweep"),
+def test_v1_gate_treats_sweep_and_structure_as_supporting_evidence():
+    for structure, sweep in (
+        (False, True),
+        (True, False),
+        (False, False),
     ):
         results, context = _candidate_results(structure=structure, sweep=sweep)
         _apply_v1_trade_quality_gates(results, context)
+
         signal = results["15m"]["signal"]
-        assert signal["status"] == "NO SETUP"
-        assert any(expected_text in item for item in signal["pending_conditions"])
+        assert signal["status"] == "BUY"
+        assert signal["side"] == "BUY"
+        assert signal["entry"] == 4050.0
         diagnostics = signal["quality_gate_diagnostics"]
-        if expected_text == "BOS or CHoCH":
-            assert diagnostics["checks"]["structure_shift"]["passed"] is False
-            assert diagnostics["checks"]["liquidity_sweep"]["passed"] is True
-        else:
-            assert diagnostics["checks"]["structure_shift"]["passed"] is True
-            assert diagnostics["checks"]["liquidity_sweep"]["passed"] is False
+        assert diagnostics["passed"] is True
+        assert diagnostics["blockers"] == []
+        assert diagnostics["checks"]["liquidity_sweep"]["passed"] is sweep
+        assert diagnostics["checks"]["liquidity_sweep"]["required"] is False
+        assert diagnostics["checks"]["liquidity_sweep"]["role"] == "SUPPORTING_EVIDENCE"
+        assert diagnostics["checks"]["structure_shift"]["passed"] is structure
+        assert diagnostics["checks"]["structure_shift"]["required"] is False
+        assert diagnostics["checks"]["structure_shift"]["role"] == "SUPPORTING_EVIDENCE"
+
+
+def test_v1_gate_still_requires_a_confirmed_zone_reaction():
+    results, context = _candidate_results()
+    signal = results["15m"]["signal"]
+    signal["zone_reaction_evidence"]["confirmed"] = False
+    _apply_v1_trade_quality_gates(results, context)
+
+    assert signal["status"] == "NO SETUP"
+    assert any("completed rejection or sweep-and-reclaim" in item for item in signal["pending_conditions"])
+    zone_check = signal["quality_gate_diagnostics"]["checks"]["zone_reaction"]
+    assert zone_check["required"] is True
+    assert zone_check["passed"] is False
 
 
 def test_score_80_setup_is_detected_but_not_eligible_for_trading_account():
@@ -187,3 +215,22 @@ def test_v1_gate_does_not_count_stale_or_offline_timeframes():
     assert signal["quality_gate_diagnostics"]["readings"]["1w"]["counted_as_aligned"] is False
     assert signal["quality_gate_diagnostics"]["readings"]["1w"]["status"] == "STALE"
     assert signal["quality_gate_diagnostics"]["passed"] is True
+
+
+def test_weekly_and_four_hour_counter_context_do_not_deduct_setup_score():
+    signal = {"status": "SELL", "confidence": 74.5, "reasons": []}
+    context = {
+        "1M": {"status": "LIVE", "trend": "BULLISH"},
+        "1w": {"status": "LIVE", "trend": "BULLISH"},
+        "1d": {"status": "LIVE", "trend": "BULLISH"},
+        "4h": {"status": "LIVE", "trend": "BULLISH"},
+    }
+
+    result = _apply_required_timeframe_context(
+        signal, CONTEXT_TIMEFRAMES, context, timeframe="15m"
+    )
+
+    assert result["confidence"] == 74.5
+    assert result["timeframe_confluence"]["passed"] is False
+    assert any("1w context is BULLISH" in reason for reason in result["reasons"])
+    assert any("4h context is BULLISH" in reason for reason in result["reasons"])
