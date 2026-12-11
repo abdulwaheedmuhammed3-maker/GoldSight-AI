@@ -1,0 +1,463 @@
+import { getActiveWorkspaceId } from "./authClient";
+import { v1DeviceData, type LocalDemoAccount, type LocalSetupRecord, type LocalTradeRecord } from "./deviceDataStore";
+
+type Quote = { symbol?: string; status?: string; price?: number; bid?: number; ask?: number; spread?: number; updated_at?: string; provider?: string; quote_type?: string };
+const now = () => Date.now();
+const accountKey = () => getActiveWorkspaceId() || "";
+
+function fail(message: string): never { throw new Error(message); }
+function round(value: number): number { return Math.round((value + Number.EPSILON) * 100) / 100; }
+function signalKey(symbol: string, timeframe: string, side: string, candleTime: string): string {
+  return [symbol.toUpperCase(), timeframe, side.toUpperCase(), candleTime].join(":");
+}
+function stableId(key: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < key.length; index += 1) {
+    hash ^= key.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) || 1;
+}
+function targetsFrom(value: unknown): number[] {
+  if (Array.isArray(value)) return value.map(Number).filter(item => Number.isFinite(item) && item > 0).slice(0, 4);
+  if (typeof value === "string") {
+    try { return targetsFrom(JSON.parse(value)); } catch { return []; }
+  }
+  if (value && typeof value === "object") {
+    const item = value as Record<string, unknown>;
+    return ["tp1","tp2","tp3","tp4"].map(key => Number(item[key])).filter(item => Number.isFinite(item) && item > 0);
+  }
+  return [];
+}
+function getQuoteAge(quote: Quote): number {
+  const stamp = Date.parse(String(quote.updated_at || ""));
+  return Number.isFinite(stamp) ? now() - stamp : Number.POSITIVE_INFINITY;
+}
+function executablePrice(side: string, quote: Quote): number | null {
+  const value = side === "BUY" ? quote.ask : quote.bid;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+function getFloating(trade: LocalTradeRecord, quote: Quote | null): number {
+  if (!quote || quote.status !== "LIVE" || getQuoteAge(quote) > (String(trade.symbol) === "BTCUSD" ? 5_000 : 30_000)) return 0;
+  const price = executablePrice(String(trade.side), quote);
+  if (price === null) return 0;
+  const entry = Number(trade.entry), stop = Number(trade.stop_loss);
+  const risk = Math.abs(entry - stop);
+  if (!(risk > 0)) return 0;
+  const direction = trade.side === "BUY" ? 1 : -1;
+  const rMultiple = ((price - entry) * direction) / risk;
+  const remaining = Number(trade.remaining_fraction ?? 1);
+  return round(Number(trade.risk_amount) * rMultiple * remaining);
+}
+
+async function requireAccount(): Promise<LocalDemoAccount> {
+  const workspaceId = accountKey();
+  if (!workspaceId) fail("Select a local workspace first.");
+  const account = await v1DeviceData.getAccount(workspaceId);
+  if (!account) fail("No demo account exists in this workspace. Create a new local workspace.");
+  return account;
+}
+async function listSetups(): Promise<LocalSetupRecord[]> {
+  const workspaceId = accountKey();
+  return workspaceId ? v1DeviceData.listSetups(workspaceId) : [];
+}
+async function listTrades(): Promise<LocalTradeRecord[]> {
+  const workspaceId = accountKey();
+  return workspaceId ? v1DeviceData.listTrades(workspaceId) : [];
+}
+async function latestQuote(symbol: string): Promise<Quote | null> {
+  return v1DeviceData.getMeta<Quote>("quote:" + symbol.toUpperCase());
+}
+async function saveQuote(symbol: string, quote: Quote): Promise<void> {
+  if (quote.status !== "LIVE" || typeof quote.price !== "number" || !Number.isFinite(quote.price)) return;
+  await v1DeviceData.saveMeta("quote:" + symbol.toUpperCase(), { ...quote, symbol: symbol.toUpperCase() });
+  await evaluateOpenTrades(symbol.toUpperCase(), quote);
+  await evaluateSetups(symbol.toUpperCase(), quote);
+}
+
+async function evaluateOpenTrades(symbol: string, quote: Quote): Promise<void> {
+  if (quote.status !== "LIVE" || getQuoteAge(quote) > (symbol === "BTCUSD" ? 5_000 : 30_000)) return;
+  const workspaceId = accountKey();
+  const account = await v1DeviceData.getAccount(workspaceId);
+  if (!account) return;
+  const trades = (await v1DeviceData.listTrades(workspaceId)).filter(item => item.status === "OPEN" && String(item.symbol).toUpperCase() === symbol);
+  let balance = account.balance;
+  let balanceChanged = false;
+  for (const original of trades) {
+    if (original.provider && quote.provider && original.provider !== quote.provider) continue;
+    const mark = executablePrice(String(original.side), quote);
+    if (mark === null) continue;
+    const entry = Number(original.entry), stop = Number(original.stop_loss), riskDistance = Math.abs(entry - stop);
+    if (!(riskDistance > 0)) continue;
+    const direction = original.side === "BUY" ? 1 : -1;
+    let remaining = Number(original.remaining_fraction ?? 1);
+    let partialPnl = Number(original.partial_pnl ?? 0);
+    const events = Array.isArray(original.tp_events) ? [...original.tp_events] : [];
+    const reached = new Set<number>(Array.isArray(original.targets_hit) ? original.targets_hit.map(Number) : []);
+    const levels = targetsFrom(original.target_levels || original.take_profits);
+    const stamp = quote.updated_at || new Date().toISOString();
+    const stopHit = direction > 0 ? mark <= stop : mark >= stop;
+    let status = "OPEN", closeReason = "", pnl = Number(original.pnl ?? 0), closedAt: string | null = null;
+    if (stopHit) {
+      const loss = -Number(original.risk_amount) * remaining;
+      partialPnl += loss;
+      balance += loss;
+      remaining = 0;
+      status = "CLOSED";
+      closeReason = "SL";
+      pnl = partialPnl;
+      closedAt = stamp;
+      events.push({ event_type: "SL", price: stop, pnl: round(loss), occurred_at: stamp });
+      balanceChanged = true;
+    } else {
+      for (let index = 0; index < levels.length; index += 1) {
+        const levelNumber = index + 1;
+        if (reached.has(levelNumber)) continue;
+        const target = levels[index];
+        const hit = direction > 0 ? mark >= target : mark <= target;
+        if (!hit) break;
+        reached.add(levelNumber);
+        events.push({ event_type: "TP" + levelNumber, price: target, pnl: 0, occurred_at: stamp });
+        if (levelNumber === 3 || levelNumber === 4) {
+          const fraction = levelNumber === 3 ? Math.min(0.5, remaining) : remaining;
+          const rMultiple = levelNumber;
+          const realised = Number(original.risk_amount) * rMultiple * fraction;
+          partialPnl += realised;
+          balance += realised;
+          remaining = round(remaining - fraction);
+          events[events.length - 1] = { event_type: "TP" + levelNumber, price: target, pnl: round(realised), occurred_at: stamp };
+          balanceChanged = true;
+          if (remaining <= 0) {
+            status = "CLOSED";
+            closeReason = "TP4";
+            pnl = partialPnl;
+            closedAt = stamp;
+            break;
+          }
+        }
+      }
+    }
+    await v1DeviceData.saveTrade({
+      ...original,
+      status,
+      mark_price: mark,
+      floating_pnl: getFloating({ ...original, remaining_fraction: remaining } as LocalTradeRecord, quote),
+      partial_pnl: round(partialPnl),
+      pnl: status === "CLOSED" ? round(pnl) : null,
+      remaining_fraction: remaining,
+      targets_hit: [...reached],
+      tp1_done: reached.has(1), tp2_done: reached.has(2), tp3_done: reached.has(3), tp4_done: reached.has(4),
+      tp_events: events,
+      close_reason: closeReason || original.close_reason || null,
+      closed_at: closedAt,
+      last_quote_at: stamp,
+      updatedAt: now(),
+    } as LocalTradeRecord);
+  }
+  if (balanceChanged) await v1DeviceData.saveAccount({ ...account, balance: round(balance), updatedAt: now() });
+}
+
+async function evaluateSetups(symbol: string, quote: Quote): Promise<void> {
+  if (quote.status !== "LIVE" || getQuoteAge(quote) > (symbol === "BTCUSD" ? 5_000 : 30_000)) return;
+  const workspaceId = accountKey();
+  if (!workspaceId) return;
+  const setups = (await v1DeviceData.listSetups(workspaceId)).filter(item => String(item.symbol).toUpperCase() === symbol);
+  for (const setup of setups) {
+    const status = String(setup.status || "DETECTED").toUpperCase();
+    if (!["DETECTED", "ACTIVE"].includes(status)) continue;
+    if (setup.provider && quote.provider && setup.provider !== quote.provider) continue;
+    const side = String(setup.side).toUpperCase();
+    const price = executablePrice(side, quote);
+    if (price === null) continue;
+    const entry = Number(setup.entry), stop = Number(setup.stop_loss);
+    const targets = targetsFrom(setup.take_profits);
+    if (!(entry > 0 && stop > 0 && targets.length >= 4)) continue;
+    const direction = side === "BUY" ? 1 : -1;
+    const entered = Boolean(setup.enteredAt || setup.entered_at);
+    const triggered = direction > 0 ? price >= entry : price <= entry;
+    const stopHit = direction > 0 ? price <= stop : price >= stop;
+    let nextStatus = status;
+    let reason: string | null = null;
+    if (!entered && stopHit) {
+      nextStatus = "VOID";
+      reason = "Stop Loss was reached before the planned entry triggered.";
+    } else if (!entered && triggered) {
+      nextStatus = "ACTIVE";
+      setup.enteredAt = quote.updated_at || new Date().toISOString();
+      setup.entered_at = setup.enteredAt;
+    } else if (entered && stopHit) {
+      nextStatus = "SL_HIT";
+    } else if (entered) {
+      const previousReached = Array.isArray(setup.targetsHit) ? setup.targetsHit : [];
+      let highest = previousReached.length ? Math.max(...previousReached.map(Number)) : 0;
+      targets.forEach((target, index) => {
+        const hit = direction > 0 ? price >= target : price <= target;
+        if (hit) highest = Math.max(highest, index + 1);
+      });
+      if (highest > 0) {
+        setup.targetsHit = Array.from({ length: highest }, (_value, index) => index + 1);
+        setup.reachedTarget = highest;
+        nextStatus = highest === 4 ? "TP4_HIT" : "TP" + highest + "_HIT";
+      }
+    }
+    if (nextStatus !== status || reason) {
+      await v1DeviceData.saveSetup({
+        ...setup, status: nextStatus, invalidation: reason || setup.invalidation,
+        outcomeAt: quote.updated_at || new Date().toISOString(), outcomePrice: price, updatedAt: now(),
+      } as LocalSetupRecord);
+    }
+  }
+}
+
+export async function recordLocalSetup(item: Record<string, any>): Promise<LocalSetupRecord | null> {
+  const workspaceId = accountKey();
+  if (!workspaceId) return null;
+  const symbol = String(item.symbol || "").toUpperCase();
+  const timeframe = String(item.timeframe || item.tf || "15m").toLowerCase();
+  const side = String(item.side || item.status || "").toUpperCase();
+  if (!symbol || !["BUY", "SELL"].includes(side)) return null;
+  const candleTime = String(item.signal_time || item.candleTime || item.time || new Date().toISOString());
+  const key = signalKey(symbol, timeframe, side, candleTime);
+  const existing = (await v1DeviceData.listSetups(workspaceId)).find(setup => setup.signalKey === key);
+  const takeProfits = targetsFrom(item.take_profits || item.takeProfits);
+  const id = existing?.id ?? stableId(key);
+  const createdAt = existing?.createdAt ?? (Date.parse(String(item.detected_at || candleTime)) || now());
+  const setup: LocalSetupRecord = {
+    ...(existing || {}),
+    ...item,
+    id,
+    workspaceId,
+    signalKey: key,
+    symbol,
+    timeframe,
+    side,
+    time: item.detected_at || candleTime,
+    candleTime,
+    entry: Number(item.entry),
+    stop_loss: Number(item.stop_loss ?? item.stopLoss),
+    take_profits: takeProfits,
+    confidence: Number(item.confidence),
+    status: existing?.status || item.status || "DETECTED",
+    targetsHit: existing?.targetsHit || [],
+    demoExecutionStatus: existing?.demoExecutionStatus || "NOT_EVALUATED",
+    createdAt,
+    updatedAt: now(),
+  };
+  await v1DeviceData.saveSetup(setup);
+  const account = await v1DeviceData.getAccount(workspaceId);
+  if (account?.autoTrade) {
+    const quote = await latestQuote(symbol);
+    if (quote) {
+      try { await openLocalTrade(id, quote, true); } catch { /* auto-entry is retried on later fresh quotes */ }
+    }
+  }
+  return setup;
+}
+
+export async function listLocalSetupHistory(): Promise<any[]> {
+  return v1DeviceData.listSetups(accountKey()).then(items => items);
+}
+export async function listLocalTradeHistory(): Promise<any[]> {
+  return v1DeviceData.listTrades(accountKey()).then(items => items);
+}
+
+async function openLocalTrade(setupId: string | number, quote: Quote, automatic: boolean): Promise<any> {
+  const workspaceId = accountKey();
+  const account = await requireAccount();
+  const setups = await v1DeviceData.listSetups(workspaceId);
+  const setup = setups.find(item => String(item.id) === String(setupId));
+  if (!setup) fail("This setup is not saved in this device workspace.");
+  const status = String(setup.status || "DETECTED").toUpperCase();
+  if (!["DETECTED", "ACTIVE"].includes(status)) fail("This setup has already reached TP/SL or was invalidated.");
+  const symbol = String(setup.symbol).toUpperCase(), side = String(setup.side).toUpperCase();
+  if (quote.status !== "LIVE" || getQuoteAge(quote) > 60_000) fail("A fresh live market quote is required.");
+  if (setup.provider && quote.provider && setup.provider !== quote.provider) fail("The live quote provider does not match this setup's provider.");
+  const entry = Number(setup.entry), stop = Number(setup.stop_loss);
+  const targets = targetsFrom(setup.take_profits);
+  if (!(entry > 0 && stop > 0 && targets.length >= 4)) fail("This setup does not have four valid target levels.");
+  const fill = executablePrice(side, quote);
+  if (fill === null) fail("The live quote has no valid executable bid/ask price.");
+  const risk = Math.abs(entry - stop);
+  const drift = Math.abs(fill - entry) / risk;
+  if (!(risk > 0) || drift > 0.2) fail("The executable price moved more than 0.20R from entry; this setup will not be chased.");
+  const valid = side === "BUY" ? stop < fill && fill < targets[0] : stop > fill && fill > targets[0];
+  if (!valid) fail("The current price has invalidated the original stop-loss and TP1 levels.");
+  const reward = Math.abs(targets[0] - fill) / Math.abs(fill - stop);
+  if (reward < 0.75) fail("Less than 0.75R remains to TP1; the setup was skipped.");
+  const trades = await v1DeviceData.listTrades(workspaceId);
+  if (trades.some(trade => trade.signalKey === setup.signalKey)) fail("This setup has already been taken.");
+  const open = trades.filter(trade => trade.status === "OPEN");
+  if (open.length >= account.maxOpenTrades) fail("The demo account has reached its maximum open-trade limit.");
+  if (open.some(trade => String(trade.symbol).toUpperCase() === symbol)) fail("A demo trade is already open for this instrument.");
+  if (automatic && !account.autoTrade) fail("Auto Trade is disabled for this workspace.");
+  const id = (await v1DeviceData.getMeta<number>("next-trade-id") || 0) + 1;
+  await v1DeviceData.saveMeta("next-trade-id", id);
+  const riskAmount = round(account.balance * account.riskPerTradePct / 100);
+  const stamp = quote.updated_at || new Date().toISOString();
+  const trade: LocalTradeRecord = {
+    id, workspaceId, setupId: Number(setup.id), signalKey: setup.signalKey,
+    symbol, timeframe: setup.timeframe, side,
+    status: "OPEN", entry: fill, stop_loss: stop, take_profit: targets[3], target_levels: targets,
+    risk_amount: riskAmount, lot_size: null, pnl: null, partial_pnl: 0,
+    remaining_fraction: 1, targets_hit: [], tp1_done: false, tp2_done: false, tp3_done: false,
+    tp4_done: false, tp_events: [], close_reason: null,
+    provider: quote.provider || setup.provider || null,
+    opened_at: stamp, closed_at: null, mark_price: fill, floating_pnl: 0,
+    createdAt: now(), openedAt: now(), updatedAt: now(),
+  } as LocalTradeRecord;
+  await v1DeviceData.saveTrade(trade);
+  await v1DeviceData.saveSetup({
+    ...setup,
+    status: "ACTIVE",
+    enteredAt: stamp,
+    entered_at: stamp,
+    demoExecutionStatus: "OPENED",
+    demoExecutionReason: automatic ? "Opened automatically from a fresh live quote on this device." : "Opened manually in this device's demo account.",
+    demoExecutionUpdatedAt: stamp,
+    updatedAt: now(),
+  } as LocalSetupRecord);
+  return trade;
+}
+
+async function updateRisk(riskPct: number): Promise<any> {
+  if (!Number.isFinite(riskPct) || riskPct < 0.25 || riskPct > 5) fail("Risk must be between 0.25% and 5%.");
+  const account = await requireAccount();
+  const updated = { ...account, riskPerTradePct: riskPct, updatedAt: now() };
+  await v1DeviceData.saveAccount(updated);
+  return snapshot();
+}
+async function updateMaxOpenTrades(maxOpen: number): Promise<any> {
+  if (!Number.isInteger(maxOpen) || maxOpen < 1 || maxOpen > 3) fail("Maximum open trades must be from 1 to 3.");
+  const account = await requireAccount();
+  await v1DeviceData.saveAccount({ ...account, maxOpenTrades: maxOpen, updatedAt: now() });
+  return snapshot();
+}
+async function updateAutoTrade(enabled: boolean): Promise<any> {
+  const account = await requireAccount();
+  await v1DeviceData.saveAccount({ ...account, autoTrade: enabled, updatedAt: now() });
+  return snapshot();
+}
+async function closeLocalTrade(id: number): Promise<any> {
+  const workspaceId = accountKey();
+  const account = await requireAccount();
+  const trade = (await v1DeviceData.listTrades(workspaceId)).find(item => Number(item.id) === id);
+  if (!trade || trade.status !== "OPEN") fail("This demo position is no longer open.");
+  const quote = await latestQuote(String(trade.symbol));
+  const exit = quote ? executablePrice(String(trade.side), quote) : Number(trade.mark_price || trade.entry);
+  const price = exit && Number.isFinite(exit) ? exit : Number(trade.entry);
+  const floating = getFloating(trade, quote);
+  const pnl = round(Number(trade.partial_pnl || 0) + floating);
+  await v1DeviceData.saveTrade({
+    ...trade, status: "CLOSED", pnl, partial_pnl: pnl, floating_pnl: 0, remaining_fraction: 0,
+    close_reason: "MANUAL", closed_at: new Date().toISOString(), exit_price: price, updatedAt: now(),
+  } as LocalTradeRecord);
+  await v1DeviceData.saveAccount({ ...account, balance: round(account.balance + floating), updatedAt: now() });
+  return snapshot();
+}
+async function resetLocalAccount(): Promise<any> {
+  const workspaceId = accountKey();
+  const account = await requireAccount();
+  const trades = await v1DeviceData.listTrades(workspaceId);
+  for (const trade of trades) await v1DeviceData.deleteTrade(String(trade.id));
+  await v1DeviceData.saveAccount({
+    ...account, balance: account.startingBalance, autoTrade: false, updatedAt: now(),
+  });
+  const setups = await v1DeviceData.listSetups(workspaceId);
+  for (const setup of setups) {
+    await v1DeviceData.saveSetup({
+      ...setup, status: "DETECTED", targetsHit: [], reachedTarget: null,
+      demoExecutionStatus: "NOT_EVALUATED", demoExecutionReason: null, enteredAt: null,
+      outcomeAt: null, outcomePrice: null, updatedAt: now(),
+    });
+  }
+  return snapshot();
+}
+async function snapshot(): Promise<any> {
+  const workspaceId = accountKey();
+  const account = await requireAccount();
+  const trades = await v1DeviceData.listTrades(workspaceId);
+  let floating = 0;
+  let realized = 0;
+  let todayRealized = 0;
+  const today = new Date().toISOString().slice(0, 10);
+  for (const trade of trades) {
+    const pnl = Number(trade.pnl ?? trade.partial_pnl ?? 0);
+    realized += pnl;
+    if (String(trade.closed_at || trade.last_quote_at || "").startsWith(today)) todayRealized += pnl;
+    if (trade.status === "OPEN") {
+      const quote = await latestQuote(String(trade.symbol));
+      const openPnl = getFloating(trade, quote);
+      floating += openPnl;
+      trade.mark_price = quote ? executablePrice(String(trade.side), quote) ?? trade.mark_price : trade.mark_price;
+      trade.floating_pnl = openPnl;
+    }
+  }
+  const openCount = trades.filter(trade => trade.status === "OPEN").length;
+  return {
+    status: "ok", currency: "NGN",
+    balance: round(account.balance), starting_balance: account.startingBalance,
+    equity: round(account.balance + floating), realized_pnl: round(realized),
+    today_realized_pnl: round(todayRealized), open_count: openCount,
+    max_open_trades: account.maxOpenTrades, risk_per_trade_pct: account.riskPerTradePct,
+    max_total_open_risk_pct: 3, open_risk_ngn: round(account.balance * account.riskPerTradePct / 100 * openCount),
+    max_margin_utilization_pct: 50, auto_trade: account.autoTrade,
+    management: "Local paper trading only. TP1/TP2 are tracked; 50% is realized at TP3 and the remaining 50% at TP4. Stop Loss closes remaining volume. No broker orders are submitted.",
+    sizing_note: "This demo account is stored only in this device's private app storage. Android Clear storage deletes it.",
+    trades,
+    trades_count: trades.length,
+    supported_demo_symbols: ["XAUUSD","BTCUSD","EURUSD","GBPUSD"],
+    fx_rate_configured: false,
+  };
+}
+
+function response(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+}
+
+export async function localDemoFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  try {
+    const raw = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const url = new URL(raw, window.location.origin);
+    const path = url.pathname;
+    const method = (init.method || "GET").toUpperCase();
+
+    if (path.endsWith("/api/v1/setups/history") && method === "GET") {
+      const items = await listLocalSetupHistory();
+      const limit = Number(url.searchParams.get("limit") || 200), offset = Number(url.searchParams.get("offset") || 0);
+      return response({ status: "ok", count: items.length, items: items.slice(offset, offset + limit) });
+    }
+    if (path.endsWith("/api/v1/demo/trades/history") && method === "GET") {
+      const items = await listLocalTradeHistory();
+      const limit = Number(url.searchParams.get("limit") || 200), offset = Number(url.searchParams.get("offset") || 0);
+      return response({ status: "ok", count: items.length, items: items.slice(offset, offset + limit) });
+    }
+    if (path.endsWith("/api/v1/demo/account") && method === "GET") return response(await snapshot());
+    if (path.endsWith("/api/v1/demo/risk") && method === "POST") return response(await updateRisk(Number(url.searchParams.get("risk_pct"))));
+    if (path.endsWith("/api/v1/demo/max-open-trades") && method === "POST") return response(await updateMaxOpenTrades(Number(url.searchParams.get("max_open_trades"))));
+    if (path.endsWith("/api/v1/demo/automation") && method === "POST") return response(await updateAutoTrade(url.searchParams.get("enabled") === "true"));
+    if (path.endsWith("/api/v1/demo/reset") && method === "POST") return response(await resetLocalAccount());
+
+    const take = path.match(/\/api\/v1\/demo\/trades\/(\d+)\/take$/);
+    if (take && method === "POST") {
+      const setupId = Number(take[1]);
+      const setup = (await listSetups()).find(item => Number(item.id) === setupId);
+      if (!setup) fail("This setup is not saved in this device workspace.");
+      const quote = await latestQuote(String(setup.symbol));
+      if (!quote) fail("No live price is saved for this setup yet. Refresh the market and try again.");
+      await openLocalTrade(setupId, quote, false);
+      return response(await snapshot());
+    }
+    const exit = path.match(/\/api\/v1\/demo\/trades\/(\d+)\/exit$/);
+    if (exit && method === "POST") return response(await closeLocalTrade(Number(exit[1])));
+
+    if (path.includes("/api/v1/push/")) {
+      return response({ detail: "Remote push registration is disabled in device-local mode. Local Android notifications remain available." }, 503);
+    }
+    return response({ detail: "This V1 personal-data endpoint is disabled. Personal data is stored locally on this device." }, 410);
+  } catch (error) {
+    return response({ detail: error instanceof Error ? error.message : "Local demo operation failed." }, 400);
+  }
+}
+
+export async function fetchLocalAccount(): Promise<any> { return snapshot(); }
+export async function saveLocalQuote(symbol: string, quote: Quote): Promise<void> { await saveQuote(symbol, quote); }
