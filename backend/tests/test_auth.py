@@ -84,3 +84,154 @@ def test_demo_scanner_dispatches_across_authenticated_workspaces() -> None:
     assert "from app.auth import list_workspace_ids" in code
     assert "with demo_workspace_scope(workspace_id)" in code
     assert "workspaces_processed" in code
+
+
+
+def test_first_registration_gets_new_personal_workspace_and_preserves_legacy_ledger(monkeypatch) -> None:
+    import app.auth as auth
+
+    class Result:
+        def __init__(self, row=None, rows=None):
+            self.row = row
+            self.rows = rows or []
+
+        def fetchone(self):
+            return self.row
+
+        def fetchall(self):
+            return self.rows
+
+    class Connection:
+        def __init__(self):
+            self.calls = []
+            self.committed = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            self.calls.append((query, params))
+            if "SELECT COUNT(*) AS n FROM tradesight_users" in query:
+                return Result(row={"n": 0})
+            if "AS has_account" in query:
+                return Result(row={"has_account": True, "has_trades": True, "has_pending": False})
+            if "to_regclass('public.goldsight_demo_devices')" in query:
+                return Result(row={"table_name": None})
+            return Result()
+
+        def commit(self):
+            self.committed = True
+
+    connection = Connection()
+    monkeypatch.setattr(auth, "initialize_auth_store", lambda: None)
+    monkeypatch.setattr(auth, "_connect", lambda: connection)
+    monkeypatch.setattr(auth, "_hash_pin", lambda pin: "test-pin-hash")
+    monkeypatch.setattr(auth, "list_workspaces", lambda user_id: [])
+
+    result = auth.register_user("Ade", "1234")
+
+    personal_inserts = [
+        (query, params) for query, params in connection.calls
+        if "INSERT INTO tradesight_workspaces" in query and "'Personal Trading'" in query
+    ]
+    imported_inserts = [
+        (query, params) for query, params in connection.calls
+        if "INSERT INTO tradesight_workspaces" in query and "'Imported V1 account'" in query
+    ]
+
+    assert result["user"]["name"] == "Ade"
+    assert result["active_workspace_id"] != "legacy"
+    assert len(personal_inserts) == 1
+    assert personal_inserts[0][1][0] == result["active_workspace_id"]
+    assert len(imported_inserts) == 1
+    assert imported_inserts[0][1][0] == result["user"]["id"]
+    assert connection.committed is True
+
+
+def test_existing_legacy_personal_workspace_is_preserved_as_imported_and_gets_new_primary(monkeypatch) -> None:
+    import app.auth as auth
+
+    class Result:
+        def __init__(self, row=None):
+            self.row = row
+
+        def fetchone(self):
+            return self.row
+
+    class Connection:
+        def __init__(self):
+            self.calls = []
+            self.committed = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            self.calls.append((query, params))
+            if "name='Personal Trading'" in query:
+                return Result(row=None)
+            if "id='legacy' FOR UPDATE" in query:
+                return Result(row={"id": "legacy", "name": "Personal Trading"})
+            return Result()
+
+        def commit(self):
+            self.committed = True
+
+    connection = Connection()
+    monkeypatch.setattr(auth, "initialize_auth_store", lambda: None)
+    monkeypatch.setattr(auth, "_connect", lambda: connection)
+
+    workspace_id, migrated = auth.ensure_primary_personal_workspace("user-123")
+
+    assert workspace_id != "legacy"
+    assert migrated is True
+    assert any(
+        "SET name='Imported V1 account'" in query and params == ("user-123",)
+        for query, params in connection.calls
+    )
+    assert any(
+        "VALUES (%s,%s,'Personal Trading'" in query and params[0] == workspace_id
+        for query, params in connection.calls
+    )
+    assert connection.committed is True
+
+
+def test_primary_workspace_migration_is_idempotent(monkeypatch) -> None:
+    import app.auth as auth
+
+    class Result:
+        def fetchone(self):
+            return {"id": "personal-workspace-123"}
+
+    class Connection:
+        def __init__(self):
+            self.calls = []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def execute(self, query, params=None):
+            self.calls.append(query)
+            return Result()
+
+        def commit(self):
+            pass
+
+    connection = Connection()
+    monkeypatch.setattr(auth, "initialize_auth_store", lambda: None)
+    monkeypatch.setattr(auth, "_connect", lambda: connection)
+
+    workspace_id, migrated = auth.ensure_primary_personal_workspace("user-123")
+
+    assert workspace_id == "personal-workspace-123"
+    assert migrated is False
+    assert not any("INSERT INTO tradesight_workspaces" in query for query in connection.calls)
