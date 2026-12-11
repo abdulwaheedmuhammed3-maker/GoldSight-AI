@@ -1,3 +1,4 @@
+export function isSupportedPaperDemoQuoteType(value: string | null | undefined): boolean;
 export function assessDemoExecutionReadiness(args: {
   quoteFresh: boolean;
   providerMatches: boolean;

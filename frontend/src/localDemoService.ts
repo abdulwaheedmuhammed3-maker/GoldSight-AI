@@ -1,6 +1,7 @@
 import { API_BASE_URL, getActiveWorkspaceId } from "./authClient";
 import { v1DeviceData, type LocalDemoAccount, type LocalSetupRecord, type LocalTradeRecord } from "./deviceDataStore";
 import { assessDemoExecutionReadiness } from "./demoExecutionState.js";
+import { isSupportedPaperDemoQuoteType } from "./demoExecutionState.js";
 import { sameMarketProviderFamily } from "./marketChartConsistency.js";
 
 type Quote = { symbol?: string; status?: string; price?: number; bid?: number; ask?: number; spread?: number; updated_at?: string; provider?: string; quote_type?: string };
@@ -659,12 +660,17 @@ async function openLocalTrade(setupId: string | number, quote: Quote, automatic:
   }
   if (!Number.isFinite(Number(setup.confidence)) || Number(setup.confidence) < 80) fail("This setup's signal score must be at least 80 to enter the V1 Trading Account.");
   if (quote.status !== "LIVE" || getQuoteAge(quote) > 60_000) fail("A fresh live market quote is required.");
-  if (String(quote.quote_type || "").toLowerCase() !== "broker_quote") {
-    fail("A fresh broker executable quote is required; reference and snapshot prices cannot open a demo position.");
+  if (!isSupportedPaperDemoQuoteType(quote.quote_type)) {
+    fail("A supported live two-sided market quote is required for simulated paper execution. Indicative-only prices and candle closes are not accepted.");
   }
   const quoteStamp = Date.parse(String(quote.updated_at || ""));
   if (!Number.isFinite(quoteStamp) || quoteStamp <= signalStamp) fail("A fresh post-signal executable quote is required.");
-  if (setup.provider && quote.provider && setup.provider !== quote.provider) fail("The live quote provider does not match this setup's provider.");
+  const setupProvider = typeof setup.provider === "string" ? setup.provider : ""
+  const quoteProvider = typeof quote.provider === "string" ? quote.provider : ""
+  if (setupProvider && quoteProvider && setupProvider !== quoteProvider &&
+      !sameMarketProviderFamily(quoteProvider, setupProvider)) {
+    fail("The live quote provider does not match this setup's market-data provider.");
+  }
   const bid = Number(quote.bid), ask = Number(quote.ask), spread = Number(quote.spread);
   if (
     !Number.isFinite(bid) || bid <= 0 || !Number.isFinite(ask) || ask <= 0 ||
@@ -703,6 +709,9 @@ async function openLocalTrade(setupId: string | number, quote: Quote, automatic:
     targets_hit: [], tp1_done: false, tp2_done: false, tp3_done: false,
     tp4_done: false, tp_events: [], close_reason: null,
     provider: quote.provider || setup.provider || null,
+    quote_type: quote.quote_type || null,
+    execution_mode: "LOCAL_PAPER",
+    simulated_fill_basis: side === "BUY" ? "ASK" : "BID",
     opened_at: stamp, closed_at: null, mark_price: fill, floating_pnl: 0,
     createdAt: now(), openedAt: now(), updatedAt: now(),
   } as LocalTradeRecord;
@@ -713,7 +722,9 @@ async function openLocalTrade(setupId: string | number, quote: Quote, automatic:
     enteredAt: stamp,
     entered_at: stamp,
     demoExecutionStatus: "OPENED",
-    demoExecutionReason: automatic ? "Opened automatically from a fresh live quote on this device." : "Opened manually in this device's demo account.",
+    demoExecutionReason: automatic
+      ? "Simulated automatically in this device-local paper account using the fresh " + String(quote.quote_type || "market") + " quote and " + (side === "BUY" ? "Ask" : "Bid") + " fill. No broker order was sent."
+      : "Simulated manually in this device-local paper account using the fresh " + String(quote.quote_type || "market") + " quote. No broker order was sent.",
     demoExecutionUpdatedAt: stamp,
     updatedAt: now(),
   } as LocalSetupRecord);
