@@ -4091,7 +4091,6 @@ export default function App() {
                 <div className="demo-trade-card-metrics">
                   <div><span>ENTRY</span><strong>{item.entry == null ? '—' : fmt(item.entry, priceDigitsFor(item.symbol))}</strong></div>
                   <div><span>STOP LOSS</span><strong>{item.stop_loss == null ? '—' : fmt(item.stop_loss, priceDigitsFor(item.symbol))}</strong></div>
-                  <div><span>CONFIDENCE</span><strong>{item.confidence == null ? '—' : `${Math.round(item.confidence)}%`}</strong></div>
                 </div>
                 <div className="demo-trade-card-targets history-trade-targets" aria-label="Generated setup targets">
                   {[1,2,3,4].map(target => {
