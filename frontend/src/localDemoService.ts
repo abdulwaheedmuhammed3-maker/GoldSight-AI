@@ -1,4 +1,4 @@
-import { getActiveWorkspaceId } from "./authClient";
+import { API_BASE_URL, getActiveWorkspaceId } from "./authClient";
 import { v1DeviceData, type LocalDemoAccount, type LocalSetupRecord, type LocalTradeRecord } from "./deviceDataStore";
 
 type Quote = { symbol?: string; status?: string; price?: number; bid?: number; ask?: number; spread?: number; updated_at?: string; provider?: string; quote_type?: string };
@@ -262,6 +262,106 @@ export async function listLocalTradeHistory(): Promise<any[]> {
   return v1DeviceData.listTrades(accountKey()).then(items => items);
 }
 
+
+const FIXED_LOTS: Record<string, number> = {
+  XAUUSD: 0.01,
+  BTCUSD: 0.03,
+  EURUSD: 0.08,
+  GBPUSD: 0.08,
+};
+const DYNAMIC_FOREX = new Set(["USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD", "EURGBP"]);
+const QUOTE_CURRENCY: Record<string, string> = {
+  XAUUSD: "USD", BTCUSD: "USD", EURUSD: "USD", GBPUSD: "USD",
+  USDJPY: "JPY", AUDUSD: "USD", USDCAD: "CAD", USDCHF: "CHF",
+  NZDUSD: "USD", EURGBP: "GBP",
+};
+const MIN_DYNAMIC_LOT = 0.01;
+const MAX_DYNAMIC_LOT = 1000;
+const LOT_STEP = 0.01;
+const MAX_MARGIN_UTILIZATION = 0.5;
+const MAX_TOTAL_OPEN_RISK_PCT = 10;
+const DEMO_LEVERAGE = 200;
+
+async function quoteToNgnRate(symbol: string): Promise<number> {
+  const currency = QUOTE_CURRENCY[symbol];
+  if (!currency) fail("This instrument is not supported by the V1 demo sizing engine.");
+  const cached = await v1DeviceData.getMeta<{ rates?: Record<string, number>; status?: string; savedAt?: number }>("usd-currency-rates");
+  let payload = cached && cached.savedAt && now() - cached.savedAt < 15 * 60_000 ? cached : null;
+  if (!payload || payload.status !== "LIVE") {
+    const response = await fetch(API_BASE_URL + "/api/v1/currencies/USD", { cache: "no-store" });
+    const json = await response.json().catch(() => ({}));
+    if (!response.ok || json?.base !== "USD" || json?.status !== "LIVE" || !json?.rates || typeof json.rates !== "object") {
+      fail("A fresh USD currency-conversion reference is required before this demo trade can be sized.");
+    }
+    payload = { rates: json.rates, status: json.status, savedAt: now() };
+    await v1DeviceData.saveMeta("usd-currency-rates", payload);
+  }
+  if (currency === "USD") {
+    const ngn = Number(payload.rates?.NGN);
+    if (Number.isFinite(ngn) && ngn > 0) return ngn;
+  }
+  const usdToNgn = Number(payload.rates?.NGN);
+  const usdToQuote = Number(payload.rates?.[currency]);
+  if (Number.isFinite(usdToNgn) && usdToNgn > 0 && Number.isFinite(usdToQuote) && usdToQuote > 0) {
+    return usdToNgn / usdToQuote;
+  }
+  fail("The " + currency + "/NGN reference rate is unavailable.");
+}
+
+async function calculateLocalDemoSize(
+  symbol: string, side: string, entry: number, stop: number,
+  account: LocalDemoAccount, openTrades: LocalTradeRecord[],
+): Promise<{ lot: number; riskAmount: number; margin: number; quoteRate: number; effectiveRiskPct: number }> {
+  if (!FIXED_LOTS[symbol] && !DYNAMIC_FOREX.has(symbol)) fail("This symbol is not supported by the V1 demo account.");
+  if (!Number.isFinite(account.riskPerTradePct) || account.riskPerTradePct < 0.25 || account.riskPerTradePct > 5) fail("Demo risk must be between 0.25% and 5%.");
+  const quoteRate = await quoteToNgnRate(symbol);
+  const contractSize = symbol === "XAUUSD" ? 100 : symbol === "BTCUSD" ? 1 : 100_000;
+  const stopDistance = Math.abs(entry - stop);
+  if (!Number.isFinite(stopDistance) || stopDistance <= 0) fail("Stop distance is invalid.");
+  const remainingRisk = openTrades
+    .filter(item => item.status === "OPEN")
+    .reduce((total, item) => total + Math.max(0, Number(item.risk_amount) * Number(item.remaining_fraction ?? 1)), 0);
+  const remainingAccountRiskBudget = account.balance * MAX_TOTAL_OPEN_RISK_PCT / 100 - remainingRisk;
+  const minimumRiskBudget = account.balance * 0.25 / 100;
+  if (remainingAccountRiskBudget + 1e-8 < minimumRiskBudget) {
+    fail("The account-wide 10% open-risk limit has been reached.");
+  }
+  const effectiveRiskPct = Math.min(account.riskPerTradePct, remainingAccountRiskBudget / account.balance * 100);
+  const riskBudget = account.balance * effectiveRiskPct / 100;
+  const lossPerLot = stopDistance * contractSize * quoteRate;
+  if (!Number.isFinite(lossPerLot) || lossPerLot <= 0) fail("The quote-to-NGN stop-loss estimate is invalid.");
+  const fixedLot = FIXED_LOTS[symbol];
+  let lot: number;
+  if (fixedLot !== undefined) {
+    lot = fixedLot;
+  } else {
+    const rawLots = riskBudget / lossPerLot;
+    lot = Math.floor((rawLots + 1e-12) / LOT_STEP) * LOT_STEP;
+    lot = Math.min(MAX_DYNAMIC_LOT, Number(lot.toFixed(8)));
+    if (!Number.isFinite(lot) || lot < MIN_DYNAMIC_LOT) {
+      fail("Risk-based Forex sizing is below the minimum 0.01 lot for this risk budget.");
+    }
+  }
+  const riskAmount = lot * lossPerLot;
+  if (!Number.isFinite(riskAmount) || riskAmount <= 0 || riskAmount > riskBudget + 1e-8) {
+    fail(
+      "Fixed " + lot.toFixed(2) + " lot volume exceeds the " + effectiveRiskPct.toFixed(2) +
+      "% demo risk budget. Estimated loss " + round(riskAmount) + " NGN; budget " + round(riskBudget) + " NGN."
+    );
+  }
+  const marginPerLotQuote = symbol === "BTCUSD" ? entry * 0.005 : null;
+  const estimatedMargin = marginPerLotQuote !== null
+    ? lot * marginPerLotQuote * quoteRate
+    : lot * contractSize * entry * quoteRate / DEMO_LEVERAGE;
+  const usedMargin = openTrades
+    .filter(item => item.status === "OPEN")
+    .reduce((total, item) => total + Math.max(0, Number(item.estimated_margin ?? 0)), 0);
+  if (!Number.isFinite(estimatedMargin) || usedMargin + estimatedMargin > account.balance * MAX_MARGIN_UTILIZATION + 1e-8) {
+    fail("Estimated margin would exceed the 50% demo-account margin-utilization cap.");
+  }
+  return { lot, riskAmount: round(riskAmount), margin: round(estimatedMargin), quoteRate, effectiveRiskPct };
+}
+
 async function openLocalTrade(setupId: string | number, quote: Quote, automatic: boolean): Promise<any> {
   const workspaceId = accountKey();
   const account = await requireAccount();
@@ -292,16 +392,18 @@ async function openLocalTrade(setupId: string | number, quote: Quote, automatic:
   if (open.length >= account.maxOpenTrades) fail("The demo account has reached its maximum open-trade limit.");
   if (open.some(trade => String(trade.symbol).toUpperCase() === symbol)) fail("A demo trade is already open for this instrument.");
   if (automatic && !account.autoTrade) fail("Auto Trade is disabled for this workspace.");
+  const sizing = await calculateLocalDemoSize(symbol, side, fill, stop, account, open);
   const id = (await v1DeviceData.getMeta<number>("next-trade-id") || 0) + 1;
   await v1DeviceData.saveMeta("next-trade-id", id);
-  const riskAmount = round(account.balance * account.riskPerTradePct / 100);
   const stamp = quote.updated_at || new Date().toISOString();
   const trade: LocalTradeRecord = {
     id, workspaceId, setupId: Number(setup.id), signalKey: setup.signalKey,
     symbol, timeframe: setup.timeframe, side,
     status: "OPEN", entry: fill, stop_loss: stop, take_profit: targets[3], target_levels: targets,
-    risk_amount: riskAmount, lot_size: null, pnl: null, partial_pnl: 0,
-    remaining_fraction: 1, targets_hit: [], tp1_done: false, tp2_done: false, tp3_done: false,
+    risk_amount: sizing.riskAmount, lot_size: sizing.lot, estimated_margin: sizing.margin,
+    quote_to_ngn_rate: sizing.quoteRate, risk_per_trade_pct: sizing.effectiveRiskPct,
+    pnl: null, partial_pnl: 0, remaining_fraction: 1,
+    targets_hit: [], tp1_done: false, tp2_done: false, tp3_done: false,
     tp4_done: false, tp_events: [], close_reason: null,
     provider: quote.provider || setup.provider || null,
     opened_at: stamp, closed_at: null, mark_price: fill, floating_pnl: 0,
@@ -401,13 +503,14 @@ async function snapshot(): Promise<any> {
     equity: round(account.balance + floating), realized_pnl: round(realized),
     today_realized_pnl: round(todayRealized), open_count: openCount,
     max_open_trades: account.maxOpenTrades, risk_per_trade_pct: account.riskPerTradePct,
-    max_total_open_risk_pct: 3, open_risk_ngn: round(account.balance * account.riskPerTradePct / 100 * openCount),
+    max_total_open_risk_pct: MAX_TOTAL_OPEN_RISK_PCT,
+    open_risk_ngn: round(trades.filter(trade => trade.status === "OPEN").reduce((sum, trade) => sum + Number(trade.risk_amount) * Number(trade.remaining_fraction ?? 1), 0)),
     max_margin_utilization_pct: 50, auto_trade: account.autoTrade,
     management: "Local paper trading only. TP1/TP2 are tracked; 50% is realized at TP3 and the remaining 50% at TP4. Stop Loss closes remaining volume. No broker orders are submitted.",
     sizing_note: "This demo account is stored only in this device's private app storage. Android Clear storage deletes it.",
     trades,
     trades_count: trades.length,
-    supported_demo_symbols: ["XAUUSD","BTCUSD","EURUSD","GBPUSD"],
+    supported_demo_symbols: ["XAUUSD","BTCUSD","EURUSD","GBPUSD","USDJPY","AUDUSD","USDCAD","USDCHF","NZDUSD","EURGBP"],
     fx_rate_configured: false,
   };
 }
