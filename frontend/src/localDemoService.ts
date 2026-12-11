@@ -1,5 +1,7 @@
 import { API_BASE_URL, getActiveWorkspaceId } from "./authClient";
 import { v1DeviceData, type LocalDemoAccount, type LocalSetupRecord, type LocalTradeRecord } from "./deviceDataStore";
+import { assessDemoExecutionReadiness } from "./demoExecutionState.js";
+import { sameMarketProviderFamily } from "./marketChartConsistency.js";
 
 type Quote = { symbol?: string; status?: string; price?: number; bid?: number; ask?: number; spread?: number; updated_at?: string; provider?: string; quote_type?: string };
 const now = () => Date.now();
@@ -172,50 +174,266 @@ async function evaluateOpenTrades(symbol: string, quote: Quote): Promise<void> {
   if (balanceChanged) await v1DeviceData.saveAccount({ ...account, balance: round(balance), updatedAt: now() });
 }
 
+function dispatchLocalDemoUpdated(detail: Record<string, unknown> = {}): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("tradesight-local-demo-updated", { detail }));
+}
+
+async function saveDemoExecutionState(
+  setup: LocalSetupRecord,
+  state: string,
+  reason: string,
+  quote: Quote,
+): Promise<LocalSetupRecord> {
+  const nextReason = reason || null;
+  if (
+    String(setup.demoExecutionStatus || "NOT_EVALUATED").toUpperCase() === state &&
+    (setup.demoExecutionReason || null) === nextReason
+  ) return setup;
+
+  const updated: LocalSetupRecord = {
+    ...setup,
+    demoExecutionStatus: state,
+    demoExecutionReason: nextReason,
+    demoExecutionUpdatedAt: quote.updated_at || new Date().toISOString(),
+    updatedAt: now(),
+  };
+  await v1DeviceData.saveSetup(updated);
+  dispatchLocalDemoUpdated({
+    symbol: String(setup.symbol || "").toUpperCase(),
+    setupId: setup.id,
+    executionStatus: state,
+  });
+  return updated;
+}
+
+const setupEvaluationInFlight = new Map<string, Promise<void>>()
+
 async function evaluateSetups(symbol: string, quote: Quote): Promise<void> {
-  if (quote.status !== "LIVE" || getQuoteAge(quote) > (symbol === "BTCUSD" ? 5_000 : 30_000)) return;
+  const workspaceId = accountKey()
+  if (!workspaceId) return
+  const key = workspaceId + ":" + symbol.toUpperCase()
+  if (setupEvaluationInFlight.has(key)) return
+  const pending = runEvaluateSetups(symbol, quote)
+  setupEvaluationInFlight.set(key, pending)
+  try {
+    await pending
+  } finally {
+    if (setupEvaluationInFlight.get(key) === pending) setupEvaluationInFlight.delete(key)
+  }
+}
+
+async function runEvaluateSetups(symbol: string, quote: Quote): Promise<void> {
   const workspaceId = accountKey();
   if (!workspaceId) return;
-  const setups = (await v1DeviceData.listSetups(workspaceId)).filter(item => String(item.symbol).toUpperCase() === symbol);
-  for (const setup of setups) {
-    const status = String(setup.status || "DETECTED").toUpperCase();
+
+  const normalizedSymbol = symbol.toUpperCase();
+  const setups = (await v1DeviceData.listSetups(workspaceId))
+    .filter(item => String(item.symbol).toUpperCase() === normalizedSymbol);
+  if (!setups.length) return;
+
+  const [account, trades] = await Promise.all([
+    v1DeviceData.getAccount(workspaceId),
+    v1DeviceData.listTrades(workspaceId),
+  ]);
+  const maximumQuoteAge = normalizedSymbol === "BTCUSD" ? 5_000 : 30_000;
+  const quoteAge = getQuoteAge(quote);
+  const quoteFresh = quote.status === "LIVE" &&
+    typeof quote.price === "number" &&
+    Number.isFinite(quote.price) &&
+    quote.price > 0 &&
+    Number.isFinite(quoteAge) &&
+    quoteAge >= -5_000 &&
+    quoteAge <= maximumQuoteAge;
+
+  for (const original of setups) {
+    let setup = original;
+    let status = String(setup.status || "DETECTED").toUpperCase();
     if (!["DETECTED", "ACTIVE", "TP1_HIT", "TP2_HIT", "TP3_HIT"].includes(status)) continue;
-    if (setup.provider && quote.provider && setup.provider !== quote.provider) continue;
+
     const side = String(setup.side).toUpperCase();
+    if (side !== "BUY" && side !== "SELL") continue;
+
+    const matchingTrade = trades.find(trade => trade.signalKey === setup.signalKey);
+    const hasExecutionRecord = Boolean(matchingTrade);
+
+    // Recover a trade that committed successfully if the companion setup
+    // update was interrupted; this prevents a duplicate auto-entry attempt.
+    const recordedEntry = Boolean(setup.enteredAt || setup.entered_at);
+    if (matchingTrade && !recordedEntry) {
+      setup = {
+        ...setup,
+        status: status === "DETECTED" ? "ACTIVE" : status,
+        enteredAt: matchingTrade.opened_at || new Date().toISOString(),
+        entered_at: matchingTrade.opened_at || new Date().toISOString(),
+        demoExecutionStatus: "OPENED",
+        demoExecutionReason: "A saved local demo position exists for this setup and is being monitored.",
+        demoExecutionUpdatedAt: matchingTrade.opened_at || new Date().toISOString(),
+        updatedAt: now(),
+      } as LocalSetupRecord;
+      status = String(setup.status || "ACTIVE").toUpperCase();
+      await v1DeviceData.saveSetup(setup);
+    }
+
+    // Older V1 builds stamped enteredAt before a demo position had actually
+    // opened. Recover those phantom entries instead of monitoring them as trades.
+    const hasRecordedEntry = Boolean(setup.enteredAt || setup.entered_at);
+    if (hasRecordedEntry && !hasExecutionRecord &&
+        String(setup.demoExecutionStatus || "").toUpperCase() !== "OPENED") {
+      setup = {
+        ...setup,
+        status: "DETECTED",
+        enteredAt: null,
+        entered_at: null,
+        targetsHit: [],
+        reachedTarget: null,
+        reached_target: null,
+        outcomeAt: null,
+        outcomePrice: null,
+        updatedAt: now(),
+      } as LocalSetupRecord;
+      status = "DETECTED";
+      await v1DeviceData.saveSetup(setup);
+    }
+
+    const entered = Boolean(setup.enteredAt || setup.entered_at);
+    if (!quoteFresh) {
+      if (!entered) {
+        await saveDemoExecutionState(
+          setup,
+          "WAITING_FOR_LIVE_QUOTE",
+          "No sufficiently fresh live quote is available. V1 will retry when a verified quote arrives.",
+          quote,
+        );
+      }
+      continue;
+    }
+
+    const setupProvider = typeof setup.provider === "string" ? setup.provider : ""
+    const quoteProvider = typeof quote.provider === "string" ? quote.provider : ""
+    const providerMatches = !setupProvider || !quoteProvider ||
+      setupProvider === quoteProvider ||
+      sameMarketProviderFamily(quoteProvider, setupProvider)
+    if (!providerMatches) {
+      if (!entered) {
+        await saveDemoExecutionState(
+          setup,
+          "WAITING_FOR_MATCHING_PROVIDER",
+          "The current quote provider differs from the provider recorded for this setup. Execution is paused to avoid mixing feeds.",
+          quote,
+        );
+      }
+      continue;
+    }
+
     const entryQuotePrice = executablePrice(side, quote);
     const exitQuotePrice = executableExitPrice(side, quote);
-    if (entryQuotePrice === null || exitQuotePrice === null) continue;
-    const entry = Number(setup.entry), stop = Number(setup.stop_loss);
+    if (entryQuotePrice === null || exitQuotePrice === null) {
+      if (!entered) {
+        await saveDemoExecutionState(
+          setup,
+          "WAITING_FOR_EXECUTABLE_QUOTE",
+          "The current quote has no valid two-sided bid/ask price. A midpoint or candle close cannot trigger a demo entry.",
+          quote,
+        );
+      }
+      continue;
+    }
+
+    const entry = Number(setup.entry);
+    const stop = Number(setup.stop_loss);
     const targets = targetsFrom(setup.take_profits);
-    if (!(entry > 0 && stop > 0 && targets.length >= 4)) continue;
+    if (!(entry > 0 && stop > 0 && targets.length >= 4)) {
+      if (!entered) {
+        await saveDemoExecutionState(
+          setup,
+          "REJECTED",
+          "The saved setup is missing a valid entry, stop loss or four target levels.",
+          quote,
+        );
+      }
+      continue;
+    }
+
     const direction = side === "BUY" ? 1 : -1;
-    const entered = Boolean(setup.enteredAt || setup.entered_at);
     const triggered = direction > 0 ? entryQuotePrice >= entry : entryQuotePrice <= entry;
     const stopHit = direction > 0 ? exitQuotePrice <= stop : exitQuotePrice >= stop;
+    const firstTargetBeforeEntry = direction > 0
+      ? exitQuotePrice >= targets[0]
+      : exitQuotePrice <= targets[0];
+
+    if (!entered) {
+      if (firstTargetBeforeEntry || stopHit) {
+        const reason = firstTargetBeforeEntry
+          ? "TP1 was reached before the planned entry triggered. The setup was invalidated without opening a late demo trade."
+          : "Stop Loss was reached before the planned entry triggered. The setup was invalidated without opening a demo trade.";
+        const invalidated: LocalSetupRecord = {
+          ...setup,
+          status: "VOID",
+          invalidation: reason,
+          outcomeAt: quote.updated_at || new Date().toISOString(),
+          outcomePrice: exitQuotePrice,
+          demoExecutionStatus: "INVALIDATED_BEFORE_ENTRY",
+          demoExecutionReason: reason,
+          demoExecutionUpdatedAt: quote.updated_at || new Date().toISOString(),
+          updatedAt: now(),
+        } as LocalSetupRecord;
+        await v1DeviceData.saveSetup(invalidated);
+        dispatchLocalDemoUpdated({ symbol: normalizedSymbol, setupId: setup.id, executionStatus: "INVALIDATED_BEFORE_ENTRY" });
+        continue;
+      }
+
+      const readiness = assessDemoExecutionReadiness({
+        quoteFresh,
+        providerMatches,
+        hasExecutablePrices: entryQuotePrice !== null && exitQuotePrice !== null,
+        entryTriggered: triggered,
+        autoTradeEnabled: Boolean(account?.autoTrade),
+        quoteType: String(quote.quote_type || ""),
+      });
+
+      if (readiness.status !== "AUTO_EXECUTION_READY") {
+        await saveDemoExecutionState(setup, readiness.status, readiness.reason, quote);
+        continue;
+      }
+
+      // Do not mark the setup entered/ACTIVE until openLocalTrade has passed
+      // the broker quote, signal-age, drift, reward, capacity and risk checks.
+      try {
+        await openLocalTrade(setup.id, quote, true);
+        dispatchLocalDemoUpdated({
+          symbol: normalizedSymbol,
+          setupId: setup.id,
+          executionStatus: "OPENED",
+        });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "V1 demo execution could not complete.";
+        const nextState = /broker executable quote|broker quote/i.test(message)
+          ? "WAITING_FOR_BROKER_QUOTE"
+          : /fresh live market quote|post-signal executable quote/i.test(message)
+            ? "WAITING_FOR_LIVE_QUOTE"
+            : /Auto Trade is disabled/i.test(message)
+              ? "MANUAL_APPROVAL_REQUIRED"
+              : "QUEUED";
+        await saveDemoExecutionState(setup, nextState, message, quote);
+      }
+      continue;
+    }
+
+    // A saved local trade exists. Track its setup outcome from the executable
+    // quote, without attempting to open a second position for the same signal.
     let nextStatus = status;
     let reason: string | null = null;
     let highestTarget = 0;
 
-    if (!entered) {
-      const firstTarget = targets[0];
-      const firstTargetBeforeEntry = direction > 0 ? exitQuotePrice >= firstTarget : exitQuotePrice <= firstTarget;
-      if (firstTargetBeforeEntry) {
-        nextStatus = "VOID";
-        reason = "TP1 was reached before the planned entry triggered. The setup was not opened late.";
-      } else if (stopHit) {
-        nextStatus = "VOID";
-        reason = "Stop Loss was reached before the planned entry triggered.";
-      } else if (triggered) {
-        nextStatus = "ACTIVE";
-        setup.enteredAt = quote.updated_at || new Date().toISOString();
-        setup.entered_at = setup.enteredAt;
-      }
-    } else if (stopHit) {
+    if (stopHit) {
       nextStatus = "SL_HIT";
       highestTarget = Number(setup.reachedTarget || 0);
     } else {
       const previousReached = Array.isArray(setup.targetsHit) ? setup.targetsHit : [];
-      highestTarget = previousReached.length ? Math.max(...previousReached.map(value => Number(value) + 1)) : Number(setup.reachedTarget || 0);
+      highestTarget = previousReached.length
+        ? Math.max(...previousReached.map(value => Number(value) + 1))
+        : Number(setup.reachedTarget || 0);
       targets.forEach((target, index) => {
         const hit = direction > 0 ? exitQuotePrice >= target : exitQuotePrice <= target;
         if (hit) highestTarget = Math.max(highestTarget, index + 1);
@@ -234,30 +452,23 @@ async function evaluateSetups(symbol: string, quote: Quote): Promise<void> {
         invalidation: reason || setup.invalidation,
         outcomeAt: quote.updated_at || new Date().toISOString(),
         outcomePrice: exitQuotePrice,
+        demoExecutionStatus: "OPENED",
+        demoExecutionReason: "A local demo position was opened and is being monitored.",
+        demoExecutionUpdatedAt: quote.updated_at || new Date().toISOString(),
         updatedAt: now(),
       } as LocalSetupRecord);
-    }
-
-    // Auto Trade retries when a fresh quote arrives, not only when the setup
-    // was first recorded. Entry execution still passes all V1 price/risk gates.
-    const account = await v1DeviceData.getAccount(workspaceId);
-    if (account?.autoTrade && nextStatus === "ACTIVE" && (entered || triggered)) {
-      const existingTrade = (await v1DeviceData.listTrades(workspaceId))
-        .some(trade => trade.signalKey === setup.signalKey);
-      if (!existingTrade) {
-        try {
-          await openLocalTrade(setup.id, quote, true);
-        } catch (error) {
-          await v1DeviceData.saveSetup({
-            ...setup,
-            status: nextStatus,
-            demoExecutionStatus: "QUEUED",
-            demoExecutionReason: error instanceof Error ? error.message : "Waiting for local demo entry validation.",
-            demoExecutionUpdatedAt: quote.updated_at || new Date().toISOString(),
-            updatedAt: now(),
-          } as LocalSetupRecord);
-        }
-      }
+      dispatchLocalDemoUpdated({
+        symbol: normalizedSymbol,
+        setupId: setup.id,
+        executionStatus: "OPENED",
+      });
+    } else if (String(setup.demoExecutionStatus || "").toUpperCase() !== "OPENED") {
+      await saveDemoExecutionState(
+        setup,
+        "OPENED",
+        "A local demo position exists for this setup and is being monitored.",
+        quote,
+      );
     }
   }
 }
