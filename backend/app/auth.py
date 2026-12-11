@@ -216,8 +216,8 @@ def register_user(name: str, pin: str) -> dict[str, Any]:
 
 
 
-def ensure_primary_personal_workspace(user_id: str | uuid.UUID) -> str:
-    """Give an existing account a fresh Personal Trading workspace without moving its legacy ledger."""
+def ensure_primary_personal_workspace(user_id: str | uuid.UUID) -> tuple[str, bool]:
+    """Ensure a fresh Personal Trading workspace; report whether this call migrated an old owner."""
     initialize_auth_store()
     with _connect() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(20261210, 42)")
@@ -230,7 +230,7 @@ def ensure_primary_personal_workspace(user_id: str | uuid.UUID) -> str:
         if current:
             workspace_id = str(current["id"])
             conn.commit()
-            return workspace_id
+            return workspace_id, False
 
         legacy = conn.execute(
             """SELECT id,name FROM tradesight_workspaces
@@ -255,9 +255,7 @@ def ensure_primary_personal_workspace(user_id: str | uuid.UUID) -> str:
             (workspace_id, user_id, now),
         )
         conn.commit()
-    return workspace_id
-
-
+    return workspace_id, True
 
 def login_user(name: str, pin: str) -> dict[str, Any]:
     initialize_auth_store()
