@@ -4012,10 +4012,69 @@ export default function App() {
         </article>
       })}</div> : <div className="history-empty">No open positions. Your active demo trades will appear here.</div>}
       <p className="chart-foot">Showing open simulated positions only. Past setups and their outcomes are kept in Setup History.</p>
-    </section></CollapsibleSection>
+    </section>
+      <section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
+        <div className="panel-head">
+          <div><h2>Trade History</h2></div>
+          <span className="history-count">{tradeHistory.length} trades</span>
+        </div>
+        <p className="muted">Only positions that were actually opened appear here.</p>
+        {tradeHistory.length ? <div className="history-groups">
+          {[...tradeHistory].map((trade: any) => {
+            const reached = new Set<number>([
+              ...(trade.tp1_done ? [1] : []), ...(trade.tp2_done ? [2] : []), ...(trade.tp3_done ? [3] : []),
+              ...(trade.tp_events || []).flatMap((event: any) => {
+                const match = String(event.event_type || '').toUpperCase().match(/^TP([1-4])$/);
+                return match ? [Number(match[1])] : [];
+              }),
+            ]);
+            const status = String(trade.status || '').toUpperCase();
+            const closeReason = String(trade.close_reason || '').toUpperCase();
+            const pnl = Number(trade.pnl ?? trade.partial_pnl ?? 0);
+            const hasPnl = Number.isFinite(pnl) && (status === 'CLOSED' || Number(trade.partial_pnl || 0) !== 0);
+            const tone = status === 'OPEN' ? 'open' : demoPnlTone(hasPnl ? pnl : null);
+            const resultLabel = status === 'OPEN' ? 'OPEN' :
+              closeReason.startsWith('TP') ? closeReason.replace(/_/g, ' ') :
+              closeReason === 'MANUAL' ? 'MANUAL EXIT' :
+              closeReason === 'SL' ? 'STOP LOSS' : closeReason.replace(/_/g, ' ') || 'CLOSED';
+            const signedPnl = hasPnl ? (pnl > 0 ? '+' : pnl < 0 ? '−' : '') + '₦' + fmt(Math.abs(pnl), 2) : '—';
+            return <article className="history-row demo-trade-card" key={trade.id}>
+              <div className="demo-trade-card-header">
+                <div className="demo-trade-card-identity">
+                  <strong>{trade.symbol}</strong>
+                  <span className={'demo-trade-card-side ' + String(trade.side).toLowerCase()}>
+                    {trade.side} · {formatTimeframeLabel(String(trade.timeframe || ''))}
+                  </span>
+                </div>
+                <span className={'demo-trade-card-status ' + tone}>{resultLabel}</span>
+              </div>
+              <div className="demo-trade-card-metrics">
+                <div><span>EXECUTED ENTRY</span><strong>{fmt(Number(trade.entry), priceDigitsFor(trade.symbol))}</strong></div>
+                <div><span>STOP LOSS</span><strong>{fmt(Number(trade.stop_loss), priceDigitsFor(trade.symbol))}</strong></div>
+                <div><span>LOT SIZE</span><strong>{trade.lot_size == null ? '—' : fmt(Number(trade.lot_size), 2)}</strong></div>
+              </div>
+              <div className="demo-trade-card-targets" aria-label="Executed trade target progress">
+                {[1,2,3,4].map(target => <span key={target} className={reached.has(target) ? 'hit' : 'pending'}>
+                  TP{target}{reached.has(target) ? ' ✓' : ''}
+                </span>)}
+              </div>
+              <div className="demo-trade-card-footer">
+                <span>{status === 'OPEN' ? 'Opened ' + dateFmt(trade.opened_at || null) : 'Closed ' + dateFmt(trade.closed_at || null)}</span>
+                <strong className={tone}>{signedPnl}</strong>
+              </div>
+              <div className="history-trade-meta">
+                <small>Trade #{trade.id}{trade.setup_id ? ' · Setup #' + trade.setup_id : ''}</small>
+                {status === 'OPEN' && <button type="button" className="refresh demo-summary-exit" disabled={demoBusy}
+                  onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit trade'}</button>}
+              </div>
+            </article>;
+          })}
+        </div> : <div className="history-empty">No trades have been executed yet. {tradeHistoryStatus}</div>}
+      </section>
+    </CollapsibleSection>
 
 
-    <CollapsibleSection title="Trade history" visible={activeTab === 'trade'}>
+    <CollapsibleSection title="Setup History" visible={activeTab === 'trade'} defaultOpen={true} storageKeyOverride="tradesight-setup-history-open-v1">
       <section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
         <div className="panel-head">
           <div><p className="eyebrow">EVERY GENERATED V1 SIGNAL</p><h2>Setup History</h2></div>
@@ -4121,64 +4180,7 @@ export default function App() {
         </button>}
         <p className="chart-foot">{historyStatus}</p>
       </section>
-      <section className="panel history-panel" style={{display: activeTab === 'trade' ? 'block' : 'none'}}>
-        <div className="panel-head">
-          <div><h2>Trade History</h2></div>
-          <span className="history-count">{tradeHistory.length} trades</span>
-        </div>
-        <p className="muted">Only positions that were actually opened appear here.</p>
-        {tradeHistory.length ? <div className="history-groups">
-          {[...tradeHistory].map((trade: any) => {
-            const reached = new Set<number>([
-              ...(trade.tp1_done ? [1] : []), ...(trade.tp2_done ? [2] : []), ...(trade.tp3_done ? [3] : []),
-              ...(trade.tp_events || []).flatMap((event: any) => {
-                const match = String(event.event_type || '').toUpperCase().match(/^TP([1-4])$/);
-                return match ? [Number(match[1])] : [];
-              }),
-            ]);
-            const status = String(trade.status || '').toUpperCase();
-            const closeReason = String(trade.close_reason || '').toUpperCase();
-            const pnl = Number(trade.pnl ?? trade.partial_pnl ?? 0);
-            const hasPnl = Number.isFinite(pnl) && (status === 'CLOSED' || Number(trade.partial_pnl || 0) !== 0);
-            const tone = status === 'OPEN' ? 'open' : demoPnlTone(hasPnl ? pnl : null);
-            const resultLabel = status === 'OPEN' ? 'OPEN' :
-              closeReason.startsWith('TP') ? closeReason.replace(/_/g, ' ') :
-              closeReason === 'MANUAL' ? 'MANUAL EXIT' :
-              closeReason === 'SL' ? 'STOP LOSS' : closeReason.replace(/_/g, ' ') || 'CLOSED';
-            const signedPnl = hasPnl ? (pnl > 0 ? '+' : pnl < 0 ? '−' : '') + '₦' + fmt(Math.abs(pnl), 2) : '—';
-            return <article className="history-row demo-trade-card" key={trade.id}>
-              <div className="demo-trade-card-header">
-                <div className="demo-trade-card-identity">
-                  <strong>{trade.symbol}</strong>
-                  <span className={'demo-trade-card-side ' + String(trade.side).toLowerCase()}>
-                    {trade.side} · {formatTimeframeLabel(String(trade.timeframe || ''))}
-                  </span>
-                </div>
-                <span className={'demo-trade-card-status ' + tone}>{resultLabel}</span>
-              </div>
-              <div className="demo-trade-card-metrics">
-                <div><span>EXECUTED ENTRY</span><strong>{fmt(Number(trade.entry), priceDigitsFor(trade.symbol))}</strong></div>
-                <div><span>STOP LOSS</span><strong>{fmt(Number(trade.stop_loss), priceDigitsFor(trade.symbol))}</strong></div>
-                <div><span>LOT SIZE</span><strong>{trade.lot_size == null ? '—' : fmt(Number(trade.lot_size), 2)}</strong></div>
-              </div>
-              <div className="demo-trade-card-targets" aria-label="Executed trade target progress">
-                {[1,2,3,4].map(target => <span key={target} className={reached.has(target) ? 'hit' : 'pending'}>
-                  TP{target}{reached.has(target) ? ' ✓' : ''}
-                </span>)}
-              </div>
-              <div className="demo-trade-card-footer">
-                <span>{status === 'OPEN' ? 'Opened ' + dateFmt(trade.opened_at || null) : 'Closed ' + dateFmt(trade.closed_at || null)}</span>
-                <strong className={tone}>{signedPnl}</strong>
-              </div>
-              <div className="history-trade-meta">
-                <small>Trade #{trade.id}{trade.setup_id ? ' · Setup #' + trade.setup_id : ''}</small>
-                {status === 'OPEN' && <button type="button" className="refresh demo-summary-exit" disabled={demoBusy}
-                  onClick={() => void exitDemoTrade(Number(trade.id))}>{demoBusy ? 'Processing…' : 'Exit trade'}</button>}
-              </div>
-            </article>;
-          })}
-        </div> : <div className="history-empty">No trades have been executed yet. {tradeHistoryStatus}</div>}
-      </section>
+
     </CollapsibleSection>
 
 
