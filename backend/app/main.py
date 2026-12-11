@@ -1584,8 +1584,9 @@ def auth_login(payload: AuthRequest):
         # Give every account a dedicated Personal Trading workspace on login.
         personal_workspace_id, workspace_migrated = ensure_primary_personal_workspace(result["user"]["id"])
         from app.demo_trading import (
-            demo_workspace_scope, demo_account_exists, create_demo_account, get_demo_account,
+            initialize_demo_store, demo_workspace_scope, demo_account_exists, create_demo_account, get_demo_account,
         )
+        initialize_demo_store()
         with demo_workspace_scope(personal_workspace_id):
             if not demo_account_exists():
                 # The old first-owner registration form showed ₦100,000 but
@@ -1613,8 +1614,9 @@ def auth_me(x_demo_write_token: str | None = Header(default=None, alias="X-Demo-
     user = _read_authenticated_user(x_demo_write_token)
     personal_workspace_id, workspace_migrated = ensure_primary_personal_workspace(user["id"])
     from app.demo_trading import (
-        demo_workspace_scope, demo_account_exists, create_demo_account, get_demo_account,
+        initialize_demo_store, demo_workspace_scope, demo_account_exists, create_demo_account, get_demo_account,
     )
+    initialize_demo_store()
     with demo_workspace_scope(personal_workspace_id):
         if not demo_account_exists():
             # Restore the selected ₦100,000 first-owner starting amount that was
