@@ -169,9 +169,9 @@ const mapSetupHistoryItem = (item: any): SetupHistoryEntry => {
     enteredAt: item.entered_at || item.enteredAt || null,
     reachedTarget: typeof item.reached_target === 'number' ? item.reached_target : (typeof item.reachedTarget === 'number' ? item.reachedTarget : null),
     targetsHit: Array.isArray(item.targets_hit) ? item.targets_hit.map(Number).filter(Number.isInteger) : (Array.isArray(item.targetsHit) ? item.targetsHit.map(Number).filter(Number.isInteger) : []),
-    demoExecutionStatus: typeof item.demo_execution_status === 'string' ? item.demo_execution_status : 'NOT_EVALUATED',
-    demoExecutionReason: typeof item.demo_execution_reason === 'string' ? item.demo_execution_reason : null,
-    demoExecutionUpdatedAt: item.demo_execution_updated_at || null,
+    demoExecutionStatus: typeof item.demo_execution_status === 'string' ? item.demo_execution_status : (typeof item.demoExecutionStatus === 'string' ? item.demoExecutionStatus : 'NOT_EVALUATED'),
+    demoExecutionReason: typeof item.demo_execution_reason === 'string' ? item.demo_execution_reason : (typeof item.demoExecutionReason === 'string' ? item.demoExecutionReason : null),
+    demoExecutionUpdatedAt: item.demo_execution_updated_at || item.demoExecutionUpdatedAt || null,
   };
 };
 
