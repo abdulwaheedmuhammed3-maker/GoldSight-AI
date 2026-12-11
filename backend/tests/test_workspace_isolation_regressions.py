@@ -49,12 +49,24 @@ def test_notification_history_and_push_test_require_workspace_ownership():
         assert "_require_workspace_demo_scope(" in block, route
 
 
-def test_trade_outcome_pushes_are_filtered_to_workspaces_holding_the_setup():
+def test_trade_outcome_pushes_require_explicit_remote_delivery_opt_in():
     push = _source("app/push_notifications.py")
     fcm = _source("app/fcm_notifications.py")
-    assert "def _workspaces_with_demo_setup(" in push
-    assert "WHERE workspace_id = ANY(%s)" in push
-    assert "workspace_id=workspace_id" in push
+    delivery = push[
+        push.index("def _send_trade_outcome_notification_once"):
+        push.index("def send_trade_outcome_notification")
+    ]
+    retry = push[
+        push.index("def retry_pending_trade_outcome_notifications"):
+        push.index("def is_news_notification_eligible")
+    ]
+    assert "def _remote_trade_outcome_push_enabled()" in push
+    assert "TRADESIGHT_ENABLE_REMOTE_TRADE_OUTCOME_PUSH" in push
+    assert "if not _remote_trade_outcome_push_enabled():" in delivery
+    assert delivery.index("if not _remote_trade_outcome_push_enabled():") < delivery.index("_workspaces_with_demo_setup(")
+    assert "if not _remote_trade_outcome_push_enabled():" in retry
+    assert "WHERE workspace_id = ANY(%s)" in delivery
+    assert "workspace_id=workspace_id" in delivery
     assert "workspace_id: str | None = None" in fcm
     assert "WHERE workspace_id=%s" in fcm
     assert "workspace_id = EXCLUDED.workspace_id" in fcm

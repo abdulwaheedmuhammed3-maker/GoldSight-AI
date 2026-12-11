@@ -19,6 +19,20 @@ from psycopg.rows import dict_row
 from app.setup_history import _database_url, database_configured
 
 
+def _remote_trade_outcome_push_enabled() -> bool:
+    """Require explicit opt-in for server-sent trade alerts.
+
+    V1 and V2 are local-first: each installation evaluates its own trade ledger
+    and raises TP/SL notifications on that device. Workspace-wide FCM/Web Push
+    can alert phones that do not hold the corresponding local position, so it
+    remains disabled unless an operator deliberately enables legacy remote
+    trade-outcome delivery.
+    """
+    return os.getenv("TRADESIGHT_ENABLE_REMOTE_TRADE_OUTCOME_PUSH", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
 def public_key() -> str | None:
     return os.getenv("VAPID_PUBLIC_KEY") or None
 
@@ -546,6 +560,29 @@ def _send_trade_outcome_notification_once(event: dict[str, Any]) -> int:
         event_key, title, body, payload = _trade_outcome_notification_content(event)
     except ValueError:
         return 0
+
+    # Local-first app builds deliver their own setup/TP/SL events directly from
+    # the device-local ledger. Suppress legacy workspace-wide remote fan-out by
+    # default, and mark the outbox row handled so old events are not replayed
+    # later if an operator changes the flag.
+    if not _remote_trade_outcome_push_enabled():
+        with psycopg.connect(_database_url()) as conn:
+            conn.execute(
+                """INSERT INTO goldsight_notifications
+                   (event_key, title, body, payload, created_at)
+                   VALUES (%s, %s, %s, %s::jsonb, %s)
+                   ON CONFLICT (event_key) DO NOTHING""",
+                (event_key, title, body, json.dumps(payload), datetime.now(timezone.utc)),
+            )
+            conn.execute(
+                """UPDATE goldsight_notifications
+                   SET push_sent_at = COALESCE(push_sent_at, %s)
+                   WHERE event_key = %s""",
+                (datetime.now(timezone.utc), event_key),
+            )
+            conn.commit()
+        return 0
+
     symbol = str(event.get("symbol") or "").upper()
     timeframe = str(event.get("timeframe") or "")
     side = str(event.get("side") or "").upper()
@@ -662,6 +699,19 @@ def send_trade_outcome_notification(event: dict[str, Any]) -> int:
 def retry_pending_trade_outcome_notifications(limit: int = 50) -> int:
     """Retry outcome events saved to history whose push provider did not accept them."""
     if not database_configured():
+        return 0
+    if not _remote_trade_outcome_push_enabled():
+        # Retire old queued remote trade alerts while local-only V1/V2 are active.
+        # Do not deliver them if a remote-push flag is enabled at a later date.
+        with psycopg.connect(_database_url()) as conn:
+            conn.execute(
+                """UPDATE goldsight_notifications
+                   SET push_sent_at = COALESCE(push_sent_at, %s)
+                   WHERE event_key LIKE 'trade-outcome:%%'
+                     AND push_sent_at IS NULL""",
+                (datetime.now(timezone.utc),),
+            )
+            conn.commit()
         return 0
     with psycopg.connect(_database_url(), row_factory=dict_row) as conn:
         rows = conn.execute(
