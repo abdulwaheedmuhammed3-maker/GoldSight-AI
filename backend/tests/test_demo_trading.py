@@ -1414,6 +1414,160 @@ def test_demo_entry_quote_rejects_stale_wrong_provider_and_chased_price():
     assert chased["status"] == "EXPIRED"
 
 
+def test_demo_queue_does_not_let_one_waiting_quote_block_later_setups(monkeypatch) -> None:
+    from datetime import datetime, timedelta, timezone
+    from app.demo_trading import _drain_demo_setup_queue
+
+    now = datetime.now(timezone.utc)
+    queued_items = [
+        {
+            "pending_id": 1, "setup_id": 101, "signal_key": "BTCUSD:4h:SELL:first",
+            "symbol": "BTCUSD", "timeframe": "4h", "side": "SELL",
+            "signal_time": now - timedelta(minutes=5), "entry": 100.0,
+            "stop_loss": 102.0, "take_profits": [98.0, 96.0, 94.0, 92.0],
+            "confidence": 90, "setup_provider": "OANDA v20 API", "setup_status": "ACTIVE",
+        },
+        {
+            "pending_id": 2, "setup_id": 102, "signal_key": "EURUSD:1h:BUY:second",
+            "symbol": "EURUSD", "timeframe": "1h", "side": "BUY",
+            "signal_time": now - timedelta(minutes=5), "entry": 1.1000,
+            "stop_loss": 1.0900, "take_profits": [1.1100, 1.1200, 1.1300, 1.1400],
+            "confidence": 91, "setup_provider": "OANDA v20 API", "setup_status": "ACTIVE",
+        },
+    ]
+
+    class FakeResult:
+        def __init__(self, one=None, many=None):
+            self.one = one
+            self.many = many or []
+
+        def fetchone(self):
+            return self.one
+
+        def fetchall(self):
+            return self.many
+
+    class FakeConnection:
+        def __init__(self):
+            self.pending_updates = []
+            self.inserted = False
+
+        def execute(self, query, params=None):
+            if "SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'" in query:
+                return FakeResult(one={"n": 0})
+            if "FROM goldsight_demo_pending_orders p" in query:
+                assert "LIMIT 100" in query
+                return FakeResult(many=queued_items)
+            if "UPDATE goldsight_demo_pending_orders" in query:
+                self.pending_updates.append((query, params))
+                return FakeResult()
+            if "SELECT 1 FROM goldsight_demo_trades WHERE symbol=%s" in query:
+                return FakeResult(one=None)
+            if "COALESCE(SUM(estimated_margin),0)" in query:
+                return FakeResult(one={"total": 0.0})
+            if "SELECT risk_amount, staged_management" in query:
+                return FakeResult(many=[])
+            if "INSERT INTO goldsight_demo_trades" in query:
+                self.inserted = True
+                return FakeResult(one={"id": 501})
+            if "SELECT count(*) AS n FROM goldsight_demo_pending_orders" in query:
+                return FakeResult(one={"n": 1})
+            raise AssertionError(f"Unexpected query: {query}")
+
+    validation_calls = []
+
+    def validate_entry(**kwargs):
+        validation_calls.append(kwargs["symbol"])
+        if kwargs["symbol"] == "BTCUSD":
+            return {
+                "status": "WAIT",
+                "entry": None,
+                "reason": "No tracked executable quote is currently available for BTCUSD.",
+            }
+        return {
+            "status": "READY",
+            "entry": 1.1001,
+            "reason": "Fresh same-provider executable entry validated.",
+            "quote_age_seconds": 2,
+            "entry_drift_r": 0.01,
+        }
+
+    saved = []
+    monkeypatch.setattr("app.demo_trading._validate_demo_entry_quote", validate_entry)
+    monkeypatch.setattr(
+        "app.demo_trading.demo_sizing_preview",
+        lambda **kwargs: {
+            "status": "PASS",
+            "estimated_loss_ngn": 3000.0,
+            "recommended_lot": 0.08,
+            "quote_to_ngn_rate": 1500.0,
+            "estimated_margin_ngn": 1000.0,
+        },
+    )
+    monkeypatch.setattr("app.demo_trading._open_demo_risk_exposure", lambda conn: 0.0)
+    monkeypatch.setattr(
+        "app.demo_trading.save_workspace_setup_execution",
+        lambda *args: saved.append(args),
+    )
+    monkeypatch.setattr("app.market_data_manager.get_tracked_quote", lambda symbol: {"symbol": symbol})
+
+    connection = FakeConnection()
+    account = {"balance": 300000.0, "risk_per_trade_pct": 1.0, "max_open_trades": 3}
+
+    opened, remaining = _drain_demo_setup_queue(connection, account, now)
+
+    assert validation_calls == ["BTCUSD", "EURUSD"]
+    assert opened == 1
+    assert remaining == 1
+    assert connection.inserted is True
+    assert [item[3] for item in saved] == ["QUEUED", "OPENED"]
+    assert "No tracked executable quote" in saved[0][4]
+
+
+def test_demo_entry_quote_wait_reasons_identify_the_actual_validation_failure():
+    from datetime import datetime, timedelta, timezone
+    from app.demo_trading import _validate_demo_entry_quote
+
+    now = datetime.now(timezone.utc)
+    base = {
+        "symbol": "XAUUSD",
+        "provider": "Exness Trader API",
+        "status": "LIVE",
+        "quote_type": "broker_quote",
+        "bid": 4000.0,
+        "ask": 4000.2,
+        "spread": 0.2,
+        "updated_at": now.isoformat(),
+    }
+    args = {
+        "symbol": "XAUUSD",
+        "side": "BUY",
+        "planned_entry": 4000.0,
+        "stop_loss": 3990.0,
+        "take_profits": [4010.0, 4020.0, 4030.0, 4040.0],
+        "setup_provider": "Exness Trader API",
+        "signal_time": now - timedelta(minutes=1),
+        "now": now,
+    }
+
+    no_quote = _validate_demo_entry_quote(**args, quote=None)
+    stale = _validate_demo_entry_quote(
+        **args, quote={**base, "updated_at": (now - timedelta(minutes=2)).isoformat()}
+    )
+    wrong_provider = _validate_demo_entry_quote(
+        **args, quote={**base, "provider": "OANDA v20 API"}
+    )
+    reference = _validate_demo_entry_quote(
+        **args, quote={**base, "quote_type": "reference_quote"}
+    )
+
+    assert no_quote["status"] == stale["status"] == wrong_provider["status"] == reference["status"] == "WAIT"
+    assert "No tracked executable quote" in no_quote["reason"]
+    assert "stale" in stale["reason"].lower() and "120 seconds" in stale["reason"]
+    assert "Provider mismatch" in wrong_provider["reason"]
+    assert "reference_quote" in reference["reason"]
+
+
 def test_demo_entry_quote_uses_bid_for_sell_entry():
     from datetime import datetime, timedelta, timezone
     from app.demo_trading import _validate_demo_entry_quote

@@ -402,36 +402,59 @@ def _validate_demo_entry_quote(
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Require a fresh same-provider executable quote close to the saved signal entry."""
-    result = {"status": "WAIT", "entry": None, "reason": "Waiting for a fresh executable quote from the setup's original provider."}
-    if not isinstance(quote, dict) or str(quote.get("status") or "").upper() != "LIVE":
-        return result
-    if str(quote.get("symbol") or "").upper() != str(symbol).upper():
-        return result
-    if not setup_provider or not same_provider_source(setup_provider, quote.get("provider")):
-        return result
+    def wait(reason: str) -> dict[str, Any]:
+        return {"status": "WAIT", "entry": None, "reason": reason[:500]}
+
+    if not isinstance(quote, dict) or not quote:
+        return wait(f"No tracked executable quote is currently available for {symbol}.")
+    quote_status = str(quote.get("status") or "UNKNOWN").upper()
+    if quote_status != "LIVE":
+        detail = str(quote.get("detail") or "").strip()
+        suffix = f" Provider detail: {detail}" if detail else ""
+        return wait(f"The tracked {symbol} quote is {quote_status}.{suffix}")
+    observed_symbol = str(quote.get("symbol") or "").upper()
+    if observed_symbol != str(symbol).upper():
+        return wait(f"Quote symbol mismatch: expected {symbol}, received {observed_symbol or 'unknown'}.")
+    observed_provider = str(quote.get("provider") or "").strip()
+    if not setup_provider:
+        return wait(f"Setup {symbol} has no saved provider identity; a safe same-provider entry cannot be verified.")
+    if not same_provider_source(setup_provider, observed_provider):
+        return wait(
+            f"Provider mismatch for {symbol}: setup={setup_provider}; live quote={observed_provider or 'unknown'}."
+        )
     quote_type = str(quote.get("quote_type") or "").lower()
     # Demo CFD execution must not use spot/reference or historical snapshots as broker fills.
     if quote_type != "broker_quote":
-        return result
+        return wait(
+            f"{symbol} quote type is {quote_type or 'missing'}, not broker_quote; "
+            "the demo engine will not use a reference or historical price as an execution fill."
+        )
 
     try:
         stamp_raw = quote.get("updated_at")
-        stamp = datetime.fromisoformat(str(stamp_raw).replace("Z", "+00:00"))
+        if not isinstance(stamp_raw, str) or not stamp_raw.strip():
+            return wait(f"The {symbol} broker quote has no provider timestamp.")
+        try:
+            stamp = datetime.fromisoformat(stamp_raw.replace("Z", "+00:00"))
+        except ValueError:
+            return wait(f"The {symbol} broker quote has an invalid provider timestamp.")
         if stamp.tzinfo is None or stamp.utcoffset() is None:
-            return result
+            return wait(f"The {symbol} broker quote timestamp has no timezone.")
         stamp = stamp.astimezone(timezone.utc)
         current = now or datetime.now(timezone.utc)
         if current.tzinfo is None:
             current = current.replace(tzinfo=timezone.utc)
         age = (current.astimezone(timezone.utc) - stamp).total_seconds()
-        if not math.isfinite(age) or age < -5 or age > 60:
-            return result
+        if not math.isfinite(age) or age < -5:
+            return wait(f"The {symbol} broker quote is future-dated; waiting for a valid provider timestamp.")
+        if age > 60:
+            return wait(f"The {symbol} broker quote is stale ({int(age)} seconds old; maximum 60 seconds).")
         if signal_time is not None:
             signal_stamp = signal_time
             if signal_stamp.tzinfo is None:
                 signal_stamp = signal_stamp.replace(tzinfo=timezone.utc)
             if stamp <= signal_stamp.astimezone(timezone.utc):
-                return result
+                return wait(f"The {symbol} broker quote predates this setup; waiting for a post-signal quote.")
 
         bid_raw, ask_raw = quote.get("bid"), quote.get("ask")
         if (
@@ -439,11 +462,11 @@ def _validate_demo_entry_quote(
             or not isinstance(bid_raw, (int, float))
             or not isinstance(ask_raw, (int, float))
         ):
-            return result
+            return wait(f"The {symbol} broker quote is missing numeric bid/ask prices.")
         bid, ask = float(bid_raw), float(ask_raw)
         spread_raw = quote.get("spread")
         if isinstance(spread_raw, bool) or not isinstance(spread_raw, (int, float)):
-            return result
+            return wait(f"The {symbol} broker quote is missing a numeric spread.")
         spread = float(spread_raw)
         if (
             not all(math.isfinite(value) and value > 0 for value in (bid, ask))
@@ -451,7 +474,7 @@ def _validate_demo_entry_quote(
             or ask < bid
             or abs((ask - bid) - spread) > max(1e-8, abs(spread) * 1e-6)
         ):
-            return result
+            return wait(f"The {symbol} broker quote has inconsistent bid, ask or spread values.")
 
         entry = float(planned_entry)
         stop = float(stop_loss)
@@ -497,9 +520,8 @@ def _validate_demo_entry_quote(
             "reason": "Fresh same-provider executable entry validated.",
             "quote_age_seconds": age, "entry_drift_r": drift_r,
         }
-    except (TypeError, ValueError, OverflowError, KeyError, AttributeError):
-        return result
-
+    except (TypeError, ValueError, OverflowError, KeyError, AttributeError) as exc:
+        return wait(f"The {symbol} broker quote could not be validated ({type(exc).__name__}).")
 
 def _demo_slice_pnl(
     trade: dict[str, Any],
@@ -1795,8 +1817,9 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
     max_open_trades = _demo_open_trade_limit(account)
     timeframe_seconds = {"5m": 300, "15m": 900, "30m": 1800, "1h": 3600, "4h": 14400, "1w": 604800}
 
-    while open_count < max_open_trades:
-        queued = conn.execute(
+    queued_orders = []
+    if open_count < max_open_trades:
+        queued_orders = conn.execute(
             """SELECT p.id AS pending_id, p.signal_key, h.id AS setup_id,
                       h.symbol, h.timeframe, h.side, h.signal_time, h.entry,
                       h.stop_loss, h.take_profits, h.confidence,
@@ -1805,10 +1828,13 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
                JOIN goldsight_setup_history h ON h.id=p.setup_id
                WHERE p.status='PENDING'
                ORDER BY p.created_at ASC, p.id ASC
-               LIMIT 1
+               LIMIT 100
                FOR UPDATE OF p""",
-        ).fetchone()
-        if not queued:
+        ).fetchall()
+
+    for queued in queued_orders:
+        # A queue item that cannot enter now must not block other instruments.
+        if open_count >= max_open_trades:
             break
 
         targets = queued.get("take_profits") or []
@@ -1877,7 +1903,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
             # Keep the order pending, but report why the queue cannot safely execute it yet.
             reason = str(entry_check.get("reason") or "Waiting for a fresh executable quote from the setup's original provider.")[:500]
             _record_demo_queue_disposition(conn, queued, "QUEUED", reason, now)
-            break
+            continue
         if entry_check["status"] != "READY":
             reason = str(entry_check.get("reason") or "Executable entry validation failed.")[:500]
             _record_demo_queue_disposition(
@@ -1902,7 +1928,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
             # Never hold opposing demo positions on the same instrument.
             reason = "A demo position is already open for this instrument; this setup will be revalidated after it closes."
             _record_demo_queue_disposition(conn, queued, "WAITING_FOR_SYMBOL", reason, now)
-            break
+            continue
 
         used_margin = float(conn.execute(
             "SELECT COALESCE(SUM(estimated_margin),0) AS total FROM goldsight_demo_trades WHERE status='OPEN'"
@@ -1913,7 +1939,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
             # Wait for another position to close or scale out; do not exceed the account-wide risk ceiling.
             reason = "The account's remaining open-risk budget is too small for this setup."
             _record_demo_queue_disposition(conn, queued, "WAITING_FOR_CAPACITY", reason, now)
-            break
+            continue
 
         sizing = demo_sizing_preview(
             symbol=symbol, side=side, entry=execution_entry, stop_loss=stop,
@@ -1924,7 +1950,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
             # The setup can be retried while it remains fresh if risk or margin capacity improves.
             reason = str(sizing.get("reason") or "Demo risk or margin capacity is not currently available.")[:500]
             _record_demo_queue_disposition(conn, queued, "WAITING_FOR_CAPACITY", reason, now)
-            break
+            continue
 
         risk_amount = float(sizing["estimated_loss_ngn"])
         lot_size = float(sizing.get("recommended_lot") or DEMO_FIXED_LOTS.get(symbol) or 0.0)
