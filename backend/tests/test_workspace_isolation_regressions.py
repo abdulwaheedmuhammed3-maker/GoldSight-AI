@@ -49,12 +49,22 @@ def test_notification_history_and_push_test_require_workspace_ownership():
         assert "_require_workspace_demo_scope(" in block, route
 
 
-def test_trade_outcome_pushes_are_filtered_to_workspaces_holding_the_setup():
+def test_trade_outcome_pushes_are_device_local_not_remote():
     push = _source("app/push_notifications.py")
+    sender_start = push.index("def _send_trade_outcome_notification_once")
+    sender_end = push.index("\n\ndef send_trade_outcome_notification", sender_start)
+    sender = push[sender_start:sender_end]
+    assert '"delivery_mode": "DEVICE_LOCAL_ONLY"' in push
+    assert '"remote_push_suppressed": True' in push
+    assert "send_to_devices" not in sender
+    assert "webpush(" not in sender
+    retry_start = push.index("def retry_pending_trade_outcome_notifications")
+    retry_end = push.index("\n\ndef is_news_notification_eligible", retry_start)
+    retry = push[retry_start:retry_end]
+    assert "return 0" in retry
+
+    # The FCM registration table remains available to the separate news path.
     fcm = _source("app/fcm_notifications.py")
-    assert "def _workspaces_with_demo_setup(" in push
-    assert "WHERE workspace_id = ANY(%s)" in push
-    assert "workspace_id=workspace_id" in push
     assert "workspace_id: str | None = None" in fcm
     assert "WHERE workspace_id=%s" in fcm
     assert "workspace_id = EXCLUDED.workspace_id" in fcm
