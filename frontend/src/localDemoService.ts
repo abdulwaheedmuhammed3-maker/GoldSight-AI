@@ -288,7 +288,7 @@ export async function recordLocalSetup(item: Record<string, any>): Promise<Local
     updatedAt: now(),
   };
   await v1DeviceData.saveSetup(setup);
-  if (!existing && setup.confidence >= 80) {
+  if (!existing && Number(setup.confidence) >= 80) {
     emitLocalAlert("New TradeSight setup", side + " " + symbol + " · " + timeframe, "TRADE");
   }
   const account = await v1DeviceData.getAccount(workspaceId);
@@ -359,6 +359,8 @@ async function calculateLocalDemoSize(
   account: LocalDemoAccount, openTrades: LocalTradeRecord[],
 ): Promise<{ lot: number; riskAmount: number; margin: number; quoteRate: number; effectiveRiskPct: number }> {
   if (!FIXED_LOTS[symbol] && !DYNAMIC_FOREX.has(symbol)) fail("This symbol is not supported by the V1 demo account.");
+  if (side !== "BUY" && side !== "SELL") fail("Side must be BUY or SELL.");
+  if ((side === "BUY" && stop >= entry) || (side === "SELL" && stop <= entry)) fail("Stop Loss must be below entry for BUY and above entry for SELL.");
   if (!Number.isFinite(account.riskPerTradePct) || account.riskPerTradePct < 0.25 || account.riskPerTradePct > 5) fail("Demo risk must be between 0.25% and 5%.");
   const quoteRate = await quoteToNgnRate(symbol);
   const contractSize = symbol === "XAUUSD" ? 100 : symbol === "BTCUSD" ? 1 : 100_000;
