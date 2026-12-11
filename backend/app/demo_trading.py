@@ -2282,6 +2282,9 @@ def process_demo_quote_management_batch(_workspace_dispatch: bool = True) -> dic
         }
 
     with _connect(row_factory=dict_row) as conn:
+        # Reconcile queue outcomes even when there are no open positions or pending symbols.
+        # This repairs older QUEUED overlays after the queue has already opened a trade.
+        _sync_workspace_demo_execution_states(conn)
         symbols = get_demo_management_symbols(_connection=conn)
         if not symbols:
             return {
