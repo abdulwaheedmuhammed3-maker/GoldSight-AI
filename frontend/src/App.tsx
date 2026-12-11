@@ -2999,6 +2999,27 @@ export default function App() {
   useEffect(() => {
     let active = true;
     let actionHandle: { remove: () => Promise<void> } | null = null;
+    const onLocalAlert = (event: Event) => {
+      const detail = (event as CustomEvent<{ title?: string; body?: string; type?: string }>).detail || {};
+      if (!active) return;
+      markNotificationUnread(detail.type || "TRADE");
+      void LocalNotifications.checkPermissions().then(permission => {
+        if (permission.display !== "granted") return;
+        return LocalNotifications.schedule({
+          notifications: [{
+            id: Math.floor(Date.now() % 2147483000),
+            title: detail.title || "TradeSight alert",
+            body: detail.body || "A new local TradeSight update is available.",
+            channelId: "tradesight-local-alerts",
+            schedule: { at: new Date(Date.now() + 250) },
+            sound: "default",
+          }],
+        });
+      }).catch(error => {
+        if (active) setPushStatus("Local alert saved in TradeSight, but Android could not display it: " + String(error));
+      });
+    };
+    window.addEventListener("tradesight-local-alert", onLocalAlert);
     const setupLocalNotifications = async () => {
       if (!Capacitor.isNativePlatform()) {
         setPushEnabled(false);
@@ -3037,6 +3058,7 @@ export default function App() {
     void setupLocalNotifications();
     return () => {
       active = false;
+      window.removeEventListener("tradesight-local-alert", onLocalAlert);
       if (actionHandle) void actionHandle.remove();
     };
   }, []);
