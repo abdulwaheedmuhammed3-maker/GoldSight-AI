@@ -50,10 +50,15 @@ export async function createLocalAccount(name: string, pin: string, startingBala
     id: "device-owner", name: cleanName, pinSalt: saltHex, pinVerifier: verifier,
     createdAt: now, updatedAt: now,
   };
-  await v1DeviceData.saveProfile(profile);
   const workspace = await createLocalWorkspace("Personal Trading", startingBalance);
-  await v1DeviceData.saveMeta("active-workspace-id", workspace.id);
-  await v1DeviceData.saveMeta("signed-in", true);
+  try {
+    await v1DeviceData.saveProfile(profile);
+    await v1DeviceData.saveMeta("active-workspace-id", workspace.id);
+    await v1DeviceData.saveMeta("signed-in", true);
+  } catch (error) {
+    try { await v1DeviceData.deleteWorkspace(workspace.id); } catch {}
+    throw error;
+  }
   return {
     token: "device-local-session",
     user: publicUser(profile),
