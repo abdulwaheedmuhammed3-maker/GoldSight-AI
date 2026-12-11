@@ -2515,18 +2515,41 @@ export default function App() {
     const stopPolling = () => {
       if (interval !== undefined) { window.clearInterval(interval); interval = undefined }
     }
+    const refreshLocalDemoRecords = async () => {
+      try {
+        const [refreshedSetups, refreshedTrades] = await Promise.all([
+          fetchCompleteServerHistory(),
+          fetchCompleteServerTradeHistory(),
+        ])
+        if (cancelled) return
+        setHistory(refreshedSetups)
+        setTradeHistory(refreshedTrades)
+        setTradeHistoryStatus(refreshedTrades.length
+          ? 'Device-local trade history loaded.'
+          : 'No executed trades are saved on this device.')
+        try { window.localStorage.setItem(setupHistoryCacheKey, JSON.stringify(refreshedSetups)) } catch {}
+      } catch {
+        // Keep the last usable local history on temporary read failures.
+      }
+    }
+    const onLocalDemoUpdated = () => {
+      void loadDemo()
+      void refreshLocalDemoRecords()
+    }
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden' && !overlayEnabled) stopPolling()
       else startPolling()
     }
+    window.addEventListener('tradesight-local-demo-updated', onLocalDemoUpdated)
     startPolling()
     document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => {
       cancelled = true
       stopPolling()
+      window.removeEventListener('tradesight-local-demo-updated', onLocalDemoUpdated)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [overlayEnabled, activeWorkspaceId])
+  }, [overlayEnabled, activeWorkspaceId, setupHistoryCacheKey])
 
   const saveDemoRisk = async (riskPct: number): Promise<number> => {
     const response = await demoApiFetch(API + '/api/v1/demo/risk?risk_pct=' + encodeURIComponent(riskPct), { method: 'POST' })
@@ -3916,6 +3939,13 @@ export default function App() {
           const visible = showAllHistory ? sorted : sorted.slice(0, 10);
           const demoStatusLabel = (value: string) => ({
             NOT_EVALUATED: 'NOT EVALUATED',
+            WAITING_FOR_LIVE_QUOTE: 'WAITING FOR LIVE QUOTE',
+            WAITING_FOR_MATCHING_PROVIDER: 'WAITING FOR MATCHING FEED',
+            WAITING_FOR_EXECUTABLE_QUOTE: 'WAITING FOR EXECUTABLE QUOTE',
+            WAITING_FOR_ENTRY: 'WAITING FOR ENTRY',
+            WAITING_FOR_BROKER_QUOTE: 'WAITING FOR BROKER QUOTE',
+            AUTO_EXECUTION_READY: 'CHECKING DEMO ENTRY',
+            INVALIDATED_BEFORE_ENTRY: 'INVALIDATED BEFORE ENTRY',
             MANUAL_APPROVAL_REQUIRED: 'WAITING FOR MANUAL APPROVAL',
             QUEUED: 'QUEUED FOR DEMO',
             ALREADY_QUEUED: 'ALREADY QUEUED',
@@ -3950,7 +3980,7 @@ export default function App() {
               const outcomeTone = status === 'SL_HIT' ? 'stop-loss' :
                 highestTarget ? 'profit' : status === 'VOID' || status === 'CAPACITY_BLOCKED' ? 'neutral' : 'open';
               const demoTone = ['OPENED','ALREADY_EXECUTED','TRIGGERED'].includes(demoStatus) ? 'taken' :
-                ['REJECTED','EXPIRED','ERROR','SETUP_NOT_PERSISTED'].includes(demoStatus) ? 'stop-loss' : 'open';
+                ['REJECTED','EXPIRED','ERROR','SETUP_NOT_PERSISTED','INVALIDATED_BEFORE_ENTRY'].includes(demoStatus) ? 'stop-loss' : 'open';
               const canTakeTrade = !demoAccount?.auto_trade &&
                 (item.side === 'BUY' || item.side === 'SELL') &&
                 Number.isInteger(item.id) &&
