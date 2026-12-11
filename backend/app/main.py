@@ -54,6 +54,7 @@ from app.binance_proxy import router as binance_direct_feed_router, stop_binance
 from app.auth import (
     initialize_auth_store, register_user, login_user, authenticate_session,
     logout_session, list_workspaces, get_workspace, create_workspace, update_workspace, delete_workspace,
+    ensure_primary_personal_workspace,
 )
 
 
@@ -1578,10 +1579,24 @@ def auth_login(payload: AuthRequest):
     try:
         initialize_auth_store()
         result = login_user(payload.name, payload.pin)
-        workspaces = result.get("workspaces") or []
+        # Older first-owner registrations incorrectly adopted the reserved
+        # legacy workspace and therefore inherited its old demo balance.
+        # Give every account a dedicated Personal Trading workspace on login.
+        personal_workspace_id = ensure_primary_personal_workspace(result["user"]["id"])
+        from app.demo_trading import (
+            demo_workspace_scope, demo_account_exists, create_demo_account, get_demo_account,
+        )
+        with demo_workspace_scope(personal_workspace_id):
+            if not demo_account_exists():
+                # The old first-owner registration form showed ₦100,000 but
+                # the legacy workspace guard prevented that amount being saved.
+                create_demo_account(100_000)
+            result["account"] = get_demo_account()
+        workspaces = list_workspaces(result["user"]["id"])
         if not workspaces:
             raise HTTPException(status_code=403, detail="This account has no active workspace.")
-        result["active_workspace_id"] = workspaces[0]["id"]
+        result["workspaces"] = workspaces
+        result["active_workspace_id"] = personal_workspace_id
         return result
     except ValueError as exc:
         raise HTTPException(status_code=401, detail=str(exc)) from exc
