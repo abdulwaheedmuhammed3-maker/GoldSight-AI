@@ -1,6 +1,7 @@
 import { API_BASE_URL, getActiveWorkspaceId } from "./authClient";
 import { v1DeviceData, type LocalDemoAccount, type LocalSetupRecord, type LocalTradeRecord } from "./deviceDataStore";
 import { assessDemoExecutionReadiness } from "./demoExecutionState.js";
+import { sameMarketProviderFamily } from "./marketChartConsistency.js";
 
 type Quote = { symbol?: string; status?: string; price?: number; bid?: number; ask?: number; spread?: number; updated_at?: string; provider?: string; quote_type?: string };
 const now = () => Date.now();
@@ -308,7 +309,9 @@ async function runEvaluateSetups(symbol: string, quote: Quote): Promise<void> {
       continue;
     }
 
-    const providerMatches = !(setup.provider && quote.provider && setup.provider !== quote.provider);
+    const providerMatches = !setup.provider || !quote.provider ||
+      setup.provider === quote.provider ||
+      sameMarketProviderFamily(quote.provider, setup.provider);
     if (!providerMatches) {
       if (!entered) {
         await saveDemoExecutionState(
