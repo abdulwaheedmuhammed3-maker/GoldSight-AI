@@ -126,7 +126,7 @@ def test_zone_confirmed_signal_survives_missing_or_conflicting_weekly_and_four_h
     assert result["entry"] == 4050.0
     assert result["stop_loss"] == 4040.0
     assert result["take_profits"] == [4060.0, 4070.0, 4080.0]
-    assert result["confidence"] < 72
+    assert result["confidence"] == 72  # Higher-timeframe context is visible but does not deduct score.
     assert result["timeframe_confluence"]["aligned_count"] == 2
     assert result["timeframe_confluence"]["minimum_required"] == 0
     assert result["timeframe_confluence"]["passed"] is False
