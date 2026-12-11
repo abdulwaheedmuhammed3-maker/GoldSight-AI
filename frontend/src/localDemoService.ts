@@ -61,10 +61,6 @@ async function listSetups(): Promise<LocalSetupRecord[]> {
   const workspaceId = accountKey();
   return workspaceId ? v1DeviceData.listSetups(workspaceId) : [];
 }
-async function listTrades(): Promise<LocalTradeRecord[]> {
-  const workspaceId = accountKey();
-  return workspaceId ? v1DeviceData.listTrades(workspaceId) : [];
-}
 async function latestQuote(symbol: string): Promise<Quote | null> {
   return v1DeviceData.getMeta<Quote>("quote:" + symbol.toUpperCase());
 }
