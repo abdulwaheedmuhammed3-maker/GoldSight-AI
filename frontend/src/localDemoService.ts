@@ -216,7 +216,7 @@ export async function recordLocalSetup(item: Record<string, any>): Promise<Local
   const key = signalKey(symbol, timeframe, side, candleTime);
   const existing = (await v1DeviceData.listSetups(workspaceId)).find(setup => setup.signalKey === key);
   const takeProfits = targetsFrom(item.take_profits || item.takeProfits);
-  const id = existing?.id ?? stableId(key);
+  const id = existing?.id ?? stableId(workspaceId + ":" + key);
   const createdAt = existing?.createdAt ?? (Date.parse(String(item.detected_at || candleTime)) || now());
   const setup: LocalSetupRecord = {
     ...(existing || {}),
