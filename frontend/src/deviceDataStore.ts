@@ -1,8 +1,8 @@
 export type LocalProfile = { id: "device-owner"; name: string; pinSalt: string; pinVerifier: string; createdAt: number; updatedAt: number };
 export type LocalWorkspace = { id: string; name: string; broker: string; accountType: "Demo" | "Live"; symbols: string[]; createdAt: number };
 export type LocalDemoAccount = { workspaceId: string; balance: number; startingBalance: number; riskPerTradePct: number; maxOpenTrades: number; autoTrade: boolean; createdAt: number; updatedAt: number; [key: string]: unknown };
-export type LocalSetupRecord = { id: string; workspaceId: string; signalKey: string; createdAt: number; updatedAt: number; [key: string]: unknown };
-export type LocalTradeRecord = { id: string; workspaceId: string; openedAt: number; updatedAt: number; [key: string]: unknown };
+export type LocalSetupRecord = { id: string | number; workspaceId: string; signalKey: string; createdAt: number; updatedAt: number; [key: string]: unknown };
+export type LocalTradeRecord = { id: string | number; workspaceId: string; openedAt: number; updatedAt: number; [key: string]: unknown };
 
 type SettingRecord = { key: string; value: unknown; updatedAt: number };
 type MetaRecord = { key: string; value: unknown };
