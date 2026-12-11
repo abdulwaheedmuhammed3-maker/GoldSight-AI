@@ -111,6 +111,11 @@ export class V1DeviceDataStore {
     return records.sort((a,b) => b.openedAt - a.openedAt);
   }
   async saveTrade(trade: LocalTradeRecord): Promise<void> { return this.put("trades", trade); }
+  async deleteTrade(id: string | number): Promise<void> {
+    const db = await this.open(), tx = db.transaction("trades", "readwrite");
+    tx.objectStore("trades").delete(id);
+    await done(tx);
+  }
   async getSetting<T>(key: string): Promise<T | null> {
     const record = await this.get<SettingRecord>("settings", key);
     return record ? record.value as T : null;
