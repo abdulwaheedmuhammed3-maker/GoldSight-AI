@@ -133,14 +133,13 @@ def register_user(name: str, pin: str) -> dict[str, Any]:
     pin_hash = _hash_pin(pin)
     now = datetime.now(timezone.utc)
     user_id = uuid.uuid4()
+    # Personal Trading always receives a new workspace ID. The reserved "legacy"
+    # partition remains attached separately as an imported account so a previous
+    # V1 balance can never override the balance supplied during registration.
     workspace_id = str(uuid.uuid4())
     with _connect() as conn:
-        # The first account on an upgraded single-owner installation adopts the
-        # legacy workspace ID, preserving its existing demo balance and ledger.
         conn.execute("SELECT pg_advisory_xact_lock(20261210, 42)")
         existing_users = int(conn.execute("SELECT COUNT(*) AS n FROM tradesight_users").fetchone()["n"])
-        if existing_users == 0:
-            workspace_id = "legacy"
         try:
             conn.execute(
                 """INSERT INTO tradesight_users
@@ -157,6 +156,27 @@ def register_user(name: str, pin: str) -> dict[str, Any]:
                        '[\"XAUUSD\",\"BTCUSD\"]'::jsonb,%s)""",
             (workspace_id, user_id, now),
         )
+
+        if existing_users == 0:
+            # Preserve the reserved legacy ledger as a separately selectable
+            # imported workspace. The new Personal Trading workspace above stays
+            # empty so the API can initialize it with the requested starting balance.
+            legacy_data = conn.execute(
+                """SELECT
+                     EXISTS(SELECT 1 FROM goldsight_demo_account WHERE id=1) AS has_account,
+                     EXISTS(SELECT 1 FROM goldsight_demo_trades) AS has_trades,
+                     EXISTS(SELECT 1 FROM goldsight_demo_pending_orders) AS has_pending"""
+            ).fetchone()
+            if any(bool(legacy_data.get(key)) for key in ("has_account", "has_trades", "has_pending")):
+                conn.execute(
+                    """INSERT INTO tradesight_workspaces
+                       (id,user_id,name,broker,account_type,symbols,created_at)
+                       VALUES ('legacy',%s,'Imported V1 account','Not connected','Demo',
+                               '["XAUUSD","BTCUSD"]'::jsonb,%s)
+                       ON CONFLICT (id) DO NOTHING""",
+                    (user_id, now),
+                )
+
         # Keep old V1 installation-specific accounts accessible after the
         # migration to authenticated workspaces. Device IDs are converted by
         # initialize_demo_store() to stable legacy-device-* workspace IDs.
@@ -193,6 +213,50 @@ def register_user(name: str, pin: str) -> dict[str, Any]:
         conn.commit()
     return {"token": token, "user": {"id": str(user_id), "name": display_name},
             "workspaces": list_workspaces(user_id), "active_workspace_id": workspace_id}
+
+
+
+def ensure_primary_personal_workspace(user_id: str | uuid.UUID) -> str:
+    """Give an existing account a fresh Personal Trading workspace without moving its legacy ledger."""
+    initialize_auth_store()
+    with _connect() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(20261210, 42)")
+        current = conn.execute(
+            """SELECT id FROM tradesight_workspaces
+               WHERE user_id=%s AND name='Personal Trading' AND id <> 'legacy'
+               ORDER BY created_at,id LIMIT 1 FOR UPDATE""",
+            (user_id,),
+        ).fetchone()
+        if current:
+            workspace_id = str(current["id"])
+            conn.commit()
+            return workspace_id
+
+        legacy = conn.execute(
+            """SELECT id,name FROM tradesight_workspaces
+               WHERE user_id=%s AND id='legacy' FOR UPDATE""",
+            (user_id,),
+        ).fetchone()
+        if legacy and str(legacy.get("name") or "") == "Personal Trading":
+            conn.execute(
+                """UPDATE tradesight_workspaces
+                   SET name='Imported V1 account'
+                   WHERE user_id=%s AND id='legacy'""",
+                (user_id,),
+            )
+
+        workspace_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc)
+        conn.execute(
+            """INSERT INTO tradesight_workspaces
+               (id,user_id,name,broker,account_type,symbols,created_at)
+               VALUES (%s,%s,'Personal Trading','Not connected','Demo',
+                       '["XAUUSD","BTCUSD"]'::jsonb,%s)""",
+            (workspace_id, user_id, now),
+        )
+        conn.commit()
+    return workspace_id
+
 
 
 def login_user(name: str, pin: str) -> dict[str, Any]:
