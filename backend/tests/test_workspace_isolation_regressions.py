@@ -55,11 +55,11 @@ def test_setup_and_trade_outcome_alerts_are_device_local_not_server_broadcasts()
 
     setup = import_source[
         import_source.index("def _send_setup_notification_once"):
-        import_source.index("\\ndef send_setup_notification")
+        import_source.index("\ndef send_setup_notification")
     ]
     trade = import_source[
         import_source.index("def _send_trade_outcome_notification_once"):
-        import_source.index("\\ndef send_trade_outcome_notification")
+        import_source.index("\ndef send_trade_outcome_notification")
     ]
 
     for sender in (setup, trade):
@@ -70,7 +70,7 @@ def test_setup_and_trade_outcome_alerts_are_device_local_not_server_broadcasts()
     assert "remote_delivery_disabled_at" in import_source
     retry = import_source[
         import_source.index("def retry_pending_trade_outcome_notifications"):
-        import_source.index("\\ndef is_news_notification_eligible")
+        import_source.index("\ndef is_news_notification_eligible")
     ]
     assert "remote_delivery_disabled_at IS NULL" in retry
 
