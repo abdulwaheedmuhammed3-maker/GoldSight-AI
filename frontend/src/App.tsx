@@ -452,7 +452,7 @@ function PriceChart({ data, digits, theme, livePrice = null, livePriceState = 'L
     const canOverlayLivePrice = livePrice != null && Number.isFinite(livePrice) && livePrice > 0
       && sameMarketProviderFamily(livePriceProvider, candleProvider)
     series.applyOptions({ lastValueVisible: !canOverlayLivePrice, priceLineVisible: !canOverlayLivePrice })
-    if (!canOverlayLivePrice) return
+    if (!canOverlayLivePrice || livePrice == null) return
     livePriceLineRef.current = series.createPriceLine({
       price: livePrice,
       color: livePriceState === 'LIVE' ? (theme === 'light' ? '#1d4ed8' : '#60a5fa') : '#a3a9bc',
