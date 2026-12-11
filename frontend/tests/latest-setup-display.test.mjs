@@ -116,3 +116,57 @@ test("prefers the newer active history setup over an older live snapshot", () =>
   assert.equal(selected.signal.status, "BUY");
   assert.equal(selected.timeframe, "15m");
 });
+
+test("does not show a live scan signal again after the same setup reached TP4", () => {
+  const signal = {
+    status: "BUY",
+    side: "BUY",
+    timeframe: "15m",
+    signal_time: "2026-12-11T12:45:00.000Z",
+    signal_fresh: true,
+    entry: 4200,
+    stop_loss: 4180,
+    take_profits: [4220, 4240, 4260, 4280],
+  };
+  const selected = selectLatestSetupForUi({
+    symbol: "XAUUSD",
+    allTf: {
+      "15m": {
+        status: "LIVE",
+        market_status: "OPEN",
+        signal,
+      },
+    },
+    history: [historySetup({ status: "TP4_HIT" })],
+    emptySignal,
+  });
+  assert.equal(selected.signal.status, "NO SETUP");
+  assert.equal(selected.timeframe, null);
+});
+
+test("uses a fresh live setup when it is not already terminal in device history", () => {
+  const signal = {
+    status: "SELL",
+    side: "SELL",
+    timeframe: "5m",
+    signal_time: "2026-12-11T13:15:00.000Z",
+    signal_fresh: true,
+    entry: 4210,
+    stop_loss: 4230,
+    take_profits: [4190, 4170, 4150, 4130],
+  };
+  const selected = selectLatestSetupForUi({
+    symbol: "XAUUSD",
+    allTf: {
+      "5m": {
+        status: "LIVE",
+        market_status: "OPEN",
+        signal,
+      },
+    },
+    history: [],
+    emptySignal,
+  });
+  assert.equal(selected.signal.status, "SELL");
+  assert.equal(selected.signal.retained_from_history, undefined);
+});
