@@ -15,7 +15,13 @@ from datetime import datetime, timezone
 from time import perf_counter
 from typing import Any
 
-from app.setup_history import database_configured, record_setup, refresh_setup_outcomes
+from app.setup_history import (
+    SUPPORTED_SETUP_TIMEFRAMES,
+    database_configured,
+    normalize_setup_timeframe,
+    record_setup,
+    refresh_setup_outcomes,
+)
 from app.market_data_manager import SYMBOLS, _instrument_session_open
 
 logger = logging.getLogger(__name__)
@@ -231,6 +237,21 @@ def _start_scan_batch(
     }
 
 
+def _effective_scan_timeframe(result: dict[str, Any], requested_timeframe: str) -> str:
+    """Prefer the scanner-selected trade timeframe, including native higher frames."""
+    signal = result.get("signal") if isinstance(result.get("signal"), dict) else {}
+    side = str(signal.get("status") or signal.get("side") or result.get("side") or "").upper()
+    selected = (
+        signal.get("trade_timeframe") or result.get("trade_timeframe")
+        if side in {"BUY", "SELL"}
+        else result.get("timeframe")
+    )
+    normalized = normalize_setup_timeframe(selected or requested_timeframe)
+    if normalized not in SUPPORTED_SETUP_TIMEFRAMES:
+        return normalize_setup_timeframe(requested_timeframe)
+    return normalized
+
+
 async def _persist_scan_result(
     symbol: str,
     timeframe: str,
@@ -242,9 +263,7 @@ async def _persist_scan_result(
     if scan_error is not None or not isinstance(result, dict):
         return result, scan_duration, scan_error, False, 0.0
 
-    effective_timeframe = str(result.get("timeframe") or timeframe)
-    if effective_timeframe not in {"5m", "15m", "30m", "1h", "4h"}:
-        effective_timeframe = timeframe
+    effective_timeframe = _effective_scan_timeframe(result, timeframe)
     started = perf_counter()
     try:
         async with semaphore:
@@ -359,9 +378,7 @@ async def _poll_once(scan_timeframes: list[str] | None = None) -> None:
                 if isinstance(result, dict):
                     if timeframe == "5m":
                         candle_management_symbols.add(symbol)
-                    effective_timeframe = str(result.get("timeframe") or timeframe)
-                    if effective_timeframe not in {"5m", "15m", "30m", "1h", "4h"}:
-                        effective_timeframe = timeframe
+                    effective_timeframe = _effective_scan_timeframe(result, timeframe)
                     recorded += int(was_recorded)
                     # Persist the exact scanner signal before demo evaluation.
                     signal_data = result.get("signal") if isinstance(result.get("signal"), dict) else {}
@@ -393,7 +410,13 @@ async def _poll_once(scan_timeframes: list[str] | None = None) -> None:
                     signal_age = signal_data.get("signal_age_seconds")
                     diagnostic = {
                         "symbol": symbol,
+                        "requested_timeframe": timeframe,
                         "timeframe": effective_timeframe,
+                        "selected_trade_timeframe": (
+                            signal_data.get("trade_timeframe")
+                            or result.get("trade_timeframe")
+                            or effective_timeframe
+                        ),
                         "provider": str(result.get("provider") or "unknown")[:80],
                         "market_status": str(result.get("candle_status") or result.get("status") or "UNKNOWN")[:40],
                         "signal_status": str(signal_status or "UNKNOWN")[:40],
