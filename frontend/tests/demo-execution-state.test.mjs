@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assessDemoExecutionReadiness } from "../src/demoExecutionState.js";
+import {
+  assessDemoExecutionReadiness,
+  isSupportedPaperDemoQuoteType,
+} from "../src/demoExecutionState.js";
 
 const base = {
   quoteFresh: true,
@@ -11,10 +14,10 @@ const base = {
   quoteType: "broker_quote",
 };
 
-test("fresh executable quote below entry is explicitly waiting for entry", () => {
+test("fresh supported two-sided quote below entry waits for entry", () => {
   assert.deepEqual(assessDemoExecutionReadiness(base), {
     status: "WAITING_FOR_ENTRY",
-    reason: "Auto Trade is armed. Waiting for the executable entry price to reach this setup's entry level.",
+    reason: "Auto Trade is armed. Waiting for the fresh bid/ask price to reach this setup's entry level. Any resulting fill is simulated in this device-local demo account.",
   });
 });
 
@@ -30,10 +33,39 @@ test("quotes without valid bid and ask are not used for execution", () => {
   assert.equal(assessDemoExecutionReadiness({ ...base, hasExecutablePrices: false }).status, "WAITING_FOR_EXECUTABLE_QUOTE");
 });
 
-test("reference feed cannot open an automatic demo trade", () => {
-  const result = assessDemoExecutionReadiness({ ...base, quoteType: "live_websocket_tick", entryTriggered: true });
-  assert.equal(result.status, "WAITING_FOR_BROKER_QUOTE");
-  assert.match(result.reason, /No demo position was opened/);
+test("known live market-reference quote types are accepted for paper trading", () => {
+  for (const quoteType of [
+    "broker_quote",
+    "reference_quote",
+    "aggregated_reference_quote",
+    "market_reference",
+    "fx_reference",
+    "live_websocket_tick",
+  ]) {
+    assert.equal(isSupportedPaperDemoQuoteType(quoteType), true, quoteType);
+    const result = assessDemoExecutionReadiness({ ...base, quoteType, entryTriggered: true });
+    assert.equal(result.status, "AUTO_EXECUTION_READY", quoteType);
+    assert.match(result.reason, /no broker order will be sent/i);
+  }
+});
+
+test("indicative-only, history-only and unknown quotes are blocked", () => {
+  for (const quoteType of ["INDICATIVE_REFERENCE", "history_only", "candle_close", "", "unknown"]) {
+    assert.equal(isSupportedPaperDemoQuoteType(quoteType), false, quoteType);
+    const result = assessDemoExecutionReadiness({ ...base, quoteType, entryTriggered: true });
+    assert.equal(result.status, "WAITING_FOR_SUPPORTED_MARKET_QUOTE", quoteType);
+  }
+});
+
+test("supported market quote allows waiting for entry without a broker account", () => {
+  const result = assessDemoExecutionReadiness({
+    ...base,
+    quoteType: "live_websocket_tick",
+    entryTriggered: false,
+    autoTradeEnabled: true,
+  });
+  assert.equal(result.status, "WAITING_FOR_ENTRY");
+  assert.match(result.reason, /simulated in this device-local demo account/i);
 });
 
 test("triggered setup requires manual approval when Auto Trade is disabled", () => {
@@ -43,7 +75,7 @@ test("triggered setup requires manual approval when Auto Trade is disabled", () 
   );
 });
 
-test("entry-triggered fresh broker quote becomes ready for existing V1 safety gates", () => {
+test("entry-triggered fresh broker quote reaches existing V1 safety gates", () => {
   assert.equal(
     assessDemoExecutionReadiness({ ...base, entryTriggered: true }).status,
     "AUTO_EXECUTION_READY",
