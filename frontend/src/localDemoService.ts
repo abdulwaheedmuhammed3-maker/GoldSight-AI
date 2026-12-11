@@ -448,9 +448,18 @@ async function openLocalTrade(setupId: string | number, quote: Quote, automatic:
   }
   if (!Number.isFinite(Number(setup.confidence)) || Number(setup.confidence) < 80) fail("This setup's signal score must be at least 80 to enter the V1 Trading Account.");
   if (quote.status !== "LIVE" || getQuoteAge(quote) > 60_000) fail("A fresh live market quote is required.");
+  if (String(quote.quote_type || "").toLowerCase() !== "broker_quote") {
+    fail("A fresh broker executable quote is required; reference and snapshot prices cannot open a demo position.");
+  }
   const quoteStamp = Date.parse(String(quote.updated_at || ""));
   if (!Number.isFinite(quoteStamp) || quoteStamp <= signalStamp) fail("A fresh post-signal executable quote is required.");
   if (setup.provider && quote.provider && setup.provider !== quote.provider) fail("The live quote provider does not match this setup's provider.");
+  const bid = Number(quote.bid), ask = Number(quote.ask), spread = Number(quote.spread);
+  if (
+    !Number.isFinite(bid) || bid <= 0 || !Number.isFinite(ask) || ask <= 0 ||
+    !Number.isFinite(spread) || spread < 0 || ask < bid ||
+    Math.abs((ask - bid) - spread) > Math.max(1e-8, Math.abs(spread) * 1e-6)
+  ) fail("The broker quote has missing or inconsistent bid, ask or spread values.");
   const entry = Number(setup.entry), stop = Number(setup.stop_loss);
   const targets = targetsFrom(setup.take_profits);
   if (!(entry > 0 && stop > 0 && targets.length >= 4)) fail("This setup does not have four valid target levels.");
