@@ -491,13 +491,7 @@ async function resetLocalAccount(): Promise<any> {
     ...account, balance: account.startingBalance, autoTrade: false, updatedAt: now(),
   });
   const setups = await v1DeviceData.listSetups(workspaceId);
-  for (const setup of setups) {
-    await v1DeviceData.saveSetup({
-      ...setup, status: "DETECTED", targetsHit: [], reachedTarget: null,
-      demoExecutionStatus: "NOT_EVALUATED", demoExecutionReason: null, enteredAt: null,
-      outcomeAt: null, outcomePrice: null, updatedAt: now(),
-    });
-  }
+  for (const setup of setups) await v1DeviceData.deleteSetup(setup.id);
   return snapshot();
 }
 async function snapshot(): Promise<any> {
