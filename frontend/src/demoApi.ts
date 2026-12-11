@@ -1,14 +1,13 @@
-import { authenticatedFetch } from './authClient'
-
 /**
- * Deprecated compatibility shim. V1 authentication rollout must preserve
- * local cached setup history and demo-account snapshots.
+ * V1 personal trading API compatibility adapter.
+ * All account, workspace, setup and trade operations are executed against
+ * the app-private IndexedDB store. No personal trading payload is sent to the server.
  */
-export function initializeV1CleanHistoryClientCaches(): void {
-  // Intentionally empty: the server and client must not clean-start user data.
-}
-
-/** Authenticated V1 API wrapper; the active workspace header is bound to the signed-in user. */
-export async function demoApiFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
-  return authenticatedFetch(input, init)
-}
+export {
+  localDemoFetch as demoApiFetch,
+  fetchLocalAccount,
+  saveLocalQuote,
+  recordLocalSetup,
+  listLocalSetupHistory,
+  listLocalTradeHistory,
+} from "./localDemoService";
