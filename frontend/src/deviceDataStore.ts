@@ -105,6 +105,11 @@ export class V1DeviceDataStore {
     return records.sort((a,b) => b.createdAt - a.createdAt);
   }
   async saveSetup(setup: LocalSetupRecord): Promise<void> { return this.put("setups", setup); }
+  async deleteSetup(id: string | number): Promise<void> {
+    const db = await this.open(), tx = db.transaction("setups", "readwrite");
+    tx.objectStore("setups").delete(id);
+    await done(tx);
+  }
   async listTrades(workspaceId: string): Promise<LocalTradeRecord[]> {
     const db = await this.open(), tx = db.transaction("trades", "readonly");
     const records = await req(tx.objectStore("trades").index("workspaceId").getAll(IDBKeyRange.only(workspaceId))) as LocalTradeRecord[];
