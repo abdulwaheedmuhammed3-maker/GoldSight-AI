@@ -853,7 +853,7 @@ def test_demo_quote_management_reconciles_statuses_even_without_active_symbols()
     code = source.read_text(encoding="utf-8")
     management = code[
         code.index("def process_demo_quote_management_batch"):
-        code.index("\\ndef take_demo_setup")
+        code.index("def take_demo_setup")
     ]
     assert "_sync_workspace_demo_execution_states(conn)" in management
     assert management.index("_sync_workspace_demo_execution_states(conn)") < management.index("if not symbols:")
