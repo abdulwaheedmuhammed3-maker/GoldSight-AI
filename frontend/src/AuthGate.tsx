@@ -7,7 +7,7 @@ import {
 } from './market-data/secure-credentials'
 import {
   authJson, restoreAuthSession, saveAuthSession, logoutTradeSight,
-  hasKnownTradeSightUser, markReturningUserLaunch,
+  hasKnownTradeSightUser, hasLocalTradeSightProfile, markReturningUserLaunch,
   type TradeSightUser, type TradeSightWorkspace,
 } from './authClient'
 
@@ -82,7 +82,7 @@ export default function AuthGate({ children }: Props) {
           setWorkspaces(session.workspaces)
           setSignedIn(true)
         } else {
-          setMode(hasKnownTradeSightUser() ? "login" : "register")
+          setMode(await hasLocalTradeSightProfile() ? "login" : "register")
         }
       } catch {
         if (mounted) setMessage('Could not restore local data. Create or sign in to the account saved on this device.')
