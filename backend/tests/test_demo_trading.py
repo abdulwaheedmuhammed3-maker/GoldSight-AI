@@ -325,7 +325,7 @@ def test_demo_entry_queue_enforces_expiry_risk_margin_and_position_limits() -> N
     assert "WHERE p.status='PENDING'" in queue
     assert "_demo_open_trade_limit(account)" in queue
     assert "same_symbol_open" in queue
-    assert "timeframe_seconds" in queue and "status='EXPIRED'" in queue
+    assert "timeframe_seconds" in queue and 'pending_status="EXPIRED"' in queue
     assert "demo_sizing_preview(" in queue
     assert 'if sizing.get("status") != "PASS"' in queue
     assert "estimated_margin" in queue
@@ -724,14 +724,139 @@ def test_demo_pending_result_reports_open_and_already_executed_states() -> None:
 
     assert _demo_pending_result(
         {"id": 1, "status": "OPEN"},
-        {"status": "TRIGGERED", "reason": "Automatically opened in the demo account after risk and margin checks passed."},
+        {"status": "TRIGGERED", "reason": "Automatically opened at a fresh same-provider executable quote after risk and margin checks passed."},
         1, False,
-    ) == ("OPENED", "Demo trade opened automatically after risk and margin checks passed.")
+    ) == ("OPENED", "A demo position is open for this setup in the current workspace.")
     assert _demo_pending_result(
         {"id": 1, "status": "CLOSED"},
         {"status": "TRIGGERED", "reason": "This setup already has a demo trade; duplicate execution prevented."},
         0, False,
-    ) == ("ALREADY_EXECUTED", "This setup already has a demo trade; duplicate execution was prevented.")
+    ) == ("ALREADY_EXECUTED", "This setup already has a recorded demo trade; duplicate execution was prevented.")
+
+
+def test_demo_queue_disposition_updates_pending_order_and_workspace_overlay(monkeypatch) -> None:
+    from datetime import datetime, timezone
+    from app.demo_trading import _record_demo_queue_disposition
+
+    class FakeConnection:
+        def __init__(self):
+            self.calls = []
+
+        def execute(self, query, params=None):
+            self.calls.append((query, params))
+            return self
+
+    saved = []
+    monkeypatch.setattr(
+        "app.demo_trading.save_workspace_setup_execution",
+        lambda *args: saved.append(args),
+    )
+    connection = FakeConnection()
+    now = datetime(2026, 12, 11, 10, 50, tzinfo=timezone.utc)
+    queued = {"pending_id": 9, "setup_id": 42, "signal_key": "USDJPY:15m:SELL:key"}
+
+    _record_demo_queue_disposition(
+        connection,
+        queued,
+        "OPENED",
+        "Automatically opened at a fresh same-provider executable quote.",
+        now,
+        pending_status="TRIGGERED",
+        triggered_at=now,
+    )
+
+    assert len(connection.calls) == 1
+    assert "SET status=%s, reason=%s, triggered_at=%s" in connection.calls[0][0]
+    assert connection.calls[0][1] == (
+        "TRIGGERED",
+        "Automatically opened at a fresh same-provider executable quote.",
+        now,
+        9,
+    )
+    assert saved == [(
+        connection,
+        42,
+        "USDJPY:15m:SELL:key",
+        "OPENED",
+        "Automatically opened at a fresh same-provider executable quote.",
+        now,
+    )]
+
+
+def test_demo_queue_sync_repairs_stale_queued_cards_from_demo_ledger(monkeypatch) -> None:
+    from datetime import datetime, timezone
+    from app.demo_trading import _sync_workspace_demo_execution_states
+
+    class FakeResult:
+        def __init__(self, one=None, many=None):
+            self.one = one
+            self.many = many or []
+
+        def fetchone(self):
+            return self.one
+
+        def fetchall(self):
+            return self.many
+
+    class FakeConnection:
+        def execute(self, query, params=None):
+            if "FROM goldsight_demo_pending_orders p" in query:
+                return FakeResult(many=[
+                    {
+                        "pending_id": 1, "setup_id": 10, "signal_key": "BTCUSD:4h:SELL:1",
+                        "symbol": "BTCUSD", "status": "TRIGGERED",
+                        "reason": "Automatically opened at a fresh same-provider executable quote.",
+                        "trade_id": 101, "trade_status": "OPEN",
+                    },
+                    {
+                        "pending_id": 2, "setup_id": 11, "signal_key": "EURGBP:4h:SELL:2",
+                        "symbol": "EURGBP", "status": "EXPIRED",
+                        "reason": "Setup History has already invalidated or completed this setup.",
+                        "trade_id": None, "trade_status": None,
+                    },
+                ])
+            if "SELECT setup_id, demo_execution_status, demo_execution_reason" in query:
+                return FakeResult(many=[
+                    {"setup_id": 10, "demo_execution_status": "QUEUED", "demo_execution_reason": "Waiting for queue."},
+                    {"setup_id": 11, "demo_execution_status": "QUEUED", "demo_execution_reason": "Waiting for queue."},
+                ])
+            if "SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'" in query:
+                return FakeResult(one={"n": 1})
+            if "SELECT DISTINCT symbol FROM goldsight_demo_trades WHERE status='OPEN'" in query:
+                return FakeResult(many=[{"symbol": "BTCUSD"}])
+            if "SELECT max_open_trades FROM goldsight_demo_account" in query:
+                return FakeResult(one={"max_open_trades": 3})
+            raise AssertionError(f"Unexpected query: {query}")
+
+    saved = []
+    monkeypatch.setattr(
+        "app.demo_trading.save_workspace_setup_execution",
+        lambda *args: saved.append(args),
+    )
+    now = datetime(2026, 12, 11, 10, 50, tzinfo=timezone.utc)
+
+    updated = _sync_workspace_demo_execution_states(FakeConnection(), now)
+
+    assert updated == 2
+    assert [(item[1], item[3]) for item in saved] == [
+        (10, "OPENED"),
+        (11, "EXPIRED"),
+    ]
+    assert saved[0][4] == "A demo position is open for this setup in the current workspace."
+    assert saved[1][4] == "Setup History has already invalidated or completed this setup."
+
+
+def test_demo_quote_management_reconciles_statuses_even_without_active_symbols() -> None:
+    from pathlib import Path
+
+    source = Path(__file__).parents[1] / "app" / "demo_trading.py"
+    code = source.read_text(encoding="utf-8")
+    management = code[
+        code.index("def process_demo_quote_management_batch"):
+        code.index("def take_demo_setup")
+    ]
+    assert "_sync_workspace_demo_execution_states(conn)" in management
+    assert management.index("_sync_workspace_demo_execution_states(conn)") < management.index("if not symbols:")
 
 
 def test_demo_position_management_ignores_candles_that_started_before_open():
@@ -1372,6 +1497,8 @@ def test_demo_quote_management_batch_only_processes_open_or_pending_symbols(monk
 
         def execute(self, query, params=None):
             if "set_config('tradesight.workspace_id'" in query:
+                return FakeResult()
+            if "FROM goldsight_demo_pending_orders p" in query:
                 return FakeResult()
             assert "status='OPEN'" in query
             assert "status='PENDING'" in query

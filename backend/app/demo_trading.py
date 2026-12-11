@@ -1634,9 +1634,9 @@ def _demo_pending_result(
 ) -> tuple[str, str] | None:
     """Describe this signal's own queue state; never infer it from unrelated queue items."""
     if trade_row:
-        if pending_row and "Automatically opened in the demo account" in str(pending_row.get("reason") or ""):
-            return "OPENED", "Demo trade opened automatically after risk and margin checks passed."
-        return "ALREADY_EXECUTED", "This setup already has a demo trade; duplicate execution was prevented."
+        if str(trade_row.get("status") or "").upper() == "OPEN":
+            return "OPENED", "A demo position is open for this setup in the current workspace."
+        return "ALREADY_EXECUTED", "This setup already has a recorded demo trade; duplicate execution was prevented."
     if not pending_row:
         return None
 
@@ -1648,13 +1648,137 @@ def _demo_pending_result(
         return "EXPIRED", reason or "The setup expired before it could be opened."
     if status == "PENDING":
         if open_count >= max_open_trades:
-            return "WAITING_FOR_CAPACITY", f"All {max_open_trades} demo trade slots are occupied."
+            return "WAITING_FOR_CAPACITY", reason or f"All {max_open_trades} demo trade slots are occupied."
         if same_symbol_open:
-            return "WAITING_FOR_SYMBOL", "A demo position for this instrument is already open."
+            return "WAITING_FOR_SYMBOL", reason or "A demo position for this instrument is already open."
         return "QUEUED", reason or "Setup is waiting for the next demo queue pass."
     if status == "TRIGGERED":
         return "TRIGGERED", reason or "The pending order was triggered."
     return status or "PENDING", reason or "The demo queue has not reported a final result."
+
+
+def _record_demo_queue_disposition(
+    conn,
+    queued: dict[str, Any],
+    status: str,
+    reason: str,
+    now: datetime,
+    *,
+    pending_status: str | None = None,
+    triggered_at: datetime | None = None,
+) -> None:
+    """Persist queue progress to the workspace overlay, not shared market history."""
+    pending_id = queued.get("pending_id")
+    setup_id = queued.get("setup_id")
+    signal_key = str(queued.get("signal_key") or "")
+    clean_reason = str(reason or "")[:500] or None
+
+    if pending_id is not None:
+        if pending_status is None:
+            conn.execute(
+                """UPDATE goldsight_demo_pending_orders
+                   SET reason=%s
+                   WHERE id=%s AND status='PENDING'""",
+                (clean_reason, int(pending_id)),
+            )
+        else:
+            conn.execute(
+                """UPDATE goldsight_demo_pending_orders
+                   SET status=%s, reason=%s, triggered_at=%s
+                   WHERE id=%s""",
+                (str(pending_status).upper(), clean_reason, triggered_at, int(pending_id)),
+            )
+
+    if setup_id is not None and signal_key:
+        save_workspace_setup_execution(
+            conn, int(setup_id), signal_key, status, clean_reason, now,
+        )
+
+
+def _sync_workspace_demo_execution_states(
+    conn,
+    now: datetime | None = None,
+    limit: int = 500,
+) -> int:
+    """Repair stale workspace status overlays from the authoritative demo ledger."""
+    now = now or datetime.now(timezone.utc)
+    pending_rows = conn.execute(
+        """SELECT p.id AS pending_id, p.setup_id, p.signal_key, p.symbol,
+                  p.status, p.reason, d.id AS trade_id, d.status AS trade_status
+           FROM goldsight_demo_pending_orders p
+           LEFT JOIN goldsight_demo_trades d ON d.signal_key=p.signal_key
+           ORDER BY p.created_at DESC, p.id DESC
+           LIMIT %s""",
+        (max(1, min(2000, int(limit))),),
+    ).fetchall()
+    if not pending_rows:
+        return 0
+
+    setup_ids = sorted({
+        int(row["setup_id"]) for row in pending_rows
+        if row.get("setup_id") is not None
+    })
+    if not setup_ids:
+        return 0
+
+    existing_rows = conn.execute(
+        """SELECT setup_id, demo_execution_status, demo_execution_reason
+           FROM tradesight_workspace_setup_execution
+           WHERE setup_id=ANY(%s)""",
+        (setup_ids,),
+    ).fetchall()
+    existing = {
+        int(row["setup_id"]): row for row in existing_rows
+    }
+
+    open_count = int(conn.execute(
+        "SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'"
+    ).fetchone()["n"])
+    open_symbols = {
+        str(row.get("symbol") or "").upper()
+        for row in conn.execute(
+            "SELECT DISTINCT symbol FROM goldsight_demo_trades WHERE status='OPEN'"
+        ).fetchall()
+    }
+    account = conn.execute(
+        "SELECT max_open_trades FROM goldsight_demo_account WHERE id=1"
+    ).fetchone()
+    max_open_trades = _demo_open_trade_limit(account) if account else MAX_OPEN_TRADES
+
+    updated = 0
+    for row in pending_rows:
+        setup_id = row.get("setup_id")
+        if setup_id is None:
+            continue
+        trade_row = (
+            {"id": row.get("trade_id"), "status": row.get("trade_status")}
+            if row.get("trade_id") is not None else None
+        )
+        pending_row = {"status": row.get("status"), "reason": row.get("reason")}
+        resolved = _demo_pending_result(
+            trade_row,
+            pending_row,
+            open_count,
+            str(row.get("symbol") or "").upper() in open_symbols,
+            max_open_trades,
+        )
+        if not resolved:
+            continue
+        status, reason = resolved
+        current = existing.get(int(setup_id)) or {}
+        if (
+            str(current.get("demo_execution_status") or "").upper() == status
+            and str(current.get("demo_execution_reason") or "") == reason
+        ):
+            continue
+        signal_key = str(row.get("signal_key") or "")
+        if not signal_key:
+            continue
+        save_workspace_setup_execution(
+            conn, int(setup_id), signal_key, status, reason, now,
+        )
+        updated += 1
+    return updated
 
 
 def _demo_lot_size(symbol: str) -> float:
@@ -1697,12 +1821,9 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
         side = str(queued.get("side") or "").upper()
         timeframe = str(queued.get("timeframe") or "").lower()
         if not is_actionable_signal_score(queued.get("confidence")):
-            conn.execute(
-                "UPDATE goldsight_demo_pending_orders SET status='REJECTED', reason=%s WHERE id=%s",
-                (
-                    f"Saved setup score must be at least {MIN_ACTIONABLE_SIGNAL_SCORE:g} before demo execution.",
-                    queued["pending_id"],
-                ),
+            reason = f"Saved setup score must be at least {MIN_ACTIONABLE_SIGNAL_SCORE:g} before demo execution."
+            _record_demo_queue_disposition(
+                conn, queued, "REJECTED", reason, now, pending_status="REJECTED",
             )
             continue
         if (
@@ -1710,9 +1831,9 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
             or side not in {"BUY", "SELL"}
             or not _valid_four_targets(side, queued.get("entry"), queued.get("stop_loss"), targets)
         ):
-            conn.execute(
-                "UPDATE goldsight_demo_pending_orders SET status='REJECTED', reason=%s WHERE id=%s",
-                ("Saved setup must contain four valid, correctly ordered take-profit levels.", queued["pending_id"]),
+            reason = "Saved setup must contain four valid, correctly ordered take-profit levels."
+            _record_demo_queue_disposition(
+                conn, queued, "REJECTED", reason, now, pending_status="REJECTED",
             )
             continue
 
@@ -1722,17 +1843,17 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
         age_seconds = (now - signal_time).total_seconds()
         max_age = timeframe_seconds.get(timeframe)
         if max_age is None or age_seconds > max_age * 2 or age_seconds < 0:
-            conn.execute(
-                "UPDATE goldsight_demo_pending_orders SET status='EXPIRED', reason='Setup expired before automatic demo entry.' WHERE id=%s",
-                (queued["pending_id"],),
+            reason = "Setup expired before automatic demo entry."
+            _record_demo_queue_disposition(
+                conn, queued, "EXPIRED", reason, now, pending_status="EXPIRED",
             )
             continue
 
         setup_status = str(queued.get("setup_status") or "").upper()
         if setup_status not in {"DETECTED", "ACTIVE"}:
-            conn.execute(
-                "UPDATE goldsight_demo_pending_orders SET status='EXPIRED', reason=%s WHERE id=%s",
-                ("Setup History has already invalidated or completed this setup.", queued["pending_id"]),
+            reason = "Setup History has already invalidated or completed this setup."
+            _record_demo_queue_disposition(
+                conn, queued, "EXPIRED", reason, now, pending_status="EXPIRED",
             )
             continue
 
@@ -1753,21 +1874,23 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
             now=now,
         )
         if entry_check["status"] == "WAIT":
-            # Keep FIFO order. A temporary provider outage must not create a stale fill.
+            # Keep the order pending, but report why the queue cannot safely execute it yet.
+            reason = str(entry_check.get("reason") or "Waiting for a fresh executable quote from the setup's original provider.")[:500]
+            _record_demo_queue_disposition(conn, queued, "QUEUED", reason, now)
             break
         if entry_check["status"] != "READY":
-            conn.execute(
-                "UPDATE goldsight_demo_pending_orders SET status='EXPIRED', reason=%s WHERE id=%s",
-                (str(entry_check.get("reason") or "Executable entry validation failed.")[:500], queued["pending_id"]),
+            reason = str(entry_check.get("reason") or "Executable entry validation failed.")[:500]
+            _record_demo_queue_disposition(
+                conn, queued, "EXPIRED", reason, now, pending_status="EXPIRED",
             )
             continue
 
         execution_entry = float(entry_check["entry"])
         stop = float(queued["stop_loss"])
         if not _valid_four_targets(side, execution_entry, stop, targets):
-            conn.execute(
-                "UPDATE goldsight_demo_pending_orders SET status='EXPIRED', reason='Live executable price invalidated the saved target layout.' WHERE id=%s",
-                (queued["pending_id"],),
+            reason = "Live executable price invalidated the saved target layout."
+            _record_demo_queue_disposition(
+                conn, queued, "EXPIRED", reason, now, pending_status="EXPIRED",
             )
             continue
 
@@ -1776,7 +1899,9 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
             (symbol,),
         ).fetchone()
         if same_symbol_open:
-            # Keep FIFO ordering; retry this setup after the existing position closes.
+            # Never hold opposing demo positions on the same instrument.
+            reason = "A demo position is already open for this instrument; this setup will be revalidated after it closes."
+            _record_demo_queue_disposition(conn, queued, "WAITING_FOR_SYMBOL", reason, now)
             break
 
         used_margin = float(conn.execute(
@@ -1786,6 +1911,8 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
         effective_risk_pct = _effective_demo_risk_pct(account, open_risk_ngn)
         if effective_risk_pct < MIN_RISK_PCT:
             # Wait for another position to close or scale out; do not exceed the account-wide risk ceiling.
+            reason = "The account's remaining open-risk budget is too small for this setup."
+            _record_demo_queue_disposition(conn, queued, "WAITING_FOR_CAPACITY", reason, now)
             break
 
         sizing = demo_sizing_preview(
@@ -1795,6 +1922,8 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
         )
         if sizing.get("status") != "PASS":
             # The setup can be retried while it remains fresh if risk or margin capacity improves.
+            reason = str(sizing.get("reason") or "Demo risk or margin capacity is not currently available.")[:500]
+            _record_demo_queue_disposition(conn, queued, "WAITING_FOR_CAPACITY", reason, now)
             break
 
         risk_amount = float(sizing["estimated_loss_ngn"])
@@ -1818,16 +1947,16 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
                 float(queued.get("confidence") or 0), True, execution_entry, 0.0, 0.0, 50.0,
             ),
         ).fetchone()
-        conn.execute(
-            """UPDATE goldsight_demo_pending_orders
-               SET status='TRIGGERED', triggered_at=%s, reason=%s
-               WHERE id=%s""",
-            (
-                now,
-                "Automatically opened at a fresh same-provider executable quote after risk and margin checks passed."
-                if inserted else "This setup already has a demo trade; duplicate execution prevented.",
-                queued["pending_id"],
-            ),
+        execution_reason = (
+            "Automatically opened at a fresh same-provider executable quote after risk and margin checks passed."
+            if inserted else "This setup already has a demo trade; duplicate execution prevented."
+        )
+        _record_demo_queue_disposition(
+            conn, queued,
+            "OPENED" if inserted else "ALREADY_EXECUTED",
+            execution_reason, now,
+            pending_status="TRIGGERED",
+            triggered_at=now,
         )
         if inserted:
             opened += 1
@@ -2153,6 +2282,9 @@ def process_demo_quote_management_batch(_workspace_dispatch: bool = True) -> dic
         }
 
     with _connect(row_factory=dict_row) as conn:
+        # Reconcile queue outcomes even when there are no open positions or pending symbols.
+        # This repairs older QUEUED overlays after the queue has already opened a trade.
+        _sync_workspace_demo_execution_states(conn)
         symbols = get_demo_management_symbols(_connection=conn)
         if not symbols:
             return {

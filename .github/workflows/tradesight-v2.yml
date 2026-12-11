@@ -115,9 +115,65 @@ jobs:
         working-directory: v2
         run: npm run cap:sync:android
 
+      - name: Prefer resilient Maven Central mirrors for Android dependencies
+        working-directory: v2/android
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+
+          groovy_mirrors = '''maven {
+                      url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                  }
+                  maven {
+                      url = uri("https://maven.aliyun.com/repository/central")
+                  }
+                  mavenCentral()'''
+          kotlin_mirrors = groovy_mirrors
+          replacements = 0
+
+          for pattern, mirrors in (("*.gradle", groovy_mirrors), ("*.gradle.kts", kotlin_mirrors)):
+              for path in Path(".").rglob(pattern):
+                  text = path.read_text(encoding="utf-8")
+                  count = text.count("mavenCentral()")
+                  if count:
+                      path.write_text(text.replace("mavenCentral()", mirrors), encoding="utf-8")
+                      replacements += count
+
+          capacitor_android = Path("../node_modules/@capacitor/android")
+          if capacitor_android.exists():
+              for pattern, mirrors in (("*.gradle", groovy_mirrors), ("*.gradle.kts", kotlin_mirrors)):
+                  for path in capacitor_android.rglob(pattern):
+                      text = path.read_text(encoding="utf-8")
+                      count = text.count("mavenCentral()")
+                      if count:
+                          path.write_text(text.replace("mavenCentral()", mirrors), encoding="utf-8")
+                          replacements += count
+
+          if replacements == 0:
+              raise SystemExit("No Maven Central repositories found to mirror in generated Android Gradle files.")
+          print(f"Configured Google-hosted and Aliyun Maven Central mirrors in {replacements} repository declaration(s).")
+          PY
+
       - name: Assemble debug APK
         working-directory: v2/android
-        run: ./gradlew --no-daemon assembleDebug
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          for attempt in 1 2 3; do
+            echo "Android Gradle build attempt $attempt of 3"
+            if ./gradlew --no-daemon --max-workers=2 assembleDebug; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              delay=$((attempt * 20))
+              echo "Gradle dependency resolution/build failed; retrying in ${delay}s."
+              sleep "$delay"
+            fi
+          done
+          echo "Android debug APK build failed after three attempts."
+          exit 1
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
