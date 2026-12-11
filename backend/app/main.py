@@ -37,8 +37,8 @@ from app.setup_recorder import recorder_status, start_recorder, stop_recorder
 from app.fundamentals import get_fundamental_news, get_fundamental_news_fast, classify_trade_context
 from app.signal_rules import MIN_ACTIONABLE_SIGNAL_SCORE, is_actionable_signal_score
 
-# Confirmed setups retain V1's original detection floor. The Trading Account
-# uses a separate strict >80 entry gate in demo_trading.py.
+# Confirmed setups retain V1's original detection floor. Demo Trading and the
+# Trading Account both require a score of at least 70 for entry.
 MIN_CONFIRMED_SETUP_SCORE = 65.0
 
 from app.news_translation import translate_news
@@ -730,7 +730,7 @@ def _apply_v1_trade_quality_gates(
                     "passed": trading_account_score_passed,
                     "score": round(score, 2) if math.isfinite(score) else None,
                     "minimum_required": MIN_ACTIONABLE_SIGNAL_SCORE,
-                    "comparison_operator": ">",
+                    "comparison_operator": ">=",
                 },
             },
             "blockers": list(blockers),
@@ -738,7 +738,7 @@ def _apply_v1_trade_quality_gates(
         signal["trading_account_eligibility"] = {
             "passed": trading_account_score_passed,
             "minimum_required": MIN_ACTIONABLE_SIGNAL_SCORE,
-            "comparison_operator": ">",
+            "comparison_operator": ">="
         }
 
         if blockers:
