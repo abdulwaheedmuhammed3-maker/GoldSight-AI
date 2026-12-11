@@ -180,6 +180,7 @@ def initialize_history_store() -> None:
             )
         """)
         conn.execute("ALTER TABLE goldsight_notifications ADD COLUMN IF NOT EXISTS push_sent_at TIMESTAMPTZ")
+        conn.execute("ALTER TABLE goldsight_notifications ADD COLUMN IF NOT EXISTS remote_delivery_disabled_at TIMESTAMPTZ")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS tradesight_gis_gci_shadow (
                 id BIGSERIAL PRIMARY KEY,
