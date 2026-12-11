@@ -9,7 +9,7 @@ import CurrencyConverter from './CurrencyConverter'
 import WorkspaceManager from './WorkspaceManager'
 import { SignOutButton, BiometricUnlockControl } from './AuthGate'
 import { getActiveWorkspaceId, isReturningUserLaunch, workspaceChangedEventName } from './authClient'
-import { demoApiFetch } from './demoApi'
+import { demoApiFetch, listLocalSetupHistory, listLocalTradeHistory, saveLocalQuote, recordLocalSetup } from './demoApi'
 import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
 import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
 import { calculateDemoPositionMark, calculateDemoStoredPositionMark, summarizeDemoPnl, demoPnlTone } from './demoPnl.js'
@@ -185,35 +185,11 @@ const mergeSetupHistory = (server: SetupHistoryEntry[], local: SetupHistoryEntry
 };
 
 const fetchCompleteServerHistory = async (): Promise<SetupHistoryEntry[]> => {
-  const collected: SetupHistoryEntry[] = [];
-  let offset = 0;
-  while (true) {
-    const response = await demoApiFetch(`${API}/api/v1/setups/history?limit=200&offset=${offset}`, { cache: 'no-store' });
-    const json = await response.json();
-    if (!response.ok) throw new Error(json.detail || `History API error ${response.status}`);
-    if (!Array.isArray(json.items)) throw new Error('History API returned an invalid response.');
-    const page = json.items.map(mapSetupHistoryItem);
-    collected.push(...page);
-    if (page.length < 200) return collected;
-    offset += page.length;
-    if (offset > 100000) throw new Error('History pagination safety limit reached.');
-  }
+  const records = await listLocalSetupHistory();
+  return records.map(mapSetupHistoryItem).sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime());
 };
 
-const fetchCompleteServerTradeHistory = async (): Promise<any[]> => {
-  const collected: any[] = [];
-  let offset = 0;
-  while (true) {
-    const response = await demoApiFetch(`${API}/api/v1/demo/trades/history?limit=200&offset=${offset}`, { cache: 'no-store' });
-    const json = await response.json();
-    if (!response.ok) throw new Error(json.detail || `Trade history API error ${response.status}`);
-    if (!Array.isArray(json.items)) throw new Error('Trade history API returned an invalid response.');
-    collected.push(...json.items);
-    if (json.items.length < 200) return collected;
-    offset += json.items.length;
-    if (offset > 100000) throw new Error('Trade history pagination safety limit reached.');
-  }
-};
+const fetchCompleteServerTradeHistory = async (): Promise<any[]> => listLocalTradeHistory();
 
 type Symbol = 'XAUUSD' | 'BTCUSD' | 'EURUSD' | 'GBPUSD' | 'USDJPY' | 'AUDUSD' | 'USDCAD' | 'USDCHF' | 'NZDUSD' | 'USDNGN' | 'EURGBP'
 type Candle = CandlestickData<Time> & { volume?: number; closed?: boolean }
@@ -1171,7 +1147,7 @@ export default function App() {
   const [tradeHistory, setTradeHistory] = useState<any[]>([])
   const [tradeHistoryStatus, setTradeHistoryStatus] = useState('Open Trade to load executed demo trades.')
   const [selectedSetup, setSelectedSetup] = useState<any>(null)
-  const [historyStatus, setHistoryStatus] = useState('Connecting to server history…')
+  const [historyStatus, setHistoryStatus] = useState('Loading device-local Setup History…')
   const [showAllHistory, setShowAllHistory] = useState(false)
   const [historyFilter, setHistoryFilter] = useState<'ALL'|'ACTIVE'|'VOID'|'SL_HIT'|'TP_HIT'>('ALL')
 
@@ -1391,6 +1367,7 @@ export default function App() {
                 typeof quote.price !== 'number' || !Number.isFinite(quote.price) || quote.price <= 0 ||
                 !Number.isFinite(updatedAtMs) || sourceAgeSeconds < -5 || sourceAgeSeconds > 30) return null
             if (requestId !== marketRequestId.current) return null
+            await saveLocalQuote(symbol, quote)
 
             const incoming: CachedQuote = {
               price: quote.price,
@@ -1561,6 +1538,24 @@ export default function App() {
         writeAppCache(quoteCacheKey(symbol), { price: primaryQuote.price, bid: primaryQuote.bid ?? null, ask: primaryQuote.ask ?? null, spread: getLastValidSpread(symbol, primaryQuote.spread), digits: primaryQuote.digits, updated_at: primaryQuote.updated_at || new Date().toISOString(), provider: primaryQuote.provider || null })
       }
       marketMemoryRef.current = { ...marketMemoryRef.current, [symbol]: next }
+      for (const tf of tfs) {
+        const market = next[tf];
+        const signal = market?.signal as any;
+        const side = String(signal?.status || signal?.side || "").toUpperCase();
+        if (market?.status !== "LIVE" || !["BUY", "SELL"].includes(side)) continue;
+        try {
+          await recordLocalSetup({
+            ...signal, symbol, timeframe: tf, side,
+            signal_time: signal.signal_time || signal.candle_time || market.updated_at,
+            detected_at: signal.detected_at || new Date().toISOString(),
+            entry: signal.entry, stop_loss: signal.stop_loss ?? signal.stopLoss,
+            take_profits: signal.take_profits ?? signal.takeProfits,
+            provider: signal.provider || market.provider, confidence: signal.confidence,
+          });
+        } catch (error) {
+          console.warn("Could not save this setup to device storage:", error);
+        }
+      }
       void saveMarketSnapshots<Market>(symbol, next)
       setAllTf(next)
       const activeTimeframe = timeframeRef.current
@@ -1986,101 +1981,44 @@ export default function App() {
   }, [activeTab, symbol, rememberSharedProviderQuote])
 
   useEffect(() => {
-    let cancelled = false
-    let requestInFlight = false
+    let cancelled = false;
     const loadHistory = async () => {
-      if (cancelled || requestInFlight || document.visibilityState !== 'visible') return
-      requestInFlight = true
       try {
-        const serverHistory = await fetchCompleteServerHistory()
-        if (!cancelled) {
-          setServerHistoryCount(serverHistory.length)
-          setHistory(previous => {
-            const combined = mergeSetupHistory(serverHistory, previous)
-            try { window.localStorage.setItem(setupHistoryCacheKey, JSON.stringify(combined)) } catch {}
-            return combined
-          })
-          setHistoryStatus(serverHistory.length
-            ? `Server history checked · ${serverHistory.length} saved on server`
-            : 'Server history is empty · any local snapshot has been retained')
-        }
-      } catch (e) {
-        if (!cancelled) {
-          setHistoryStatus(e instanceof Error
-            ? `Server history unavailable · local snapshot retained: ${e.message}`
-            : 'Server history unavailable · local snapshot retained')
-        }
-      } finally {
-        requestInFlight = false
+        const localHistory = await fetchCompleteServerHistory();
+        if (cancelled) return;
+        setServerHistoryCount(localHistory.length);
+        setHistory(localHistory);
+        try { window.localStorage.setItem(setupHistoryCacheKey, JSON.stringify(localHistory)); } catch {}
+        setHistoryStatus(localHistory.length
+          ? `Device-local history · ${localHistory.length} saved setups`
+          : "No setups have been saved on this device yet.");
+      } catch (error) {
+        if (!cancelled) setHistoryStatus(error instanceof Error ? error.message : "Local setup history is unavailable.");
       }
-    }
-    let id: number | undefined
-    const start = () => {
-      if (document.visibilityState !== 'visible' || id !== undefined) return
-      void loadHistory()
-      id = window.setInterval(() => { void loadHistory() }, 60000)
-    }
-    const stop = () => {
-      if (id !== undefined) { window.clearInterval(id); id = undefined }
-    }
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') start()
-      else stop()
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    start()
-    return () => {
-      cancelled = true
-      stop()
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  }, [activeWorkspaceId])
-
+    };
+    void loadHistory();
+    const timer = window.setInterval(() => { void loadHistory(); }, 15000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [activeWorkspaceId, setupHistoryCacheKey]);
 
   useEffect(() => {
-    // Trade history is not needed on Home. Fetch it only when the user opens
-    // Trade, keeping the first dashboard paint focused on account + markets.
-    if (activeTab !== 'trade' || !activeWorkspaceId) return
-    setTradeHistory([])
-    setTradeHistoryStatus('Loading this workspace trade history…')
-    let cancelled = false
-    let inFlight = false
-    let timer: number | undefined
+    if (activeTab !== "trade" || !activeWorkspaceId) return;
+    let cancelled = false;
     const loadTradeHistory = async () => {
-      if (cancelled || inFlight || document.visibilityState !== 'visible') return
-      inFlight = true
       try {
-        const items = await fetchCompleteServerTradeHistory()
+        const items = await fetchCompleteServerTradeHistory();
         if (!cancelled) {
-          setTradeHistory(items)
-          setTradeHistoryStatus(items.length ? `${items.length} executed demo trades loaded` : 'No executed demo trades yet.')
+          setTradeHistory(items);
+          setTradeHistoryStatus(items.length ? "Device-local trade history loaded." : "No executed trades are saved on this device.");
         }
       } catch (error) {
-        if (!cancelled) setTradeHistoryStatus(error instanceof Error ? error.message : 'Trade history unavailable.')
-      } finally {
-        inFlight = false
+        if (!cancelled) setTradeHistoryStatus(error instanceof Error ? error.message : "Local trade history is unavailable.");
       }
-    }
-    const start = () => {
-      if (document.visibilityState !== 'visible' || timer !== undefined) return
-      void loadTradeHistory()
-      timer = window.setInterval(() => { void loadTradeHistory() }, 60000)
-    }
-    const stop = () => {
-      if (timer !== undefined) { window.clearInterval(timer); timer = undefined }
-    }
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') start()
-      else stop()
-    }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    start()
-    return () => {
-      cancelled = true
-      stop()
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  }, [activeWorkspaceId, activeTab])
+    };
+    void loadTradeHistory();
+    const timer = window.setInterval(() => { void loadTradeHistory(); }, 15000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [activeWorkspaceId, activeTab]);
 
   useEffect(() => {
     // News is event-driven: backend scans publisher feeds and emits SSE updates.
@@ -2448,10 +2386,7 @@ export default function App() {
       requestInFlight = true
       const refreshVersionAtStart = demoAccountRefreshVersionRef.current
       try {
-        const [response, recorderResponse] = await Promise.all([
-          demoApiFetch(`${API}/api/v1/demo/account`, { cache: 'no-store' }),
-          fetch(`${API}/api/v1/setups/recorder-status`, { cache: 'no-store' }).catch(() => null),
-        ])
+        const response = await demoApiFetch(`${API}/api/v1/demo/account`, { cache: 'no-store' })
         const json = await response.json()
         if (!response.ok) throw new Error(json.detail || 'Trading account unavailable.')
         if (!cancelled) {
@@ -2459,12 +2394,9 @@ export default function App() {
             recordDemoTradeSnapshot(json)
             setDemoAccount(json)
             writeAppCache(demoAccountCacheKey, json)
-            setDemoStatus('Trading account · server-side position management')
+            setDemoStatus('Trading account · device-local position management')
           }
-          if (recorderResponse?.ok) {
-            const recorder = await recorderResponse.json()
-            setDemoRecorderStatus(recorder)
-          }
+          setDemoRecorderStatus({ status: "DEVICE_LOCAL", last_error: null })
         }
       } catch (error) {
         if (!cancelled) setDemoStatus(error instanceof Error ? error.message : 'Trading account unavailable.')
@@ -2541,15 +2473,10 @@ export default function App() {
   }
 
   const resetDemo = async () => {
-    if (!window.confirm('Reset this workspace’s demo account to its own chosen starting balance? Only this workspace’s simulated trades and trade history will be cleared. Shared market setup history will remain.')) return
-    const resetToken = window.prompt('Enter the account reset token configured by the administrator:')
-    if (!resetToken) return
+    if (!window.confirm('Reset this workspace’s local demo account to its chosen starting balance and clear its demo trades and setup history?')) return
     setDemoBusy(true)
     try {
-      const response = await demoApiFetch(`${API}/api/v1/demo/reset`, {
-        method: 'POST',
-        headers: { 'X-Demo-Reset-Token': resetToken },
-      })
+      const response = await demoApiFetch(`${API}/api/v1/demo/reset`, { method: 'POST' })
       const json = await response.json()
       if (!response.ok) throw new Error(json.detail || 'Could not reset this workspace trading account.')
       acceptDemoAccountSnapshot(json)
@@ -2559,7 +2486,7 @@ export default function App() {
       const formattedBalance = Number.isFinite(startingBalance)
         ? new Intl.NumberFormat('en-NG', { style: 'currency', currency: 'NGN', maximumFractionDigits: 2 }).format(startingBalance)
         : 'its saved starting balance'
-      setDemoStatus('This workspace was reset to ' + formattedBalance + '. Other workspaces and shared setup history were left unchanged.')
+      setDemoStatus('This workspace was reset to ' + formattedBalance + '. Other device workspaces were left unchanged.')
     } catch (error) {
       setDemoStatus(error instanceof Error ? error.message : 'Workspace account reset failed.')
     } finally { setDemoBusy(false) }
