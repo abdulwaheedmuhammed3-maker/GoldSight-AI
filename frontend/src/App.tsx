@@ -30,7 +30,7 @@ const TradeSightOverlay = registerPlugin<OverlayPlugin>('TradeSightOverlay')
 
 type AndroidMonitorStatus = {
   running: boolean
-  backendStatus: 'CHECKING' | 'RUNNING' | 'STALE' | 'STOPPED' | 'DEGRADED' | 'OFFLINE' | 'UNKNOWN'
+  backendStatus: 'CHECKING' | 'RUNNING' | 'STALE' | 'STOPPED' | 'DEGRADED' | 'OFFLINE' | 'UNKNOWN' | 'DEVICE_LOCAL'
   message: string
   lastPollAt: string
   lastCheckedAt: string
@@ -1156,7 +1156,6 @@ export default function App() {
     running: false, backendStatus: 'UNKNOWN', message: 'Android background monitoring is off.',
     lastPollAt: '', lastCheckedAt: '', stopReason: '',
   })
-  const [androidMonitorBusy, setAndroidMonitorBusy] = useState(false)
 
   const [overlayEnabled, setOverlayEnabled] = useState(() => Capacitor.isNativePlatform() && readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) === true)
   const [overlayStatus, setOverlayStatus] = useState(() => Capacitor.isNativePlatform() && readAppCache<boolean>('tradesight-floating-panel-enabled-v1', false) ? 'Floating panel is active' : 'Floating panel is off')
@@ -4092,7 +4091,7 @@ export default function App() {
         </div>
         <p className="muted">Every option starts OFF. Africa means African countries outside Nigeria. Android/browser permission is separate from these approvals.</p>
       </div>
-      <button className="refresh" onClick={() => void enablePushNotifications()} disabled={pushEnabled || pushConnectBusy}>{pushEnabled ? 'Android push connected' : pushConnectBusy ? 'Connecting this device…' : 'Enable local notifications'}</button>
+      <button className="refresh" onClick={() => void enablePushNotifications()} disabled={pushEnabled || pushConnectBusy}>{pushEnabled ? 'Local notifications enabled' : pushConnectBusy ? 'Requesting permission…' : 'Enable local notifications'}</button>
       <button className="refresh" onClick={() => void sendPushTest()} disabled={!pushEnabled || pushTestBusy}>{pushTestBusy ? 'Sending test…' : 'Send test notification'}</button>
 
     
