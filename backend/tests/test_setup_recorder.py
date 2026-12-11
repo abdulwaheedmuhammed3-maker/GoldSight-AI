@@ -75,6 +75,19 @@ def test_recorder_reports_non_dict_market_responses(monkeypatch):
 
 
 
+def test_latest_completed_weekly_candle_is_available_for_selected_weekly_setup():
+    from app import setup_recorder
+    from app.market import TIMEFRAME_SECONDS
+
+    weekly_open = 1_796_601_600  # 2026-12-07 00:00 UTC
+    weekly_close = weekly_open + TIMEFRAME_SECONDS["1w"]
+    market_data = {"candles": [{"time": weekly_open, "closed": True}]}
+
+    assert setup_recorder._latest_completed_candle_time(
+        market_data, "1w", now_ts=weekly_close + 1,
+    ) == weekly_open
+
+
 def test_scan_batch_uses_dedicated_market_executor(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from app import setup_recorder
@@ -216,6 +229,36 @@ def test_persist_scan_result_uses_selected_trade_timeframe(monkeypatch):
     assert recorded[0][1] == "4h"
     assert recorded[0][2]["signal"]["trade_timeframe"] == "4h"
 
+
+
+def test_persist_scan_result_preserves_selected_weekly_trade_timeframe(monkeypatch):
+    from app import setup_recorder
+
+    recorded = []
+    monkeypatch.setattr(
+        setup_recorder,
+        "record_setup",
+        lambda symbol, timeframe, result: recorded.append((symbol, timeframe, result)) or True,
+    )
+
+    async def completed():
+        return {
+            "symbol": "XAUUSD",
+            "timeframe": "5m",
+            "signal": {"status": "BUY", "trade_timeframe": "1w"},
+        }, 0.01, None
+
+    async def run():
+        task = asyncio.create_task(completed())
+        return await setup_recorder._persist_scan_result(
+            "XAUUSD", "5m", task, asyncio.Semaphore(1),
+        )
+
+    result = asyncio.run(run())
+
+    assert result[3] is True
+    assert recorded[0][1] == "1w"
+    assert recorded[0][2]["signal"]["trade_timeframe"] == "1w"
 
 
 def test_scan_batch_times_out_one_slow_instrument_without_stopping_other_scans(monkeypatch):
