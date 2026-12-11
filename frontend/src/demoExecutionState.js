@@ -65,3 +65,33 @@ export function assessDemoExecutionReadiness({
     reason: "The entry has triggered on a supported fresh two-sided market quote. Running V1 paper-fill, demo risk and execution checks; no broker order will be sent.",
   };
 }
+
+/**
+ * Classify a quote that has moved through a pending setup before a local
+ * demo fill could be safely committed. A quote already at TP1 is a missed
+ * entry/gap, not proof that TP1 happened before the entry level was crossed.
+ */
+export function classifyUnenteredDemoOutcome({ entryTriggered, stopHit, firstTargetHit }) {
+  if (firstTargetHit) {
+    return {
+      setupStatus: "VOID",
+      executionStatus: "MISSED_ENTRY_GAP",
+      reason: "Price had already moved through TP1 by the time V1 received a safe executable quote. The entry was skipped instead of chasing the move.",
+    };
+  }
+  if (stopHit && entryTriggered) {
+    return {
+      setupStatus: "VOID",
+      executionStatus: "MISSED_ENTRY_GAP",
+      reason: "The quote crossed the planned entry while also showing the Stop Loss already reached. V1 skipped the trade because no safe executable entry could be confirmed from that quote.",
+    };
+  }
+  if (stopHit) {
+    return {
+      setupStatus: "VOID",
+      executionStatus: "INVALIDATED_BEFORE_ENTRY",
+      reason: "Stop Loss was reached before the planned entry triggered. The setup was invalidated without opening a demo trade.",
+    };
+  }
+  return null;
+}
