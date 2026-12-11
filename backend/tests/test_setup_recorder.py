@@ -218,6 +218,36 @@ def test_persist_scan_result_uses_selected_trade_timeframe(monkeypatch):
 
 
 
+def test_persist_scan_result_preserves_selected_weekly_trade_timeframe(monkeypatch):
+    from app import setup_recorder
+
+    recorded = []
+    monkeypatch.setattr(
+        setup_recorder,
+        "record_setup",
+        lambda symbol, timeframe, result: recorded.append((symbol, timeframe, result)) or True,
+    )
+
+    async def completed():
+        return {
+            "symbol": "XAUUSD",
+            "timeframe": "5m",
+            "signal": {"status": "BUY", "trade_timeframe": "1w"},
+        }, 0.01, None
+
+    async def run():
+        task = asyncio.create_task(completed())
+        return await setup_recorder._persist_scan_result(
+            "XAUUSD", "5m", task, asyncio.Semaphore(1),
+        )
+
+    result = asyncio.run(run())
+
+    assert result[3] is True
+    assert recorded[0][1] == "1w"
+    assert recorded[0][2]["signal"]["trade_timeframe"] == "1w"
+
+
 def test_scan_batch_times_out_one_slow_instrument_without_stopping_other_scans(monkeypatch):
     import time
     from concurrent.futures import ThreadPoolExecutor
