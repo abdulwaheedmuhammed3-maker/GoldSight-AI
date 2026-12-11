@@ -37,6 +37,17 @@ export default function AuthGate({ children }: Props) {
   const [biometricLocked, setBiometricLocked] = useState(false)
   const [startupMessage, setStartupMessage] = useState('Preparing your secure session…')
 
+  const syncDashboardProfileName = (displayName: string, force = false) => {
+    const cleanName = String(displayName || '').trim().slice(0, 40)
+    if (!cleanName) return
+    try {
+      const current = window.localStorage.getItem('tradesight-profile-name-v1')?.trim() || ''
+      if (force || !current || current.toLowerCase() === 'trader') {
+        window.localStorage.setItem('tradesight-profile-name-v1', cleanName)
+      }
+    } catch {}
+  }
+
   useEffect(() => {
     // The native launch screen is configured not to auto-hide. AuthGate now
     // owns the first visible UI, so dismiss it here rather than waiting for
@@ -66,6 +77,7 @@ export default function AuthGate({ children }: Props) {
         const session = await restoreAuthSession()
         if (!mounted) return
         if (session) {
+          syncDashboardProfileName(session.user.name)
           setUser(session.user)
           setWorkspaces(session.workspaces)
           setSignedIn(true)
@@ -108,13 +120,15 @@ export default function AuthGate({ children }: Props) {
           name: name.trim(), pin, starting_balance: amount,
         })
         await saveAuthSession(result, result.active_workspace_id)
+        syncDashboardProfileName(result.user.name, true)
         setUser(result.user)
         setWorkspaces(result.workspaces || [])
         setSignedIn(true)
       } else {
         const result = await authJson('/api/v1/auth/login', { name: name.trim(), pin })
         markReturningUserLaunch()
-        await saveAuthSession(result)
+        await saveAuthSession(result, result.workspace_migrated ? result.active_workspace_id : undefined)
+        syncDashboardProfileName(result.user.name)
         setUser(result.user)
         setWorkspaces(result.workspaces || [])
         setSignedIn(true)
@@ -160,7 +174,12 @@ export default function AuthGate({ children }: Props) {
           try {
             await authenticateBiometricUnlock()
             const session = await restoreAuthSession()
-            if (session) { setUser(session.user); setWorkspaces(session.workspaces); setSignedIn(true) }
+            if (session) {
+              syncDashboardProfileName(session.user.name)
+              setUser(session.user)
+              setWorkspaces(session.workspaces)
+              setSignedIn(true)
+            }
             else setBiometricLocked(false)
           } catch (error) {
             setMessage(error instanceof Error ? error.message : 'Fingerprint unlock failed.')
