@@ -846,6 +846,86 @@ def test_demo_queue_sync_repairs_stale_queued_cards_from_demo_ledger(monkeypatch
     assert saved[1][4] == "Setup History has already invalidated or completed this setup."
 
 
+def test_demo_queue_sync_expires_pending_entry_after_setup_hits_tp1(monkeypatch) -> None:
+    from datetime import datetime, timezone
+    from app.demo_trading import _sync_workspace_demo_execution_states
+
+    class FakeResult:
+        def __init__(self, one=None, many=None):
+            self.one = one
+            self.many = many or []
+
+        def fetchone(self):
+            return self.one
+
+        def fetchall(self):
+            return self.many
+
+    class FakeConnection:
+        def __init__(self):
+            self.updates = []
+
+        def execute(self, query, params=None):
+            if "FROM goldsight_demo_pending_orders p" in query:
+                assert "JOIN goldsight_setup_history h ON h.id=p.setup_id" in query
+                return FakeResult(many=[{
+                    "pending_id": 44,
+                    "setup_id": 77,
+                    "signal_key": "BTCUSD:4h:SELL:tp1-pending",
+                    "symbol": "BTCUSD",
+                    "status": "PENDING",
+                    "reason": "Setup is waiting for the next demo queue pass.",
+                    "setup_status": "TP1_HIT",
+                    "trade_id": None,
+                    "trade_status": None,
+                }])
+            if "SELECT setup_id, demo_execution_status, demo_execution_reason" in query:
+                return FakeResult(many=[{
+                    "setup_id": 77,
+                    "demo_execution_status": "QUEUED",
+                    "demo_execution_reason": "Setup is waiting for the next demo queue pass.",
+                }])
+            if "SELECT count(*) AS n FROM goldsight_demo_trades WHERE status='OPEN'" in query:
+                return FakeResult(one={"n": 0})
+            if "SELECT DISTINCT symbol FROM goldsight_demo_trades WHERE status='OPEN'" in query:
+                return FakeResult(many=[])
+            if "SELECT max_open_trades FROM goldsight_demo_account" in query:
+                return FakeResult(one={"max_open_trades": 3})
+            if "UPDATE goldsight_demo_pending_orders" in query:
+                self.updates.append((query, params))
+                return FakeResult()
+            raise AssertionError(f"Unexpected query: {query}")
+
+    saved = []
+    monkeypatch.setattr(
+        "app.demo_trading.save_workspace_setup_execution",
+        lambda *args: saved.append(args),
+    )
+    connection = FakeConnection()
+    now = datetime(2026, 12, 11, 11, 40, tzinfo=timezone.utc)
+
+    updated = _sync_workspace_demo_execution_states(connection, now)
+
+    expected_reason = (
+        "TP1 was hit before a demo position opened; "
+        "the pending demo entry was canceled to prevent a late fill."
+    )
+    assert updated == 1
+    assert len(connection.updates) == 1
+    assert "SET status='EXPIRED', reason=%s" in connection.updates[0][0]
+    assert connection.updates[0][1] == (expected_reason, 44)
+    assert saved == [(
+        connection,
+        77,
+        "BTCUSD:4h:SELL:tp1-pending",
+        "EXPIRED",
+        expected_reason,
+        now,
+    )]
+
+
+
+
 def test_demo_quote_management_reconciles_statuses_even_without_active_symbols() -> None:
     from pathlib import Path
 
