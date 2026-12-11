@@ -1,5 +1,5 @@
 export type ChartCandleSnapshot = {
-  time: number | string;
+  time: number | string | { year: number; month: number; day: number };
 };
 
 export type ChartCandleFreshness = {
