@@ -82,7 +82,7 @@ export default function AuthGate({ children }: Props) {
           setWorkspaces(session.workspaces)
           setSignedIn(true)
         } else {
-          setMode("register")
+          setMode(hasKnownTradeSightUser() ? "login" : "register")
         }
       } catch {
         if (mounted) setMessage('Could not restore local data. Create or sign in to the account saved on this device.')
