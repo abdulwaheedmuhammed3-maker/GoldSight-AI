@@ -1462,9 +1462,9 @@ def test_v1_demo_and_trading_account_accept_scores_of_70_and_above() -> None:
         assert not is_actionable_signal_score(invalid)
 
     source = (Path(__file__).parents[1] / "app" / "demo_trading.py").read_text(encoding="utf-8")
-    manual = source[source.index("def take_demo_setup("):source.index("\\ndef close_demo_trade(")]
-    queue = source[source.index("def _drain_demo_setup_queue("):source.index("\\ndef process_demo_market(")]
-    assert "is_actionable_signal_score(setup.get(\\"confidence\\"))" in manual
-    assert "is_actionable_signal_score(queued.get(\\"confidence\\"))" in queue
+    manual = source[source.index("def take_demo_setup("):source.index("def close_demo_trade(")]
+    queue = source[source.index("def _drain_demo_setup_queue("):source.index("def process_demo_market(")]
+    assert 'is_actionable_signal_score(setup.get("confidence"))' in manual
+    assert 'is_actionable_signal_score(queued.get("confidence"))' in queue
     assert "at least {MIN_ACTIONABLE_SIGNAL_SCORE:g}" in manual
     assert "at least {MIN_ACTIONABLE_SIGNAL_SCORE:g}" in queue
