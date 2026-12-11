@@ -78,9 +78,8 @@ def test_v1_android_session_uses_device_local_profile_and_biometric_gate() -> No
     assert 'android.permission.USE_FINGERPRINT' in android_prepare  # Explicitly stripped from generated manifests.
 
 
-def test_v1_private_push_routes_require_the_shared_demo_access_key() -> None:
+def test_v1_remote_push_routes_remain_workspace_protected() -> None:
     source = (REPOSITORY_ROOT / "backend/app/main.py").read_text(encoding="utf-8")
-    frontend = (REPOSITORY_ROOT / "frontend/src/App.tsx").read_text(encoding="utf-8")
     protected_routes = (
         '@app.post("/api/v1/push/subscribe")',
         '@app.post("/api/v1/push/test")',
@@ -95,13 +94,6 @@ def test_v1_private_push_routes_require_the_shared_demo_access_key() -> None:
         route_block = source[route_start:route_end if route_end >= 0 else len(source)]
         assert "_require_workspace_demo_scope(" in route_block
 
-    for path in (
-        "/api/v1/push/subscribe",
-        "/api/v1/push/test",
-        "/api/v1/push/fcm/register",
-        "/api/v1/push/fcm/test",
-    ):
-        assert f"demoApiFetch(`\u0024{{API}}{path}`" in frontend
 
 
 def test_v1_android17_targets_capacitor9_and_validates_the_real_worker_architecture() -> None:
@@ -127,22 +119,21 @@ def test_v1_android17_targets_capacitor9_and_validates_the_real_worker_architect
         assert "TradeSightOverlayService" in content
 
 
-def test_v1_private_push_registration_is_disabled_in_device_local_mode() -> None:
+def test_v1_notifications_use_device_local_preferences_and_android_delivery() -> None:
     app = (REPOSITORY_ROOT / "frontend/src/App.tsx").read_text(encoding="utf-8")
     helper = (REPOSITORY_ROOT / "frontend/src/demoApi.ts").read_text(encoding="utf-8")
     local_service = (REPOSITORY_ROOT / "frontend/src/localDemoService.ts").read_text(encoding="utf-8")
-
-    for route in (
-        "/api/v1/push/subscribe",
-        "/api/v1/push/test",
-        "/api/v1/push/fcm/register",
-        "/api/v1/push/fcm/test",
-    ):
-        assert f"demoApiFetch(`\u0024{{API}}{route}`" in app
-
     auth_client = (REPOSITORY_ROOT / "frontend/src/authClient.ts").read_text(encoding="utf-8")
-    assert "localDemoFetch" in helper
-    assert "authenticatedFetch" not in helper
+
+    assert "tradesight-local-alert" in app
+    assert "LocalNotifications.schedule" in app
+    assert "tradesight-push-preferences" in app
+    assert "emitLocalAlert" in local_service
     assert 'path.includes("/api/v1/push/")' in local_service
     assert "Remote push registration is disabled in device-local mode" in local_service
+    assert "localDemoFetch" in helper
+    assert "authenticatedFetch" not in helper
     assert "X-Demo-Write-Token" not in auth_client
+    assert "/api/v1/push/" not in app
+
+
