@@ -10,7 +10,8 @@ import { SignOutButton, BiometricUnlockControl } from './AuthGate'
 import { getActiveWorkspaceId, isReturningUserLaunch, workspaceChangedEventName } from './authClient'
 import { demoApiFetch, listLocalSetupHistory, listLocalTradeHistory, saveLocalQuote, recordLocalSetup } from './demoApi'
 import { v1DeviceData } from './deviceDataStore'
-import { marketDisplayState, marketHasActionableSetup } from './marketDisplayState.js'
+import { marketDisplayState } from './marketDisplayState.js'
+import { selectLatestSetupForUi } from './latestSetupDisplay.js'
 import { inspectChartCandles, sameMarketProviderFamily } from './marketChartConsistency.js'
 import { loadMarketSnapshots, saveMarketSnapshots } from './marketSnapshotCache'
 import { calculateDemoPositionMark, calculateDemoStoredPositionMark, summarizeDemoPnl, demoPnlTone } from './demoPnl.js'
@@ -1540,13 +1541,14 @@ export default function App() {
         writeAppCache(quoteCacheKey(symbol), { price: primaryQuote.price, bid: primaryQuote.bid ?? null, ask: primaryQuote.ask ?? null, spread: getLastValidSpread(symbol, primaryQuote.spread), digits: primaryQuote.digits, updated_at: primaryQuote.updated_at || new Date().toISOString(), provider: primaryQuote.provider || null })
       }
       marketMemoryRef.current = { ...marketMemoryRef.current, [symbol]: next }
+      let savedConfirmedSetup = false
       for (const tf of tfs) {
         const market = next[tf];
         const signal = market?.signal as any;
         const side = String(signal?.status || signal?.side || "").toUpperCase();
         if (market?.status !== "LIVE" || !["BUY", "SELL"].includes(side)) continue;
         try {
-          await recordLocalSetup({
+          const recorded = await recordLocalSetup({
             ...signal, symbol, timeframe: tf, side,
             signal_time: signal.signal_time || signal.candle_time || market.updated_at,
             detected_at: signal.detected_at || new Date().toISOString(),
@@ -1554,8 +1556,21 @@ export default function App() {
             take_profits: signal.take_profits ?? signal.takeProfits,
             provider: signal.provider || market.provider, confidence: signal.confidence,
           });
+          savedConfirmedSetup = savedConfirmedSetup || Boolean(recorded)
         } catch (error) {
           console.warn("Could not save this setup to device storage:", error);
+        }
+      }
+      // Hydrate the signal card from the just-persisted device ledger before
+      // publishing the next market snapshot. This prevents a transient quote
+      // refresh from replacing a confirmed setup with NO CONFIRMED SETUP.
+      if (savedConfirmedSetup) {
+        try {
+          const refreshedHistory = await fetchCompleteServerHistory()
+          setHistory(refreshedHistory)
+          try { window.localStorage.setItem(setupHistoryCacheKey, JSON.stringify(refreshedHistory)) } catch {}
+        } catch {
+          // The next scheduled local-history refresh can hydrate this snapshot.
         }
       }
       void saveMarketSnapshots<Market>(symbol, next)
@@ -1578,7 +1593,7 @@ export default function App() {
       marketLoadInFlight.current[symbol] = false
       if (requestId === marketRequestId.current) setLoading(false)
     }
-  }, [symbol, rememberSharedProviderQuote])
+  }, [symbol, rememberSharedProviderQuote, setupHistoryCacheKey])
 
   const refreshMarketDataFromSettings = async () => {
     if (settingsMarketRefreshing) return
@@ -2957,48 +2972,10 @@ export default function App() {
   const selectedChartTrend = selectedContextTrend?.trend ?? marketTrendLabel(selectedTrendMarket)
 
 
-  const latestSetupForUi = useMemo<{ signal: Signal; timeframe: TF | null }>(() => {
-    if (marketClosed) {
-      return {
-        signal: {
-          ...emptySignal,
-          signal_fresh: false,
-          trend: 'UNKNOWN',
-          reasons: [`${symbol} market is closed. Fresh setups resume when its session reopens.`],
-        },
-        timeframe: null,
-      }
-    }
-    // The batch endpoint scans every execution timeframe and publishes the
-    // validated trade on its selected trade timeframe. Do not bind this card
-    // to the chart timeframe currently selected by the user.
-    const executionTimeframes: TF[] = ['1M', '1w', '1d', '4h', '2h', '1h', '45m', '30m', '15m', '5m', '1m']
-    const candidates = executionTimeframes.flatMap((tf, priority) => {
-      const market = allTf[tf]
-      const signal = market?.signal
-      const side = String(signal?.status || signal?.side || '').toUpperCase()
-      if (!marketHasActionableSetup(market) || !signal || !['BUY', 'SELL'].includes(side)) return []
-      const stamp = Date.parse(signal.signal_time || '')
-      return [{
-        signal,
-        timeframe: signal.timeframe || tf,
-        priority,
-        timestamp: Number.isFinite(stamp) ? stamp : 0,
-      }]
-    })
-    candidates.sort((a, b) => b.timestamp - a.timestamp || a.priority - b.priority)
-    const latest = candidates[0]
-    if (latest) return { signal: latest.signal, timeframe: latest.timeframe }
-    return {
-      signal: {
-        ...emptySignal,
-        signal_fresh: true,
-        trend: 'UNKNOWN',
-        reasons: ['No confirmed setup across the 11 chart and setup timeframes.'],
-      },
-      timeframe: null,
-    }
-  }, [allTf, marketClosed, symbol])
+  const latestSetupForUi = useMemo<{ signal: Signal; timeframe: TF | null }>(
+    () => selectLatestSetupForUi({ symbol, allTf, history, marketClosed, emptySignal }),
+    [allTf, history, marketClosed, symbol],
+  )
   const signalForUi = latestSetupForUi.signal
   const signalForUiTimeframe = latestSetupForUi.timeframe
   // Local-only V1 keeps notification preferences and delivery on this device.
