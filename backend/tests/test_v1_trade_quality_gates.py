@@ -164,7 +164,7 @@ def test_v1_gate_still_requires_a_confirmed_zone_reaction():
     assert zone_check["passed"] is False
 
 
-def test_score_80_setup_is_detected_but_not_eligible_for_trading_account():
+def test_score_80_setup_is_detected_and_eligible_for_trading_account():
     results, context = _candidate_results(confidence=80)
     _apply_v1_trade_quality_gates(results, context)
     signal = results["15m"]["signal"]
@@ -176,10 +176,10 @@ def test_score_80_setup_is_detected_but_not_eligible_for_trading_account():
     assert diagnostics["checks"]["minimum_confidence"]["score"] == 80
     assert diagnostics["checks"]["minimum_confidence"]["minimum_required"] == 65
     assert diagnostics["checks"]["minimum_confidence"]["comparison_operator"] == ">="
-    assert diagnostics["checks"]["trading_account_score"]["passed"] is False
-    assert diagnostics["checks"]["trading_account_score"]["minimum_required"] == 80
-    assert diagnostics["checks"]["trading_account_score"]["comparison_operator"] == ">"
-    assert signal["trading_account_eligibility"]["passed"] is False
+    assert diagnostics["checks"]["trading_account_score"]["passed"] is True
+    assert diagnostics["checks"]["trading_account_score"]["minimum_required"] == 70
+    assert diagnostics["checks"]["trading_account_score"]["comparison_operator"] == ">="
+    assert signal["trading_account_eligibility"]["passed"] is True
 
 
 def test_v1_setup_gate_rejects_score_below_original_65_floor():
