@@ -237,6 +237,28 @@ async function evaluateSetups(symbol: string, quote: Quote): Promise<void> {
         updatedAt: now(),
       } as LocalSetupRecord);
     }
+
+    // Auto Trade retries when a fresh quote arrives, not only when the setup
+    // was first recorded. Entry execution still passes all V1 price/risk gates.
+    const account = await v1DeviceData.getAccount(workspaceId);
+    if (account?.autoTrade && nextStatus === "ACTIVE" && (entered || triggered)) {
+      const existingTrade = (await v1DeviceData.listTrades(workspaceId))
+        .some(trade => trade.signalKey === setup.signalKey);
+      if (!existingTrade) {
+        try {
+          await openLocalTrade(setup.id, quote, true);
+        } catch (error) {
+          await v1DeviceData.saveSetup({
+            ...setup,
+            status: nextStatus,
+            demoExecutionStatus: "QUEUED",
+            demoExecutionReason: error instanceof Error ? error.message : "Waiting for local demo entry validation.",
+            demoExecutionUpdatedAt: quote.updated_at || new Date().toISOString(),
+            updatedAt: now(),
+          } as LocalSetupRecord);
+        }
+      }
+    }
   }
 }
 
@@ -291,13 +313,8 @@ export async function recordLocalSetup(item: Record<string, any>): Promise<Local
   if (!existing && Number(setup.confidence) >= 80) {
     emitLocalAlert("New TradeSight setup", side + " " + symbol + " · " + timeframe, "TRADE");
   }
-  const account = await v1DeviceData.getAccount(workspaceId);
-  if (account?.autoTrade) {
-    const quote = await latestQuote(symbol);
-    if (quote) {
-      try { await openLocalTrade(id, quote, true); } catch { /* auto-entry is retried on later fresh quotes */ }
-    }
-  }
+  const quote = await latestQuote(symbol);
+  if (quote) await evaluateSetups(symbol, quote);
   return setup;
 }
 
