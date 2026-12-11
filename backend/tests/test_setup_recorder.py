@@ -75,6 +75,19 @@ def test_recorder_reports_non_dict_market_responses(monkeypatch):
 
 
 
+def test_latest_completed_weekly_candle_is_available_for_selected_weekly_setup():
+    from app import setup_recorder
+    from app.market import TIMEFRAME_SECONDS
+
+    weekly_open = 1_797_379_200  # 2026-12-07 00:00 UTC
+    weekly_close = weekly_open + TIMEFRAME_SECONDS["1w"]
+    market_data = {"candles": [{"time": weekly_open, "closed": True}]}
+
+    assert setup_recorder._latest_completed_candle_time(
+        market_data, "1w", now_ts=weekly_close + 1,
+    ) == weekly_open
+
+
 def test_scan_batch_uses_dedicated_market_executor(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from app import setup_recorder
