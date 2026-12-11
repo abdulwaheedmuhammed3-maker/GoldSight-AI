@@ -147,7 +147,7 @@ def test_first_registration_gets_new_personal_workspace_and_preserves_legacy_led
     assert len(personal_inserts) == 1
     assert personal_inserts[0][1][0] == result["active_workspace_id"]
     assert len(imported_inserts) == 1
-    assert imported_inserts[0][1][0] == result["user"]["id"]
+    assert str(imported_inserts[0][1][0]) == result["user"]["id"]
     assert connection.committed is True
 
 
