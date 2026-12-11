@@ -98,15 +98,19 @@ def _latest_completed_candle_time(
     now_ts: float | None = None,
 ) -> int | None:
     """Return the newest completed candle epoch, excluding still-forming bars."""
-    seconds = _TIMEFRAME_SECONDS.get(timeframe)
-    if not seconds:
+    from app.market import TIMEFRAME_SECONDS, candle_close_timestamp
+
+    if timeframe not in TIMEFRAME_SECONDS:
         return None
     cutoff = datetime.now(timezone.utc).timestamp() if now_ts is None else now_ts
     completed: list[int] = []
     for candle in market_data.get("candles") or []:
         try:
             stamp = int(candle.get("time"))
-            if candle.get("closed") is not False and stamp + seconds <= cutoff:
+            if (
+                candle.get("closed") is not False
+                and candle_close_timestamp(stamp, timeframe) <= cutoff
+            ):
                 completed.append(stamp)
         except (AttributeError, TypeError, ValueError, OverflowError):
             continue
