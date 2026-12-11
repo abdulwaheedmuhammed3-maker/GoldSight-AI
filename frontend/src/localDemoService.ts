@@ -50,9 +50,13 @@ function executablePrice(side: string, quote: Quote): number | null {
   const value = side === "BUY" ? quote.ask : quote.bid;
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
 }
+function executableExitPrice(side: string, quote: Quote): number | null {
+  const value = side === "BUY" ? quote.bid : quote.ask;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
 function getFloating(trade: LocalTradeRecord, quote: Quote | null): number {
   if (!quote || quote.status !== "LIVE" || getQuoteAge(quote) > (String(trade.symbol) === "BTCUSD" ? 5_000 : 30_000)) return 0;
-  const price = executablePrice(String(trade.side), quote);
+  const price = executableExitPrice(String(trade.side), quote);
   if (price === null) return 0;
   const entry = Number(trade.entry), stop = Number(trade.stop_loss);
   const risk = Math.abs(entry - stop);
@@ -94,7 +98,7 @@ async function evaluateOpenTrades(symbol: string, quote: Quote): Promise<void> {
   let balanceChanged = false;
   for (const original of trades) {
     if (original.provider && quote.provider && original.provider !== quote.provider) continue;
-    const mark = executablePrice(String(original.side), quote);
+    const mark = executableExitPrice(String(original.side), quote);
     if (mark === null) continue;
     const entry = Number(original.entry), stop = Number(original.stop_loss), riskDistance = Math.abs(entry - stop);
     if (!(riskDistance > 0)) continue;
@@ -178,49 +182,59 @@ async function evaluateSetups(symbol: string, quote: Quote): Promise<void> {
     if (!["DETECTED", "ACTIVE", "TP1_HIT", "TP2_HIT", "TP3_HIT"].includes(status)) continue;
     if (setup.provider && quote.provider && setup.provider !== quote.provider) continue;
     const side = String(setup.side).toUpperCase();
-    const price = executablePrice(side, quote);
-    if (price === null) continue;
+    const entryQuotePrice = executablePrice(side, quote);
+    const exitQuotePrice = executableExitPrice(side, quote);
+    if (entryQuotePrice === null || exitQuotePrice === null) continue;
     const entry = Number(setup.entry), stop = Number(setup.stop_loss);
     const targets = targetsFrom(setup.take_profits);
     if (!(entry > 0 && stop > 0 && targets.length >= 4)) continue;
     const direction = side === "BUY" ? 1 : -1;
     const entered = Boolean(setup.enteredAt || setup.entered_at);
-    const triggered = direction > 0 ? price >= entry : price <= entry;
-    const stopHit = direction > 0 ? price <= stop : price >= stop;
+    const triggered = direction > 0 ? entryQuotePrice >= entry : entryQuotePrice <= entry;
+    const stopHit = direction > 0 ? exitQuotePrice <= stop : exitQuotePrice >= stop;
     let nextStatus = status;
     let reason: string | null = null;
-    const firstTarget = targets[0];
-    const firstTargetBeforeEntry = !entered && Number.isFinite(firstTarget) &&
-      (direction > 0 ? price >= firstTarget : price <= firstTarget);
-    if (firstTargetBeforeEntry) {
-      nextStatus = "VOID";
-      reason = "TP1 was reached before the planned entry triggered. The setup was not opened late.";
-    } else if (!entered && stopHit) {
-      nextStatus = "VOID";
-      reason = "Stop Loss was reached before the planned entry triggered.";
-    } else if (!entered && triggered) {
-      nextStatus = "ACTIVE";
-      setup.enteredAt = quote.updated_at || new Date().toISOString();
-      setup.entered_at = setup.enteredAt;
-    } else if (entered && stopHit) {
+    let highestTarget = 0;
+
+    if (!entered) {
+      const firstTarget = targets[0];
+      const firstTargetBeforeEntry = direction > 0 ? exitQuotePrice >= firstTarget : exitQuotePrice <= firstTarget;
+      if (firstTargetBeforeEntry) {
+        nextStatus = "VOID";
+        reason = "TP1 was reached before the planned entry triggered. The setup was not opened late.";
+      } else if (stopHit) {
+        nextStatus = "VOID";
+        reason = "Stop Loss was reached before the planned entry triggered.";
+      } else if (triggered) {
+        nextStatus = "ACTIVE";
+        setup.enteredAt = quote.updated_at || new Date().toISOString();
+        setup.entered_at = setup.enteredAt;
+      }
+    } else if (stopHit) {
       nextStatus = "SL_HIT";
-    } else if (entered) {
+      highestTarget = Number(setup.reachedTarget || 0);
+    } else {
       const previousReached = Array.isArray(setup.targetsHit) ? setup.targetsHit : [];
-      let highest = previousReached.length ? Math.max(...previousReached.map(value => Number(value) + 1)) : 0;
+      highestTarget = previousReached.length ? Math.max(...previousReached.map(value => Number(value) + 1)) : Number(setup.reachedTarget || 0);
       targets.forEach((target, index) => {
-        const hit = direction > 0 ? price >= target : price <= target;
-        if (hit) highest = Math.max(highest, index + 1);
+        const hit = direction > 0 ? exitQuotePrice >= target : exitQuotePrice <= target;
+        if (hit) highestTarget = Math.max(highestTarget, index + 1);
       });
-      if (highest > 0) {
-        setup.targetsHit = Array.from({ length: highest }, (_value, index) => index);
-        setup.reachedTarget = highest;
-        nextStatus = highest === 4 ? "TP4_HIT" : "TP" + highest + "_HIT";
+      if (highestTarget > 0) {
+        setup.targetsHit = Array.from({ length: highestTarget }, (_value, index) => index);
+        setup.reachedTarget = highestTarget;
+        nextStatus = highestTarget === 4 ? "TP4_HIT" : "TP" + highestTarget + "_HIT";
       }
     }
+
     if (nextStatus !== status || reason) {
       await v1DeviceData.saveSetup({
-        ...setup, status: nextStatus, invalidation: reason || setup.invalidation,
-        outcomeAt: quote.updated_at || new Date().toISOString(), outcomePrice: price, updatedAt: now(),
+        ...setup,
+        status: nextStatus,
+        invalidation: reason || setup.invalidation,
+        outcomeAt: quote.updated_at || new Date().toISOString(),
+        outcomePrice: exitQuotePrice,
+        updatedAt: now(),
       } as LocalSetupRecord);
     }
   }
@@ -471,7 +485,7 @@ async function closeLocalTrade(id: number): Promise<any> {
   const trade = (await v1DeviceData.listTrades(workspaceId)).find(item => Number(item.id) === id);
   if (!trade || trade.status !== "OPEN") fail("This demo position is no longer open.");
   const quote = await latestQuote(String(trade.symbol));
-  const exit = quote ? executablePrice(String(trade.side), quote) : Number(trade.mark_price || trade.entry);
+  const exit = quote ? executableExitPrice(String(trade.side), quote) : Number(trade.mark_price || trade.entry);
   const price = exit && Number.isFinite(exit) ? exit : Number(trade.entry);
   const floating = getFloating(trade, quote);
   const pnl = round(Number(trade.partial_pnl || 0) + floating);
