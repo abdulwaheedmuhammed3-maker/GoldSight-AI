@@ -2,6 +2,7 @@ import { API_BASE_URL, getActiveWorkspaceId } from "./authClient";
 import { v1DeviceData, type LocalDemoAccount, type LocalSetupRecord, type LocalTradeRecord } from "./deviceDataStore";
 import { assessDemoExecutionReadiness } from "./demoExecutionState.js";
 import { isSupportedPaperDemoQuoteType } from "./demoExecutionState.js";
+import { classifyUnenteredDemoOutcome } from "./demoExecutionState.js";
 import { sameMarketProviderFamily } from "./marketChartConsistency.js";
 
 type Quote = { symbol?: string; status?: string; price?: number; bid?: number; ask?: number; spread?: number; updated_at?: string; provider?: string; quote_type?: string };
@@ -364,23 +365,29 @@ async function runEvaluateSetups(symbol: string, quote: Quote): Promise<void> {
       : exitQuotePrice <= targets[0];
 
     if (!entered) {
-      if (firstTargetBeforeEntry || stopHit) {
-        const reason = firstTargetBeforeEntry
-          ? "TP1 was reached before the planned entry triggered. The setup was invalidated without opening a late demo trade."
-          : "Stop Loss was reached before the planned entry triggered. The setup was invalidated without opening a demo trade.";
+      const pendingOutcome = classifyUnenteredDemoOutcome({
+        entryTriggered: triggered,
+        stopHit,
+        firstTargetHit: firstTargetBeforeEntry,
+      });
+      if (pendingOutcome) {
         const invalidated: LocalSetupRecord = {
           ...setup,
-          status: "VOID",
-          invalidation: reason,
+          status: pendingOutcome.setupStatus,
+          invalidation: pendingOutcome.reason,
           outcomeAt: quote.updated_at || new Date().toISOString(),
           outcomePrice: exitQuotePrice,
-          demoExecutionStatus: "INVALIDATED_BEFORE_ENTRY",
-          demoExecutionReason: reason,
+          demoExecutionStatus: pendingOutcome.executionStatus,
+          demoExecutionReason: pendingOutcome.reason,
           demoExecutionUpdatedAt: quote.updated_at || new Date().toISOString(),
           updatedAt: now(),
         } as LocalSetupRecord;
         await v1DeviceData.saveSetup(invalidated);
-        dispatchLocalDemoUpdated({ symbol: normalizedSymbol, setupId: setup.id, executionStatus: "INVALIDATED_BEFORE_ENTRY" });
+        dispatchLocalDemoUpdated({
+          symbol: normalizedSymbol,
+          setupId: setup.id,
+          executionStatus: pendingOutcome.executionStatus,
+        });
         continue;
       }
 
