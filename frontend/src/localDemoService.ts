@@ -164,7 +164,7 @@ async function evaluateSetups(symbol: string, quote: Quote): Promise<void> {
   const setups = (await v1DeviceData.listSetups(workspaceId)).filter(item => String(item.symbol).toUpperCase() === symbol);
   for (const setup of setups) {
     const status = String(setup.status || "DETECTED").toUpperCase();
-    if (!["DETECTED", "ACTIVE"].includes(status)) continue;
+    if (!["DETECTED", "ACTIVE", "TP1_HIT", "TP2_HIT", "TP3_HIT"].includes(status)) continue;
     if (setup.provider && quote.provider && setup.provider !== quote.provider) continue;
     const side = String(setup.side).toUpperCase();
     const price = executablePrice(side, quote);
@@ -237,7 +237,7 @@ export async function recordLocalSetup(item: Record<string, any>): Promise<Local
     stop_loss: Number(item.stop_loss ?? item.stopLoss),
     take_profits: takeProfits,
     confidence: Number(item.confidence),
-    status: existing?.status || item.status || "DETECTED",
+    status: existing?.status || item.setup_status || item.lifecycle_status || "DETECTED",
     targetsHit: existing?.targetsHit || [],
     demoExecutionStatus: existing?.demoExecutionStatus || "NOT_EVALUATED",
     createdAt,
@@ -358,7 +358,7 @@ async function resetLocalAccount(): Promise<any> {
   const workspaceId = accountKey();
   const account = await requireAccount();
   const trades = await v1DeviceData.listTrades(workspaceId);
-  for (const trade of trades) await v1DeviceData.deleteTrade(String(trade.id));
+  for (const trade of trades) await v1DeviceData.deleteTrade(trade.id);
   await v1DeviceData.saveAccount({
     ...account, balance: account.startingBalance, autoTrade: false, updatedAt: now(),
   });
