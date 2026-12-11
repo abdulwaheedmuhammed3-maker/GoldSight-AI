@@ -1,4 +1,3 @@
-import { Capacitor } from "@capacitor/core";
 import { disableBiometricUnlock } from "./market-data/secure-credentials";
 import { createLocalAccount, loginLocalAccount, restoreLocalAccount, signOutLocalAccount } from "./localAuth";
 import { v1DeviceData } from "./deviceDataStore";
