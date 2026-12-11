@@ -44,6 +44,18 @@ test('freshness is calculated from the newest candle timestamp, not quote time',
   );
 });
 
+test('BusinessDay and date-string candle timestamps are parsed safely', () => {
+  const now = Date.UTC(2026, 11, 11, 12, 50, 0);
+  const today = { year: 2026, month: 12, day: 11 };
+  const fromBusinessDay = inspectChartCandles([{ time: today }], '1d', now);
+  const fromDateString = inspectChartCandles([{ time: '2026-12-11' }], '1d', now);
+
+  assert.equal(fromBusinessDay.lastCandleAt, '2026-12-11T00:00:00.000Z');
+  assert.equal(fromBusinessDay.stale, false);
+  assert.equal(fromDateString.lastCandleAt, '2026-12-11T00:00:00.000Z');
+  assert.equal(fromDateString.stale, false);
+});
+
 test('missing candles and unsupported intervals are treated as stale/unavailable', () => {
   assert.deepEqual(inspectChartCandles([], '1h'), {
     lastCandleAt: null,
