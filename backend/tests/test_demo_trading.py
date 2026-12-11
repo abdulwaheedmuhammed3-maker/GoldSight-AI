@@ -325,7 +325,7 @@ def test_demo_entry_queue_enforces_expiry_risk_margin_and_position_limits() -> N
     assert "WHERE p.status='PENDING'" in queue
     assert "_demo_open_trade_limit(account)" in queue
     assert "same_symbol_open" in queue
-    assert "timeframe_seconds" in queue and "status='EXPIRED'" in queue
+    assert "timeframe_seconds" in queue and 'pending_status="EXPIRED"' in queue
     assert "demo_sizing_preview(" in queue
     assert 'if sizing.get("status") != "PASS"' in queue
     assert "estimated_margin" in queue
@@ -1497,6 +1497,8 @@ def test_demo_quote_management_batch_only_processes_open_or_pending_symbols(monk
 
         def execute(self, query, params=None):
             if "set_config('tradesight.workspace_id'" in query:
+                return FakeResult()
+            if "FROM goldsight_demo_pending_orders p" in query:
                 return FakeResult()
             assert "status='OPEN'" in query
             assert "status='PENDING'" in query
