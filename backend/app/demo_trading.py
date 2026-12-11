@@ -1695,6 +1695,24 @@ def _record_demo_queue_disposition(
         )
 
 
+
+def _demo_setup_ineligible_reason(setup_status: str | None) -> str:
+    """Explain why a setup that already reached an outcome cannot enter the demo late."""
+    status = str(setup_status or "").strip().upper()
+    if status.startswith("TP") and status.endswith("_HIT"):
+        target = status.removesuffix("_HIT")
+        return f"{target} was hit before a demo position opened; the pending demo entry was canceled to prevent a late fill."
+    if status == "SL_HIT":
+        return "Stop Loss was hit before a demo position opened; the pending demo entry was canceled."
+    if status == "VOID":
+        return "The setup was invalidated before a demo position opened; the pending demo entry was canceled."
+    if status == "CAPACITY_BLOCKED":
+        return "The setup was blocked by setup capacity before demo entry; the pending demo entry was canceled."
+    label = status.replace("_", " ") or "an unavailable status"
+    return f"Setup History is {label}; the pending demo entry was canceled because it is no longer eligible."
+
+
+
 def _sync_workspace_demo_execution_states(
     conn,
     now: datetime | None = None,
@@ -1704,8 +1722,10 @@ def _sync_workspace_demo_execution_states(
     now = now or datetime.now(timezone.utc)
     pending_rows = conn.execute(
         """SELECT p.id AS pending_id, p.setup_id, p.signal_key, p.symbol,
-                  p.status, p.reason, d.id AS trade_id, d.status AS trade_status
+                  p.status, p.reason, h.status AS setup_status,
+                  d.id AS trade_id, d.status AS trade_status
            FROM goldsight_demo_pending_orders p
+           JOIN goldsight_setup_history h ON h.id=p.setup_id
            LEFT JOIN goldsight_demo_trades d ON d.signal_key=p.signal_key
            ORDER BY p.created_at DESC, p.id DESC
            LIMIT %s""",
@@ -1755,16 +1775,37 @@ def _sync_workspace_demo_execution_states(
             if row.get("trade_id") is not None else None
         )
         pending_row = {"status": row.get("status"), "reason": row.get("reason")}
-        resolved = _demo_pending_result(
-            trade_row,
-            pending_row,
-            open_count,
-            str(row.get("symbol") or "").upper() in open_symbols,
-            max_open_trades,
-        )
-        if not resolved:
-            continue
-        status, reason = resolved
+        pending_status = str(row.get("status") or "").upper()
+        setup_status = str(row.get("setup_status") or "").upper()
+
+        # Setup History can reach TP1/SL before the demo queue obtains a fresh
+        # executable quote. Such an order must never be filled after its targets
+        # have already been reached. Cancel it from the independent management
+        # worker, even when no new market scan runs for this instrument.
+        if (
+            trade_row is None
+            and pending_status == "PENDING"
+            and setup_status not in {"DETECTED", "ACTIVE"}
+        ):
+            status = "EXPIRED"
+            reason = _demo_setup_ineligible_reason(setup_status)
+            conn.execute(
+                """UPDATE goldsight_demo_pending_orders
+                   SET status='EXPIRED', reason=%s
+                   WHERE id=%s AND status='PENDING'""",
+                (reason, int(row["pending_id"])),
+            )
+        else:
+            resolved = _demo_pending_result(
+                trade_row,
+                pending_row,
+                open_count,
+                str(row.get("symbol") or "").upper() in open_symbols,
+                max_open_trades,
+            )
+            if not resolved:
+                continue
+            status, reason = resolved
         current = existing.get(int(setup_id)) or {}
         if (
             str(current.get("demo_execution_status") or "").upper() == status
@@ -1851,7 +1892,7 @@ def _drain_demo_setup_queue(conn, account, now: datetime) -> tuple[int, int]:
 
         setup_status = str(queued.get("setup_status") or "").upper()
         if setup_status not in {"DETECTED", "ACTIVE"}:
-            reason = "Setup History has already invalidated or completed this setup."
+            reason = _demo_setup_ineligible_reason(setup_status)
             _record_demo_queue_disposition(
                 conn, queued, "EXPIRED", reason, now, pending_status="EXPIRED",
             )
