@@ -189,13 +189,13 @@ async function evaluateSetups(symbol: string, quote: Quote): Promise<void> {
       nextStatus = "SL_HIT";
     } else if (entered) {
       const previousReached = Array.isArray(setup.targetsHit) ? setup.targetsHit : [];
-      let highest = previousReached.length ? Math.max(...previousReached.map(Number)) : 0;
+      let highest = previousReached.length ? Math.max(...previousReached.map(value => Number(value) + 1)) : 0;
       targets.forEach((target, index) => {
         const hit = direction > 0 ? price >= target : price <= target;
         if (hit) highest = Math.max(highest, index + 1);
       });
       if (highest > 0) {
-        setup.targetsHit = Array.from({ length: highest }, (_value, index) => index + 1);
+        setup.targetsHit = Array.from({ length: highest }, (_value, index) => index);
         setup.reachedTarget = highest;
         nextStatus = highest === 4 ? "TP4_HIT" : "TP" + highest + "_HIT";
       }
