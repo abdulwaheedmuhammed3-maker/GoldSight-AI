@@ -23,9 +23,11 @@ export function markReturningUserLaunch(): void {
   returningUserAtLaunch = true;
   try { window.localStorage.setItem("tradesight-known-user-v1", "1"); } catch {}
 }
-export function hasKnownTradeSightUser(): boolean {
-  try { return window.localStorage.getItem("tradesight-known-user-v1") === "1"; }
-  catch { return false; }
+// Legacy server-login markers are deliberately ignored in local-first V1.
+export function hasKnownTradeSightUser(): boolean { return false; }
+
+export async function hasLocalTradeSightProfile(): Promise<boolean> {
+  return Boolean(await v1DeviceData.getProfile());
 }
 
 export async function saveAuthSession(response: AuthResponse, preferredWorkspaceId?: string): Promise<void> {
