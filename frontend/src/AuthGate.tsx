@@ -35,6 +35,7 @@ export default function AuthGate({ children }: Props) {
   const [user, setUser] = useState<TradeSightUser | null>(null)
   const [workspaces, setWorkspaces] = useState<TradeSightWorkspace[]>([])
   const [biometricLocked, setBiometricLocked] = useState(false)
+  const [startupMessage, setStartupMessage] = useState('Preparing your secure session…')
 
   useEffect(() => {
     // The native launch screen is configured not to auto-hide. AuthGate now
@@ -50,6 +51,7 @@ export default function AuthGate({ children }: Props) {
       try {
         const biometric = await biometricUnlockStatus()
         if (biometric.enabled) {
+          setStartupMessage('Waiting for fingerprint verification…')
           try {
             await authenticateBiometricUnlock()
           } catch {
@@ -60,6 +62,7 @@ export default function AuthGate({ children }: Props) {
             return
           }
         }
+        setStartupMessage('Restoring your secure session…')
         const session = await restoreAuthSession()
         if (!mounted) return
         if (session) {
@@ -124,10 +127,25 @@ export default function AuthGate({ children }: Props) {
   }
 
   if (!ready) {
-    // Native installs should restore their secure session without flashing a
-    // text loader. This also covers upgrades whose known-user marker is first
-    // written after the saved token is successfully validated.
-    if (Capacitor.isNativePlatform() || hasKnownTradeSightUser()) return null
+    if (Capacitor.isNativePlatform()) {
+      return <main role="status" aria-live="polite" aria-label="TradeSight is restoring your secure session" style={{
+        minHeight: '100dvh', display: 'grid', placeItems: 'center', padding: 24,
+        boxSizing: 'border-box', background: 'radial-gradient(ellipse at top, #132b3a, #07111d 58%)',
+        color: '#e2e8f0', fontFamily: 'Inter,system-ui,sans-serif',
+      }}>
+        <section style={{ width: '100%', maxWidth: 340, display: 'grid', justifyItems: 'center', textAlign: 'center' }}>
+          <div style={{ width: 58, height: 58, display: 'grid', placeItems: 'center', borderRadius: 18, background: '#143b35', color: '#42d6a6', fontSize: 27, fontWeight: 900, boxShadow: '0 10px 36px #0005' }}>T</div>
+          <h1 style={{ margin: '18px 0 7px', fontSize: 25, letterSpacing: '.2px' }}>TradeSight</h1>
+          <p style={{ margin: '0 0 24px', color: '#9aacc0', fontSize: 13 }}>Your trading workspace</p>
+          <div aria-hidden="true" style={{ width: 28, height: 28, borderRadius: '50%', border: '3px solid #294253', borderTopColor: '#42d6a6', animation: 'tradesight-auth-spin .9s linear infinite' }} />
+          <p style={{ margin: '18px 0 0', color: '#cbd5e1', fontSize: 14 }}>{startupMessage}</p>
+        </section>
+        <style>{'@keyframes tradesight-auth-spin { to { transform: rotate(360deg); } }'}</style>
+      </main>
+    }
+    if (hasKnownTradeSightUser()) {
+      return <main role="status" aria-live="polite" style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: '#07111d', color: '#cbd5e1' }}>Restoring TradeSight…</main>
+    }
     return <main style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: '#07111d', color: '#cbd5e1' }}>Loading TradeSight…</main>
   }
 
