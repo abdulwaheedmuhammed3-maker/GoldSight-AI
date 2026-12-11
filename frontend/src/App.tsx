@@ -3209,56 +3209,32 @@ export default function App() {
 
 
   useEffect(() => {
-    if (!isAndroidNative) return
-    let active = true
-    const refreshStatus = async () => {
-      if (!active || document.visibilityState !== 'visible') return
-      try {
-        const status = await TradeSightBackgroundMonitor.getStatus()
-        if (active) setAndroidMonitorStatus(status)
-      } catch (error) {
-        if (active) setAndroidMonitorStatus(previous => ({
-          ...previous,
-          message: error instanceof Error ? error.message : 'Could not read Android monitoring status.',
-        }))
-      }
-    }
-    void refreshStatus()
-    const timer = window.setInterval(() => { void refreshStatus() }, 15000)
-    const onVisibilityChange = () => { if (document.visibilityState === 'visible') void refreshStatus() }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    return () => {
-      active = false
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
-    }
-  }, [isAndroidNative])
+    if (!isAndroidNative) return;
+    let active = true;
+    // Remove any old server-only health monitor scheduled by an earlier V1 APK.
+    void TradeSightBackgroundMonitor.stop().catch(() => undefined).finally(() => {
+      if (active) setAndroidMonitorStatus({
+        running: false,
+        backendStatus: "DEVICE_LOCAL",
+        message: "V1 scans selected markets and manages demo positions on this phone while TradeSight is open. Server background monitoring is disabled in local-only mode.",
+        lastPollAt: "",
+        lastCheckedAt: new Date().toISOString(),
+        stopReason: "Device-local V1 mode",
+      });
+    });
+    return () => { active = false; };
+  }, [isAndroidNative]);
 
   const toggleAndroidBackgroundMonitor = async () => {
-    if (!isAndroidNative) {
-      setAndroidMonitorStatus(previous => ({
-        ...previous, message: 'V1 Android background monitoring is available in the installed Android APK only.',
-      }))
-      return
-    }
-    if (androidMonitorBusy) return
-    setAndroidMonitorBusy(true)
-    try {
-      if (androidMonitorStatus.running) {
-        await TradeSightBackgroundMonitor.stop()
-      } else {
-        await TradeSightBackgroundMonitor.start()
-      }
-      setAndroidMonitorStatus(await TradeSightBackgroundMonitor.getStatus())
-    } catch (error) {
-      setAndroidMonitorStatus(previous => ({
-        ...previous,
-        message: error instanceof Error ? error.message : 'Could not change Android background monitoring.',
-      }))
-    } finally {
-      setAndroidMonitorBusy(false)
-    }
-  }
+    setAndroidMonitorStatus({
+      running: false,
+      backendStatus: "DEVICE_LOCAL",
+      message: "Server background monitoring is disabled. Local scanning and demo position updates run while TradeSight is open.",
+      lastPollAt: "",
+      lastCheckedAt: new Date().toISOString(),
+      stopReason: "Device-local V1 mode",
+    });
+  };
 
   const toggleFloatingOverlay = async () => {
     if (!Capacitor.isNativePlatform()) {
@@ -4296,15 +4272,15 @@ export default function App() {
           <div>
             <p className="eyebrow">ANDROID BACKGROUND CHECKS</p>
             <h3>Background monitoring</h3>
-            <p className="muted">Schedule battery-aware checks of the existing TradeSight server scanner.</p>
+            <p className="muted">V1 scans selected markets and updates the local demo account while the app is open. Server background scanning is disabled in device-local mode.</p>
           </div>
-          <span className="history-count">{!isAndroidNative ? 'APK ONLY' : androidMonitorStatus.running ? androidMonitorStatus.backendStatus : 'STOPPED'}</span>
+          <span className="history-count">{!isAndroidNative ? 'APK ONLY' : 'DEVICE LOCAL'}</span>
         </div>
         <p className="muted" role="status" aria-live="polite">{androidMonitorStatus.message}</p>
-        <button className="refresh" type="button" onClick={() => void toggleAndroidBackgroundMonitor()} disabled={!isAndroidNative || androidMonitorBusy}>
-          {androidMonitorBusy ? 'Updating monitoring…' : androidMonitorStatus.running ? 'Stop background monitoring' : 'Start background monitoring'}
+        <button className="refresh" type="button" onClick={() => void toggleAndroidBackgroundMonitor()} disabled>
+          Background monitoring disabled in local-only V1
         </button>
-        <p className="muted">Android schedules an immediate check and then checks approximately every 15 minutes when network and power conditions allow. The operating system may delay checks, especially with battery saver or app force-stop. Signal scanning and demo position management remain on the backend; V1 does not start a second local scanner.</p>
+        <p className="muted">Local scanning and TP/SL updates pause when TradeSight is closed or force-stopped. Live market feeds and news still require internet access.</p>
       </section>
       <div className="profile-settings-divider"></div>
       <section className="settings-notifications settings-notifications-compact">
