@@ -1,6 +1,7 @@
 import type { CanonicalQuote, InstrumentQuoteState } from "../market-data/types";
 import { isSnapshotQuote } from "../market-data/types";
 import type { TradingSignal } from "../signals/signal-engine";
+import { loadNativeDemoAccountSnapshot, saveNativeDemoAccountSnapshot } from "../../native/device-data";
 
 export const DEMO_MAX_RISK_PERCENT = 5;
 export const DEMO_MAX_OPEN_POSITIONS = 3;
@@ -59,6 +60,8 @@ export interface DemoAccountRepository {
   load(): Promise<DemoAccountSnapshot>;
   saveAccount(account: DemoAccount): Promise<void>;
   savePosition(position: DemoPosition): Promise<void>;
+  /** Atomically persists a complete account-and-positions snapshot. */
+  saveSnapshot(snapshot: DemoAccountSnapshot): Promise<void>;
   exportAll(): Promise<DemoAccountSnapshot>;
   importAll(snapshot: DemoAccountSnapshot): Promise<void>;
 }
@@ -104,7 +107,7 @@ export class IndexedDbDemoAccountRepository implements DemoAccountRepository {
     return opening;
   }
 
-  async load(): Promise<DemoAccountSnapshot> {
+  private async loadIndexedDbSnapshot(): Promise<DemoAccountSnapshot> {
     const database = await this.openDatabase();
     return new Promise((resolve, reject) => {
       const transaction = database.transaction(["account", "positions"], "readonly");
@@ -119,26 +122,65 @@ export class IndexedDbDemoAccountRepository implements DemoAccountRepository {
     });
   }
 
-  async saveAccount(account: DemoAccount): Promise<void> {
+  private async mirrorIntoIndexedDb(snapshot: DemoAccountSnapshot): Promise<void> {
     const database = await this.openDatabase();
     return new Promise((resolve, reject) => {
-      const transaction = database.transaction("account", "readwrite");
-      transaction.objectStore("account").put({ ...account });
+      const transaction = database.transaction(["account", "positions"], "readwrite");
+      if (snapshot.account) transaction.objectStore("account").put({ ...snapshot.account });
+      const positions = transaction.objectStore("positions");
+      for (const position of snapshot.positions) positions.put({ ...position });
       transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error ?? new Error("Could not save demo account."));
-      transaction.onabort = () => reject(transaction.error ?? new Error("Demo-account save was interrupted."));
+      transaction.onerror = () => reject(transaction.error ?? new Error("Could not mirror the native demo account into IndexedDB."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Native demo-account mirror was interrupted."));
     });
   }
 
+  async load(): Promise<DemoAccountSnapshot> {
+    // On Android the app-private native file is the recovery source of truth.
+    // It remains available even if Chromium/WebView has evicted its IndexedDB.
+    const nativeSnapshot = await loadNativeDemoAccountSnapshot();
+    if (nativeSnapshot) {
+      try {
+        await this.mirrorIntoIndexedDb(nativeSnapshot);
+      } catch (error) {
+        console.warn("TradeSight restored the demo account from native storage, but could not refresh its IndexedDB mirror.", error);
+      }
+      return nativeSnapshot;
+    }
+
+    const stored = await this.loadIndexedDbSnapshot();
+    if (stored.account || stored.positions.length > 0) {
+      // Seed the native copy when upgrading an installation that already has
+      // an account in IndexedDB, without replacing the WebView records.
+      try {
+        await saveNativeDemoAccountSnapshot(stored);
+      } catch (error) {
+        console.warn("TradeSight could not create its first native demo-account recovery copy.", error);
+      }
+    }
+    return stored;
+  }
+
+  /**
+   * Save the complete snapshot to Android's app-private AtomicFile first.
+   * IndexedDB is then refreshed as a secondary mirror. The write order means
+   * a WebView profile loss cannot erase the latest successful account update.
+   */
+  async saveSnapshot(snapshot: DemoAccountSnapshot): Promise<void> {
+    await saveNativeDemoAccountSnapshot(snapshot);
+    await this.mirrorIntoIndexedDb(snapshot);
+  }
+
+  async saveAccount(account: DemoAccount): Promise<void> {
+    const current = await this.load();
+    await this.saveSnapshot({ account, positions: current.positions });
+  }
+
   async savePosition(position: DemoPosition): Promise<void> {
-    const database = await this.openDatabase();
-    return new Promise((resolve, reject) => {
-      const transaction = database.transaction("positions", "readwrite");
-      transaction.objectStore("positions").put({ ...position });
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error ?? new Error("Could not save demo position."));
-      transaction.onabort = () => reject(transaction.error ?? new Error("Demo-position save was interrupted."));
-    });
+    const current = await this.load();
+    const positions = new Map(current.positions.map((item) => [item.id, item]));
+    positions.set(position.id, position);
+    await this.saveSnapshot({ account: current.account, positions: [...positions.values()] });
   }
 
   exportAll(): Promise<DemoAccountSnapshot> {
@@ -147,15 +189,12 @@ export class IndexedDbDemoAccountRepository implements DemoAccountRepository {
 
   /** Restore by primary key, merging positions without deleting existing rows. */
   async importAll(snapshot: DemoAccountSnapshot): Promise<void> {
-    const database = await this.openDatabase();
-    return new Promise((resolve, reject) => {
-      const transaction = database.transaction(["account", "positions"], "readwrite");
-      if (snapshot.account) transaction.objectStore("account").put({ ...snapshot.account });
-      const positions = transaction.objectStore("positions");
-      for (const position of snapshot.positions) positions.put({ ...position });
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error ?? new Error("Could not restore demo account."));
-      transaction.onabort = () => reject(transaction.error ?? new Error("Demo-account restore was interrupted."));
+    const current = await this.load();
+    const positions = new Map(current.positions.map((position) => [position.id, position]));
+    for (const position of snapshot.positions) positions.set(position.id, position);
+    await this.saveSnapshot({
+      account: snapshot.account ?? current.account,
+      positions: [...positions.values()],
     });
   }
 }
@@ -379,8 +418,9 @@ export class DemoTradingEngine {
         createdAtMs: now,
         updatedAtMs: now,
       });
-      await this.repository.saveAccount(account);
-      this.snapshot = Object.freeze({ ...this.snapshot, account });
+      const nextSnapshot = { account, positions: this.snapshot.positions };
+      await this.repository.saveSnapshot(nextSnapshot);
+      this.snapshot = Object.freeze(nextSnapshot);
       this.publish();
     });
   }
@@ -391,7 +431,7 @@ export class DemoTradingEngine {
       const current = this.snapshot.account;
       if (!current) throw new Error("Create a demo account first.");
       const updated = Object.freeze({ ...current, balance: current.balance + amount, updatedAtMs: this.now() });
-      await this.repository.saveAccount(updated);
+      await this.repository.saveSnapshot({ account: updated, positions: this.snapshot.positions });
       this.snapshot = Object.freeze({ ...this.snapshot, account: updated });
       this.publish();
     });
@@ -405,7 +445,7 @@ export class DemoTradingEngine {
       const current = this.snapshot.account;
       if (!current) throw new Error("Create a demo account first.");
       const updated = Object.freeze({ ...current, riskPercent, updatedAtMs: this.now() });
-      await this.repository.saveAccount(updated);
+      await this.repository.saveSnapshot({ account: updated, positions: this.snapshot.positions });
       this.snapshot = Object.freeze({ ...this.snapshot, account: updated });
       this.publish();
     });
@@ -416,7 +456,7 @@ export class DemoTradingEngine {
       const current = this.snapshot.account;
       if (!current) throw new Error("Create a demo account first.");
       const updated = Object.freeze({ ...current, autoTrading: enabled, updatedAtMs: this.now() });
-      await this.repository.saveAccount(updated);
+      await this.repository.saveSnapshot({ account: updated, positions: this.snapshot.positions });
       this.snapshot = Object.freeze({ ...this.snapshot, account: updated });
       this.publish();
     });
@@ -479,11 +519,9 @@ export class DemoTradingEngine {
         lastMarkPrice: executableEntry,
         unrealizedPnl: 0,
       });
-      await this.repository.savePosition(position);
-      this.snapshot = Object.freeze({
-        ...this.snapshot,
-        positions: Object.freeze([position, ...this.snapshot.positions]),
-      });
+      const nextSnapshot = { account, positions: [position, ...this.snapshot.positions] };
+      await this.repository.saveSnapshot(nextSnapshot);
+      this.snapshot = Object.freeze({ account, positions: Object.freeze(nextSnapshot.positions) });
       this.publish();
     });
   }
@@ -541,11 +579,9 @@ export class DemoTradingEngine {
         lastMarkPrice: executableEntry,
         unrealizedPnl: 0,
       });
-      await this.repository.savePosition(position);
-      this.snapshot = Object.freeze({
-        ...this.snapshot,
-        positions: Object.freeze([position, ...this.snapshot.positions]),
-      });
+      const nextSnapshot = { account, positions: [position, ...this.snapshot.positions] };
+      await this.repository.saveSnapshot(nextSnapshot);
+      this.snapshot = Object.freeze({ account, positions: Object.freeze(nextSnapshot.positions) });
       this.publish();
     });
   }
@@ -575,11 +611,14 @@ export class DemoTradingEngine {
         balance: account.balance + remainingPnl,
         updatedAtMs: this.now(),
       });
-      await this.repository.savePosition(closed);
-      await this.repository.saveAccount(updatedAccount);
+      const nextSnapshot = {
+        account: updatedAccount,
+        positions: this.snapshot.positions.map((item) => item.id === positionId ? closed : item),
+      };
+      await this.repository.saveSnapshot(nextSnapshot);
       this.snapshot = Object.freeze({
         account: updatedAccount,
-        positions: Object.freeze(this.snapshot.positions.map((item) => item.id === positionId ? closed : item)),
+        positions: Object.freeze(nextSnapshot.positions),
       });
       this.publish();
     });
@@ -699,14 +738,15 @@ export class DemoTradingEngine {
         };
         updatedPositions.push(Object.freeze(interim));
         positionsChanged = true;
-        if (balanceChanged) await this.repository.savePosition(interim);
       }
 
       if (!positionsChanged) return;
       const updatedAccount = balanceChanged
         ? Object.freeze({ ...account, balance, updatedAtMs: now })
         : account;
-      if (balanceChanged) await this.repository.saveAccount(updatedAccount);
+      if (balanceChanged) {
+        await this.repository.saveSnapshot({ account: updatedAccount, positions: updatedPositions });
+      }
       this.snapshot = Object.freeze({
         account: updatedAccount,
         positions: Object.freeze(updatedPositions),

@@ -75,6 +75,27 @@ function handleVisibilityChange(): void {
 document.addEventListener("visibilitychange", handleVisibilityChange);
 window.addEventListener("pageshow", handleVisibilityChange);
 
+async function requestDurableLocalStorage(): Promise<void> {
+  // IndexedDB is still used for the full local workspace. Ask Chromium for
+  // persistent-origin treatment where supported; Android's native demo
+  // snapshot remains the second copy for the account and positions.
+  if (!("storage" in navigator) || typeof navigator.storage.persist !== "function") return;
+  try {
+    const alreadyPersistent = typeof navigator.storage.persisted === "function"
+      ? await navigator.storage.persisted()
+      : false;
+    if (!alreadyPersistent) {
+      const granted = await navigator.storage.persist();
+      if (!granted) console.warn("TradeSight browser storage was not granted persistent status.");
+    }
+  } catch (error) {
+    // StorageManager.persist() is not implemented by every WebView version.
+    console.warn("TradeSight could not request persistent browser storage.", error);
+  }
+}
+
+void requestDurableLocalStorage();
+
 async function initializeForegroundRuntime(): Promise<void> {
   // If Android recreated the Activity while the service worker survived, stop
   // that worker first so the visible app never competes for live provider feeds.
